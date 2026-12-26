@@ -66,8 +66,8 @@ try {
     Shot 'delete'                 @('--view', 'delete', '--action', 'preview')
     Shot 'changes'                @('--view', 'changes', '--action', 'oldest')
     Shot 'schedule'               @('--view', 'settings', '--section', 'schedule', '--schedule', '"every 6"', '--schedule-drives', 'CD')
-    # Recover lists made-up deleted files; the card shows the pieces a file lies in, and the one being written
-    Shot 'recover'                @('--view', 'recover', '--action', 'demo')
+    # Recover lists made-up deleted files, with a damaged photo chosen; the card shows the pieces a file lies in, and the one being written
+    Shot 'recover'                @('--view', 'recover', '--action', 'demo+photo')
     Shot 'recover-locations'      @('--view', 'recover', '--action', 'demo', '--dialog', 'set', '--dialog-target', 'C:\|D:\')
     Shot 'recover-restoring'      @('--view', 'recover', '--action', 'restoring')
     # Drive health: the made-up PC's three drives - an NVMe SSD, a hard disk, a USB drive - and their speed tests

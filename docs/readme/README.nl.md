@@ -195,7 +195,7 @@ De [gebruikershandleiding](../user-guide.md) laat elke pagina zien, met voorbeel
 | Verwijderde bestanden terughalen | Recuva | **Herstellen** |
 | De gezondheid van een schijf controleren | CrystalDiskInfo | **Schijfstatus** |
 
-Alles bij elkaar is één download van 6,3 MB.
+Alles bij elkaar is één download van 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Alles bij elkaar is één download van 6,3 MB.
 | --- | :---: | :---: |
 | Elke schijf scannen, alle vijftien grafieken, alle 28 thema's | ✅ | ✅ |
 | Zoeken, De grootste bestanden, Duplicaten, Veranderingen, Schijfstatus | ✅ | ✅ |
-| Hernoemen en herstellen | 10 bestanden per keer | ✅ Geen limieten |
-| Kopiëren, verplaatsen en comprimeren | 10 bestanden, 1 GB per keer | ✅ Geen limieten |
-| Verwijderen en opschonen | 1 GB per keer | ✅ Geen limieten |
-| Kopiëren, verplaatsen en plakken in Verkenner, hele mappen verplaatsen | | ✅ |
+| Hernoemen en herstellen | 100 bestanden per keer | ✅ Geen limieten |
+| Kopiëren en verplaatsen | 100 bestanden, 10 GB per keer | ✅ Geen limieten |
+| Opschonen, comprimeren en duplicaten verwijderen | 10 GB per keer | ✅ Geen limieten |
+| Verwijderen, apps verwijderen en ongedaan maken | ✅ | ✅ |
+| Kopiëren, verplaatsen en plakken in Verkenner | | ✅ |
 | Geplande scans, exports, opdrachtregel | | ✅ |
 | Prijs | $0 | Eenmalig $10, met gratis updates |
 

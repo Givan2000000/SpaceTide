@@ -195,7 +195,7 @@ O [guia do usuário](../user-guide.md) mostra cada página com exemplos. Alguma 
 | Trazer de volta arquivos apagados | Recuva | **Recuperar** |
 | Verificar a saúde de um disco | CrystalDiskInfo | **Saúde do disco** |
 
-Tudo isso em um único download de 6,3 MB.
+Tudo isso em um único download de 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Tudo isso em um único download de 6,3 MB.
 | --- | :---: | :---: |
 | Analisar todos os discos, todos os quinze gráficos, todos os 28 temas | ✅ | ✅ |
 | Pesquisar, Maiores arquivos, Duplicados, Alterações, Saúde do disco | ✅ | ✅ |
-| Renomear e restaurar | 10 arquivos por vez | ✅ Sem limites |
-| Copiar, mover e comprimir | 10 arquivos, 1 GB por vez | ✅ Sem limites |
-| Excluir e limpar | 1 GB por vez | ✅ Sem limites |
-| Copiar, mover e colar no Explorador de Arquivos, mover pastas inteiras | | ✅ |
+| Renomear e restaurar | 100 arquivos por vez | ✅ Sem limites |
+| Copiar e mover | 100 arquivos, 10 GB por vez | ✅ Sem limites |
+| Limpar, comprimir e remover duplicados | 10 GB por vez | ✅ Sem limites |
+| Excluir, desinstalar e desfazer | ✅ | ✅ |
+| Copiar, mover e colar no Explorador de Arquivos | | ✅ |
 | Análises agendadas, exportações, linha de comando | | ✅ |
 | Preço | $0 | $10 uma única vez, com atualizações grátis |
 

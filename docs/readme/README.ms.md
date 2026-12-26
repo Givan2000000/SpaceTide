@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Mendapatkan semula fail yang dipadam | Recuva | **Pulihkan** |
 | Menyemak kesihatan pemacu | CrystalDiskInfo | **Kesihatan cakera** |
 
-Semuanya dalam satu muat turun 6.3 MB.
+Semuanya dalam satu muat turun 6.4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Semuanya dalam satu muat turun 6.3 MB.
 | --- | :---: | :---: |
 | Imbas setiap pemacu, kesemua lima belas carta, kesemua 28 tema | ✅ | ✅ |
 | Cari, Fail terbesar, Fail pendua, Perubahan, Kesihatan cakera | ✅ | ✅ |
-| Namakan semula dan pulihkan | 10 fail setiap kali | ✅ Tanpa had |
-| Salin, pindah dan mampat | 10 fail, 1 GB setiap kali | ✅ Tanpa had |
-| Padam dan bersihkan | 1 GB setiap kali | ✅ Tanpa had |
-| Salin, pindah dan tampal dalam Penjelajah Fail, pemindahan seluruh folder | | ✅ |
+| Namakan semula dan pulihkan | 100 fail setiap kali | ✅ Tanpa had |
+| Salin dan pindah | 100 fail, 10 GB setiap kali | ✅ Tanpa had |
+| Bersihkan, mampat dan buang fail pendua | 10 GB setiap kali | ✅ Tanpa had |
+| Padam, nyahpasang dan buat asal | ✅ | ✅ |
+| Salin, pindah dan tampal dalam Penjelajah Fail | | ✅ |
 | Imbasan berjadual, eksport, baris perintah | | ✅ |
 | Harga | $0 | $10, bayar sekali sahaja, dengan kemas kini percuma |
 

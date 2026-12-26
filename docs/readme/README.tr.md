@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Silinen dosyaları geri getirmek | Recuva | **Kurtar** |
 | Sürücünün sağlığını kontrol etmek | CrystalDiskInfo | **Disk sağlığı** |
 
-Hepsi 6,3 MB'lık tek bir indirmede.
+Hepsi 6,4 MB'lık tek bir indirmede.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Hepsi 6,3 MB'lık tek bir indirmede.
 | --- | :---: | :---: |
 | Her sürücüyü tarama, on beş grafiğin tümü, 28 temanın tümü | ✅ | ✅ |
 | Ara, En büyük dosyalar, Yinelenen dosyalar, Değişiklikler, Disk sağlığı | ✅ | ✅ |
-| Yeniden adlandırma ve geri yükleme | Bir seferde 10 dosya | ✅ Sınırsız |
-| Kopyalama, taşıma ve sıkıştırma | Bir seferde 10 dosya, 1 GB | ✅ Sınırsız |
-| Silme ve temizleme | Bir seferde 1 GB | ✅ Sınırsız |
-| Dosya Gezgini'nde kopyalama, taşıma ve yapıştırma, tüm klasörü taşıma | | ✅ |
+| Yeniden adlandırma ve geri yükleme | Bir seferde 100 dosya | ✅ Sınırsız |
+| Kopyalama ve taşıma | Bir seferde 100 dosya, 10 GB | ✅ Sınırsız |
+| Temizleme, sıkıştırma ve yinelenenleri kaldırma | Bir seferde 10 GB | ✅ Sınırsız |
+| Silme, kaldırma ve geri alma | ✅ | ✅ |
+| Dosya Gezgini'nde kopyalama, taşıma ve yapıştırma | | ✅ |
 | Planlanmış taramalar, dışa aktarma, komut satırı | | ✅ |
 | Fiyat | $0 | Tek seferlik $10, güncellemeler ücretsiz |
 

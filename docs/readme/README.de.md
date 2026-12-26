@@ -195,7 +195,7 @@ Das [Benutzerhandbuch](../user-guide.md) zeigt jede Seite mit Beispielen. Eine �
 | Gelöschte Dateien zurückholen | Recuva | **Wiederherstellen** |
 | Den Zustand eines Laufwerks prüfen | CrystalDiskInfo | **Laufwerkszustand** |
 
-Das alles steckt in einem Download von 6,3 MB.
+Das alles steckt in einem Download von 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Das alles steckt in einem Download von 6,3 MB.
 | --- | :---: | :---: |
 | Jedes Laufwerk scannen, alle fünfzehn Diagramme, alle 28 Designs | ✅ | ✅ |
 | Suchen, Größte Dateien, Duplikate, Änderungen, Laufwerkszustand | ✅ | ✅ |
-| Umbenennen und wiederherstellen | 10 Dateien auf einmal | ✅ Ohne Limits |
-| Kopieren, verschieben und komprimieren | 10 Dateien, 1 GB auf einmal | ✅ Ohne Limits |
-| Löschen und bereinigen | 1 GB auf einmal | ✅ Ohne Limits |
-| Im Datei-Explorer kopieren, verschieben und einfügen, ganze Ordner verschieben | | ✅ |
+| Umbenennen und wiederherstellen | 100 Dateien auf einmal | ✅ Ohne Limits |
+| Kopieren und verschieben | 100 Dateien, 10 GB auf einmal | ✅ Ohne Limits |
+| Bereinigen, komprimieren und Duplikate entfernen | 10 GB auf einmal | ✅ Ohne Limits |
+| Löschen, deinstallieren und rückgängig machen | ✅ | ✅ |
+| Im Datei-Explorer kopieren, verschieben und einfügen | | ✅ |
 | Geplante Scans, Exporte, Befehlszeile | | ✅ |
 | Preis | $0 | Einmalig $10, Updates kostenlos |
 

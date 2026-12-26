@@ -195,7 +195,7 @@ La [guida utente](../user-guide.md) mostra ogni pagina con esempi. Una traduzion
 | Riavere i file eliminati | Recuva | **Recupera** |
 | Controllare lo stato di un disco | CrystalDiskInfo | **Stato del disco** |
 
-Tutto in un unico download da 6,3 MB.
+Tutto in un unico download da 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Tutto in un unico download da 6,3 MB.
 | --- | :---: | :---: |
 | Scansionare ogni disco, tutti e quindici i grafici, tutti e 28 i temi | ✅ | ✅ |
 | Cerca, File più grandi, Duplicati, Modifiche, Stato del disco | ✅ | ✅ |
-| Rinominare e ripristinare | 10 file alla volta | ✅ Senza limiti |
-| Copiare, spostare e comprimere | 10 file, 1 GB alla volta | ✅ Senza limiti |
-| Eliminare e ripulire | 1 GB alla volta | ✅ Senza limiti |
-| Copiare, spostare e incollare in Esplora file, spostare cartelle intere | | ✅ |
+| Rinominare e ripristinare | 100 file alla volta | ✅ Senza limiti |
+| Copiare e spostare | 100 file, 10 GB alla volta | ✅ Senza limiti |
+| Ripulire, comprimere e rimuovere i duplicati | 10 GB alla volta | ✅ Senza limiti |
+| Eliminare, disinstallare e annullare | ✅ | ✅ |
+| Copiare, spostare e incollare in Esplora file | | ✅ |
 | Scansioni pianificate, esportazioni, riga di comando | | ✅ |
 | Prezzo | $0 | $10 una volta sola, con aggiornamenti gratuiti |
 

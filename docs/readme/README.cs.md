@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Získat zpět smazané soubory | Recuva | **Obnovit** |
 | Zkontrolovat stav disku | CrystalDiskInfo | **Stav disku** |
 
-To všechno v jediném souboru ke stažení o velikosti 6,3 MB.
+To všechno v jediném souboru ke stažení o velikosti 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ To všechno v jediném souboru ke stažení o velikosti 6,3 MB.
 | --- | :---: | :---: |
 | Skenování všech disků, všech patnáct grafů, všech 28 motivů | ✅ | ✅ |
 | Hledat, Největší soubory, Duplicity, Změny, Stav disku | ✅ | ✅ |
-| Přejmenování a obnovení | 10 souborů najednou | ✅ Bez omezení |
-| Kopírování, přesun a komprese | 10 souborů, 1 GB najednou | ✅ Bez omezení |
-| Odstranění a čištění | 1 GB najednou | ✅ Bez omezení |
-| Kopírování, přesun a vkládání v Průzkumníku souborů, přesuny celých složek | | ✅ |
+| Přejmenování a obnovení | 100 souborů najednou | ✅ Bez omezení |
+| Kopírování a přesun | 100 souborů, 10 GB najednou | ✅ Bez omezení |
+| Čištění, komprese a odstranění duplicit | 10 GB najednou | ✅ Bez omezení |
+| Mazání, odinstalace a vracení změn | ✅ | ✅ |
+| Kopírování, přesun a vkládání v Průzkumníku souborů | | ✅ |
 | Plánované skenování, exporty, příkazový řádek | | ✅ |
 | Cena | $0 | $10 jednorázově, aktualizace zdarma |
 

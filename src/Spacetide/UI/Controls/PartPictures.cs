@@ -93,10 +93,18 @@ namespace Spacetide.UI.Controls
             dc.DrawRectangle(Gone, null, new Rect(box.X, at, box.Width, box.Height - at));
             dc.DrawRectangle(Theme.Live("Warning"), null, new Rect(box.X, at - 1, box.Width, 2));
             if (_bold == null || box.Height - at < 30) return;
-            var text = new FormattedText(_bold + "  " + _rest, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(System.Windows.Documents.TextElement.GetFontFamily(this), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                System.Windows.Documents.TextElement.GetFontSize(this), OnGone, null, Reading.Letters, VisualTreeHelper.GetDpi(this).PixelsPerDip)
-            { MaxTextWidth = Math.Max(40, box.Width - 24), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
-            text.SetFontWeight(FontWeights.SemiBold, 0, _bold.Length);
+            FormattedText Says(string words, int lines)
+            {
+                var made = new FormattedText(words, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(System.Windows.Documents.TextElement.GetFontFamily(this), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+                    System.Windows.Documents.TextElement.GetFontSize(this), OnGone, null, Reading.Letters, VisualTreeHelper.GetDpi(this).PixelsPerDip)
+                { MaxTextWidth = Math.Max(40, box.Width - 24), MaxLineCount = lines, Trimming = TextTrimming.CharacterEllipsis };
+                made.SetFontWeight(FontWeights.SemiBold, 0, _bold.Length);
+                return made;
+            }
+            // on one line, or the second sentence on a line of its own, or without it: never cut off
+            var text = Says(_bold + "  " + _rest, 9);
+            if (text.Height > 1.5 * Says(_bold, 1).Height) text = Says(_bold + "\n" + _rest, 9);
+            if (text.Height > box.Height - at - 6) text = Says(_bold, 1);
             dc.DrawText(text, new Point(box.X + 12, Math.Round(at + (box.Height - at - text.Height) / 2)));
         }
 

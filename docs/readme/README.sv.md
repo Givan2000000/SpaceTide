@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Få tillbaka raderade filer | Recuva | **Återställ** |
 | Kontrollera en disks hälsa | CrystalDiskInfo | **Diskhälsa** |
 
-Allt i en enda nedladdning på 6,3 MB.
+Allt i en enda nedladdning på 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Allt i en enda nedladdning på 6,3 MB.
 | --- | :---: | :---: |
 | Skanna alla diskar, alla femton diagram, alla 28 teman | ✅ | ✅ |
 | Sök, De största filerna, Dubbletter, Ändringar, Diskhälsa | ✅ | ✅ |
-| Byta namn och återställa | 10 filer åt gången | ✅ Inga gränser |
-| Kopiera, flytta och komprimera | 10 filer, 1 GB åt gången | ✅ Inga gränser |
-| Ta bort och rensa | 1 GB åt gången | ✅ Inga gränser |
-| Kopiera, flytta och klistra in i Utforskaren, flytta hela mappar | | ✅ |
+| Byta namn och återställa | 100 filer åt gången | ✅ Inga gränser |
+| Kopiera och flytta | 100 filer, 10 GB åt gången | ✅ Inga gränser |
+| Rensa, komprimera och ta bort dubbletter | 10 GB åt gången | ✅ Inga gränser |
+| Ta bort, avinstallera och ångra | ✅ | ✅ |
+| Kopiera, flytta och klistra in i Utforskaren | | ✅ |
 | Schemalagda skanningar, exporter, kommandorad | | ✅ |
 | Pris | $0 | Engångspris $10, med gratis uppdateringar |
 

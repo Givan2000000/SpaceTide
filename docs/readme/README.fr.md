@@ -195,7 +195,7 @@ Le [guide d’utilisation](../user-guide.md) montre chaque page avec des exemple
 | Retrouver des fichiers supprimés | Recuva | **Récupérer** |
 | Vérifier l’état d’un disque | CrystalDiskInfo | **État du disque** |
 
-Le tout dans un seul téléchargement de 6,3 MB.
+Le tout dans un seul téléchargement de 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Le tout dans un seul téléchargement de 6,3 MB.
 | --- | :---: | :---: |
 | Analyser tous les disques, les quinze graphiques, les 28 thèmes | ✅ | ✅ |
 | Rechercher, Gros fichiers, Doublons, Modifications, État du disque | ✅ | ✅ |
-| Renommer et récupérer | 10 fichiers à la fois | ✅ Sans limite |
-| Copier, déplacer et compresser | 10 fichiers, 1 GB à la fois | ✅ Sans limite |
-| Supprimer et nettoyer | 1 GB à la fois | ✅ Sans limite |
-| Copier, déplacer et coller dans l’Explorateur de fichiers, déplacer des dossiers entiers | | ✅ |
+| Renommer et récupérer | 100 fichiers à la fois | ✅ Sans limite |
+| Copier et déplacer | 100 fichiers, 10 GB à la fois | ✅ Sans limite |
+| Nettoyer, compresser et supprimer les doublons | 10 GB à la fois | ✅ Sans limite |
+| Supprimer, désinstaller et annuler | ✅ | ✅ |
+| Copier, déplacer et coller dans l’Explorateur de fichiers | | ✅ |
 | Analyses planifiées, exports, ligne de commande | | ✅ |
 | Prix | $0 | $10 une seule fois, mises à jour gratuites |
 

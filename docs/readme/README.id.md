@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Mengembalikan file yang terhapus | Recuva | **Pulihkan** |
 | Memeriksa kesehatan drive | CrystalDiskInfo | **Kesehatan disk** |
 
-Semuanya dalam satu unduhan 6,3 MB.
+Semuanya dalam satu unduhan 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Semuanya dalam satu unduhan 6,3 MB.
 | --- | :---: | :---: |
 | Pindai semua drive, seluruh lima belas grafik, seluruh 28 tema | ✅ | ✅ |
 | Cari, File terbesar, Duplikat, Perubahan, Kesehatan disk | ✅ | ✅ |
-| Ganti nama dan pulihkan | 10 file sekali jalan | ✅ Tanpa batas |
-| Salin, pindah, dan kompres | 10 file, 1 GB sekali jalan | ✅ Tanpa batas |
-| Hapus dan bersihkan | 1 GB sekali jalan | ✅ Tanpa batas |
-| Salin, pindah, dan tempel di File Explorer, pemindahan seluruh folder | | ✅ |
+| Ganti nama dan pulihkan | 100 file sekali jalan | ✅ Tanpa batas |
+| Salin dan pindah | 100 file, 10 GB sekali jalan | ✅ Tanpa batas |
+| Bersihkan, kompres, dan hapus duplikat | 10 GB sekali jalan | ✅ Tanpa batas |
+| Hapus, copot pemasangan, dan urungkan | ✅ | ✅ |
+| Salin, pindah, dan tempel di File Explorer | | ✅ |
 | Pemindaian terjadwal, ekspor, baris perintah | | ✅ |
 | Harga | $0 | $10 sekali bayar, pembaruan gratis |
 

@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Lấy lại tệp đã xóa | Recuva | **Khôi phục** |
 | Kiểm tra tình trạng ổ đĩa | CrystalDiskInfo | **Tình trạng ổ đĩa** |
 
-Tất cả gói gọn trong một bản tải 6,3 MB.
+Tất cả gói gọn trong một bản tải 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Tất cả gói gọn trong một bản tải 6,3 MB.
 | --- | :---: | :---: |
 | Quét mọi ổ đĩa, đủ mười lăm biểu đồ, đủ 28 chủ đề | ✅ | ✅ |
 | Tìm kiếm, Tệp lớn nhất, Tệp trùng lặp, Thay đổi, Tình trạng ổ đĩa | ✅ | ✅ |
-| Đổi tên và khôi phục | Tối đa 10 tệp mỗi lần | ✅ Không giới hạn |
-| Sao chép, di chuyển và nén | Tối đa 10 tệp, 1 GB mỗi lần | ✅ Không giới hạn |
-| Xóa và dọn dẹp | Tối đa 1 GB mỗi lần | ✅ Không giới hạn |
-| Sao chép, di chuyển và dán trong File Explorer, di chuyển nguyên thư mục | | ✅ |
+| Đổi tên và khôi phục | Tối đa 100 tệp mỗi lần | ✅ Không giới hạn |
+| Sao chép và di chuyển | Tối đa 100 tệp, 10 GB mỗi lần | ✅ Không giới hạn |
+| Dọn dẹp, nén và xóa tệp trùng lặp | Tối đa 10 GB mỗi lần | ✅ Không giới hạn |
+| Xóa, gỡ cài đặt và hoàn tác | ✅ | ✅ |
+| Sao chép, di chuyển và dán trong File Explorer | | ✅ |
 | Quét theo lịch, xuất dữ liệu, dòng lệnh | | ✅ |
 | Giá | $0 | $10 trả một lần, cập nhật miễn phí |
 

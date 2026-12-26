@@ -151,7 +151,7 @@ pause any of it, and have every copy checked.
 </tr>
 <tr>
   <td width="50%" valign="top">
-    <img src="docs/screenshots/recover.png" alt="Deleted files found on a drive, each with its state" width="100%"><br>
+    <img src="docs/screenshots/recover.png" alt="Deleted files found on a drive, each with its state, and a damaged photo that shows what is left of it" width="100%"><br>
     <strong>Recover.</strong> Deleted files from the Recycle Bin, the drive itself and Windows restore points, each one checked first.
   </td>
   <td width="50%" valign="top">
@@ -207,7 +207,7 @@ The [user guide](docs/user-guide.md) shows every page with examples. A translati
 | Get deleted files back | Recuva | **Recover** |
 | Check a drive's health | CrystalDiskInfo | **Drive health** |
 
-All of it is one 6.3 MB download.
+All of it is one 6.4 MB download.
 
 <a id="free"></a>
 
@@ -217,10 +217,11 @@ All of it is one 6.3 MB download.
 | --- | :---: | :---: |
 | Scan every drive, all fifteen charts, all 28 themes | ✅ | ✅ |
 | Search, Largest files, Duplicates, Changes, Drive health | ✅ | ✅ |
-| Rename and restore | 10 files at a time | ✅ No limits |
-| Copy, move and compress | 10 files, 1 GB at a time | ✅ No limits |
-| Delete and clean up | 1 GB at a time | ✅ No limits |
-| Copy, move and paste in File Explorer, whole-folder moves | | ✅ |
+| Rename and restore | 100 files at a time | ✅ No limits |
+| Copy and move | 100 files, 10 GB at a time | ✅ No limits |
+| Clean up, compress and remove duplicates | 10 GB at a time | ✅ No limits |
+| Delete, uninstall and undo | ✅ | ✅ |
+| Copy, move and paste in File Explorer | | ✅ |
 | Scans on a schedule, exports, command line | | ✅ |
 | Price | $0 | $10 once, with free updates |
 

@@ -195,7 +195,7 @@ La [guía de uso](../user-guide.md) muestra cada página con ejemplos. ¿Ves alg
 | Rescatar archivos borrados | Recuva | **Recuperar** |
 | Comprobar la salud de un disco | CrystalDiskInfo | **Estado del disco** |
 
-Todo en una sola descarga de 6,3 MB.
+Todo en una sola descarga de 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Todo en una sola descarga de 6,3 MB.
 | --- | :---: | :---: |
 | Escanear todos los discos, los quince gráficos, los 28 temas | ✅ | ✅ |
 | Buscar, Archivos grandes, Duplicados, Cambios, Estado del disco | ✅ | ✅ |
-| Renombrar y restaurar | 10 archivos cada vez | ✅ Sin límites |
-| Copiar, mover y comprimir | 10 archivos, 1 GB cada vez | ✅ Sin límites |
-| Eliminar y limpiar | 1 GB cada vez | ✅ Sin límites |
-| Copiar, mover y pegar en el Explorador de archivos, mover carpetas enteras | | ✅ |
+| Renombrar y restaurar | 100 archivos cada vez | ✅ Sin límites |
+| Copiar y mover | 100 archivos, 10 GB cada vez | ✅ Sin límites |
+| Limpiar, comprimir y quitar duplicados | 10 GB cada vez | ✅ Sin límites |
+| Eliminar, desinstalar y deshacer | ✅ | ✅ |
+| Copiar, mover y pegar en el Explorador de archivos | | ✅ |
 | Escaneos programados, exportaciones, línea de comandos | | ✅ |
 | Precio | $0 | $10 en un pago único, con actualizaciones gratis |
 

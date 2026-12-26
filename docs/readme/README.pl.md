@@ -195,7 +195,7 @@ SpaceTide.exe --drives
 | Odzyskać usunięte pliki | Recuva | **Odzyskaj** |
 | Sprawdzić stan dysku | CrystalDiskInfo | **Stan dysku** |
 
-Wszystko to w jednym pliku do pobrania o wadze 6,3 MB.
+Wszystko to w jednym pliku do pobrania o wadze 6,4 MB.
 
 <a id="free"></a>
 
@@ -205,10 +205,11 @@ Wszystko to w jednym pliku do pobrania o wadze 6,3 MB.
 | --- | :---: | :---: |
 | Skanowanie każdego dysku, wszystkie piętnaście wykresów, wszystkie 28 motywów | ✅ | ✅ |
 | Szukaj, Największe pliki, Duplikaty, Zmiany, Stan dysku | ✅ | ✅ |
-| Zmiana nazw i odzyskiwanie | 10 plików naraz | ✅ Bez limitów |
-| Kopiowanie, przenoszenie i kompresja | 10 plików, 1 GB naraz | ✅ Bez limitów |
-| Usuwanie i czyszczenie | 1 GB naraz | ✅ Bez limitów |
-| Kopiowanie, przenoszenie i wklejanie w Eksploratorze plików, przenoszenie całych folderów | | ✅ |
+| Zmiana nazw i odzyskiwanie | 100 plików naraz | ✅ Bez limitów |
+| Kopiowanie i przenoszenie | 100 plików, 10 GB naraz | ✅ Bez limitów |
+| Czyszczenie, kompresja i usuwanie duplikatów | 10 GB naraz | ✅ Bez limitów |
+| Usuwanie, odinstalowywanie i cofanie | ✅ | ✅ |
+| Kopiowanie, przenoszenie i wklejanie w Eksploratorze plików | | ✅ |
 | Zaplanowane skanowanie, eksport, wiersz polecenia | | ✅ |
 | Cena | $0 | $10 jednorazowo, aktualizacje za darmo |
 
