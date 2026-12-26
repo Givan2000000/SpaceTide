@@ -215,7 +215,7 @@ namespace Spacetide.UI.Views
         internal static readonly DependencyProperty PickedProperty = DependencyProperty.RegisterAttached("Picked", typeof(Func<(FileTree Tree, IList<int> Nodes)>), typeof(ItemMenu));
         /// <summary>For a chart: the one item the keyboard is on there.</summary>
         internal static void SetPicked(UIElement chart, Func<(FileTree Tree, int Node)> item) => chart.SetValue(PickedProperty, new Func<(FileTree, IList<int>)>(() =>
-            item() is { Node: >= 0, Tree: { } tree } picked && tree == AppState.I.Tree ? (tree, new[] { picked.Node }) : default));
+            item() is { Node: >= 0, Tree: { } tree } picked && tree.Source == AppState.I.Tree ? (tree, new[] { picked.Node }) : default));
         internal static Func<(FileTree Tree, IList<int> Nodes)> GetPicked(DependencyObject list) => (Func<(FileTree Tree, IList<int> Nodes)>)list.GetValue(PickedProperty);
 
         static Act ActOf(KeyEventArgs e) => Keyboard.Modifiers switch

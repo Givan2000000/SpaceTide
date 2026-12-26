@@ -149,7 +149,10 @@ namespace Spacetide.UI.Views
                 _around = around;
             }
             _onMap = null;
-            RecentList.ItemsSource = new LazyRows<FolderRow>(folders.Length, i => new WrittenFolder(this, i, folders[i]), row => row.Place);
+            var chosen = new HashSet<int>(RecentList.SelectedItems.Cast<FolderRow>().Select(row => row.Node));
+            var rows = new LazyRows<FolderRow>(folders.Length, i => new WrittenFolder(this, i, folders[i]), row => row.Place);
+            RecentList.ItemsSource = rows;
+            if (chosen.Count > 0) RecentList.SelectRows(Enumerable.Range(0, folders.Length).Where(i => chosen.Contains(folders[i])).Select(i => rows[i]).ToList());
             _recentColumns.ContentChanged();
             ShowCount(folders.Length, 0);
             ActiveFilters.Say(folders.Length, all.Count, Search.PatternNotice, "{0} of {1} folders shown");

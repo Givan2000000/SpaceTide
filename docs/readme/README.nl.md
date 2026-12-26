@@ -184,7 +184,7 @@ De [gebruikershandleiding](../user-guide.md) laat elke pagina zien, met voorbeel
 
 <a id="suite"></a>
 
-## Eén kleine app in plaats van een map vol tools
+## De enige app die uw schijven ooit nodig hebben
 
 | Wat je wilt | Wat veel mensen installeren | Wat SpaceTide heeft |
 | --- | --- | --- |

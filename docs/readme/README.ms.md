@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Satu aplikasi kecil menggantikan satu folder penuh alatan
+## Satu-satunya aplikasi yang diperlukan pemacu anda
 
 | Untuk | Ramai orang memasang | Dalam SpaceTide |
 | --- | --- | --- |

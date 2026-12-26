@@ -318,6 +318,7 @@ namespace Spacetide.UI.Views
                 Legend.Children.Clear();
             }
             _suppress = true;
+            if (_rows.Tree?.Target != t?.Target) _chartChose = false;
             int beside = Beside(t);
             var place = HoldPlace(t, beside);
             _treeVersion = t?.Version ?? -1;
@@ -452,14 +453,25 @@ namespace Spacetide.UI.Views
             foreach (var panel in _panels) RowOnChart.Outline(panel.Chart, S.Tree, S.Folder, node);
         }
 
+        /// <summary>What the charts frame as chosen: nothing where a search came after the choice, as in the strip below.</summary>
+        int Marked => Searching && _results.List.PickedCount == 0 && !_chartChose ? -1 : S.Selected;
+
+        void MarkChosen()
+        {
+            _charts[(int)_kind].SetHighlight(Marked);
+            foreach (var panel in _panels) panel.Chart.SetHighlight(Marked);
+        }
+
         void OnSelectionChanged()
         {
             if (!_steppingSelection) _reselectChildren.Clear();
-            if (Searching && !_choosing) _results.List.Pick(0, -1);   // something in the charts was chosen instead
-            _chartChose = Searching && !_choosing;
+            if (!AppState.I.Renewing && !_renewing)
+            {
+                if (Searching && !_choosing) _results.List.Pick(0, -1);   // something in the charts was chosen instead
+                _chartChose = Searching && !_choosing;
+            }
             UpdateFullInfo();
-            _charts[(int)_kind].SetHighlight(S.Selected);
-            foreach (var panel in _panels) panel.Chart.SetHighlight(S.Selected);
+            MarkChosen();
             if (TreeList.SelectedItem is TreeRow r && (r.Node == S.Selected || r.IsDetail && S.Selected < 0)) return;
             // a key in the list moves on from the row it chose, at once; what the charts choose is shown once they are drawn
             if (TreeList.IsKeyboardFocusWithin) RevealAndSelect(S.Selected);
@@ -517,10 +529,23 @@ namespace Spacetide.UI.Views
             if (_heldChoice < 0) _heldChoice = beside;
             int held = chosen >= top && chosen < end ? _heldChoice : -1, at = chosen;
             for (int i = top; held < 0 && i < end; i++) held = NowIn(t, at = i);
+            var several = TreeList.SelectedItems.Count < 2 ? null : new HashSet<int>(TreeList.SelectedItems.Cast<TreeRow>().Where(picked => !picked.IsDetail)
+                .Select(picked => old != t ? AppState.I.Find(t, old.GetPath(picked.Node)) : t.IsAlive(picked.Node) ? picked.Node : -1).Where(node => node >= 0));
             return () =>
             {
                 if (held >= 0 && _rows.Find(held) is TreeRow now) scroll.ScrollToVerticalOffset(Math.Max(0, was + (_rows.Rows.IndexOf(now) - at) * row));
-                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _heldChoice = -1));   // (once the list has followed: SyncList)
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>   // (once the list has followed: SyncList)
+                {
+                    _heldChoice = -1;
+                    // several chosen rows stay chosen, unless something else was chosen since
+                    if (!(several?.Count > 1) || S.Tree != t || TreeList.SelectedItems.Count != 1 || !(TreeList.SelectedItem is TreeRow one) || !several.Contains(one.Node)) return;
+                    var again = Enumerable.Range(0, _rows.Rows.Count).Where(i => several.Contains(_rows.Rows.NodeAt(i))).Select(i => (object)_rows.Rows[i]).ToList();
+                    if (again.Count < 2) return;
+                    _suppress = true;
+                    try { SelectRows.Invoke(TreeList, new object[] { again }); }
+                    finally { _suppress = false; }
+                    UpdateFullInfo();
+                }));
             };
         }
 
@@ -586,7 +611,9 @@ namespace Spacetide.UI.Views
                 var place = HoldPlace(tree, beside);
                 RebuildTree(beside);
                 place();
+                _renewing = true;
                 if (beside >= 0) S.Select(beside);
+                _renewing = false;
             }
             else
             {
@@ -664,7 +691,7 @@ namespace Spacetide.UI.Views
                     t.IsSet && node == t.Root ? LocationButton.Label(t.Target) : t.GetPath(node);
                 string tip = Format.Bytes(t.MetricOf(node));
                 if (node == S.Folder) tip = t.GetPath(node) + "\n" + tip;
-                way.Add((name, tip, () => WheelInto(node)));
+                way.Add((name, tip, Into(node)));
                 if (node == S.ExploreRoot) break;
             }
             Crumbs.Show(way, menu: at => MenuOf(nodes[at]));
@@ -840,6 +867,16 @@ namespace Spacetide.UI.Views
             S.Navigate(node);
         }
 
+        Action Into(int node)
+        {
+            var again = AppState.Again(S.Tree, node);
+            return () =>
+            {
+                if (again(S.Tree) is int now && now >= 0) WheelInto(now);
+                else Main.Toast(Words.Get("The scan changed. Select the items again."));
+            };
+        }
+
         /// <summary>The N key: names in the chart, or none.</summary>
         public void ToggleNames()
         {
@@ -985,7 +1022,7 @@ namespace Spacetide.UI.Views
                 if (S.Tree != null && S.Folder >= 0)
                 {
                     if (kind != ChartKind.Treemap || !Treemap.HasData) GiveFolder(_charts[(int)kind], S.Tree, S.Folder);
-                    _charts[(int)kind].SetHighlight(S.Selected);
+                    _charts[(int)kind].SetHighlight(Marked);
                 }
             }
             _kind = kind;
@@ -1587,7 +1624,7 @@ namespace Spacetide.UI.Views
             if (!(chart is TreemapChart))
             {
                 int into = ZoomFolder(node);
-                Controls.MapZoom.Add(menu, into >= 0 && into != S.Folder && S.Tree.ChildCount[into] > 0 ? () => WheelInto(into) : (Action)null, S.CanGoUp ? WheelOut : (Action)null);
+                Controls.MapZoom.Add(menu, into >= 0 && into != S.Folder && S.Tree.ChildCount[into] > 0 ? Into(into) : null, S.CanGoUp ? WheelOut : (Action)null);
             }
             if (chart is FolderMapChart) menu.Items.Add(FolderMapMenu(_panels.Find(panel => panel.Chart == chart)));
             AddExportSubmenu(menu.Items);

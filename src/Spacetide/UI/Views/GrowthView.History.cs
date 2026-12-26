@@ -164,6 +164,7 @@ namespace Spacetide.UI.Views
         {
             _snaps.Clear();
             Chart.SetPoints(null, -1, -1);
+            _within = null;   // (else the lists are filtered again, with the scan before and the place of now)
             SetLayers(Array.Empty<TideChart.Layer>());
             UpdateChartContext();
             _historyPopup.IsOpen = false;

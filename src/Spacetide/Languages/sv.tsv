@@ -364,7 +364,6 @@ Apps on	Appar på
 Archives	Arkiv
 Archives & disk images	Arkiv och diskavbildningar
 Archives in Downloads older than a year	Arkiv i Hämtade filer som är äldre än ett år
-Around the first damaged part	Kring första skadade delen
 Arrange chart shortcuts	Ordna diagramgenvägar
 Arrange chart shortcuts…	Ordna diagramgenvägar…
 Arrange charts	Ordna diagram
@@ -2349,6 +2348,7 @@ No more copies	Inga fler kopior
 No names change	Inga namn ändras
 No names change. Select “Include extension” to match the dot before the extension	Inga namn ändras. Välj ”Inkludera filtillägg” för att matcha punkten före tillägget
 No new paths to ignore. See Settings → Ignore list.	Inga nya sökvägar att ignorera. Se Inställningar → Undantag.
+No other drive has room for a temporary copy. Restore the file to open it.	Ingen annan enhet har plats för en tillfällig kopia. Återställ filen för att öppna den.
 No physical drive matches the selected locations.	Ingen fysisk enhet matchar de valda platserna.
 No recoverable file matched these locations.	Ingen återställningsbar fil matchade de här platserna.
 No restore points were found for this drive.	Inga återställningspunkter hittades för den här enheten.
@@ -3362,6 +3362,8 @@ Shared	Delad
 Shared color presets	Delade färgförinställningar
 Sharp	Skarp
 Sharpness	Skärpa
+Sheet {0}	Blad {0}
+Sheets	Blad
 Shift	Skift
 Short	Kort
 Shorter months use their last day.	I kortare månader blir det den sista dagen.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Hoppade över {0} som redan finns p
 Skips the folders of Windows and your apps, which may need their copies.	Hoppar över mapparna för Windows och dina appar, som kan behöva sina kopior.
 Slack cache	Slack-cache
 Slate	Skiffer
+Slide {0}	Bild {0}
+Slides	Bilder
 Slowed down heavily to cool off	Kraftigt nedsaktad för att svalna
 Slowed down to cool off	Nedsaktad för att svalna
 Slower compression for files you rarely open.	Långsammare komprimering för filer som du sällan öppnar.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Börja på {0} efter namnet
 Start at {0} before the name	Börja på {0} före namnet
 Start in the tray at sign-in	Starta i systemfältet vid inloggning
 Start now	Starta nu
+Start of the file	Början av filen
 Start over in each folder	Börja om i varje mapp
 Start page	Startsida
 Start scan	Starta skanning
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Den här mappen behölls. {0}
 This history record is damaged.	Den här historikposten är skadad.
 This includes {0} your filters hide.	Det omfattar {0} som dina filter döljer.
 This is a file. Choose a folder.	Det här är en fil. Välj en mapp.
+This is a temporary copy. Restore the file to keep it.	Det här är en tillfällig kopia. Återställ filen för att behålla den.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Detta finns i Linux-distributionen {0} (WSL 1). Dess filer har Linux egna uppgifter, som går förlorade vid en ändring från Windows. Ändra det från Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Detta finns i Linux-distributionen {0} (WSL). SpaceTide tittar bara där: Linux har egna regler för vem som får ändra en fil, och inget som tas bort där hamnar i Papperskorgen. Ändra det från Linux.
 This is internal NTFS file-system data managed by Windows.	Det här är interna data för filsystemet NTFS som hanteras av Windows.

@@ -1100,6 +1100,8 @@ namespace Spacetide.UI
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             }
             for (int i = 0; i < 300 && HasActiveWork; i++) await Task.Delay(100);
+            bool row = await RowHasKeyboard();
+            sb.AppendLine((row ? "PASS  " : "FAIL  ") + "a row of the page has the keyboard as the window is closed");
             var pages = _views.ToDictionary(page => page.Key, page => new WeakReference(page.Value));
             Close();   // the close button: with the icon on, the window hides
             for (int i = 0; i < 50 && AppState.I.Tree != null; i++) await Task.Delay(100);
@@ -1115,6 +1117,12 @@ namespace Spacetide.UI
             sb.AppendLine($"  (the scan that was shown is still alive: {weak.IsAlive}, {released.ElapsedMilliseconds:N0} ms after closing)");
             if (weak.IsAlive) sb.AppendLine("  path: " + FindPath(weak.Target, dropped: pages) + "; pages still held: " + string.Join(", ", pages.Where(page => page.Value.IsAlive).Select(page => page.Key)));
             hidden &= !weak.IsAlive;   // let go of for real: nothing may still reach the scan
+            Mem();   // (it collects: a page without a scan is small, and the program leaves it to the next collection)
+            foreach (var page in pages.Where(page => page.Value.IsAlive))
+            {
+                sb.AppendLine($"  (still held: {page.Key}, by {FindPath(page.Value.Target)})");
+                hidden = false;
+            }
             if (!hidden) sb.AppendLine($"  (visible {IsVisible}, scan held {AppState.I.Tree != null}, trees {AppState.I.Trees.Count}, busy {IsBusy}, refreshing {_refreshing}, quiet update {_quietUpdate}, overlay {BusyOverlay.Visibility}, scanning {AppState.I.IsScanning}, work " + string.Join(", ", ToolActivities.Children.OfType<UI.Controls.ToolActivity>().Select(row => row.Page + "/" + row.Key)) + ")");
             sb.AppendLine((hidden ? "PASS  " : "FAIL  ") + $"closed: the window is hidden and no scan is held: {Mem()}");
             var large = new List<KeyValuePair<long, string>>();
@@ -1169,9 +1177,23 @@ namespace Spacetide.UI
             bool open = checkedOpen == watchedOpen && watchedOpen > 0 && IsVisible && AppState.I.Tree != null && string.Equals(AppState.I.Tree.Target, shownBefore?.Target, StringComparison.OrdinalIgnoreCase);
             sb.AppendLine((open ? "PASS  " : "FAIL  ") + $"a check with the window open: {checkedOpen} of {watchedOpen} watched scans checked, the scan on screen stays ({_current}) in {sw.ElapsedMilliseconds:N0} ms: {Mem()}");
             if (!open) sb.AppendLine($"  (busy {IsBusy}, refreshing {_refreshing}, work {string.Join(", ", ToolActivities.Children.OfType<UI.Controls.ToolActivity>().Select(row => row.Page + "/" + row.Key))}, waiting {string.Join(", ", _slots.Select(slot => slot.Page + "/" + slot.Key + "/" + slot.Title))})");
+            bool work = await CheckKeptWork(sb);
             bool due = await CheckDueWithWindow(sb);
-            sb.AppendLine(saved && hidden && r && menu && asked && keeps && back && open && due ? "TRAY TEST PASSED" : "TRAY TEST FAILED");
+            sb.AppendLine(saved && row && hidden && r && menu && asked && keeps && back && open && work && due ? "TRAY TEST PASSED" : "TRAY TEST FAILED");
             return sb.ToString();
+        }
+
+        /// <summary>Gives the keyboard to a row of a list, as a click on it does.</summary>
+        async Task<bool> RowHasKeyboard()
+        {
+            ShowView("files");
+            ListBoxItem row = null;
+            for (int i = 0; i < 100 && row == null; i++)
+            {
+                await Task.Delay(50);
+                row = Find<ListBoxItem>(ViewHost, item => item.IsVisible);
+            }
+            return row?.Focus() == true && IsKeyboardFocusWithin;
         }
 
         /// <summary>Takes the first file out of the scan (not off the disk).</summary>

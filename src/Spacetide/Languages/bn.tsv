@@ -364,7 +364,6 @@ Apps on	অ্যাপ আছে
 Archives	আর্কাইভ
 Archives & disk images	আর্কাইভ ও ডিস্ক ইমেজ
 Archives in Downloads older than a year	Downloads-এ এক বছরের বেশি পুরোনো আর্কাইভ
-Around the first damaged part	প্রথম ক্ষতিগ্রস্ত অংশের আশেপাশে
 Arrange chart shortcuts	চার্টের শর্টকাট বিন্যাস করুন
 Arrange chart shortcuts…	চার্টের শর্টকাট বিন্যাস করুন…
 Arrange charts	চার্ট সাজাও
@@ -2349,6 +2348,7 @@ No more copies	আর কোনো কপি নেই
 No names change	কোনো নাম বদলায় না
 No names change. Select “Include extension” to match the dot before the extension	কোনো নাম বদলায় না। এক্সটেনশনের আগের বিন্দু মেলাতে “এক্সটেনশন অন্তর্ভুক্ত করুন” বেছে নিন
 No new paths to ignore. See Settings → Ignore list.	অগ্রাহ্য করার মতো কোনো নতুন পাথ নেই। দেখুন সেটিংস → অগ্রাহ্য তালিকা।
+No other drive has room for a temporary copy. Restore the file to open it.	অন্য কোনো ড্রাইভে অস্থায়ী কপির জায়গা নেই। ফাইলটি খুলতে এটি পুনরুদ্ধার করুন।
 No physical drive matches the selected locations.	নির্বাচিত অবস্থানের সাথে কোন ভৌত ড্রাইভ মিলছে না।
 No recoverable file matched these locations.	এই অবস্থানগুলোর সাথে কোনো পুনরুদ্ধারযোগ্য ফাইল মেলেনি।
 No restore points were found for this drive.	এই ড্রাইভের জন্য কোনো পুনরুদ্ধার বিন্দু পাওয়া যায়নি।
@@ -3362,6 +3362,8 @@ Shared	ভাগ করা
 Shared color presets	শেয়ার করা রঙের প্রিসেট
 Sharp	তীক্ষ্ণ
 Sharpness	স্পষ্টতা
+Sheet {0}	শিট {0}
+Sheets	শিট
 Shift	Shift
 Short	সংক্ষিপ্ত
 Shorter months use their last day.	ছোট মাসে শেষ দিনটি ধরা হয়।
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	গন্তব্যে আগে 
 Skips the folders of Windows and your apps, which may need their copies.	Windows ও আপনার অ্যাপের ফোল্ডার বাদ দেয়, কারণ তাদের নিজের কপি দরকার হতে পারে।
 Slack cache	Slack ক্যাশে
 Slate	স্লেট
+Slide {0}	স্লাইড {0}
+Slides	স্লাইড
 Slowed down heavily to cool off	ঠান্ডা হতে অনেক ধীর হয়েছে
 Slowed down to cool off	ঠান্ডা হতে ধীর হয়েছে
 Slower compression for files you rarely open.	যে ফাইলগুলো খুব কমই খোলা হয় সেগুলোর জন্য ধীরগতির কম্প্রেশন।
@@ -3611,6 +3615,7 @@ Start at {0} after the name	নামের পরে {0} থেকে শুর
 Start at {0} before the name	নামের আগে {0} থেকে শুরু
 Start in the tray at sign-in	সাইন-ইনের সময় ট্রেতে চালু করুন
 Start now	এখন শুরু করো
+Start of the file	ফাইলের শুরু
 Start over in each folder	প্রতি ফোল্ডারে নতুন করে শুরু
 Start page	শুরুর পৃষ্ঠা
 Start scan	স্ক্যান আরম্ভ করুন
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	এই ফোল্ডারটি রাখা হয
 This history record is damaged.	ইতিহাসের এই রেকর্ডটি ক্ষতিগ্রস্ত।
 This includes {0} your filters hide.	এতে আপনার ফিল্টারে লুকানো {0} অন্তর্ভুক্ত।
 This is a file. Choose a folder.	এটি একটি ফাইল। একটি ফোল্ডার বেছে নিন।
+This is a temporary copy. Restore the file to keep it.	এটি একটি অস্থায়ী কপি। রাখতে চাইলে ফাইলটি পুনরুদ্ধার করুন।
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	এটি Linux ডিস্ট্রো {0}-এর (WSL 1) ভেতরে। এর ফাইলে Linux-এর নিজস্ব তথ্য থাকে, যা Windows থেকে পরিবর্তন করলে হারিয়ে যায়। Linux থেকে এটি বদলান।
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	এটি Linux ডিস্ট্রো {0}-এর (WSL) ভেতরে। SpaceTide সেখানে শুধু দেখে: কে কোনো ফাইল বদলাতে পারবে সে বিষয়ে Linux-এর নিজস্ব নিয়ম আছে, আর সেখানে মোছা কিছুই রিসাইকেল বিনে যায় না। Linux থেকে এটি বদলান।
 This is internal NTFS file-system data managed by Windows.	এটি Windows-এর পরিচালিত অভ্যন্তরীণ NTFS ফাইল সিস্টেমের ডেটা।

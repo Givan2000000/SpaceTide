@@ -341,7 +341,7 @@ namespace Spacetide.UI.Views
                     _drives.Forget();
                     _runs = null;
                     var taken = _taken;
-                    ExclusionsChanged();
+                    ListAgain(choice: outcome == null);
                     if (outcome != null) Show(outcome, target, rest);
                     _taken = _undo == null ? null : taken;
                 }

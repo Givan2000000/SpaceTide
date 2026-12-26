@@ -151,18 +151,20 @@ namespace Spacetide.UI.Views
         async void InHistory(Func<int> delete, string done = null, Button pressed = null)
         {
             if (pressed != null) pressed.IsEnabled = false;
+            bool failed = false;
             using (Loading.Begin(this, Words.Get("Removing saved scans"), delayBar: true))
                 try
                 {
                     int left = await Task.Run(delete);
-                    if (left > 0) done = Words.Get("Some saved scans could not be deleted");
+                    if (left > 0) (done, failed) = (Words.Get("Some saved scans could not be deleted"), true);
                 }
                 catch (Exception ex) when (ex is TimeoutException || ex is IOException || ex is UnauthorizedAccessException)
                 {
                     done = Words.Get("Some saved scans could not be deleted") + ". " + Words.Get(ex.Message);
+                    failed = true;
                 }
                 finally { if (!_main.IsClosed) UpdateUsage(); }   // (its button too)
-            if (done != null && !_main.IsClosed) _main.Toast(done, kind: NoteKind.Done);
+            if (done != null && !_main.IsClosed) _main.Toast(done, kind: failed ? NoteKind.Problem : NoteKind.Done);
         }
 
         void UpdateUsage()

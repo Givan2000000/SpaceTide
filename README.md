@@ -101,8 +101,8 @@ for Explore, Largest files, File types and Changes.
 
 ### Find any file in about a millisecond
 
-Once a drive is scanned, type a few letters of a name, and the list is there before your finger leaves the key. Add a size, a date or a kind, then send what you found to Rename,
-Copy / Move or Delete.
+Once a drive is scanned, type a few letters of a name, and the list is there before your finger leaves the key. Add a
+size, a date or a kind, then send what you found to Rename, Copy / Move or Delete.
 
 ![Search results get fewer with each letter typed, and the map lights up where they are](docs/screenshots/search-typing.webp)
 
@@ -121,8 +121,8 @@ take it all back later.
 
 ### Copy and move at full speed
 
-Copy in the app or turn on **Copy and move in File Explorer** for Ctrl+V. The x64 Explorer extension can restart a
-stopped helper when you paste. Queue as much as you like, pause any of it, and have every copy checked.
+Copy in the app, or turn on **Copy and move in File Explorer** and just press Ctrl+V there. Queue as much as you like,
+pause any of it, and have every copy checked.
 
 ![The Copy / Move page: what goes, how much space it takes and what is left on the other drive](docs/screenshots/copying.webp)
 
@@ -196,7 +196,7 @@ The [user guide](docs/user-guide.md) shows every page with examples. A translati
 
 <a id="suite"></a>
 
-## One small app instead of a folder full of tools
+## The only app your drives will ever need
 
 | To do this | Many people install | SpaceTide has |
 | --- | --- | --- |

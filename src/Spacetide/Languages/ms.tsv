@@ -364,7 +364,6 @@ Apps on	Aplikasi di
 Archives	Arkib
 Archives & disk images	Arkib dan imej cakera
 Archives in Downloads older than a year	Arkib dalam Muat Turun yang berusia lebih setahun
-Around the first damaged part	Sekitar bahagian rosak pertama
 Arrange chart shortcuts	Susun pintasan carta
 Arrange chart shortcuts…	Susun pintasan carta…
 Arrange charts	Susun carta
@@ -2349,6 +2348,7 @@ No more copies	Tiada salinan lagi
 No names change	Tiada nama berubah
 No names change. Select “Include extension” to match the dot before the extension	Tiada nama berubah. Pilih “Termasuk sambungan” untuk padankan titik sebelum sambungan
 No new paths to ignore. See Settings → Ignore list.	Tiada laluan baru untuk diabaikan. Lihat Tetapan → Senarai pengecualian.
+No other drive has room for a temporary copy. Restore the file to open it.	Tiada pemacu lain yang mempunyai ruang untuk salinan sementara. Pulihkan fail untuk membukanya.
 No physical drive matches the selected locations.	Tiada pemacu fizikal sepadan dengan lokasi yang dipilih.
 No recoverable file matched these locations.	Tiada fail boleh pulih yang sepadan dengan lokasi ini.
 No restore points were found for this drive.	Tiada titik pemulihan ditemui untuk pemacu ini.
@@ -3362,6 +3362,8 @@ Shared	Dikongsi
 Shared color presets	Praset warna dikongsi
 Sharp	Tajam
 Sharpness	Ketajaman
+Sheet {0}	Helaian {0}
+Sheets	Helaian
 Shift	Shift
 Short	Pendek
 Shorter months use their last day.	Bulan yang lebih pendek menggunakan hari terakhirnya.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Melangkau {0} yang sudah ada di des
 Skips the folders of Windows and your apps, which may need their copies.	Melangkau folder Windows dan aplikasi anda, yang mungkin memerlukan salinannya.
 Slack cache	Cache Slack
 Slate	Batu loh
+Slide {0}	Slaid {0}
+Slides	Slaid
 Slowed down heavily to cool off	Diperlahankan dengan banyak untuk menyejuk
 Slowed down to cool off	Diperlahankan untuk menyejuk
 Slower compression for files you rarely open.	Mampatan lebih perlahan untuk fail yang anda jarang buka.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Mula pada {0} selepas nama
 Start at {0} before the name	Mula pada {0} sebelum nama
 Start in the tray at sign-in	Mula dalam kawasan pemberitahuan semasa log masuk
 Start now	Mula sekarang
+Start of the file	Permulaan fail
 Start over in each folder	Mula semula dalam setiap folder
 Start page	Halaman mula
 Start scan	Mula imbasan
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Folder ini dikekalkan. {0}
 This history record is damaged.	Rekod sejarah ini rosak.
 This includes {0} your filters hide.	Termasuk {0} yang disembunyikan penapis anda.
 This is a file. Choose a folder.	Ini fail. Pilih folder.
+This is a temporary copy. Restore the file to keep it.	Ini ialah salinan sementara. Pulihkan fail untuk menyimpannya.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Ini berada di dalam distro Linux {0} (WSL 1). Failnya membawa butiran khas Linux, yang hilang jika diubah dari Windows. Ubahnya dari Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Ini berada di dalam distro Linux {0} (WSL). SpaceTide hanya melihat di situ: Linux mempunyai peraturannya sendiri tentang siapa yang boleh mengubah fail, dan apa-apa yang dipadam di situ tidak masuk ke Tong Kitar Semula. Ubahnya dari Linux.
 This is internal NTFS file-system data managed by Windows.	Ini ialah data dalaman sistem fail NTFS yang diurus oleh Windows.

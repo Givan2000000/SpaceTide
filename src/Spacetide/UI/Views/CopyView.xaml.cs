@@ -18,7 +18,7 @@ namespace Spacetide.UI.Views
 {
     /// <summary>The Copy / Move page: the files and folders picked, where they go, and the run
     /// (<c>CopyView.Run.cs</c>).  The work itself is <see cref="CopyPlan"/> and <see cref="CopyRun"/>.</summary>
-    internal partial class CopyView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable
+    internal partial class CopyView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable, IHoldsWork
 #if TESTS
         , IRenderPrep
 #endif
@@ -98,7 +98,7 @@ namespace Spacetide.UI.Views
             Picked.CheckWith(Look, busy => { _adding = busy; UpdateBar(); }, this, known: FromScan, readFiles: ReadFiles, from: (item, tree, node) => Counted(tree, node, item.Path));
             Picked.AddRequested += () => Add_Click(null, null);
             Picked.PathsGiven += paths => { _ = AddPaths(paths); };
-            Picked.Cleared += bringBack => _main.Toast(Words.Get("List cleared. No files were deleted."), Words.Get("Undo"), bringBack);
+            Picked.OfferCleared(_main);
             Picked.Missing.InsideWanted += folder => { SearchLocation = folder; Add_Click(null, null); };
             Picked.OfferAction(Go);
             Picked.Changed += UpdateBar;
@@ -171,7 +171,10 @@ namespace Spacetide.UI.Views
             Picked.Refresh();
         }
 
-        internal void ExclusionsChanged()
+        internal void ExclusionsChanged() => ListAgain(choice: true);
+
+        /// <param name="choice">What is chosen in the list stays so: without it the button would take the whole list.</param>
+        void ListAgain(bool choice)
         {
             if (_stop != null || _adding) return;   // (done after that)
             if (Picked.Scanned is ScanFiles files)
@@ -179,7 +182,8 @@ namespace Spacetide.UI.Views
                 files.ExcludeIgnored();
                 if (files.Empty) Picked.Scanned = null;
             }
-            Picked.Refresh();
+            if (choice) Picked.Relist();
+            else Picked.Refresh();
         }
 
         public PageBar Bar => Picked.Bar;
@@ -208,6 +212,8 @@ namespace Spacetide.UI.Views
             Picked.Activated();
             PictureLater();
         }
+
+        public bool HoldsWork => !EmptyList || Picked.Outcome != null;
 
         public void Detach()
         {
@@ -381,7 +387,7 @@ namespace Spacetide.UI.Views
         {
             if (_stop != null) return;   // (the button is Stop meanwhile)
             Go.IsEnabled = Picked.BatchCount > 0 && _missing == null && _cannot == null && !_adding;
-            Go.ToolTip = _missing ?? _cannot ?? Words.Get("Start (Enter).");
+            Go.ToolTip = _adding ? Words.Get("Adding items…") : _missing ?? _cannot ?? Words.Get("Start (Enter).");
         }
 
         Picker ClashNow => ReviewMove ? MoveClash : ClashPicker;
@@ -492,8 +498,9 @@ namespace Spacetide.UI.Views
 
         async Task AddAll(List<(FileTree Tree, IList<int> Nodes)> picks, string[] paths, (long Size, long Modified)[] details = null)
         {
-            if (_adding || _stop != null) { _main.Toast(Words.Get("Wait for the copy to finish before adding more.")); return; }
+            if (Busy()) return;
             _adding = true;
+            UpdateBar();
             var (watch, rules) = (System.Diagnostics.Stopwatch.StartNew(), IgnoredPaths.Current);
             List<Item> made;
             int firstNew;

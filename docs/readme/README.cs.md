@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Jedna malá aplikace místo složky plné nástrojů
+## Jediná aplikace, kterou vaše disky kdy budou potřebovat
 
 | Úkol | Co si mnozí instalují | Co má SpaceTide |
 | --- | --- | --- |

@@ -227,21 +227,30 @@ namespace Spacetide.UI.Views
                         member = true;
                         return batch;
                     }
-                for (int n = tree.Parent[row.Item.Node]; n >= 0; n = n == tree.Root ? -1 : tree.Parent[n])
-                {
-                    depth++;
-                    if (tree.Has(n, NodeFlags.Junction)) return null;   // nothing is taken through a linked folder
-                    if (_byNode.TryGetValue(n, out var entry) && Covers(entry, row.IsFolder, depth)) return entry;
-                    foreach (var batch in _batches)
-                        if (batch.HasFolders && batch.Holds(n) && Covers(batch, row.IsFolder, depth)) return batch;
-                }
-                return null;
+                return FolderAbove(row.Item.Node, row.IsFolder);
             }
             if (_folderEntries == 0) return null;
             for (string parent = ParentOf(row.Path); parent != null; parent = ParentOf(parent))
             {
                 depth++;
                 if (_byPath.TryGetValue(parent, out var entry) && entry.IsFolder && Covers(entry, row.IsFolder, depth)) return entry;
+            }
+            return null;
+        }
+
+        /// <summary>What takes a folder above this item, and the item with it.</summary>
+        Entry FolderAbove(int node, bool isFolder)
+        {
+            var tree = _tree;
+            int depth = 0;
+            for (int n = tree.Parent[node]; n >= 0; n = n == tree.Root ? -1 : tree.Parent[n])
+            {
+                depth++;
+                if (tree.Has(n, NodeFlags.Junction)) return null;   // nothing is taken through a linked folder
+                if (_byNode.TryGetValue(n, out var entry) && Covers(entry, isFolder, depth)) return entry;
+                foreach (var batch in _batches)
+                    if (batch.HasFolders && batch.Holds(n) && Covers(batch, isFolder, depth) && (_rename ||
+                        (_excluded.Count == 0 || !_excluded.Contains(tree.GetPath(n))) && (_copy || Safety.CanDelete(tree, n, out _)))) return batch;   // (a protected folder is not taken: what is in it goes by itself)
             }
             return null;
         }
@@ -291,6 +300,8 @@ namespace Spacetide.UI.Views
                 if (listed) return (false, false, _inList, false);
                 if (ListedAbove(path) is string above) return (false, false, string.Format(Words.Get("Already listed under {0}"), ScanSet.ShortName(above)), false);
                 var folder = Covering(row, out bool found);
+                // (one of the search results goes with a folder that is another of them, whether it is ticked itself or not)
+                if (found && FolderAbove(row.Item.Node, row.IsFolder) is Entry whole) (folder, found) = (whole, false);
                 if (folder != null && !found) return (true, false, string.Format(Words.Get("Included with {0}"), folder.Name), true);
                 if (row.Restriction != null) return (false, false, row.IsDrive ? null : Words.Get("Can’t be deleted"), false);
                 // One of the search results taken whole: it can be left out of them.
@@ -379,7 +390,17 @@ namespace Spacetide.UI.Views
             else
             {
                 if (_allMarked)
-                    foreach (var batch in _batches.FindAll(batch => batch.Holds(_hits[0]))) Remove(batch.Path);
+                {
+                    // Only what is listed now: the rest of a longer list it was taken from stays.
+                    var listed = new HashSet<int>(_hits);
+                    foreach (var batch in _batches.ToArray())
+                    {
+                        var left = Array.FindAll(batch.Nodes, node => !listed.Contains(node));
+                        if (left.Length == batch.Nodes.Length) continue;
+                        Remove(batch.Path);
+                        if (left.Length > 0) Put(new Entry(_tree, _version, left, Array.Exists(left, _tree.IsDir), "?results" + ++_batchesMade, Counted(left.Length, "item", "items"), batch.Where));
+                    }
+                }
                 else TakeIn(node => _batches.Exists(batch => batch.Holds(node)));
                 BasketChanged();
             }
@@ -401,6 +422,7 @@ namespace Spacetide.UI.Views
 
         void Mark(IEnumerable<Row> rows, bool mark, int count = 1)
         {
+            if (!mark && !_rename) rows = rows.OrderBy(row => row.Path.Length);   // (a folder before what is in it, which goes with it)
             bool batch = count >= 128;
             int before = _byPath.Count;
             foreach (var row in rows)

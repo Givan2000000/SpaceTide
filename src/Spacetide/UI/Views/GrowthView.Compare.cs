@@ -453,7 +453,10 @@ namespace Spacetide.UI.Views
         void ShowRows(List<int> listed = null)
         {
             _listed = listed ?? Sorted(_matching, _sort.Key, _sort.Descending);
-            List.ItemsSource = new LazyRows<FolderRow>(_listed.Count, i => new ChangedFolder(this, i, _matching[_listed[i]]), row => row.Place);
+            var chosen = new HashSet<string>(List.SelectedItems.Cast<FolderRow>().Select(row => row.Path), StringComparer.OrdinalIgnoreCase);
+            var rows = new LazyRows<FolderRow>(_listed.Count, i => new ChangedFolder(this, i, _matching[_listed[i]]), row => row.Place);
+            List.ItemsSource = rows;
+            if (chosen.Count > 0) List.SelectRows(Enumerable.Range(0, rows.Count).Where(i => chosen.Contains(_matching[_listed[i]].Path)).Select(i => rows[i]).ToList());
             _columns.ContentChanged();
             ShowHint();
             ShowSummary();

@@ -12,7 +12,7 @@ using static Spacetide.Core.FileErasure;
 
 namespace Spacetide.UI.Views
 {
-    internal partial class DeleteFilesView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable
+    internal partial class DeleteFilesView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable, IHoldsWork
 #if TESTS
         , IRenderPrep
 #endif
@@ -61,7 +61,7 @@ namespace Spacetide.UI.Views
             Picked.CheckWith(Look, busy => { _adding = busy; UpdateBar(); }, takeAll: true, known: FromScan, from: (item, tree, node) => PreviewFolder(tree, node, tree.GetPath(node)));
             Picked.AddRequested += () => Add_Click(null, null);
             Picked.PathsGiven += paths => { _ = AddPaths(paths); };
-            Picked.Cleared += bringBack => _main.Toast(Words.Get("List cleared. No files were deleted."), Words.Get("Undo"), bringBack);
+            Picked.OfferCleared(_main);
             Picked.OfferAction(Review);
             Picked.Changed += UpdateBar;
             Picked.Missing.InsideWanted += folder => { SearchLocation = folder; Add_Click(null, null); };
@@ -117,6 +117,8 @@ namespace Spacetide.UI.Views
         void CloseMap_Click(object sender, RoutedEventArgs e) => Panes.SideOpen = false;
 
         readonly Action _unwatch;
+
+        public bool HoldsWork => Picked.Total > 0 || Picked.Outcome != null;
 
         public void Detach()
         {
@@ -200,7 +202,7 @@ namespace Spacetide.UI.Views
             if (_stop != null || _adding) return;   // (done after that)
             var rules = IgnoredPaths.Current;
             foreach (string path in _queue.Keys.Where(rules.Below).ToList()) _queue.Remove(path);
-            Refilter();
+            Picked.Relist();
         }
 
         void Refilter() => Picked.Refresh();

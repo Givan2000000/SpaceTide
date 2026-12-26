@@ -115,9 +115,10 @@ these handlers for the default command on filesystem Paste. This behavior and
 the order in which handlers run can vary with Windows and other extensions.
 SpaceTide checks the built-in Copy or Move command against the clipboard’s file
 list and preferred action. If the listener has stopped, the extension checks that
-this copy of SpaceTide still owns the registration and that Windows allows it to
-start. It can start only the helper beside the extension. If the helper is slow or
-unavailable, Explorer keeps the paste. Otherwise the extension checks the window
+this copy of SpaceTide still owns the registration and that Paste is still turned on
+for this account, and starts it again. It can start only the helper beside the
+extension. The first start after a restart of Windows can take a moment. If the
+helper is not ready within a few seconds, Explorer keeps the paste. Otherwise the extension checks the window
 and clipboard again and passes the destination and clipboard sequence to the
 listener. No transfer runs in Explorer.
 **System paste** invokes the folder’s Paste verb outside Explorer so SpaceTide
@@ -420,12 +421,22 @@ Network shares vary in their support for caching, named streams and write confir
 A server controls how it stores acknowledged writes. Read-back checks the contents
 available at that time. It cannot guarantee recovery after a later hardware failure.
 
+## Moving items to the Recycle Bin
+
+Windows deletes an item permanently when the Recycle Bin cannot take it, for example
+because the drive has no bin or the path is too long. SpaceTide has Windows say for each
+item whether it goes to the bin. If it does not, SpaceTide stops before that item is
+touched. The item stays where it is, with the reason, and the others go to the bin.
+SpaceTide deletes it permanently only if you say so.
+
 ## Finding and restoring deleted files
 
 The Recycle Bin can restore an item when its data and original location are available
 and the original name is free. Permanent deletion cannot be undone. A deleted file's
 name and size may remain visible after its contents have been overwritten or discarded.
 Save recovered files to a different physical drive and check them before relying on them.
+Opening a deleted file before it is restored uses a temporary, read-only copy on a drive that is
+not being searched. SpaceTide deletes the copy later.
 See the [recovery guide](user-guide.md#recover-deleted-files).
 
 ## Drive health and speed

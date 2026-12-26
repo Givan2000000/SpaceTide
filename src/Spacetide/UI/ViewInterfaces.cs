@@ -20,6 +20,13 @@ namespace Spacetide.UI
         void Refresh();
     }
 
+    /// <summary>Views that can hold what a person put together or waited for: a list, marks, results.  With it they stay as they are
+    /// while the window is closed to the notification area.</summary>
+    public interface IHoldsWork
+    {
+        bool HoldsWork { get; }
+    }
+
     /// <summary>
     /// Views that picked colours of their own when they were built (from the chart palette, which differs between the
     /// themes): after a theme switch they pick them again, in place, without losing their state.

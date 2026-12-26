@@ -128,7 +128,7 @@ namespace Spacetide.Core.Recover
         }
 
         /// <summary>Files up to this size are read from the drive once and judged from memory.</summary>
-        const int InMemory = 64 << 20;
+        internal const int InMemory = 64 << 20;
 
         static Outcome Not(string why) => new Outcome { Proof = Proof.NotRead, What = why };
 
@@ -411,7 +411,7 @@ namespace Spacetide.Core.Recover
             return o;
         }
 
-        static MemoryStream ReadIntoMemory(DeletedStream source)
+        static MemoryStream ReadIntoMemory(Stream source)
         {
             var bytes = new byte[(int)source.Length];
             if (Fill(source, bytes) != bytes.Length) throw new EndOfStreamException();

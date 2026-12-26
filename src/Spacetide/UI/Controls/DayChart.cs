@@ -241,7 +241,8 @@ namespace Spacetide.UI.Controls
             if (_from < 0) return;
             var (from, to) = Chosen();
             ReleaseMouseCapture();
-            Ask(from, to);
+            // (days with nothing on them are no filter: the list would be empty)
+            if (Array.FindIndex(_totals, from, to - from + 1, count => count > 0) >= 0) Ask(from, to);
             e.Handled = true;
         }
 

@@ -36,8 +36,13 @@ namespace Spacetide.UI.Controls
 
         internal long Unit { get; private set; }
 
+        /// <summary>What stands around a byte of the file, for a tip where the pointer rests; null: no tips.</summary>
+        internal Func<long, string> WordsAt;
+        readonly PartTip _tip;
+
         public SquareMap()
         {
+            _tip = new PartTip(this, i => i >= _count ? null : (_cells[i] & Cell.Lost) != 0 ? Words.Get("missing") : WordsAt?.Invoke(i * Unit));
             FlowDirection = FlowDirection.LeftToRight;
             SnapsToDevicePixels = true;
         }
@@ -45,6 +50,7 @@ namespace Spacetide.UI.Controls
         internal void ShowDamage(long bytes, Recovery.DamageRange[] damage, Brush ink)
         {
             (_total, _damage, _ink, _range, _read) = (bytes, damage, ink, -1, -1);
+            _tip.PointAt(-1);   // (its words were of another file)
             Divide(ActualWidth, ActualHeight);
             InvalidateMeasure();
             InvalidateVisual();
@@ -140,10 +146,16 @@ namespace Spacetide.UI.Controls
             }
         }
 
+        int SquareAt(Point point)
+        {
+            int column = (int)(point.X / Pitch), i = (int)(point.Y / Pitch) * _across + column;
+            return _damage == null || column >= _across || i < 0 || i >= _count ? -1 : i;
+        }
+
         int RangeAt(Point point)
         {
-            int column = (int)(point.X / Pitch), row = (int)(point.Y / Pitch), i = row * _across + column;
-            if (_damage == null || column >= _across || i < 0 || i >= _count || _cells[i] == 0) return -1;
+            int i = SquareAt(point);
+            if (i < 0 || _cells[i] == 0) return -1;
             return Array.FindIndex(_damage, part => part.Start < (i + 1L) * Unit && part.End > i * Unit);
         }
 
@@ -151,6 +163,7 @@ namespace Spacetide.UI.Controls
         {
             base.OnMouseMove(e);
             Cursor = _damage?.Length > 1 && RangeAt(e.GetPosition(this)) >= 0 ? Cursors.Hand : null;
+            _tip.PointAt(WordsAt == null ? -1 : SquareAt(e.GetPosition(this)));
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

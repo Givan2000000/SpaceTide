@@ -18,7 +18,7 @@ namespace Spacetide.UI.Views
     /// in one list with a box to mark each, and what Windows' own tools can free beside it.  Whatever is cleaned is asked about
     /// once, with all of it listed.
     /// </summary>
-    internal partial class CleanupView : UserControl, IActivatable, IDetachable, IThemeAware, IPageBar, IPageMenu, IRefreshable
+    internal partial class CleanupView : UserControl, IActivatable, IDetachable, IThemeAware, IPageBar, IPageMenu, IRefreshable, IHoldsWork
 #if TESTS
         , IRenderPrep
 #endif
@@ -78,7 +78,7 @@ namespace Spacetide.UI.Views
             _toolSort.Set("size", true);
             _toolWidths = new GridColumns(Tools, "clean.tools").Add(ToolColumn, "name", min: 130, least: 88, max: 260, texts: () => ToolRows().Select(row => row.ShortName))
                 .Add(ToolSizeColumn, "size", min: 76, max: 130, texts: () => ToolRows().Select(row => row.Size), semiBold: true)
-                .Add(ToolNoteColumn, "note", min: 70, max: 150, texts: () => ToolRows().Select(row => row.Note))
+                .Add(ToolNoteColumn, "note", min: 70, max: 180, texts: () => ToolRows().Select(row => row.Note))
                 .Add(ToolActColumn, "action", min: 100, max: 190, texts: () => ToolRows().Select(row => row.Act), pad: GridColumns.ButtonPad - 8)
                 .Fill(ToolColumn).Whole(ToolColumn, 260).GiveWay(ToolNoteColumn, ToolActColumn).BarsTo(ToolSizeColumn);
 
@@ -113,6 +113,8 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>Stops listening to the window and the scan (the page is being replaced).</summary>
+        public bool HoldsWork => _items != null && Everything().Any(row => row.Wanted);
+
         public void Detach()
         {
             DetachProjects();
@@ -504,7 +506,10 @@ namespace Spacetide.UI.Views
             else if (e.Key == Key.Space) { if (row.CanMark) Toggle(row); }
             else if (e.Key is Key.Enter or Key.Delete)
             {
-                if (list.SelectedItems.Count == 1) Act(row);
+                if (e.Held()) { }
+                else if (list.SelectedItems.Count == 1) Act(row);
+                else if (list.SelectedItems.Cast<CleanRow>().Where(other => other.CanMark && other.Part?.Files != 0).ToList() is { Count: > 0 } some) _ = Run(some);
+                else _main.Toast(Words.Get("Nothing to clean right now"));
             }
             else if (e.Key == Key.Escape && _chosen != null) CloseChosen_Click(null, null);
             else return;

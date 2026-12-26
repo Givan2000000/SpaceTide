@@ -364,7 +364,6 @@ Apps on	برنامه‌های
 Archives	بایگانی‌ها
 Archives & disk images	بایگانی‌ها و تصویرهای دیسک
 Archives in Downloads older than a year	بایگانی‌های قدیمی‌تر از یک سال در Downloads
-Around the first damaged part	اطراف اولین بخش آسیب‌دیده
 Arrange chart shortcuts	تنظیم میان‌برهای نمودار
 Arrange chart shortcuts…	تنظیم میان‌برهای نمودار…
 Arrange charts	مرتب‌سازی نمودارها
@@ -2349,6 +2348,7 @@ No more copies	کپی دیگری نیست
 No names change	نامی تغییر نمی‌کند
 No names change. Select “Include extension” to match the dot before the extension	نامی تغییر نمی‌کند. برای تطبیق نقطۀ پیش از پسوند، «شامل پسوند» را انتخاب کنید
 No new paths to ignore. See Settings → Ignore list.	هیچ مسیر جدیدی برای نادیده گرفتن وجود ندارد. تنظیمات → فهرست استثناها را ببینید.
+No other drive has room for a temporary copy. Restore the file to open it.	هیچ درایو دیگری برای نسخهٔ موقت جا ندارد. برای باز کردن فایل، آن را بازیابی کنید.
 No physical drive matches the selected locations.	هیچ درایو فیزیکی با مکان‌های انتخاب شده تطابق ندارد.
 No recoverable file matched these locations.	هیچ فایل قابل بازیابی‌ای با این مکان‌ها مطابقت نداشت.
 No restore points were found for this drive.	هیچ نقطۀ بازیابی‌ای برای این درایو پیدا نشد.
@@ -3362,6 +3362,8 @@ Shared	مشترک
 Shared color presets	پیش‌تنظیمات رنگ مشترک
 Sharp	تیز
 Sharpness	وضوح
+Sheet {0}	برگهٔ {0}
+Sheets	برگه‌ها
 Shift	Shift
 Short	کوتاه
 Shorter months use their last day.	در ماه‌های کوتاه‌تر، آخرین روز ماه به کار می‌رود.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	از {0} که در مقصد موج�
 Skips the folders of Windows and your apps, which may need their copies.	از پوشه‌های Windows و برنامه‌هایتان رد می‌شود، چون شاید به کپی‌هایشان نیاز داشته باشند.
 Slack cache	حافظۀ نهان Slack
 Slate	سنگ‌لوح
+Slide {0}	اسلاید {0}
+Slides	اسلایدها
 Slowed down heavily to cool off	برای خنک شدن به‌شدت کند شد
 Slowed down to cool off	برای خنک شدن کند شد
 Slower compression for files you rarely open.	فشرده‌سازی آهسته‌تر برای پرونده‌هایی که به ندرت باز می‌کنید.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	شروع از {0} پس از نام
 Start at {0} before the name	شروع از {0} پیش از نام
 Start in the tray at sign-in	شروع در سینی هنگام ورود
 Start now	اکنون شروع شود
+Start of the file	ابتدای فایل
 Start over in each folder	شروع دوباره در هر پوشه
 Start page	صفحهٔ آغاز
 Start scan	آغاز پویش
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	این پوشه نگه داشته شد. {0}
 This history record is damaged.	این رکورد تاریخچه آسیب دیده است.
 This includes {0} your filters hide.	شامل {0} که فیلترهای شما پنهان کرده‌اند.
 This is a file. Choose a folder.	این یک فایل است. پوشه انتخاب کنید.
+This is a temporary copy. Restore the file to keep it.	این یک نسخهٔ موقت است. برای نگه داشتن فایل، آن را بازیابی کنید.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	این مورد درون توزیع Linux به نام {0} (WSL 1) است. فایل‌های آن جزئیات خود Linux را دارند که تغییر از Windows آن‌ها را از بین می‌برد. آن را از Linux تغییر دهید.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	این مورد درون توزیع Linux به نام {0} (WSL) است. SpaceTide فقط آنجا را نگاه می‌کند: Linux قوانین خودش را دربارۀ اینکه چه کسی می‌تواند فایلی را تغییر دهد دارد، و هر چه آنجا حذف شود به سطل بازیافت نمی‌رود. آن را از Linux تغییر دهید.
 This is internal NTFS file-system data managed by Windows.	این داده‌های داخلی سیستم فایل NTFS است که Windows مدیریت می‌کند.

@@ -196,6 +196,7 @@ namespace Spacetide.UI.Views
             _drivesChanged = false;
             _trackingRevision = TrackingSetup.Revision;
             _main.UpdateNavigation();
+            ShowSpeed();   // (no test while they are read)
             Tell(turn.Waiting ? Words.Get("Drive health check queued") : Words.Get("Reading the drives…"));
             List<DriveHealth> found;
             List<SpeedResult> history;

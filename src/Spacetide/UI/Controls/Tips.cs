@@ -1,7 +1,9 @@
-﻿using System.Windows;
+﻿using System;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace Spacetide.UI.Controls
 {
@@ -33,6 +35,40 @@ namespace Spacetide.UI.Controls
                     ToolTipService.SetPlacementRectangle(row, new Rect(-ButtonMenu.Gap - 5, 0, row.ActualWidth + 2 * (ButtonMenu.Gap + 5), row.ActualHeight));
                 }
             }));
+        }
+    }
+
+    /// <summary>The tip of a map: one for each of its parts, made when the pointer rests on it.</summary>
+    sealed class PartTip
+    {
+        readonly ToolTip _tip = new ToolTip { Placement = PlacementMode.Mouse, MaxWidth = 440 };
+        readonly DispatcherTimer _wait;
+        readonly Func<int, string> _says;
+        int _part = -1;
+
+        /// <param name="says">What a part is; null: no tip for it.</param>
+        internal PartTip(FrameworkElement map, Func<int, string> says)
+        {
+            _says = says;
+            _tip.PlacementTarget = map;
+            _wait = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(ToolTipService.GetInitialShowDelay(map)) };
+            _wait.Tick += (s, e) =>
+            {
+                _wait.Stop();
+                _tip.Content = _says(_part);
+                _tip.IsOpen = _tip.Content != null;
+            };
+            map.MouseLeave += (s, e) => PointAt(-1);
+            map.Unloaded += (s, e) => PointAt(-1);
+        }
+
+        internal void PointAt(int part)
+        {
+            if (part == _part) return;
+            _part = part;
+            _wait.Stop();
+            _tip.IsOpen = false;
+            if (part >= 0) _wait.Start();
         }
     }
 }

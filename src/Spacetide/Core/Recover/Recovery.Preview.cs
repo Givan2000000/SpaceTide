@@ -16,13 +16,19 @@ namespace Spacetide.Core.Recover
         internal double Top = 1;
         /// <summary>The entries of an archive, the missing ones among them.</summary>
         internal (string Name, long Bytes, bool Missing)[] Entries;
-        /// <summary>The beginning of the text, or the part around the first gap.</summary>
+        /// <summary>The entries are the parts of a document. Its words: the first ones in an entry, by its place; null where there are none.</summary>
+        internal bool Document;
+        internal Func<int, string> WordsIn;
+        /// <summary>The start of a text, and whether it goes on after that.</summary>
         internal string Text;
+        internal bool GoesOn;
+        /// <summary>What stands around a byte of a partial text; null: nothing that can be read.</summary>
+        internal Func<long, string> WordsAt;
     }
 
     public static partial class Recovery
     {
-        const int PreviewText = 4000;
+        const int StartOfText = 600, StartLines = 12;
 
         /// <summary>Read only from the source that the check identified. The original path may now be another file.</summary>
         internal static RecoveryPreview PreviewOf(DeletedSearch search, int file, FreeSpace free, int found, string name, Outcome outcome, CancellationToken token)
@@ -39,10 +45,7 @@ namespace Spacetide.Core.Recover
             if (outcome?.Proof == Proof.Partly)
                 return PreviewOf(files, file, search.ClusterSize, Read, search.InUse, outcome, token);
 
-            string ext = FileChecks.Extension(name).ToLowerInvariant();
-            bool text = FileChecks.TextTypes.Contains(ext), zip = ext == "zip";
-            if (!text && !zip && !FoundMeta.IsPicture(ext) && ext is not ("jpeg" or "gif" or "bmp" or "tiff" or "ico") &&
-                outcome?.Kind is not ("jpeg" or "png" or "gif")) return null;
+            if (!Shows(name) && outcome?.Kind is not ("jpeg" or "png" or "gif")) return null;
 
             // Resident files share a brief verdict, never another file's bytes or hash.
             byte[] bytes;
@@ -58,22 +61,67 @@ namespace Spacetide.Core.Recover
                 {
                     token.ThrowIfCancellationRequested();
                     int n = from.Read(bytes, at, Math.Min(1 << 20, bytes.Length - at));
-                    if (n == 0) return null;
+                    if (n == 0) throw new EndOfStreamException();
                     at += n;
                 }
             }
             token.ThrowIfCancellationRequested();
-            // Free clusters can change between checking and selecting the file.
+            // Free clusters can change between checking and selecting the file: it is not what was checked, so it is not shown as whole.
             if (outcome?.Proof is Proof.EveryByte or Proof.Structure &&
-                (bytes.Length != outcome.Bytes || XxHash64.Hash(bytes, 0, bytes.Length) != outcome.Hash)) return null;
-            using var stream = new MemoryStream(bytes, false);
-            if (zip) return EntriesOf(stream, null, token);
-            if (!text) return new RecoveryPreview { Picture = bytes };
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            var chars = new char[PreviewText];
-            int length = reader.ReadBlock(chars, 0, chars.Length);
-            return new RecoveryPreview { Text = new string(chars, 0, length) };
+                (bytes.Length != outcome.Bytes || XxHash64.Hash(bytes, 0, bytes.Length) != outcome.Hash)) throw new InvalidDataException();
+            return PreviewOf(name, bytes, token);
         }
+
+        /// <summary>An item of the Recycle Bin, which is a file like any other.</summary>
+        internal static RecoveryPreview PreviewOf(string path, string name, CancellationToken token)
+        {
+            using var from = new FileStream(Organize.Organizer.Long(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            if (!Shows(name) || from.Length <= 0 || from.Length > InMemory) return null;
+            return PreviewOf(name, ReadIntoMemory(from).GetBuffer(), token);
+        }
+
+        internal static RecoveryPreview PreviewOf(string name, byte[] bytes, CancellationToken token)
+        {
+            string ext = FileChecks.Extension(name).ToLowerInvariant();
+            var stream = new MemoryStream(bytes, false);
+            if (ext == "zip" || DocumentParts.Knows(name)) return EntriesOf(stream, null, DocumentParts.Knows(name), token);
+            if (!FileChecks.TextTypes.Contains(ext)) return new RecoveryPreview { Picture = bytes };
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var chars = new char[StartOfText + 1];
+            int length = reader.ReadBlock(chars, 0, chars.Length), end = -1;
+            string text = new string(chars, 0, Math.Min(length, StartOfText)).TrimEnd();
+            for (int line = 0; line < StartLines && (line == 0 || end >= 0); line++) end = text.IndexOf('\n', end + 1);
+            if (end >= 0) text = text.Substring(0, end).TrimEnd();
+            return new RecoveryPreview { Text = text, GoesOn = length > StartOfText || end >= 0 };
+        }
+
+        /// <summary>The words around a byte of a text, in the encoding its beginning names or else the one that fits there.</summary>
+        static string WordsAt(byte[] text, long at)
+        {
+            const int Around = 360;
+            var wide = text.Length < 2 ? null : text[0] == 0xFF && text[1] == 0xFE ? Encoding.Unicode : text[0] == 0xFE && text[1] == 0xFF ? Encoding.BigEndianUnicode : null;
+            int from = (int)Math.Max(0, Math.Min(at, text.Length)) & ~1, count = Math.Min(Around, text.Length - from);
+            string words = (wide ?? Encoding.UTF8).GetString(text, from, count).Trim('\uFFFD', '\uFEFF');
+            if (wide == null && words.IndexOf('\uFFFD') >= 0) words = Encoding.Default.GetString(text, from, count);
+            return DocumentParts.Short(words.Split('\n', '\r', '\0'));
+        }
+
+        /// <summary>A kind whose complete files can be looked at.</summary>
+        internal static bool Shows(string name)
+        {
+            string ext = FileChecks.Extension(name).ToLowerInvariant();
+            return ext == "zip" || FileChecks.TextTypes.Contains(ext) || NamedPicture(name) || DocumentParts.Knows(name);
+        }
+
+        internal static bool NamedPicture(string name)
+        {
+            string ext = FileChecks.Extension(name).ToLowerInvariant();
+            return FoundMeta.IsPicture(ext) || ext is "jpeg" or "gif" or "bmp" or "tiff" or "ico";
+        }
+
+        /// <summary>A partial file of a kind that can be looked at. Whether it opens is known once it was read.</summary>
+        internal static bool HasPreview(Outcome o, string name, long size) => o?.Left != null &&
+            (o.Kind == "zip" && o.Left.Of > 0 || size <= InMemory && o.Kind is "jpeg" or "png");
 
         /// <summary>
         /// What is left of a partial file, put together in memory the way restoring writes it.  Null: its kind has nothing to
@@ -81,13 +129,12 @@ namespace Spacetide.Core.Recover
         /// </summary>
         static RecoveryPreview PreviewOf(DeletedFiles d, int i, int clusterSize, ClusterRead read, ClusterBits inUse, Outcome o, CancellationToken token)
         {
-            if (o.Left == null) return null;
             string name = d.PathOf(i, out _);
-            if (o.Kind == "zip" && o.Left.Of > 0)
+            bool text = o.Left?.What.StartsWith("text", StringComparison.Ordinal) == true && d.Size[i] <= InMemory, document = DocumentParts.Knows(name);
+            if (!text && !HasPreview(o, name, d.Size[i])) return null;
+            if (o.Kind == "zip" && !(document && d.Size[i] <= InMemory))
                 lock (d.ReadTurn)
-                    using (var archive = new DeletedStream(d, i, clusterSize, read, Holes(d, i, inUse), allowGaps: true)) return EntriesOf(archive, o, token);
-            bool picture = o.Kind == "jpeg" || o.Kind == "png";
-            if (!picture && !o.Left.What.StartsWith("text", StringComparison.Ordinal) || d.Size[i] > InMemory) return null;
+                    using (var archive = new DeletedStream(d, i, clusterSize, read, Holes(d, i, inUse), allowGaps: true)) return EntriesOf(archive, o, document, token);
             MemoryStream whole;
             lock (d.ReadTurn)
             {
@@ -95,14 +142,15 @@ namespace Spacetide.Core.Recover
                 using var source = new DeletedStream(d, i, clusterSize, read, Holes(d, i, inUse), allowGaps: true);
                 whole = ReadIntoMemory(source);
             }
+            if (text) return new RecoveryPreview { WordsAt = at => WordsAt(whole.GetBuffer(), at) };
+            if (o.Kind == "zip") return EntriesOf(whole, o, true, token);
             var saved = new MemoryStream();
             if (Salvage.Try(name, whole, o.Blanks, saved) == null) return null;
             token.ThrowIfCancellationRequested();
-            if (picture) return new RecoveryPreview { Picture = saved.ToArray(), Top = o.Left.What.Contains(": the top ") ? o.Left.Kept / (double)Math.Max(1, o.Left.Of) : 1 };
-            return new RecoveryPreview { Text = AroundGap(saved) };
+            return new RecoveryPreview { Picture = saved.ToArray(), Top = o.Left.Top };
         }
 
-        static RecoveryPreview EntriesOf(Stream s, Outcome o, CancellationToken token)
+        static RecoveryPreview EntriesOf(Stream s, Outcome o, bool document, CancellationToken token)
         {
             var names = new List<(long At, string Name)>();
             var listed = Salvage.ZipList(s, s.Length, out _, (at, name) =>
@@ -111,9 +159,22 @@ namespace Spacetide.Core.Recover
                 names.Add((at, name));
             });
             if (listed == null) return null;
-            if (o == null)
-                return new RecoveryPreview { Entries = names.Where(entry => !entry.Name.EndsWith("/", StringComparison.Ordinal))
-                    .Select(entry => (entry.Name, listed[entry.At].Unpacked, false)).ToArray() };
+            RecoveryPreview Made((string Name, long Bytes, bool Missing)[] all)
+            {
+                // (an entry that ends in a stroke is a folder)
+                int[] files = Enumerable.Range(0, all.Length).Where(i => !all[i].Name.EndsWith("/", StringComparison.Ordinal)).ToArray();
+                Stream Part(int place) => place < 0 ? null : Salvage.Unpacked(s, names[place].At, listed[names[place].At]);
+                string Words(int file)
+                {
+                    var kind = DocumentParts.Of(all[files[file]].Name).Kind;
+                    if (all[files[file]].Missing || kind is DocumentParts.Kind.Other or DocumentParts.Kind.Picture) return null;
+                    int strings = kind != DocumentParts.Kind.Sheet ? -1 : Array.FindIndex(all, entry => !entry.Missing && entry.Name.Equals("xl/sharedStrings.xml", StringComparison.OrdinalIgnoreCase));
+                    try { return DocumentParts.Words(Part(files[file]), Part(strings)); }
+                    catch (Exception ex) when (ex is IOException || ex is InvalidDataException) { return null; }
+                }
+                return new RecoveryPreview { Entries = files.Select(i => all[i]).ToArray(), Document = document, WordsIn = document && s is MemoryStream ? Words : null };
+            }
+            if (o == null) return Made(names.Select(entry => (entry.Name, listed[entry.At].Unpacked, false)).ToArray());
             names.Sort((a, b) => a.At.CompareTo(b.At));
             var damage = o.Ranges().ToArray();
             bool Damaged(int k)
@@ -137,18 +198,7 @@ namespace Spacetide.Core.Recover
                 }
                 if (missing == o.Left.Of - o.Left.Kept) break;
             }
-            return new RecoveryPreview { Entries = Array.FindAll(entries, entry => !entry.Name.EndsWith("/", StringComparison.Ordinal)) };
-        }
-
-        static string AroundGap(MemoryStream saved)
-        {
-            saved.Position = 0;
-            string text;
-            using (var reader = new StreamReader(saved, Encoding.UTF8)) text = reader.ReadToEnd();
-            if (text.IndexOf('\uFFFD') >= 0) text = Encoding.Default.GetString(saved.ToArray());
-            int gap = Math.Max(0, text.IndexOf("[... ", StringComparison.Ordinal)), from = Math.Max(0, Math.Min(gap - PreviewText / 3, text.Length - PreviewText));
-            if (from > 0) from = text.IndexOf('\n', from, Math.Min(gap - from, text.Length - from)) + 1 is int line && line > 0 ? line : from;
-            return text.Substring(from, Math.Min(PreviewText, text.Length - from)).Trim();
+            return Made(entries);
         }
     }
 }

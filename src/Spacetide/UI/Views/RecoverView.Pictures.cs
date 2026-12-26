@@ -22,7 +22,7 @@ namespace Spacetide.UI.Views
         /// <summary>
         /// Poses, joined with "+": "ssd" (an SSD that erased most, with restore points), "drives" (three drives, one of which
         /// fails), "bin", "first" (the bin before any search), "first+outside" (ready to search), "photo", "zip", "damage" (the archive with the map of its bytes),
-        /// "whole", "item" (one of the bin), "unmarked", "partial" (only partial files marked), "saved", "hidden" (the notice closed),
+        /// "loading" (what is left of the photo is still being read), "whole", "slides" (a presentation that is there in part), "row:name", "item" (one of the bin), "unmarked", "partial" (only partial files marked), "saved", "hidden" (the notice closed),
         /// "restoring", "restoring-footer", "searching" (with "paused" or "stopping"), "find:words", "menus", "empty".
         /// "lab|folder" is the page's own check.
         /// </summary>
@@ -56,7 +56,7 @@ namespace Spacetide.UI.Views
             }
             else
             {
-                AddFiles(main, ssd, several);
+                AddFiles(main, ssd, several, poses.Contains("slides"));
                 if (several) AddFiles(_sources[0], true, true);
                 _madeUpPreview = Look;
                 _searchedTarget = _target;
@@ -113,8 +113,17 @@ namespace Spacetide.UI.Views
                 Choose(Archive);
             }
             else if (poses.Contains("whole")) Choose("Budget 2025.xlsx");
+            else if (poses.Contains("slides")) Choose(Slides);
+            else if (poses.FirstOrDefault(pose => pose.StartsWith("row:")) is string chosen) Choose(chosen.Substring(4));
             else if (poses.Contains("item")) Choose("Old invoices");
-            if (poses.Contains("enlarged")) OpenFile(_detailed);
+            if (poses.Contains("loading"))
+            {
+                CancelPreview();
+                _awaited = true;
+                Hint(Words.Get("Loading"));
+                PlaceDamage();
+            }
+            if (poses.Contains("enlarged")) ShowLarge();
             if (poses.Contains("hidden")) Notice.Hide();
             if (poses.Contains("saved")) ShowSaved();
             if (poses.Contains("restoring") || poses.Contains("restoring-footer")) ShowRestoring(poses.Contains("restoring-footer"));
@@ -149,7 +158,7 @@ namespace Spacetide.UI.Views
             Add("setup-old.exe", 88_604_672, 220, "Downloads");
         }
 
-        static void AddFiles(RecoverySource source, bool erased, bool several)
+        static void AddFiles(RecoverySource source, bool erased, bool several, bool slides = false)
         {
             const int Cluster = 4096;
             long now = DateTime.UtcNow.ToFileTimeUtc();
@@ -196,6 +205,8 @@ namespace Spacetide.UI.Views
             Add("IMG_20241106_184219.jpg", 5_120_872, 0.5, @"Pictures\2024\Lisbon", true, Of(Proof.Structure));
             Add(Photo, 4_655_190, 0.5, @"Pictures\2024\Lisbon", true, erased ? Of(Proof.Erased)
                 : Part("jpeg", new Salvage.Left { Kept = 81, Of = 100, Share = 81, What = "JPEG picture: the top 81% of it; the rest is gray" }, new long[] { 3_772_416, 4_018_176 }, 4_505_600));
+            if (slides) Add(Slides, 17_204_881, 0.5, @"Documents", true, Part("zip", new Salvage.Left { Kept = 60, Of = 66, Share = 90, What = "ZIP archive: 60 of its 66 entries are whole, each proven by its check sum" },
+                new long[] { 4_718_592, 5_242_880, 11_534_336, 12_058_624 }));
             Add("Lisbon - harbor at dusk.png", 9_340_556, 0.5, @"Pictures\2024\Lisbon", true, Of(Proof.EveryByte));
             Add("VID_20241106_190455.mp4", 1_288_490_188, 0.6, @"Pictures\2024\Lisbon", true, Of(Proof.Structure));
             Add("notes.txt", 412, 1.2, "Documents", true, Of(Proof.InRecord));
@@ -236,7 +247,24 @@ namespace Spacetide.UI.Views
 
         static RecoveryPreview Look(RecoverRow row) =>
             row.Name == "Lisbon - harbor at dusk.png" ? new RecoveryPreview { Picture = DrawnPhoto() } :
-            row.Name == Photo ? new RecoveryPreview { Picture = DrawnPhoto(), Top = 0.81 } : row.Name == Archive ? new RecoveryPreview { Entries = DrawnArchive() } : null;
+            row.Name == Photo ? new RecoveryPreview { Picture = DrawnPhoto(), Top = 0.81 } : row.Name == Archive ? new RecoveryPreview { Entries = DrawnArchive() } :
+            row.Name == "Budget 2025.xlsx" ? DrawnDocument("xl/sharedStrings.xml", 21_000, "xl/worksheets/sheet{0}.xml", 6, 34_000, -1, "xl/media/image{0}.png", 0) :
+            row.Name == Slides ? DrawnDocument(null, 0, "ppt/slides/slide{0}.xml", 38, 14_000, 9, "ppt/media/image{0}.jpeg", 24) :
+            row.Name == "notes.txt" ? new RecoveryPreview { Text = "Lisbon, to do\n- book the ferry to Cacilhas\n- ask Ana about the harbor walk\n- charge the camera" } : null;
+
+        const string Slides = "Trip to Lisbon.pptx";
+
+        /// <summary>A workbook or a presentation; every so many of its sheets or slides is missing, and as many of its pictures.</summary>
+        static RecoveryPreview DrawnDocument(string text, long letters, string page, int pages, int bytes, int gone, string picture, int pictures)
+        {
+            var chance = new Random(3);
+            var entries = new List<(string Name, long Bytes, bool Missing)>();
+            if (text != null) entries.Add((text, letters, false));
+            for (int i = 1; i <= pages; i++) entries.Add((string.Format(page, i), bytes / 2 + chance.Next(bytes), i % gone == 0 && gone > 0));
+            for (int i = 1; i <= pictures; i++) entries.Add((string.Format(picture, i), 200_000 + chance.Next(900_000), i % gone == 0));
+            foreach (var (name, size) in new[] { ("theme/theme1.xml", 8_400), ("styles.xml", 11_200), ("docProps/core.xml", 700), ("[Content_Types].xml", 1_900) }) entries.Add((name, size, false));
+            return new RecoveryPreview { Document = true, Entries = entries.ToArray(), WordsIn = i => entries[i].Name.Contains("sheet1.") ? "Household · January · February · March\nRent · 950 · 950 · 950\nGroceries · 412 · 388 · 431" : null };
+        }
 
         static (string, long, bool)[] DrawnArchive()
         {
@@ -307,14 +335,13 @@ namespace Spacetide.UI.Views
                 var row = Enumerable.Range(0, _shown.Count).Select(i => _shown[i]).First(r => r.Name == name);
                 row.Source.SetState(row.Key, RecoverState.SavedInPart);
                 row.Set(RecoverState.SavedInPart, row.StateTip, row.Share);
-                var part = Look(row);
-                row.Look = () => part.Picture != null ? new PartPhoto(PartPhoto.Read(part.Picture), part.Top, small: true) : new ArchiveMap(part.Entries);
+                row.Source.Outcomes[row.Key].Path = @"E:\Rescued\" + name;
                 rows.Add(row);
             }
             SavedFiles.Note = "These files were only partly recovered.\r\nThe notes below describe what could be saved from each file.\r\n\r\nPictures\\2024\\Lisbon\\" + Photo +
                 "\r\n    Rebuilt from the parts that could be read. JPEG picture: the top 81% of it; the rest is gray.\r\n    Unavailable from byte 3,772,416 to 4,018,175 (245,760 bytes)\r\n    Reads as zero from byte 4,505,600 to 4,509,695 (4,096 bytes)\r\n\r\nBackups\\" + Archive +
                 "\r\n    Rebuilt from the parts that could be read. ZIP archive: 2,411 of its 2,480 entries are whole, each proven by its check sum.\r\n    Unavailable from byte 212,017,152 to 223,174,655 (11,157,504 bytes)";
-            _saved = new SavedFiles(_main, rows, 0, 2, @"E:\Rescued", TimeSpan.FromSeconds(4.1), () => { });
+            _saved = new SavedFiles(_main, rows, 0, 2, @"E:\Rescued", TimeSpan.FromSeconds(4.1), row => LookOf(row, default), () => { });
             _columns.ContentChanged();
             UpdateBar();
         }
@@ -378,7 +405,7 @@ namespace Spacetide.UI.Views
         {
             var rows = RowsToRestore().ToList();
             foreach (var row in rows) { row.Source.SetState(row.Key, RecoverState.Restored); row.Set(RecoverState.Restored, "", 1); }
-            _saved = new SavedFiles(_main, rows, rows.Count, 0, @"E:\Rescued", TimeSpan.FromSeconds(3.2), () => { });
+            _saved = new SavedFiles(_main, rows, rows.Count, 0, @"E:\Rescued", TimeSpan.FromSeconds(3.2), row => LookOf(row, default), () => { });
             _columns.ContentChanged();
             UpdateBar();
         }

@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Spacetide.Core;
 using Spacetide.Core.Scanning;
 using Spacetide.UI;
@@ -74,6 +76,7 @@ namespace Spacetide.Cli
                 "a custom free space threshold warns once on crossing, never at equality or while already low");
             string text = BackgroundSchedule.Alert("D:\\", 100 * gb, 112 * gb, total, 5 * gb, TimeSpan.FromHours(6)) ?? "";
             check(text.StartsWith("D:\\ grew by 12.0 GB in 6 hours"), "the notification says the drive, the growth and the time: " + text);
+            check(TimerGoesOnUnderTip(), "a tooltip left open does not stop the program's timers");
 
             string name = @"Local\Spacetide.Fixture." + Guid.NewGuid();
             using (var first = SingleInstance.TryClaim(name))
@@ -103,6 +106,32 @@ namespace Spacetide.Cli
             string system = Path.GetPathRoot(Environment.SystemDirectory) ?? "";
             check(local.All(v => v.IsLocal && v.IsReady) && local.Any(v => string.Equals(v.Root, system, StringComparison.OrdinalIgnoreCase)),
                 "the local drives are local, and the system drive is among them: " + string.Join(", ", local.Select(v => v.Letter + ":")));
+        }
+
+        /// <summary>A timer is late, as in any busy moment, when a tooltip opens and starts the timer that closes it.</summary>
+        static bool TimerGoesOnUnderTip()
+        {
+            bool went = false;
+            var thread = new Thread(() =>
+            {
+                var late = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) };
+                late.Tick += (s, e) => went = true;
+                var tip = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ToolTipService.GetShowDuration(new Button())) };
+                late.Start();
+                Thread.Sleep(50);
+                tip.Start();
+                var end = System.Diagnostics.Stopwatch.StartNew();
+                while (!went && end.ElapsedMilliseconds < 1000)
+                {
+                    Thread.Sleep(10);
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.SystemIdle);   // (lets the messages of timers in)
+                }
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            return went;
         }
 
         /// <summary>

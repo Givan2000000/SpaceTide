@@ -74,6 +74,12 @@ namespace Spacetide.UI
             act?.Invoke();
         }
 
+        /// <summary>Takes the Undo of this note back, which no longer holds.</summary>
+        internal void EndUndo(string text)
+        {
+            if (_undo != null && _undoText.Text == text) EndUndo();
+        }
+
         internal void EndUndo()
         {
             if (_undo == null) return;

@@ -36,9 +36,11 @@ namespace Spacetide.UI
                 Settings.Current.Save();
                 BackgroundTasks.Notify(Words.Get("SpaceTide is still running. Click the tray icon to reopen it, or right-click and choose Exit."));
             }
-            // the workers and their controls stay until they are done; what they found stays for the next open
-            _keptTrayWork = Works;
-            _keptResults = _keptTrayWork && MakesResults;
+            // the workers and their controls stay until they are done; what they found, and a list or marks somebody made, stay for the next open
+            bool holds = _transfers.Cast<FrameworkElement>().Concat(_views.Values).Any(page => page is IHoldsWork { HoldsWork: true });
+            bool works = Works;
+            _keptTrayWork = works || holds;
+            _keptResults = holds || works && MakesResults;
             if (_keptTrayWork) RestLater();
             else _ = LetGo();
         }
@@ -58,6 +60,8 @@ namespace Spacetide.UI
             // window opened again meanwhile waits for it (ShowFromTray), so it never opens an older copy.
             _savedTree = null;
             _hiddenFolder = AppState.I.BrowseTarget;
+            _hiddenZoom = AppState.I.FolderTarget;
+            _hiddenChoice = t != null && AppState.I.Selected >= 0 ? t.GetPath(AppState.I.Selected) : null;
             AppState.I.Release();
             ForgetLoads();
             RebuildViews();
@@ -97,7 +101,7 @@ namespace Spacetide.UI
         bool _keptTrayWork, _keptResults;
         WindowState _beforeMinimize = WindowState.Normal;
         Task _hiddenSave;   // the save made when the window was closed to the notification area
-        string _hiddenFolder;   // the folder that was open then
+        string _hiddenFolder, _hiddenZoom, _hiddenChoice;   // the folder that was open then, the one the charts showed, and what was chosen
 
         /// <summary>The window was really closed (it cannot be shown again; a new one is made instead).</summary>
         public bool IsClosed { get; private set; }
@@ -132,9 +136,16 @@ namespace Spacetide.UI
             if (!IsVisible || AppState.I.Tree != null || IsBusy || !Settings.Current.ReopenLastScan) return;
             if (_current != "explore") _askedPage = _current;   // back where it was left
             await OpenLastScan();
-            if (_hiddenFolder != null && AppState.I.Tree is FileTree tree && AppState.I.Folder == tree.Root && tree.FindByPath(_hiddenFolder) is int folder && folder >= 0)
-                AppState.I.Open(folder);
-            _hiddenFolder = null;
+            var state = AppState.I;
+            if (state.Tree is FileTree tree && state.Folder == tree.Root)   // (nobody went elsewhere meanwhile)
+            {
+                bool untouched = state.Selected == state.Folder;
+                if (tree.FindByPath(_hiddenFolder) is int folder && folder >= 0) state.Open(folder);
+                int zoom = tree.FindByPath(_hiddenZoom), chosen = tree.FindByPath(_hiddenChoice);
+                if (zoom >= 0 && tree.IsAncestorOrSelf(state.ExploreRoot, zoom)) state.Navigate(zoom, pushHistory: false);
+                if (untouched && chosen >= 0 && tree.IsAncestorOrSelf(state.ExploreRoot, chosen)) state.Select(chosen);
+            }
+            _hiddenFolder = _hiddenZoom = _hiddenChoice = null;
         }
 
         Task _opening = Task.FromResult(0);   // the saved scan being opened as the window appears

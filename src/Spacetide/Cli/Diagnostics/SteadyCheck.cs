@@ -70,7 +70,7 @@ namespace Spacetide.UI
                     if (one.Part == null || !one.Part.IsEnabled || left.Any(name.Contains)) continue;
                     var back = one.Part is RadioButton radio ? before.FirstOrDefault(p => p.Part is RadioButton r && r.GroupName == radio.GroupName && r.IsChecked == true).Name : name;
                     if (one.Part is RadioButton && back == name) continue;   // (chosen already: it is clicked on the way back from another)
-                    settings.Scroller.ScrollToVerticalOffset(Math.Max(0, one.Box.Top - 200));
+                    settings.Scroller.ScrollToVerticalOffset(Math.Max(0, Math.Min(settings.Scroller.ScrollableHeight, one.Box.Top - 200)));   // (further than it goes, it would follow as soon as there is room)
                     await Settle();
                     double scrolled = settings.Scroller.VerticalOffset;
                     foreach (string click in new[] { name, back })

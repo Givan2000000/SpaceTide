@@ -364,7 +364,6 @@ Apps on	Ứng dụng trên
 Archives	Tệp nén
 Archives & disk images	Tệp nén và ảnh đĩa
 Archives in Downloads older than a year	Tệp nén trong Downloads đã hơn một năm tuổi
-Around the first damaged part	Quanh phần hỏng đầu tiên
 Arrange chart shortcuts	Sắp xếp lối tắt biểu đồ
 Arrange chart shortcuts…	Sắp xếp lối tắt biểu đồ…
 Arrange charts	Sắp xếp biểu đồ
@@ -2349,6 +2348,7 @@ No more copies	Hết bản sao
 No names change	Không tên nào đổi
 No names change. Select “Include extension” to match the dot before the extension	Không tên nào đổi. Đánh dấu “Gồm phần mở rộng” để khớp dấu chấm trước phần mở rộng
 No new paths to ignore. See Settings → Ignore list.	Không có đường dẫn mới để bỏ qua. Xem Cài đặt → Danh sách bỏ qua.
+No other drive has room for a temporary copy. Restore the file to open it.	Không ổ đĩa nào khác có chỗ cho bản sao tạm thời. Hãy khôi phục tệp để mở.
 No physical drive matches the selected locations.	Không có ổ vật lý nào khớp với vị trí đã chọn.
 No recoverable file matched these locations.	Không có tập tin khôi phục được nào khớp với các vị trí này.
 No restore points were found for this drive.	Không tìm thấy điểm khôi phục nào cho ổ đĩa này.
@@ -3362,6 +3362,8 @@ Shared	Dùng chung
 Shared color presets	Thiết lập sẵn màu dùng chung
 Sharp	Sắc nét
 Sharpness	Độ sắc nét
+Sheet {0}	Trang tính {0}
+Sheets	Trang tính
 Shift	Shift
 Short	Ngắn
 Shorter months use their last day.	Tháng ngắn hơn sẽ dùng ngày cuối tháng.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Đã bỏ qua {0} có sẵn ở đ�
 Skips the folders of Windows and your apps, which may need their copies.	Bỏ qua thư mục của Windows và ứng dụng của bạn, vì chúng có thể cần các bản sao đó.
 Slack cache	Bộ nhớ đệm Slack
 Slate	Đá phiến
+Slide {0}	Trang chiếu {0}
+Slides	Trang chiếu
 Slowed down heavily to cool off	Đã giảm tốc mạnh để hạ nhiệt
 Slowed down to cool off	Đã giảm tốc để hạ nhiệt
 Slower compression for files you rarely open.	Nén chậm hơn cho các tập tin bạn hiếm khi mở.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Bắt đầu từ {0} sau tên
 Start at {0} before the name	Bắt đầu từ {0} trước tên
 Start in the tray at sign-in	Khởi động trong khu vực thông báo khi đăng nhập
 Start now	Bắt đầu ngay
+Start of the file	Phần đầu của tệp
 Start over in each folder	Đếm lại ở mỗi thư mục
 Start page	Trang bắt đầu
 Start scan	Bắt đầu quét
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Thư mục này được giữ lại. {0}
 This history record is damaged.	Bản ghi lịch sử này bị hỏng.
 This includes {0} your filters hide.	Bao gồm {0} mà bộ lọc của bạn đang ẩn.
 This is a file. Choose a folder.	Đây là tập tin. Hãy chọn thư mục.
+This is a temporary copy. Restore the file to keep it.	Đây là bản sao tạm thời. Hãy khôi phục tệp để giữ lại.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Mục này nằm trong bản phân phối Linux {0} (WSL 1). Các tập tin của nó mang thông tin riêng của Linux, sẽ bị mất nếu thay đổi từ Windows. Hãy thay đổi từ Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Mục này nằm trong bản phân phối Linux {0} (WSL). SpaceTide chỉ xem ở đó: Linux có quy tắc riêng về việc ai được thay đổi tập tin, và những gì bị xóa ở đó không vào Thùng rác. Hãy thay đổi từ Linux.
 This is internal NTFS file-system data managed by Windows.	Đây là dữ liệu nội bộ của hệ thống tập tin NTFS do Windows quản lý.

@@ -145,6 +145,7 @@ namespace Spacetide.UI
             {
                 IsClosed = true;
                 Settings.SaveFailed -= NotSaved;
+                Views.RecoverView.DropCopies(Views.RecoverView.Homes());
                 PasteHere.End();
                 CloseActivityList();
                 AppState.I.FolderChanged -= BrowseFolderChanged;

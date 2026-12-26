@@ -18,7 +18,9 @@ namespace Spacetide.UI.Views
 
         void RowUndo_Click(object sender, RoutedEventArgs e)
         {
-            if (((FrameworkElement)sender).DataContext is LogRow row) Undo(row.Entry);
+            if (((FrameworkElement)sender).DataContext is not LogRow row) return;
+            Choose(row.Place);   // (the log stays at it when it is read again)
+            Undo(row.Entry);
         }
 
         async void Undo(LogEntry entry)

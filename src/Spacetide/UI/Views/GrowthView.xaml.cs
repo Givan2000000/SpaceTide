@@ -57,14 +57,18 @@ namespace Spacetide.UI.Views
             };
             Parts.RoomChanged += ShowParts;
             FolderKinds.Ready += KindsReady;
+            _unwatch = AppState.I.Watch(onData: () => { if (IsVisible) UpdateLocation(); });   // (something was deleted)
             _ready = true;
             ShowParts();
         }
+
+        readonly Action _unwatch;
 
         /// <summary>Stops listening to the scans (the page is being replaced).</summary>
         public void Detach()
         {
             StopReading();
+            _unwatch();
             FolderKinds.Ready -= KindsReady;
             _columns.Detach();
             _recentColumns.Detach();
@@ -232,7 +236,11 @@ namespace Spacetide.UI.Views
             _target = target;
             Locations.SetFolder();
             if (changedLocation) ClearHistory();
-            if (t != _tree) Map.Forget();   // (it can be drawn again before the next scan is compared)
+            if (t != _tree)
+            {
+                Map.Forget();   // (it can be drawn again before the next scan is compared)
+                RecentList.ItemsSource = null;   // (its rows are folders of the scan before)
+            }
             if (t == null || t.LiveSession != null)
             {
                 _tree = null;

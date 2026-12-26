@@ -141,8 +141,7 @@ namespace Spacetide.UI.Views
             // the switch between the two logs shows the page it stands on, whatever was clicked before
             foreach (RadioButton log in ((StackPanel)((Border)Logs.Content).Child).Children) log.IsChecked = Equals(log.Content, Words.Get(_source.Key == "log" ? "Action log" : "Scan history"));
             var style = Settings.Current.Written;
-            if (_style != null && _style != style) List.Items.Refresh();
-            if (_day != DateTime.Today) _all = new List<LogEntry>();   // (the days have other names)
+            if (_style != null && _style != style || _day != DateTime.Today) _all = new List<LogEntry>();   // (sizes and dates are written another way, or the days have other names)
             _style = style;
             Reload();
         }

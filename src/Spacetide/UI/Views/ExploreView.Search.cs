@@ -31,7 +31,7 @@ namespace Spacetide.UI.Views
         /// <summary>Something else is asked for.</summary>
         internal void SearchChanged()
         {
-            _aside = false;
+            _aside = _chartChose = false;
             if (_results == null && Asks) Results.Follow(AppState.I.ExploreRoot);   // (that searches too)
             else _results?.Typed();
             ShowPanes();
@@ -62,7 +62,10 @@ namespace Spacetide.UI.Views
 
         void FollowSearch()
         {
-            if (_results != null && IsVisible) _results.Follow(AppState.I.ExploreRoot);
+            if (!IsVisible || _results == null && (S.Tree == null || !Asks)) return;
+            bool made = _results == null;   // (a page made anew, with the words still in the box)
+            Results.Follow(AppState.I.ExploreRoot);
+            if (made) ShowPanes();
         }
 
         // ------------------------------------------------------------------ the folders or what was found
@@ -79,14 +82,20 @@ namespace Spacetide.UI.Views
             {
                 _searched = searching;
                 ApplyPaneLayout();
-                if (!searching) SyncList(folderChanged: true);   // what was chosen among the results is found in the folders
+                if (!searching)   // what was chosen among the results is found in the folders
+                {
+                    if (S.Tree is FileTree tree && S.Selected >= 0) KeepOnChart(tree, S.Selected);
+                    SyncList(folderChanged: true);
+                }
             }
             ShowFound();
+            MarkChosen();
             UpdateFullInfo();
         }
 
         bool _searched;
         bool _chartChose;   // while searching: what is chosen was chosen in a chart, not in the results
+        bool _renewing;     // the list is made anew, and what is chosen with it
 
         /// <summary>Back to the folders, with what is chosen marked in them.</summary>
         internal void ShowFolders()
@@ -94,6 +103,7 @@ namespace Spacetide.UI.Views
             if (!Searching) return;
             _aside = true;
             ShowPanes();
+            if (AppState.I.Selected != S.Selected) Main.Toast(Words.Get("Search also finds what the filters of Explore leave out."));
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
                 (TreeList.ItemContainerGenerator.ContainerFromItem(TreeList.SelectedItem) as ListViewItem ?? (UIElement)TreeList).Focus()));
         }
@@ -119,6 +129,7 @@ namespace Spacetide.UI.Views
                 S.Select(nodes[0]);
                 _choosing = false;
             }
+            MarkChosen();
             UpdateFullInfo();
         }
 

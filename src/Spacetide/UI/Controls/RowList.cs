@@ -21,6 +21,9 @@ namespace Spacetide.UI.Controls
 
         protected virtual ListViewItem NewRow() => new ListViewItem();
 
+        /// <summary>Chooses these rows and no others, told of once.</summary>
+        internal void SelectRows(System.Collections.IEnumerable rows) => SetSelectedItems(rows);
+
         protected override void OnItemsChanged(NotifyCollectionChangedEventArgs e)
         {
             base.OnItemsChanged(e);

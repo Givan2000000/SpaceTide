@@ -519,12 +519,15 @@ namespace Spacetide.UI
                 Views.PathCopy.Attach<Views.ReviewTable.Row>(table.List, row => row.Path, ignored: () => { answer(false); w.Close(); });
             }
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            bool careful = review && danger;   // Enter keeps everything as it is where the answer cannot be taken back
+            // (an Enter still held down from the page behind answers nothing)
+            if (review) w.PreviewKeyDown += (s, e) => e.Handled |= e.Key == Key.Enter && Views.V.Held(e);
             if (cancelText != null)
             {
-                var cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = review };
+                var cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = careful };
                 cancel.Click += (s, e) => { answer(false); w.Close(); };
                 buttons.Children.Add(cancel);
-                if (review) w.Loaded += (s, e) => cancel.Focus();
+                if (careful) w.Loaded += (s, e) => cancel.Focus();
             }
             if (other != null)   // (another answer, between the two: whoever asks listens to its click)
             {
@@ -536,10 +539,11 @@ namespace Spacetide.UI
             {
                 Content = okText,
                 MinWidth = 90,
-                IsDefault = !review || cancelText == null,
+                IsDefault = !careful || cancelText == null,
                 Style = (Style)Application.Current.FindResource(danger && !isError ? "Danger" : "Primary"),
             };
             ok.Click += (s, e) => { answer(true); w.Close(); };
+            if (review && !careful) w.Loaded += (s, e) => ok.Focus();
             buttons.Children.Add(ok);
             if (choice != null)   // (over the answers: beside them it has no room in every language)
             {

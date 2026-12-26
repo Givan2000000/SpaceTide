@@ -154,7 +154,7 @@ namespace Spacetide.UI.Views
                     return;
                 }
                 if (Settings.Current.RenamePresets.TryGetValue(key, out var old) &&
-                    !Dialogs.Confirm(window, Words.Get("Replace preset?"), string.Format(Words.Get("Replace the saved rules in “{0}”?"), old.Name), Words.Get("Replace preset"), review: true)) return;
+                    !Dialogs.Confirm(window, Words.Get("Replace preset?"), string.Format(Words.Get("Replace the saved rules in “{0}”?"), old.Name), Words.Get("Replace preset"), danger: true, review: true)) return;
                 if (!ChangePreset(key, new RenamePreset(key, rules))) { Dialogs.Info(window, Words.Get("Could not save preset"), Words.Get(SaveError)); return; }
                 window.DialogResult = true;
             }, "Primary");

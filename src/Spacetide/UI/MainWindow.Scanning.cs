@@ -179,23 +179,29 @@ namespace Spacetide.UI
                 return;
             }
             if (t == null) return;
-            string folder = AppState.I.Folder >= 0 && AppState.I.Folder < t.Count ? t.GetPath(AppState.I.Folder) : null;
-            string selected = AppState.I.Selected >= 0 && AppState.I.Selected < t.Count ? t.GetPath(AppState.I.Selected) : null;
-            int scope = ShowsFolder && (interactive || _current == "explore") ? AppState.I.ExploreRoot : t.Root;
+            string PathOf(int node) => node >= 0 && node < t.Count ? t.GetPath(node) : null;
             // A tool names the changed locations even when Windows has no usable journal.
             if (changed != null && !full)
             {
-                await StartScanAsync(t.Target, restoreFolder: folder, restoreSelection: selected, changedPaths: changed, listings: listings);
+                await StartScanAsync(t.Target, restoreFolder: PathOf(AppState.I.Folder), restoreSelection: PathOf(AppState.I.Selected), changedPaths: changed, listings: listings);
                 return;
             }
+            if (!full && Settings.Current.JournalRefresh && await RefreshAsync(quiet: changed != null))
+            {
+                // (files were deleted from the scan while it was checked: what F5 asked for is still to be done)
+                if (interactive && _lastRefresh == "superseded" && ReferenceEquals(AppState.I.Tree, t)) await RefreshAsync();
+                return;
+            }
+            if (AppState.I.IsScanning || !ReferenceEquals(AppState.I.Tree, t)) return;
+            // (another folder can have been opened while the changes were read)
+            string folder = PathOf(AppState.I.Folder), selected = PathOf(AppState.I.Selected);
+            int scope = ShowsFolder && (interactive || _current == "explore") ? AppState.I.ExploreRoot : t.Root;
             if (scope != t.Root)
             {
                 await StartScanAsync(t.GetPath(scope), ScanMethod.Auto, folder, selected,
                     forceFull: full, resultView: _current);
                 return;
             }
-            if (!full && Settings.Current.JournalRefresh && await RefreshAsync(quiet: changed != null)) return;
-            if (AppState.I.IsScanning || !ReferenceEquals(AppState.I.Tree, t)) return;
             string why = full ? null : !Settings.Current.JournalRefresh ? Words.Get("change-journal refresh is switched off")
                 : _lastRefresh.StartsWith("declined: ") ? Words.Get(_lastRefresh.Substring(10))
                 : !t.IsSet ? Words.Get("no usable change journal for this scan") : null;
@@ -297,7 +303,7 @@ namespace Spacetide.UI
             }
             if (cancelled || cts.IsCancellationRequested || t.Version != version)
             {
-                _lastRefresh = "stopped";
+                _lastRefresh = cancelled || cts.IsCancellationRequested ? "stopped" : "superseded";
                 if (cts.IsCancellationRequested) Toast(Words.Get("Refresh stopped"));
                 return true;
             }

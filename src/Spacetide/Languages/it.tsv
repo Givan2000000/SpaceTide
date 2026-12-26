@@ -364,7 +364,6 @@ Apps on	App su
 Archives	Archivi
 Archives & disk images	Archivi e immagini disco
 Archives in Downloads older than a year	Archivi in Download più vecchi di un anno
-Around the first damaged part	Attorno alla prima parte danneggiata
 Arrange chart shortcuts	Disporre le scorciatoie del grafico
 Arrange chart shortcuts…	Disporre le scorciatoie del grafico…
 Arrange charts	Disponi i grafici
@@ -2349,6 +2348,7 @@ No more copies	Niente più copie
 No names change	Nessun nome cambia
 No names change. Select “Include extension” to match the dot before the extension	Nessun nome cambia. Attiva «Includi estensione» per trovare il punto prima dell'estensione
 No new paths to ignore. See Settings → Ignore list.	Nessun nuovo percorso da ignorare. Vedere Impostazioni → Esclusioni.
+No other drive has room for a temporary copy. Restore the file to open it.	Nessun’altra unità ha spazio per una copia temporanea. Ripristina il file per aprirlo.
 No physical drive matches the selected locations.	Nessuna unità fisica corrisponde alle posizioni selezionate.
 No recoverable file matched these locations.	Nessun file recuperabile corrisponde a queste posizioni.
 No restore points were found for this drive.	Non sono stati trovati punti di ripristino per questa unità.
@@ -3362,6 +3362,8 @@ Shared	Condivisa
 Shared color presets	Preset di colore condivisi
 Sharp	Nitido
 Sharpness	Nitidezza
+Sheet {0}	Foglio {0}
+Sheets	Fogli
 Shift	Maiusc
 Short	Breve
 Shorter months use their last day.	Nei mesi più corti vale l'ultimo giorno.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Elementi già presenti nella destin
 Skips the folders of Windows and your apps, which may need their copies.	Salta le cartelle di Windows e delle tue app, che potrebbero aver bisogno delle loro copie.
 Slack cache	Cache di Slack
 Slate	Ardesia
+Slide {0}	Diapositiva {0}
+Slides	Diapositive
 Slowed down heavily to cool off	Forte rallentamento per raffreddarsi
 Slowed down to cool off	Rallentamento per raffreddarsi
 Slower compression for files you rarely open.	Compressione più lenta per i file aperti raramente.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Inizia da {0} dopo il nome
 Start at {0} before the name	Inizia da {0} prima del nome
 Start in the tray at sign-in	Avvia nell'area di notifica all'accesso
 Start now	Avvia ora
+Start of the file	Inizio del file
 Start over in each folder	Ricomincia in ogni cartella
 Start page	Pagina iniziale
 Start scan	Avvia la scansione
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Questa cartella è stata conservata. {0}
 This history record is damaged.	Questo record della cronologia è danneggiato.
 This includes {0} your filters hide.	Sono compresi {0} nascosti dai filtri.
 This is a file. Choose a folder.	Questo è un file. Scegli una cartella.
+This is a temporary copy. Restore the file to keep it.	Questa è una copia temporanea. Ripristina il file per conservarlo.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Si trova nella distribuzione Linux {0} (WSL 1). I suoi file hanno dettagli propri di Linux, che una modifica fatta da Windows perde. Modificalo da Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Si trova nella distribuzione Linux {0} (WSL). SpaceTide si limita a guardare: Linux ha regole proprie su chi può modificare un file, e nulla di ciò che vi si elimina finisce nel Cestino. Modificalo da Linux.
 This is internal NTFS file-system data managed by Windows.	Sono dati interni del file system NTFS gestiti da Windows.

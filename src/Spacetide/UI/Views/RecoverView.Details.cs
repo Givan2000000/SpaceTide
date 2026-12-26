@@ -105,10 +105,9 @@ namespace Spacetide.UI.Views
         {
             // (a check that goes on asks for this many times a second)
             // Sorting or filtering a live list can recreate the same row many times during a check.
-            if (row != _detailed && _detailed != null && _preview != null && row.Source == _detailed.Source &&
+            if (row != _detailed && _detailed != null && (PartView.Content != null || _complete) && row.Source == _detailed.Source &&
                 row.Key == _detailed.Key && row.Found < 0 && row.State == _detailedState && row.StateTip == _detailedTip)
             {
-                row.Look = _detailed.Look;
                 _detailed = row;
             }
             if (row == _detailed && row.State == _detailedState && row.StateTip == _detailedTip)
@@ -123,6 +122,7 @@ namespace Spacetide.UI.Views
             ChosenSign.Ink = Theme.Live(row.StateInk);
             ChosenState.Text = row.StateText;
             ChosenState.Foreground = Theme.Live(Visuals.OfWords(row.StateInk));
+            OpenBtn.Visibility = CanOpen(row) ? Visibility.Visible : Visibility.Collapsed;
             ChosenWords.Text = row.StateTip;
             ChosenWords.Visibility = string.IsNullOrEmpty(row.StateTip) ? Visibility.Collapsed : Visibility.Visible;
             ShowFacts(row);
@@ -181,7 +181,9 @@ namespace Spacetide.UI.Views
 
         Recovery.DamageRange[] _ranges;
         Recovery.Outcome _mapped;
+        bool _complete;                         // a complete file without a preview is shown as the same map, with nothing missing
         int _range;
+        bool _awaited;                          // what is left of it is still being read: its place is kept
         CancellationTokenSource _previewing;
         Task _previewRead = Task.CompletedTask;
         Func<FrameworkElement> _preview;
@@ -192,6 +194,8 @@ namespace Spacetide.UI.Views
             _previewing?.Dispose();
             _previewing = null;
             _preview = null;
+            _awaited = _complete = false;
+            DamageMap.WordsAt = null;
             PartView.Content = null;
             PreviewHint.Visibility = Enlarge.Visibility = Visibility.Collapsed;
         }
@@ -204,7 +208,7 @@ namespace Spacetide.UI.Views
             _mapped = result;
             CancelPreview();
             DamagePanel.Visibility = result == null ? Visibility.Collapsed : Visibility.Visible;
-            _ranges = result?.Ranges().ToArray();
+            _ranges = result?.Ranges().ToArray() ?? Array.Empty<Recovery.DamageRange>();
             DetailScroll.ScrollToTop();
             Facts.Visibility = Visibility.Visible;
             if (result == null)
@@ -216,44 +220,57 @@ namespace Spacetide.UI.Views
                     if (row.State == RecoverState.NotChecked && _automaticChecks && !_demo && !row.Source.CheckTask.IsCompleted)
                         _ = PrioritizeSelection(row);
                 }
-                else if (RecoverStates.Complete(row.State))
+                else if (RecoverStates.Complete(row.State) || row.State == RecoverState.InBin && !row.IsFolder && row.BinItem.Note != null)
                 {
-                    Hint(Words.Get("Loading"));
-                    ReadPreview(row, row.Found >= 0 ? null : row.Source.ListedOutcome(row.Key));
+                    if (Recovery.Shows(row.Name)) Hint(Words.Get("Loading"));
+                    else ShowWhole(row);
+                    ReadPreview(row, row.Found >= 0 || row.State == RecoverState.InBin ? null : row.Source.ListedOutcome(row.Key));
                 }
                 return;
             }
             _range = 0;
-            var ink = Ink(row);
+            var ink = Intact;
             DamageMap.ShowDamage(result.Bytes, _ranges, ink);
             DamageBar.ShowDamage(result.Bytes, _ranges, ink);
+            _awaited = row.File >= 0 && row.Source.Search != null && Recovery.HasPreview(result, row.Name, row.Bytes);
+            if (_awaited) Hint(Words.Get("Loading"));
             PlaceDamage();
             if (_ranges.Length > 0) ShowRange();
             ReadPreview(row, result);
         }
 
-        static Brush Ink(RecoverRow row) => ShareBars.Toned(ShareBars.Row(0, FileTypes.OfName(row?.Name), row?.When ?? 0), 1, full: false);
+        void ShowWhole(RecoverRow row)
+        {
+            PreviewHint.Visibility = Visibility.Collapsed;
+            if (row.Bytes <= 0) return;
+            _complete = true;
+            DamagePanel.Visibility = Visibility.Visible;
+            DamageMap.ShowDamage(row.Bytes, _ranges, Intact);
+            PlaceDamage();
+        }
+
+        /// <summary>What is there of a file, in the green of the complete ones.</summary>
+        static Brush Intact => V.Res("SuccessFill");
 
         /// <summary>The file as a map of squares while that is all there is to show, as a thin bar under a picture of what is left.</summary>
         void PlaceDamage()
         {
-            bool small = PartView.Content != null;
-            PartRow.Height = small || _mapped == null ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            DamageRow.Height = small || _mapped == null || _ranges.Length == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            bool small = PartView.Content != null || _awaited, located = _ranges.Length > 0 || _complete, map = located && !small;
+            PartRow.Height = small || _mapped == null && !_complete ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            DamageRow.Height = map ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
             bool narrow = SideParts.ActualWidth < Narrow;
             Facts.Visibility = small && _mapped != null && (narrow || SideParts.ActualHeight < 480) ? Visibility.Collapsed : Visibility.Visible;
-            if (_mapped == null) return;
-            bool located = _ranges.Length > 0;
-            DamageMap.Visibility = located && !small ? Visibility.Visible : Visibility.Collapsed;
+            if (_mapped == null && !_complete) return;
+            DamageMap.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
             DamageBar.Visibility = located && small ? Visibility.Visible : Visibility.Collapsed;
-            RangeLine.Visibility = located ? Visibility.Visible : Visibility.Collapsed;
+            RangeLine.Visibility = _ranges.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             PrevRange.Content = narrow ? "‹" : Words.Get("Previous");
             NextRange.Content = narrow ? "›" : Words.Get("Next");
             DamageKeys.Children.Clear();
             void KeyOf(string text, bool half)
             {
                 var sign = new Grid { Width = 11, Height = 11, Margin = V.Space(left: 14, right: 6), VerticalAlignment = VerticalAlignment.Center };
-                sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = half ? Ink(_detailed) : V.Res("Warning") });
+                sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = half ? Intact : V.Res("Warning") });
                 if (half) sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = V.Res("Warning"), Height = 5, VerticalAlignment = VerticalAlignment.Bottom });
                 var words = V.Text(text, brush: V.Res("Text2"));
                 words.VerticalAlignment = VerticalAlignment.Center;
@@ -267,10 +284,10 @@ namespace Spacetide.UI.Views
 
         void DamageMap_UnitChanged()
         {
-            if (_mapped == null) return;
-            DamageLegend.Text = _ranges.Length == 0 ? Words.Get("The check found damage but could not locate it within the file.")
+            if (_mapped == null && !_complete) return;
+            DamageLegend.Text = _ranges.Length == 0 && !_complete ? Words.Get("The check found damage but could not locate it within the file.")
                 : DamageMap.Visibility == Visibility.Visible ? string.Format(Words.Get("one square is {0}"), Format.Bytes(DamageMap.Unit)) : "";
-            DamageLegend.ToolTip = _mapped.Blanks.UnmappedFrom < _mapped.Written
+            DamageLegend.ToolTip = _mapped != null && _mapped.Blanks.UnmappedFrom < _mapped.Written
                 ? string.Format(Words.Get("Further zero ranges from byte {0} were counted without recording their positions."), _mapped.Blanks.UnmappedFrom.ToString("N0")) : null;
         }
 
@@ -312,25 +329,22 @@ namespace Spacetide.UI.Views
                 row.Source.PriorityChecks.Enqueue(row.Key);
         }
 
-        void Hint(string state, bool restore = false)
+        void Hint(string state)
         {
             PreviewHint.Visibility = Visibility.Visible;
             PreviewStatus.Text = state;
-            PreviewAction.Visibility = restore || _detailedState == RecoverState.NotChecked ? Visibility.Visible : Visibility.Collapsed;
+            PreviewAction.Visibility = _detailedState == RecoverState.NotChecked ? Visibility.Visible : Visibility.Collapsed;
             UpdatePreviewAction();
         }
 
         void UpdatePreviewAction()
         {
             if (PreviewHint.Visibility != Visibility.Visible || PreviewAction.Visibility != Visibility.Visible) return;
-            bool check = _detailedState == RecoverState.NotChecked;
-            bool paused = !_checkTask.IsCompleted && _checkPause?.Paused == true;
-            PreviewAction.Content = !check ? Words.Get("Restore…") : paused ? Words.Get("Resume file checks") : Words.Get("Check now");
-            PreviewAction.ToolTip = check ? null : RestoreRefused();
-            PreviewAction.IsEnabled = check ? CheckBtn.IsEnabled : PreviewAction.ToolTip == null;
+            PreviewAction.Content = Words.Get(!_checkTask.IsCompleted && _checkPause?.Paused == true ? "Resume file checks" : "Check now");
+            PreviewAction.IsEnabled = CheckBtn.IsEnabled;
         }
 
-        void Enlarge_Click(object sender, RoutedEventArgs e)
+        void PreviewAction_Click(object sender, RoutedEventArgs e)
         {
             if (_detailed == null) return;
             if (_detailed.State == RecoverState.NotChecked && !_checkTask.IsCompleted && _checkPause?.Paused == true)
@@ -338,6 +352,11 @@ namespace Spacetide.UI.Views
             OpenFile(_detailed);
         }
 
+        void Open_Click(object sender, RoutedEventArgs e) => OpenFile(_detailed);
+
+        void Enlarge_Click(object sender, RoutedEventArgs e) => ShowLarge();
+
+        /// <summary>A double click, or Enter: the file in its own program, larger here where that cannot be, or the question where to restore it.</summary>
         async void OpenFile(RecoverRow row)
         {
             if (row == null || row != _detailed || _detached) return;
@@ -346,25 +365,29 @@ namespace Spacetide.UI.Views
                 if (!_demo && CheckBtn.IsEnabled && _checkPause?.Paused != true) StartCheck(new List<RecoverRow> { row });
                 return;
             }
-            if (!RecoverStates.Complete(row.State) && !RecoverStates.Partial(row.State)) return;
+            bool restores = RecoverStates.Complete(row.State) || row.State == RecoverState.Partly;
+            if (!restores && !RecoverStates.Saved(row.State) && row.State != RecoverState.InBin) return;
             // A double click may beat the preview. Never open a different row if the selection changes meanwhile.
             var reading = _previewRead;
             await reading;
             if (_detached || !IsVisible || row != _detailed || reading != _previewRead) return;
-            if (_preview == null)
-            {
-                if (row.State != RecoverState.SavedInPart) Restore(new List<RecoverRow> { row });
-                return;
-            }
+            if (CanOpen(row) && await OpenInProgram(row)) return;
+            if (_detached || !IsVisible || row != _detailed) return;
+            if (_preview != null) ShowLarge();
+            else if (restores) Restore(new List<RecoverRow> { row });
+            else if (CanOpen(row)) _main.Toast(Words.Get("No other drive has room for a temporary copy. Restore the file to open it."));
+        }
+
+        void ShowLarge()
+        {
+            var row = _detailed;
+            if (row == null || _preview == null) return;
             var owner = Window.GetWindow(this);
             var window = Dialogs.NewWindow(owner, row.Name);
             var room = Dialogs.Room(owner);
             var head = Dialogs.Header(row.Name, window.Close, beside: V.Text(row.StateText, brush: ChosenState.Foreground));
             DockPanel.SetDock(head, Dock.Top);
-            var view = _preview();
-            if (view is TextBlock || view is DockPanel)
-                view = new ScrollViewer { Content = view, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Dialogs.Card(window, new DockPanel { Width = room.Width, Height = room.Height, Children = { head, view } });
+            Dialogs.Card(window, new DockPanel { Width = room.Width, Height = room.Height, Children = { head, _preview() } });
             window.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Escape) window.Close(); };
             Dialogs.ShowModal(window);
         }
@@ -381,7 +404,8 @@ namespace Spacetide.UI.Views
             var found = row.Source.Search;
             var free = row.Source.Free;
             RecoveryPreview part;
-            System.Windows.Media.Imaging.BitmapSource picture = null;
+            (System.Windows.Media.Imaging.BitmapSource, int)? picture = null;
+            bool bin = row.State == RecoverState.InBin, unread = false;
 #if TESTS
             if (_madeUpPreview != null)
             {
@@ -391,7 +415,7 @@ namespace Spacetide.UI.Views
                 return;
             }
 #endif
-            if (found == null || (row.Found >= 0 ? free == null : result == null))
+            if (!bin && (found == null || (row.Found >= 0 ? free == null : result == null)))
             {
                 part = null;
                 Show();
@@ -404,61 +428,83 @@ namespace Spacetide.UI.Views
                 await Task.Delay(120, token);
                 part = await Task.Run(() =>
                 {
-                    var made = Recovery.PreviewOf(found, row.File, free, row.Found, row.Name, result, token);
+                    var made = bin ? Recovery.PreviewOf(row.BinItem.Data, row.Name, token) : Recovery.PreviewOf(found, row.File, free, row.Found, row.Name, result, token);
                     if (made?.Picture != null) picture = PartPhoto.Read(made.Picture);
                     return made;
                 });
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is InvalidDataException ||
-                                       ex is UnauthorizedAccessException || ex is ArgumentException || ex is OverflowException || ex is OutOfMemoryException)
+                                       ex is UnauthorizedAccessException || ex is ArgumentException || ex is FormatException || ex is OverflowException || ex is OutOfMemoryException)
             {
                 part = null;
+                unread = true;
             }
             if (!_detached && !token.IsCancellationRequested && row.Source.Search == found) Show();
 
             void Show()
             {
-                // Only the current selection owns a full preview. A partial file can also appear on the saved-files card.
+                // Only the current selection owns a full preview.
                 double top = part?.Top ?? 1;
                 bool partial = _mapped != null;
-                if (picture != null)
+                _awaited = false;
+                if (picture is { } read)
                 {
                     part = null;   // the encoded file need not live as long as the picture
-                    _preview = () => new PartPhoto(picture, top);
-                    if (partial) row.Look = () => new PartPhoto(picture, top, small: true);
+                    _preview = () => new PartPhoto(read, top);
                 }
-                else if (part?.Entries != null)
+                else if (part?.Entries != null) _preview = () => ArchiveView(part);
+                DamageMap.WordsAt = part?.WordsAt;
+                var view = _preview?.Invoke() ?? (string.IsNullOrWhiteSpace(part?.Text) ? null : StartOf(part));
+                PreviewHint.Visibility = Visibility.Collapsed;
+                if (view == null)
                 {
-                    _preview = () => ArchiveView(part);
-                    if (partial) row.Look = () => new ArchiveMap(part.Entries);
-                }
-                else if (part?.Text != null) _preview = () => TextView(part.Text, partial);
-                if (_preview == null)
-                {
-                    if (!partial) Hint(Words.Get("Unavailable"), restore: true);
+                    if (partial) PlaceDamage();
+                    else if (unread) Hint(Words.Get("Unavailable"));    // (not what was checked any more, or not to be read)
+                    else ShowWhole(row);
                     return;
                 }
-                PreviewHint.Visibility = Visibility.Collapsed;
-                Enlarge.Visibility = Visibility.Visible;
-                PartView.Content = _preview();
+                if (_complete) DamagePanel.Visibility = Visibility.Collapsed;
+                _complete = false;
+                Enlarge.Visibility = _preview != null ? Visibility.Visible : Visibility.Collapsed;
+                PartView.Content = view;
+                Visuals.Arrives(view);
                 if (picture != null && top < 1) ChosenWords.Text = Words.Get("This is the picture as it will be saved. It can only be read up to the first damaged part, so everything below that is missing.");
                 PlaceDamage();
                 PlaceScan();
             }
         }
 
-        static FrameworkElement TextView(string text, bool partial)
+        /// <summary>The first lines of a text, to know it by.</summary>
+        static FrameworkElement StartOf(RecoveryPreview part)
         {
-            var words = V.Text(text);
-            words.FontFamily = new System.Windows.Media.FontFamily("Consolas");
-            words.TextWrapping = TextWrapping.Wrap;
-            if (!partial) return words;
-            var title = V.Text(Words.Get("Around the first damaged part"), "PaneTitle");
+            var text = V.Text(part.Text + (part.GoesOn ? "\n…" : ""));
+            text.FontFamily = new System.Windows.Media.FontFamily("Consolas");
+            text.TextWrapping = TextWrapping.Wrap;
+            if (!part.GoesOn) return text;
+            var title = V.Text(Words.Get("Start of the file"), "PaneTitle");
             title.Margin = V.Space(bottom: 6);
             DockPanel.SetDock(title, Dock.Top);
-            return new DockPanel { Children = { title, words } };
+            return new DockPanel { Children = { title, text } };
         }
+
+        /// <summary>The parts of a document by the names people know them by, in the folders of the map.</summary>
+        static (string Name, long Bytes, bool Missing)[] PartNames((string Name, long Bytes, bool Missing)[] entries) => entries.Select(entry =>
+        {
+            var (kind, number) = DocumentParts.Of(entry.Name);
+            string file = entry.Name.Substring(entry.Name.LastIndexOf('/') + 1);
+            string Numbered(string group, string one) => Words.Get(group) + "/" + string.Format(Words.Get(one), number);
+            return (kind switch
+            {
+                DocumentParts.Kind.Text => Words.Get("Text") + "/" + Words.Get("Text"),
+                DocumentParts.Kind.Sheet => Numbered("Sheets", "Sheet {0}"),
+                DocumentParts.Kind.Slide => Numbered("Slides", "Slide {0}"),
+                DocumentParts.Kind.Picture => Words.Get("Images") + "/" + file,
+                _ => Words.Get("Other") + "/" + file,
+            }, entry.Bytes, entry.Missing);
+        }).ToArray();
+
+        static ArchiveMap MapOf(RecoveryPreview part) => new ArchiveMap(part.Document ? PartNames(part.Entries) : part.Entries, part.Document, part.WordsIn);
 
         sealed class MissingEntry
         {
@@ -466,10 +512,11 @@ namespace Spacetide.UI.Views
             public string Folder { get; internal set; }
             public string SizeText => Format.Bytes(Bytes);
             internal long Bytes;
-            public ItemSymbol Icon => ItemSymbol.File(FileTypes.OfName(Name));
+            internal FileCategory Kind;
+            public ItemSymbol Icon => ItemSymbol.File(Kind);
             public double BarShare { get; internal set; }
             public double BarWithin => 0;
-            public Brush BarInk => ShareBars.BehindRows ? ShareBars.Row(0, FileTypes.OfName(Name)) : null;
+            public Brush BarInk => ShareBars.BehindRows ? ShareBars.Row(0, Kind) : null;
         }
 
         FrameworkElement ArchiveView(RecoveryPreview part)
@@ -479,21 +526,22 @@ namespace Spacetide.UI.Views
             key.VerticalAlignment = VerticalAlignment.Center;
             var sign = new Border { Width = 11, Height = 11, BorderThickness = new Thickness(1.5), BorderBrush = V.Res("Warning"), Margin = V.Space(right: 7), VerticalAlignment = VerticalAlignment.Center };
             var legend = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { sign, key } };
-            var missing = part.Entries.Where(entry => entry.Missing).OrderByDescending(entry => entry.Bytes).Select(entry =>
+            var map = MapOf(part);
+            var missing = map.Entries.Where(entry => entry.Missing).OrderByDescending(entry => entry.Bytes).Select(entry =>
             {
                 int slash = entry.Name.LastIndexOf('/');
-                return new MissingEntry { Name = entry.Name.Substring(slash + 1), Folder = slash < 0 ? "" : entry.Name.Substring(0, slash).Replace('/', '\\'), Bytes = entry.Bytes };
+                return new MissingEntry { Name = entry.Name.Substring(slash + 1), Folder = slash < 0 ? "" : entry.Name.Substring(0, slash).Replace('/', '\\'), Bytes = entry.Bytes, Kind = map.KindOf(entry.Name) };
             }).ToList();
             var head = V.Text("", "PaneTitle");
             head.Text = string.Format(Words.Get(missing.Count == 1 ? "1 entry is missing" : "{0} entries are missing"), missing.Count.ToString("N0"));
             var total = V.Text(Format.Bytes(missing.Sum(entry => entry.Bytes)), brush: V.Res("Text2"));
             total.Margin = V.Space(left: 14);
-            var table = missing.Count > 0 ? MissingTable(missing) : new ListView();
+            var table = missing.Count > 0 ? MissingTable(missing, folders: !part.Document) : new ListView();
             var grid = new Grid();
             foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) grid.RowDefinitions.Add(new RowDefinition { Height = height });
             FrameworkElement[] parts =
             {
-                new Grid { Margin = V.Space(bottom: 6), Children = { title, legend } }, new ArchiveMap(part.Entries),
+                new Grid { Margin = V.Space(bottom: 6), Children = { title, legend } }, map,
                 new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(top: 10, bottom: 2), Children = { head, total } }, table,
             };
             for (int i = 0; i < parts.Length; i++)
@@ -506,17 +554,17 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>The entries that are gone; a click on a heading sorts them.</summary>
-        static ListView MissingTable(List<MissingEntry> entries)
+        static ListView MissingTable(List<MissingEntry> entries, bool folders)
         {
             const double Rows = 3.5;
             var names = Core.Organize.Organizer.LogicalComparer.Instance;
             long largest = Math.Max(1, entries.Max(entry => entry.Bytes));
             foreach (var entry in entries) entry.BarShare = entry.Bytes / (double)largest;
-            return new SmallTable<MissingEntry>(Words.Get("Missing entries"), entries) { ItemContainerStyle = V.StyleOf("BarRow"), MaxHeight = 28 + 28 * Rows, Margin = V.Space(left: -10, right: -14) }
+            var table = new SmallTable<MissingEntry>(Words.Get("Missing entries"), entries) { ItemContainerStyle = V.StyleOf("BarRow"), MaxHeight = 28 + 28 * Rows, Margin = V.Space(left: -12, right: -14) }
                 .Column(Words.Get("Name"), 260, nameof(MissingEntry.Name), all => all.OrderBy(entry => entry.Name, names), icon: nameof(MissingEntry.Icon))
-                .Column(Words.Get("Size"), 90, nameof(MissingEntry.SizeText), all => all.OrderBy(entry => entry.Bytes), number: true)
-                .Column(Words.Get("Folder in the archive"), 220, nameof(MissingEntry.Folder), all => all.OrderBy(entry => entry.Folder, names))
-                .SortedBy(nameof(MissingEntry.SizeText), descending: true);
+                .Column(Words.Get("Size"), 90, nameof(MissingEntry.SizeText), all => all.OrderBy(entry => entry.Bytes), number: true);
+            if (folders) table.Column(Words.Get("Folder in the archive"), 220, nameof(MissingEntry.Folder), all => all.OrderBy(entry => entry.Folder, names));
+            return table.SortedBy(nameof(MissingEntry.SizeText), descending: true);
         }
 
         // ------------------------------------------------------------------ what was just saved
@@ -528,7 +576,7 @@ namespace Spacetide.UI.Views
 
             internal readonly FrameworkElement View;
 
-            internal SavedFiles(MainWindow main, List<RecoverRow> rows, int whole, int partial, string folder, TimeSpan took, Action close)
+            internal SavedFiles(MainWindow main, List<RecoverRow> rows, int whole, int partial, string folder, TimeSpan took, Func<RecoverRow, Task<FrameworkElement>> look, Action close)
             {
                 string at = whole > 0 ? folder : Path.Combine(folder, Recovery.NotCompleteFolder);
                 var title = V.Text(whole == 0 ? string.Format(Words.Get(partial == 1 ? "Saved 1 partial file" : "Saved {0} partial files"), partial.ToString("N0"))
@@ -565,7 +613,8 @@ namespace Spacetide.UI.Views
                 Say(partial == 0 ? Words.Get("Each file was read back after it was written, and matches what was read from the drive.")
                     : whole == 0 ? Words.Get("Saved apart from your complete files, so you can tell them apart.")
                     : string.Format(Words.Get("The partial files are in “{0}”, apart from your complete files, so you can tell them apart."), Recovery.NotCompleteFolder));
-                if (partial > 0) AddPartial(body, rows, Path.Combine(folder, Recovery.NotCompleteFolder));
+                AddLooks(body, rows, look);
+                if (partial > 0) AddNote(body, Path.Combine(folder, Recovery.NotCompleteFolder));
                 DockPanel.SetDock(head, Dock.Top);
                 View = new DockPanel { Children = { head, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = body } } };
             }
@@ -574,37 +623,58 @@ namespace Spacetide.UI.Views
             internal static string Note;        // (a made-up one, for pictures)
 #endif
 
-            static void AddPartial(StackPanel body, List<RecoverRow> rows, string folder)
+            /// <summary>What came back, to look at: partial files first, then complete pictures, as many as there is room for.</summary>
+            static void AddLooks(StackPanel body, List<RecoverRow> rows, Func<RecoverRow, Task<FrameworkElement>> look)
             {
-                // one or two are shown as they are now; of more, the note says all there is to say
-                var parts = rows.Where(row => row.State == RecoverState.SavedInPart).ToList();
+                const int Most = 4;
+                var shown = rows.Where(row => row.State == RecoverState.SavedInPart && CanShow(row)).OrderByDescending(IsSavedPicture)
+                    .Concat(rows.Where(row => row.State == RecoverState.Restored && IsSavedPicture(row))).Take(Most).ToList();
+                var parts = rows.Where(row => row.State == RecoverState.SavedInPart).Take(3).ToList();
+                var tiles = new Grid { Margin = V.Space(top: 10) };
+                int across = shown.Count > 1 ? 2 : 1;
+                for (int i = 0; i < across; i++)
+                {
+                    if (i > 0) tiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+                    tiles.ColumnDefinitions.Add(new ColumnDefinition());
+                }
+                var fill = new List<(RecoverRow Row, CameBackTile Tile)>();
+                void Add(RecoverRow row, CameBackTile tile, int place)
+                {
+                    if (place % across == 0) tiles.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    tile.Margin = V.Space(top: place < across ? 0 : 12);
+                    Says(tile, row);
+                    Grid.SetRow(tile, place / across);
+                    Grid.SetColumn(tile, place % across * 2);
+                    tiles.Children.Add(tile);
+                }
+                foreach (var row in shown)
+                {
+                    var tile = new CameBackTile(shown.Count > 2 ? 150 : 215, Words.Get("Loading"));
+                    Add(row, tile, fill.Count);
+                    fill.Add((row, tile));
+                }
+                // (of one or two there is room for the names of those that cannot be shown too; of more, the note says it)
                 if (parts.Count <= 2)
                 {
-                    var pictures = new Grid { Margin = V.Space(top: 10) };
-                    foreach (var row in parts)
+                    int place = (fill.Count + across - 1) / across * across;
+                    foreach (var row in parts.Where(row => !shown.Contains(row)))
                     {
-                        if (pictures.Children.Count > 0) pictures.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-                        pictures.ColumnDefinitions.Add(new ColumnDefinition());
-                        var name = V.Text(row.Name);
-                        name.FlowDirection = FlowDirection.LeftToRight;
-                        name.TextTrimming = TextTrimming.CharacterEllipsis;
-                        var share = V.Text(row.Share >= 0 ? Format.Percent(row.Share / 100.0, 0) : "", weight: FontWeights.SemiBold);
-                        var sign = new StateSign { Mark = SignMark.Part, Ink = V.Res("Warning"), Margin = V.Space(left: 12, right: 7) };
-                        var end = new StackPanel { Orientation = Orientation.Horizontal, Children = { sign, share } };
-                        DockPanel.SetDock(end, Dock.Right);
-                        var line = new DockPanel { Margin = V.Space(top: 7), Children = { end, name } };
-                        DockPanel.SetDock(line, Dock.Bottom);
-                        var one = new DockPanel { Children = { line } };
-                        if (row.Look?.Invoke() is FrameworkElement look)
-                        {
-                            look.Height = 215;
-                            one.Children.Add(look);
-                        }
-                        Grid.SetColumn(one, pictures.ColumnDefinitions.Count - 1);
-                        pictures.Children.Add(one);
+                        var tile = new CameBackTile(0);
+                        Add(row, tile, place++);
                     }
-                    body.Children.Add(pictures);
                 }
+                if (tiles.Children.Count == 0) return;
+                body.Children.Add(tiles);
+                Fill();
+
+                async void Fill()
+                {
+                    foreach (var (row, tile) in fill) tile.Shows(await look(row));
+                }
+            }
+
+            static void AddNote(StackPanel body, string folder)
+            {
                 string note = null;
 #if TESTS
                 note = Note;

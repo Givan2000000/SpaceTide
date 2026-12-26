@@ -84,6 +84,9 @@ namespace Spacetide.UI.Views
         FileTree _tree;
         int _version = -1, _scope = -1, _sizeFormat;
         (int Scope, int Kinds, string Age, string Search, int SizeFormat) _asked;   // what the columns were measured for
+        bool _outdated;    // the filters changed, and what passes them is still looked for
+        string _place;     // the location listed
+        double _at;        // how far down its list was, for the scan after this one
         FileDateStyle _fileDates;
         CancellationTokenSource _cts;
         bool _ready;
@@ -314,7 +317,12 @@ namespace Spacetide.UI.Views
                 }
                 return;
             }
-            var chosen = same ? PickedNodes() : null;
+            // something was deleted, or it was scanned again: the list stays where it is
+            string place = AppState.I.BrowseTarget;
+            if (t == _tree && t.Version == _version || place != _place) _at = 0;
+            else if (_rows.Count > 0) _at = GridColumns.ScrollOf(List)?.VerticalOffset ?? 0;
+            _place = place;
+            var chosen = t == _tree && scope == _scope ? PickedNodes() : null;   // (what is left keeps its number)
             if (_tree != t) _asked = default;
             if (_tree != t || _version != t.Version || _scope != scope)
             {
@@ -340,7 +348,8 @@ namespace Spacetide.UI.Views
             var token = _cts.Token;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             using var loading = Loading.Begin(this, Words.Get("Finding the largest files"));
-            var found = sortOnly && _found != null && same ? _found : null;
+            if (!sortOnly) _outdated = true;
+            var found = sortOnly && _found != null && same && !_outdated ? _found : null;
             IList<int> files = null;
             string problem = query.Problem;
             try
@@ -370,6 +379,12 @@ namespace Spacetide.UI.Views
             bool filtered = kinds != 0 || age != null || search.Length > 0;
             bool lit = found == null || found != _found;
             ShowRows(problem == null ? found : new Found(), files, chosen);
+            _outdated = false;
+            if (_at > 0)
+            {
+                List.UpdateLayout();
+                GridColumns.ScrollOf(List)?.ScrollToVerticalOffset(_at);
+            }
             var asked = (scope, kinds, age, search, _sizeFormat);
             if (lit) _columns.ContentChanged(sameList: asked.Equals(_asked));   // (in another order they are the same files, and no column moves)
             _asked = asked;

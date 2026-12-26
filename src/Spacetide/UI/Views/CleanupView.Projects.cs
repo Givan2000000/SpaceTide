@@ -119,6 +119,9 @@ namespace Spacetide.UI.Views
                 _sourceTree = initial;
                 NameSource();
             }
+            // a newer scan of the same place takes over
+            else if (AppState.I.Tree is FileTree open && open != _sourceTree && _sourceTree != null && open.ScannedAt >= _sourceTree.ScannedAt && ToolFileSource.IndexedFolders(open, _source) is int[] { Length: 1 } at)
+                (_sourceTree, _sourceNode) = (open, at[0]);
             _sourceTree = IgnoredPaths.Current.Apply(_sourceTree);
             var t = _sourceTree;
             if (!force && t == _searched && t != null && t.Version == _version) return;

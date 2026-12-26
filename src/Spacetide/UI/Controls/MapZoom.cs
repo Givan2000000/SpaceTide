@@ -106,11 +106,11 @@ namespace Spacetide.UI.Controls
             if (Within(folder) && _tree.ChildCount[folder] > 0) Go(folder);
         }
 
-        /// <summary>After a deletion: the folder shown, or the nearest one around it that is left.</summary>
+        /// <summary>After a deletion: the folder shown, or the nearest one around it that still has something in it.</summary>
         internal void StayAlive()
         {
             int was = At;
-            while (On && !_tree.IsAlive(At)) At = _tree.Parent[At];
+            while (On && (!_tree.IsAlive(At) || _tree.ChildCount[At] == 0)) At = _tree.Parent[At];
             if (At != was) Say();
         }
 

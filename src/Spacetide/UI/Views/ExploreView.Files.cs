@@ -17,7 +17,7 @@ namespace Spacetide.UI.Views
     {
         const int MostPicked = 5000;   // (WPF keeps an object for every row picked: more than that belong on a page with a list)
 
-        const int MostOpened = 15;     // (files opened with one Enter, as many as File Explorer opens)
+        internal const int MostOpened = 15;     // (files opened with one Enter, as many as File Explorer opens)
 
         void InitFiles()
         {

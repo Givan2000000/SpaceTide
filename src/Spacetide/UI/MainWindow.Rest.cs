@@ -52,20 +52,28 @@ namespace Spacetide.UI
                 if (Controls.MemoryReadout.Read(out _) - _ownAtRest > Leftovers) _ = TidyAfterSave(false);
                 return;
             }
-            bool open = OwnedWindows.Count > 0;
-            if (GC.GetTotalMemory(false) - _managedAtRest > Leftovers || _heldByWindow && !open)
+            bool open = OwnedWindows.Count > 0, closed = !IsVisible;
+            // (once more after the window closed, whatever .NET counts: most of a scan is memory it does not know of)
+            if (closed || GC.GetTotalMemory(false) - _managedAtRest > Leftovers || _heldByWindow && !open)
             {
                 _heldByWindow = open;
-                Task.Run(Collect);
+                Task.Run(() => Collect(closed));
             }
             _rest.Interval = Away;
             _rest.Start();
         }
 
-        static void Collect()
+        static void Collect(bool closed = false)
         {
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+            if (closed)
+            {
+                // a page that was still in use as the window closed goes with the second pass, and its scan with it (nobody waits for it now)
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                TrimWorkingSet();
+            }
             _managedAtRest = GC.GetTotalMemory(false);
         }
     }

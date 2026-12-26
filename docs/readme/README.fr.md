@@ -184,7 +184,7 @@ Le [guide d’utilisation](../user-guide.md) montre chaque page avec des exemple
 
 <a id="suite"></a>
 
-## Une seule petite application au lieu d’un dossier plein d’outils
+## La seule application dont vos disques auront besoin
 
 | Pour | Beaucoup installent | SpaceTide propose |
 | --- | --- | --- |

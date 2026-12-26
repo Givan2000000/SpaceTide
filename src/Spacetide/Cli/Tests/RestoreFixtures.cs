@@ -41,6 +41,7 @@ namespace Spacetide.Cli
             InFreeSpace(Path.Combine(dir, "found"), check);
             UnreadableFreeCluster(check);
             FoundNames(check);
+            DocumentTexts(check);
             AroundDeletedFiles(check);
             Bin(Path.Combine(dir, "bin"), check);
         }
@@ -71,6 +72,63 @@ namespace Spacetide.Cli
         }
 
         /// <summary>What files found in free space say of themselves (FoundMeta), kind by kind, on made-up files.</summary>
+        /// <summary>A document is shown by its parts, each with its first words for the tip; one that holds none, or is cut off, says what there is.</summary>
+        static void DocumentTexts(Action<bool, string> check)
+        {
+            byte[] Bytes((string Name, string Xml)[] parts)
+            {
+                var ms = new MemoryStream();
+                using (var package = System.IO.Packaging.Package.Open(ms, FileMode.Create))
+                    foreach (var (name, xml) in parts)
+                        using (var s = package.CreatePart(new Uri(name, UriKind.Relative), "application/xml", System.IO.Packaging.CompressionOption.Normal).GetStream())
+                        {
+                            var bytes = Encoding.UTF8.GetBytes(xml);
+                            s.Write(bytes, 0, bytes.Length);
+                        }
+                return ms.ToArray();
+            }
+            RecoveryPreview Make(string file, params (string Name, string Xml)[] parts) => Recovery.PreviewOf(file, Bytes(parts), default);
+            string Words(RecoveryPreview seen, string part) => seen.WordsIn(Array.FindIndex(seen.Entries, entry => entry.Name == part));
+            const string W = "xmlns:w=\"urn:w\"", O = "xmlns:text=\"urn:t\"";
+            var letter = Make("letter.docx", ("/word/document.xml", $"<w:document {W}><w:body><w:p><w:r><w:t>Dear Anna,</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">see you </w:t></w:r><w:r><w:instrText>PAGE</w:instrText><w:t>Süd</w:t><w:tab/><w:t>9:30</w:t></w:r></w:p></w:body></w:document>"),
+                ("/word/styles.xml", "<a>not the text</a>"));
+            string said = Words(letter, "word/document.xml");
+            check(letter.Document && letter.Entries.All(entry => !entry.Missing) && Words(letter, "word/styles.xml") == null && said == "Dear Anna,\nsee you Süd 9:30", "the text of a Word file: \"" + said + "\"");
+            string end = string.Concat(Enumerable.Repeat("<w:p><w:t>" + new string('x', 5000) + "</w:t></w:p>", 400));
+            said = Words(Make("long.docx", ("/word/document.xml", $"<w:document {W}>{end}</w:document>")), "word/document.xml");
+            check(said.Split('\n').Length == 6 && said.Length < 700, $"the words of a long document stay a few short lines: {said.Length} letters");
+            said = Words(Make("sums.xlsx", ("/xl/sharedStrings.xml", "<sst><si><t>Rent</t></si><si><r><t>Gas and </t></r><r><t>water</t></r></si></sst>"),
+                ("/xl/worksheets/sheet1.xml", "<worksheet><sheetData><row><c t=\"s\"><v>0</v></c><c><f>1+1</f><v>950</v></c></row><row r=\"4\"><c r=\"A4\" t=\"s\"><v>1</v></c><c r=\"C4\"><v>80.1</v></c><c r=\"D4\" t=\"s\"><v>7</v></c></row></sheetData></worksheet>")), "xl/worksheets/sheet1.xml");
+            check(said == "Rent · 950\nGas and water · 80.1 · …", "the cells of an Excel file: \"" + said + "\"");
+            string Slide(string words) => $"<sld><p><r><t>{words}</t></r></p></sld>";
+            said = Words(Make("talk.pptx", ("/ppt/slides/slide10.xml", Slide("ten")), ("/ppt/slides/slide2.xml", Slide("two"))), "ppt/slides/slide10.xml");
+            check(said == "ten" && DocumentParts.Of("ppt/slides/slide10.xml") == (DocumentParts.Kind.Slide, 10), "a slide of a PowerPoint file: \"" + said + "\"");
+            said = Words(Make("letter.odt", ("/content.xml", $"<office {O}><text:h>Title</text:h><text:p>two<text:s/>words <text:span>here</text:span></text:p></office>")), "content.xml");
+            check(said == "Title\ntwo words here", "the text of an OpenDocument file: \"" + said + "\"");
+            check(Words(Make("cut.docx", ("/word/document.xml", $"<w:document {W}><w:p><w:t>first</w:t></w:p><w:p><w:t>sec")), "word/document.xml")?.StartsWith("first") == true, "a text that breaks off is shown up to there");
+            // a list of contents that leads nowhere, and a row that names one long text again and again
+            var damaged = Bytes(new[] { ("/word/document.xml", $"<w:document {W}><w:p><w:t>lost</w:t></w:p></w:document>") });
+            for (int at = 0; at < damaged.Length - 46; at++)
+                if (damaged[at] == 'P' && damaged[at + 1] == 'K' && damaged[at + 2] == 1 && damaged[at + 3] == 2) damaged[at + 45] = 0xF0;
+            var astray = Recovery.PreviewOf("letter.docx", damaged, default);
+            check(astray?.Entries.Any(entry => entry.Name == "word/document.xml") == true && Words(astray, "word/document.xml") == null, "a list of contents that leads outside the file shows no words");
+            string cells = string.Concat(Enumerable.Repeat("<c t=\"s\"><v>0</v></c>", 40_000));
+            long before = GC.GetTotalMemory(true);
+            said = Words(Make("rows.xlsx", ("/xl/sharedStrings.xml", "<sst><si><t>" + new string('y', 900_000) + "</t></si></sst>"),
+                ("/xl/worksheets/sheet1.xml", "<worksheet><sheetData><row>" + cells + "</row></sheetData></worksheet>")), "xl/worksheets/sheet1.xml");
+            check(said.Length <= 101 && GC.GetTotalMemory(false) - before < 64 << 20, $"a row that names a long text many times stays one short line: {said.Length} letters");
+            // only the first megabyte of a part is read: here it ends in the middle of "&amp;"
+            said = Words(Make("cut.xlsx", ("/xl/sharedStrings.xml", "<sst><si><t>Rent</t></si><si><t>" + new string('z', (1 << 20) - 35) + "&amp;</t></si></sst>"),
+                ("/xl/worksheets/sheet1.xml", "<worksheet><sheetData><row><c t=\"s\"><v>0</v></c><c><v>950</v></c></row></sheetData></worksheet>")), "xl/worksheets/sheet1.xml");
+            check(said == "Rent · 950", "texts that are cut off in the middle of a letter still name the cells before: \"" + said + "\"");
+            var start = Recovery.PreviewOf("list.txt", Encoding.UTF8.GetBytes(string.Join("\n", Enumerable.Range(1, 40))), default);
+            check(start.Text == string.Join("\n", Enumerable.Range(1, 12)) && start.GoesOn, "of a long text its first lines are shown");
+            start = Recovery.PreviewOf("list.txt", Encoding.UTF8.GetBytes("one\r\ntwo\r\n"), default);
+            check(start.Text == "one\r\ntwo" && !start.GoesOn, "a short text is shown whole");
+            start = Recovery.PreviewOf("list.txt", Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(1, 12).Select(i => i + "\n"))), default);
+            check(start.Text.EndsWith("12") && !start.GoesOn, "a text of just that many lines does not go on");
+        }
+
         static void FoundNames(Action<bool, string> check)
         {
             string title;

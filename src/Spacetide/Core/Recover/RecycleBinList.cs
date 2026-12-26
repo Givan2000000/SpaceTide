@@ -24,6 +24,8 @@ namespace Spacetide.Core.Recover
             public long RecycledAt;     // FILETIME, UTC
             public bool Present;        // its "$R" is there: it can be put back
             public bool IsFolder;
+            /// <summary>The item itself, beside its note.</summary>
+            internal string Data => Path.Combine(Path.GetDirectoryName(Note), "$R" + Path.GetFileName(Note).Substring(2));
         }
 
         public sealed class Result

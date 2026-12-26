@@ -2264,6 +2264,15 @@ namespace Spacetide.UI
             await Draw();
             check(page.ZoomFolderId == -1 && !map.Zoomed && ((TreeRow)page.TreeList.SelectedItem).TotalFraction == 1,
                 "Opening a scoped tree resets the zoom marker and the total percentage denominator.");
+            state.OpenExploreLocation(root);
+            state.Navigate(nested);
+            await Draw();
+            var (gone, stays) = (AppState.Again(tree, nested), AppState.Again(tree, archive));
+            tree.Remove(nested);
+            state.NotifyDataChanged();
+            await Draw();
+            check(state.Folder == folder && state.ExploreRoot == root && page.Locations.Target == state.BrowseTarget && gone(tree) == -1 && stays(tree) == archive,
+                "When the folder a chart shows is deleted, the chart goes to the folder above it and the location stays.");
             await CheckTreemapSpace(page, check);
         }
 

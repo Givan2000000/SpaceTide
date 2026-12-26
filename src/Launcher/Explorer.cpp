@@ -26,6 +26,7 @@ constexpr CLSID PasteClass = {0x9d87c608,0x50e3,0x49d8,{0xb7,0xdd,0xb3,0x4e,0x9f
 constexpr auto Registration = L"Software\\Classes\\CLSID\\{9D87C608-50E3-49D8-B7DD-B34E9F7B56E1}\\InprocServer32";
 LONG objects;
 constexpr DWORD limit = 32768;
+constexpr DWORD startup = 2500, handoff = 3000; // milliseconds File Explorer waits for a helper that starts, and for its answer
 
 struct Handle {
     HANDLE value;
@@ -104,20 +105,14 @@ HWND Listener(bool recover = false) noexcept
 }
 
 // Only recover an existing opt-in for this installation. Never run a registry
-// command or pass file names through the command line. Match ExplorerPaste.Status
-// and StartupAllowed, including the independent switch in Windows Startup apps.
+// command or pass file names through the command line. Match ExplorerPaste.CanWake.
+// The switch in Windows Startup apps is about sign-in only: a paste still starts the helper.
 bool CanWake(wchar_t* path, wchar_t* value) noexcept
 {
     constexpr auto run = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    constexpr auto approval = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
     constexpr auto name = L"SpaceTidePaste";
-    DWORD state[3], bytes = sizeof(state);
-    LSTATUS result = RegGetValueW(HKEY_CURRENT_USER, approval, name, RRF_RT_REG_BINARY, nullptr, state, &bytes);
-    if (result != ERROR_FILE_NOT_FOUND && (result != ERROR_SUCCESS || bytes < sizeof(DWORD) ||
-        (state[0] != 2 && state[0] != 6))) return false;
-
     DWORD n = GetModuleFileNameW(reinterpret_cast<HMODULE>(&__ImageBase), path, limit);
-    bytes = limit * sizeof(wchar_t);
+    DWORD bytes = limit * sizeof(wchar_t);
     if (!n || n >= limit || RegGetValueW(HKEY_CURRENT_USER, Registration, nullptr, RRF_RT_REG_SZ,
         nullptr, value, &bytes) != ERROR_SUCCESS || bytes != (n + 1) * sizeof(wchar_t) ||
         CompareStringOrdinal(path, -1, value, -1, TRUE) != CSTR_EQUAL || !Sibling(path)) return false;
@@ -138,25 +133,33 @@ HWND Wake() noexcept
     std::unique_ptr<wchar_t[]> path(new(std::nothrow) wchar_t[2 * limit]);
     if (!path || !CanWake(path.get(), path.get() + limit)) return nullptr;
     wchar_t command[] = L"SpaceTide.exe --wake-explorer-paste";
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    STARTUPINFOW info{};
+    info.cb = sizeof(info);
     PROCESS_INFORMATION child{};
-    ULONGLONG until = GetTickCount64() + 400;
-    if (!CreateProcessW(path.get(), command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &child)) return nullptr;
+    const ULONGLONG until = GetTickCount64() + startup;
+    if (!CreateProcessW(path.get(), command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &info, &child)) return nullptr;
     Handle process{child.hProcess};
     CloseHandle(child.hThread);
     // The message loop normally becomes idle just after it creates the listener.
     // Wake at that point rather than waiting out another scheduler tick. A different
     // thread can go idle first, so still find and validate the actual listener.
-    const ULONGLONG now = GetTickCount64();
-    if (now < until) WaitForInputIdle(process.value, static_cast<DWORD>(until - now > 50 ? 50 : until - now));
-    // Leave this paste entirely to Windows if startup is slow. The listener
-    // receives no request until Explorer invokes the command.
+    WaitForInputIdle(process.value, 50);
+    // It takes some 30 ms, and much longer only when nothing of it is in memory yet, as in the first paste after Windows
+    // started. Show the busy pointer then. Leave this paste entirely to Windows if the helper ends or takes too long. The
+    // listener receives no request until Explorer invokes the command.
+    HCURSOR pointer = nullptr;
+    HWND ready = nullptr;
     do {
-        if (HWND window = Listener())
-            return SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, nullptr) ? window : nullptr;
+        if (HWND window = Listener()) {
+            const ULONGLONG now = GetTickCount64();
+            if (SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                now + 50 < until ? static_cast<DWORD>(until - now) : 50, nullptr)) ready = window;
+            break;
+        }
+        if (!pointer) pointer = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     } while (GetTickCount64() < until && WaitForSingleObject(process.value, 10) == WAIT_TIMEOUT);
-    return nullptr;
+    if (pointer) SetCursor(pointer);
+    return ready;
 }
 
 HWND ExplorerFrame() noexcept
@@ -320,7 +323,7 @@ public:
             static_cast<DWORD>(wcslen(destination) * sizeof(wchar_t)), destination};
         DWORD_PTR accepted = 0;
         if (!SendMessageTimeoutW(listener, WM_COPYDATA, reinterpret_cast<WPARAM>(frame),
-            reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG | SMTO_BLOCK, 250, &accepted))
+            reinterpret_cast<LPARAM>(&packet), SMTO_ABORTIFHUNG | SMTO_BLOCK, handoff, &accepted))
             return FailedPaste(frame, ERROR_TIMEOUT);
         if (!accepted) return FailedPaste(frame, ERROR_RETRY);
         return S_OK;

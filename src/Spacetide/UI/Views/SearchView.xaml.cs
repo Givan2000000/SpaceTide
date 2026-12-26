@@ -212,6 +212,7 @@ namespace Spacetide.UI.Views
         /// <summary>What is in the box changed: the search follows once the typing pauses.</summary>
         internal void Typed()
         {
+            _kept = default;
             Stop();
             if (string.IsNullOrWhiteSpace(_box.Text) || _box.InvalidQuery) Run();
             else _typing.Start();
@@ -233,6 +234,8 @@ namespace Spacetide.UI.Views
                 _columns.ContentChanged();
                 return;
             }
+            if (_tree != null && PicksReady && List.PickedCount is > 0 and <= 5000)
+                _kept = (PickedNodes().Select(_tree.GetPath).ToArray(), t?.Target != _tree.Target || t == _scopeTree && t.Version == _scopeVersion ? -1 : List.PickedPlaces().First());
             if (t != _scopeTree)
             {
                 Stop();
@@ -248,6 +251,8 @@ namespace Spacetide.UI.Views
             _sort.UpdateHeaders();
             if (!_typing.IsEnabled && _box.Text.Trim().Length > 0) Run();   // (what is still being typed will use the new scan and folder)
         }
+
+        (string[] Paths, int At) _kept;   // what was chosen before the scan changed, and where the first of it stood; -1: only the place is another one
 
         void Clear()
         {
@@ -423,12 +428,28 @@ namespace Spacetide.UI.Views
                 _largest = tree.MetricOf(found.Largest);
                 // rows looked at before their turn came (a jump to the end within these moments), and bars drawn beside another largest one
                 _rows.Each(row => row.Settle(row.Place >= FirstFew));
+                PickAgain(tree, all);
                 if (pending && List.PickedCount == 1) Chosen?.Invoke();
                 FoundChanged?.Invoke();
             }
             catch (OperationCanceledException) { }
             catch (TimeoutException ex) { _main.Toast(Words.Get(ex.Message), kind: NoteKind.Problem); }
             finally { if (_rest == stop) _rest = null; }
+        }
+
+        /// <summary>After a refresh or a removal: what was chosen before is chosen again, or what stands in its place now.</summary>
+        void PickAgain(FileTree tree, List<int> all)
+        {
+            var (paths, at) = _kept;
+            _kept = default;
+            if (paths == null || List.PickedCount > 0 || all.Count == 0) return;
+            var was = new HashSet<int>(paths.Select(path => AppState.I.Find(tree, path)));
+            var places = Enumerable.Range(0, all.Count).Where(i => was.Contains(all[i])).ToList();
+            if (places.Count == 0 && at < 0) return;
+            List.PickOne(places.Count > 0 ? places[0] : Math.Min(at, all.Count - 1));
+            if (places.Count > 1) List.Pick(places);
+            List.ScrollIntoView(List.SelectedItem);
+            if (List.IsKeyboardFocusWithin) _main.KeysToRow(List);
         }
 
         /// <summary>What was found comes to so much.  What lies in a folder that was found too is counted with it, once.</summary>
@@ -596,6 +617,11 @@ namespace Spacetide.UI.Views
             if (nodes != null && !PicksReady) { e.Handled = true; return; }
             if (e.Key == Key.Escape || e.Key == Key.Up && keys == 0 && List.SelectedIndex == 0) _box.Focus();
             else if (e.Key == Key.Enter && keys == 0 && nodes.Count == 1) Open(nodes[0]);
+            else if (e.Key == Key.Enter && keys == 0 && nodes.Count > 1)   // (as in the list of folders)
+            {
+                if (Current && nodes.Count <= ExploreView.MostOpened && !nodes.Any(_tree.IsDir))
+                    foreach (int node in nodes) Open(node);
+            }
             else if (e.Key == Key.Delete && nodes.Count > 0 && Current)
             {
                 Used();

@@ -491,6 +491,8 @@ namespace Spacetide.UI
                     Order().Take(4).SequenceEqual(new[] { "Task 10", "Task 30", "Task 1", "Task 2" }) && WaitingRows.Rows.SelectedItems.Count == 2 &&
                     !WaitingRows.NextButton.IsEnabled && many[9].Place == "1" && many[0].Place == "3");
                 await Capture(Path.Combine(scratch, "fifty-picked.png"));
+                OrderQueue(new[] { busy }.Concat(_slots.Where(s => s.Waiting)).ToArray());
+                Check("A new order leaves out a task that has started meanwhile", _slots.Count(s => s == busy) == 1 && _slots.Count == _slots.Distinct().Count() && Order().Length == 50);
                 Check("Leaving with fifty tasks asks once, and Cancel keeps them", AskedToLeave("Cancel", "leaving-fifty.png") && _slots.Count(s => s.Waiting) == 50);
                 foreach (var one in many) one.Remove();
                 Check("An emptied queue leaves the list", WaitingRows.Visibility == Visibility.Collapsed && !_slots.Any(s => s.Waiting));

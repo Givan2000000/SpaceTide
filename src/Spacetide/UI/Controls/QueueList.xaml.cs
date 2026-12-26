@@ -165,6 +165,7 @@ namespace Spacetide.UI.Controls
                 var items = queue.ToArray();
                 return () =>
                 {
+                    if (_locked) return;
                     Scanned = results ?? Scanned;
                     foreach (var item in items) queue[item.Key] = item.Value;
                     Refresh();
@@ -240,7 +241,13 @@ namespace Spacetide.UI.Controls
             set
             {
                 _locked = value;
-                if (value) StopReading();
+                if (value)
+                {
+                    StopReading();
+                    // (an Undo that brings a cleared list back would do so in the middle of the work)
+                    if (_cleared) (Window.GetWindow(this) as MainWindow)?.EndUndo(ToolList.Cleared);
+                    _cleared = false;
+                }
                 _offered = null;   // (what the page itself takes away is in its result)
                 EnableTools();
             }
@@ -478,13 +485,18 @@ namespace Spacetide.UI.Controls
         void TakeOff()
         {
             if (!Files.IsEnabled || Files.PickedCount == 0) return;
+            int first = Files.PickedPlaces().Min();
             _remove(PickedNumbers().Select(number => _items[number]).ToArray());
             Refresh();
+            // the keyboard stays where the rows were; nothing is chosen there, as that would leave out the rest of the list
+            int next = Math.Min(first, _shown.Length - 1);
+            if (next >= 0) KeysTo(_items.Path(_shown[next]), scroll: true, hint: next);
         }
 
         /// <summary>Selects an item by its path, or the listed folder that holds it, as when it is clicked on the map.</summary>
         internal bool Choose(string path)
         {
+            if (_locked) return false;
             // A file may be listed as well as a folder that holds it. Choose
             // the exact item first, then the closest listed folder.
             int chosen = -1, longest = -1;
@@ -501,6 +513,15 @@ namespace Spacetide.UI.Controls
             Files.ScrollIntoView(_rows[chosen]);
             return true;
         }
+
+        bool _cleared;
+
+        /// <summary>Clear list says so, with an Undo.</summary>
+        internal void OfferCleared(MainWindow main) => Cleared += bringBack =>
+        {
+            _cleared = true;
+            main.Toast(ToolList.Cleared, Words.Get("Undo"), bringBack);
+        };
 
         void SelectNone_Click(object sender, RoutedEventArgs e) => Files.Pick(0, -1);
 

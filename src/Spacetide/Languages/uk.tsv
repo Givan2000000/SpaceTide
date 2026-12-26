@@ -364,7 +364,6 @@ Apps on	Програми на
 Archives	Архіви
 Archives & disk images	Архіви й образи дисків
 Archives in Downloads older than a year	Архіви в Downloads, старші за рік
-Around the first damaged part	Біля першої пошкодженої частини
 Arrange chart shortcuts	Впорядкувати ярлики діаграм
 Arrange chart shortcuts…	Впорядкувати ярлики діаграм…
 Arrange charts	Впорядкувати діаграми
@@ -2349,6 +2348,7 @@ No more copies	Копій більше немає
 No names change	Назви не змінюються
 No names change. Select “Include extension” to match the dot before the extension	Назви не змінюються. Увімкніть «Включити розширення», щоб знайти крапку перед розширенням
 No new paths to ignore. See Settings → Ignore list.	Немає нових шляхів, які слід ігнорувати. Див. Налаштування → Винятки.
+No other drive has room for a temporary copy. Restore the file to open it.	На жодному іншому диску немає місця для тимчасової копії. Відновіть файл, щоб відкрити його.
 No physical drive matches the selected locations.	Не знайдено фізичного диска, який відповідав би вибраним адресам.
 No recoverable file matched these locations.	Жоден файл, який можна відновити, не відповідає цим розташуванням.
 No restore points were found for this drive.	Для цього диска точок відновлення не знайдено.
@@ -3362,6 +3362,8 @@ Shared	Спільна
 Shared color presets	Спільні набори кольорів
 Sharp	Чітко
 Sharpness	Чіткість
+Sheet {0}	Аркуш {0}
+Sheets	Аркуші
 Shift	Shift
 Short	Короткий
 Shorter months use their last day.	У коротших місяцях це буде останній день.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Уже є в місці призн�
 Skips the folders of Windows and your apps, which may need their copies.	Пропускає теки Windows і ваших програм: їм їхні копії можуть бути потрібні.
 Slack cache	Кеш Slack
 Slate	Сланець
+Slide {0}	Слайд {0}
+Slides	Слайди
 Slowed down heavily to cool off	Сильно сповільнювався, щоб охолонути
 Slowed down to cool off	Сповільнювався, щоб охолонути
 Slower compression for files you rarely open.	Повільніше стискання файлів, які ви рідко відкриваєте.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Почати з {0} після назви
 Start at {0} before the name	Почати з {0} перед назвою
 Start in the tray at sign-in	Запускати в області сповіщень під час входу
 Start now	Почати зараз
+Start of the file	Початок файлу
 Start over in each folder	Заново в кожній теці
 Start page	Початкова сторінка
 Start scan	Почати сканування
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Цю теку збережено. {0}
 This history record is damaged.	Цей запис історії пошкоджено.
 This includes {0} your filters hide.	Сюди входить і приховане фільтрами: {0}.
 This is a file. Choose a folder.	Це файл. Виберіть теку.
+This is a temporary copy. Restore the file to keep it.	Це тимчасова копія. Відновіть файл, щоб зберегти його.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Це всередині дистрибутива Linux {0} (WSL 1). Його файли мають власні дані Linux, які втрачаються під час змін із Windows. Змінюйте це з Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Це всередині дистрибутива Linux {0} (WSL). SpaceTide лише переглядає там: Linux має власні правила щодо того, хто може змінювати файл, і нічого видаленого там не потрапляє до кошика. Змінюйте це з Linux.
 This is internal NTFS file-system data managed by Windows.	Це внутрішні дані файлової системи NTFS, якими керує Windows.

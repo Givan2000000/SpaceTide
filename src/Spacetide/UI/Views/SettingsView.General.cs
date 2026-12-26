@@ -21,7 +21,7 @@ namespace Spacetide.UI.Views
                 S.TrayAsked = true;   // chosen here: the first close does not ask
                 if (!v) S.StartInTray = false;
                 BackgroundTasks.Apply(startupChanged: stopStartup);
-                Dispatcher.BeginInvoke(new Action(Build));   // the rows that depend on it
+                Dispatcher.BeginInvoke(new Action(Rebuild));   // the rows that depend on it
             }));
 
         FrameworkElement SignInChoice() => Row("Start in the tray at sign-in",
@@ -32,7 +32,7 @@ namespace Spacetide.UI.Views
                 if (v && !S.TrayMode)
                 {
                     S.TrayMode = S.TrayAsked = true;
-                    Dispatcher.BeginInvoke(new Action(Build));
+                    Dispatcher.BeginInvoke(new Action(Rebuild));
                 }
                 BackgroundTasks.Apply(startupChanged: true);
             }));
@@ -73,14 +73,14 @@ namespace Spacetide.UI.Views
                     Toggle(S.ReopenLastScan, v =>
                     {
                         S.ReopenLastScan = v;
-                        Dispatcher.BeginInvoke(new Action(Build));
+                        Dispatcher.BeginInvoke(new Action(Rebuild));
                     })),
                 !S.ReopenLastScan ? null : Row("Refresh on startup",
                     "Brings your last scan up to date when SpaceTide opens.",
                     Toggle(S.UpdateAtStart != StartUpdate.Off, v =>
                     {
                         S.UpdateAtStart = v ? StartUpdate.Background : StartUpdate.Off;
-                        Dispatcher.BeginInvoke(new Action(Build));
+                        Dispatcher.BeginInvoke(new Action(Rebuild));
                     })),
                 !S.ReopenLastScan || S.UpdateAtStart == StartUpdate.Off ? null : Row("Show startup scan progress",
                     "Turn this off to look around while it updates.",
@@ -203,7 +203,7 @@ namespace Spacetide.UI.Views
         void CommandsChanged(string problem)
         {
             if (problem != null) _main.Toast(CopyStatus.Reason(problem), kind: NoteKind.Problem);
-            Dispatcher.BeginInvoke(new Action(Build));
+            Dispatcher.BeginInvoke(new Action(Rebuild));
         }
 
         void RestoreDefaults()
@@ -228,6 +228,7 @@ namespace Spacetide.UI.Views
             bool wasClassic = S.UseClassicLayout;
             bool stopStartup = S.StartInTray, ownLetters = S.Font.Length > 0 || S.OwnChartText != 0;
             Settings.Reset();
+            _main.SetKeys(S.Keys, S.KeyBar);   // the row at the bottom and the names of the keys
             IconThemes.Apply(S.Icons);
             _main.ApplySidebarColors();
             _main.RefreshStartupReminder();

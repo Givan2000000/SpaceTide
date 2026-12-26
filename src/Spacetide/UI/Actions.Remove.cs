@@ -89,7 +89,10 @@ namespace Spacetide.UI
             internal FileHistory History;
         }
 
-        static async void Remove(Window owner, FileTree shown, IList<int> nodes, Action after, bool permanent, bool ask)
+        static async void Remove(Window owner, FileTree shown, IList<int> nodes, Action after, bool permanent, bool ask) =>
+            await RemoveNow(owner, shown, nodes, after, permanent, ask);
+
+        static async Task RemoveNow(Window owner, FileTree shown, IList<int> nodes, Action after, bool permanent, bool ask)
         {
             var t = shown?.Source;   // Explore's filtered view: the files are the scan's
             var main = owner as MainWindow ?? Application.Current.MainWindow as MainWindow;
@@ -137,7 +140,7 @@ namespace Spacetide.UI
             }
             if (blocked > 0) going.Notes.Add(string.Format(Words.Get("Protected items skipped: {0}."), blocked.ToString("N0")));
             if (others.Count > 0) going.Notes.Add(string.Format(Words.Get(others.Count == 1 ? "{0} item was left out" : "{0} items were left out"), others.Count.ToString("N0")) + ". " + others[0]);
-            if (ask && (main != null && !await main.AnswerOn(page) || !Asked(owner, going, shown, ref permanent)) || Changed()) return;
+            if (ask && (main != null && !await main.AnswerOn(page) || !Asked(owner, going, shown, ref permanent))) return;
 
             string[] paths = going.Paths;
             bool frees = permanent;
@@ -147,12 +150,16 @@ namespace Spacetide.UI
                 foreach (string path in paths) places.Writes(path);
                 return places;
             });
-            if (turn != null)
+            if (turn == null)
+            {
+                if (Changed()) return;
+            }
+            else
             {
                 if (!await turn.Ready) return;
-                if (turn.Waited)
+                if (turn.Waited || S.Tree != t || t.Version != version)
                 {
-                    // what went ahead of it may have changed the items, and the scan may be a newer one
+                    // what went ahead of it may have changed the items, and the scan may be a newer one: also by the time the question is answered
                     var before = going;
                     going = await Again(main, page, before);
                     if (going == null) return;
@@ -181,8 +188,12 @@ namespace Spacetide.UI
             string done = permanent
                 ? gone.Files == 0 && !all ? null : string.Format(Words.Get(gone.Files == 1 ? "Deleted {0} file ({1}) in {2}" : "Deleted {0} files ({1}) in {2}"), gone.Files.ToString("N0"), Format.Bytes(gone.Bytes), Format.Duration(gone.Took))
                 : went.Count == 0 ? null : string.Format(Words.Get("Moved {0} to the Recycle Bin, {1}"), ToolList.Items(went.Count, went.Count(t.IsDir)), Format.Bytes(freed));
-            if (!permanent && went.Count > 0)
-                main?.RefreshAfterFileChanges(MainWindow.ChangedBins(going.Paths.Where((path, i) => gone.Items[i])));
+            void BinChanged()
+            {
+                if (!permanent && went.Count > 0)
+                    main?.RefreshAfterFileChanges(MainWindow.ChangedBins(going.Paths.Where((path, i) => gone.Items[i])));
+            }
+            if (gone.NoBin.Count == 0) BinChanged();   // (else after the question below, whose answer is for this scan)
             // a folder that went only in part has other sizes now
             if (permanent && !all && gone.Files > 0)
             {
@@ -197,12 +208,17 @@ namespace Spacetide.UI
             if (gone.Problems.Count > 0)
                 Dialogs.Problems(owner, Words.Get(permanent ? went.Count == 0 && gone.Files == 0 ? "Nothing was deleted" : "Not everything was removed" : went.Count == 0 ? "Nothing was moved" : "Some items were not moved"), null, gone.Problems);
             if (gone.NoBin.Count == 0) return;
-            if (main != null && !await main.AnswerOn(page)) return;
+            if (main != null && !await main.AnswerOn(page))
+            {
+                BinChanged();
+                return;
+            }
             int folders = gone.NoBin.Count(t.IsDir);
             string left = ToolList.Items(gone.NoBin.Count, folders);
             if (Dialogs.Confirm(owner, string.Format(Words.Get("Delete {0} permanently?"), left), Words.Get(gone.NoBin.Count == 1 ? gone.WhyNoBin
                     : "Windows can't move these items to the Recycle Bin. They may be too large for it or have very long paths, or the drive has none. You can delete them permanently instead.") + " " + Words.Get("Permanent deletion cannot be undone."), string.Format(Words.Get("Delete {0} permanently"), left), danger: true, review: true, items: Listed(t, gone.NoBin)))
-                Remove(owner, t, gone.NoBin, after, permanent: true, ask: false);
+                await RemoveNow(owner, t, gone.NoBin, after, permanent: true, ask: false);
+            BinChanged();
         }
 
         /// <summary>The same items as the scan on screen and the drive have them now; null when it was stopped or none is left, which is said.</summary>

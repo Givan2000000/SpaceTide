@@ -364,7 +364,6 @@ Apps on	ایپس یہاں
 Archives	آرکائیوز
 Archives & disk images	آرکائیوز اور ڈسک امیجز
 Archives in Downloads older than a year	Downloads میں ایک سال سے زیادہ پرانے آرکائیوز
-Around the first damaged part	پہلے خراب حصے کے آس پاس
 Arrange chart shortcuts	چارٹ شارٹ کٹس ترتیب دیں
 Arrange chart shortcuts…	چارٹ شارٹ کٹس ترتیب دیں…
 Arrange charts	چارٹس ترتیب دیں
@@ -2349,6 +2348,7 @@ No more copies	مزید کاپیاں نہیں
 No names change	کوئی نام نہیں بدلتا
 No names change. Select “Include extension” to match the dot before the extension	کوئی نام نہیں بدلتا۔ ایکسٹینشن سے پہلے والا نقطہ ملانے کے لیے ”ایکسٹینشن شامل کریں“ منتخب کریں
 No new paths to ignore. See Settings → Ignore list.	نظرانداز کرنے کے لیے کوئی نیا راستہ نہیں۔ ترتیبات → استثنا کی فہرست دیکھیں۔
+No other drive has room for a temporary copy. Restore the file to open it.	کسی اور ڈرائیو میں عارضی نقل کے لیے جگہ نہیں۔ فائل کھولنے کے لیے اسے بحال کریں۔
 No physical drive matches the selected locations.	کوئی فزیکل ڈرائیو منتخب جگہوں سے مطابقت نہیں رکھتی۔
 No recoverable file matched these locations.	کوئی قابل بحالی فائل ان جگہوں سے نہیں ملی۔
 No restore points were found for this drive.	اس ڈرائیو کے لیے کوئی ریسٹور پوائنٹ نہیں ملا۔
@@ -3362,6 +3362,8 @@ Shared	مشترکہ
 Shared color presets	مشترکہ رنگ پریسیٹس
 Sharp	تیز
 Sharpness	وضاحت
+Sheet {0}	شیٹ {0}
+Sheets	شیٹس
 Shift	Shift
 Short	مختصر
 Shorter months use their last day.	چھوٹے مہینوں میں آخری دن لیا جاتا ہے۔
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	منزل پر پہلے سے موج�
 Skips the folders of Windows and your apps, which may need their copies.	Windows اور آپ کی ایپس کے فولڈر چھوڑ دیتا ہے، جنہیں اپنی کاپیاں درکار ہو سکتی ہیں۔
 Slack cache	Slack کیش
 Slate	سلیٹ
+Slide {0}	سلائیڈ {0}
+Slides	سلائیڈز
 Slowed down heavily to cool off	ٹھنڈا ہونے کے لیے بہت زیادہ سست ہوئی
 Slowed down to cool off	ٹھنڈا ہونے کے لیے سست ہوئی
 Slower compression for files you rarely open.	ان فائلوں کے لیے سست کمپریشن جنہیں آپ شاذ و نادر ہی کھولتے ہیں.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	نام کے بعد {0} سے شروع
 Start at {0} before the name	نام سے پہلے {0} سے شروع
 Start in the tray at sign-in	سائن ان پر ٹرے میں شروع کریں
 Start now	اب شروع کریں
+Start of the file	فائل کا آغاز
 Start over in each folder	ہر فولڈر میں دوبارہ شروع
 Start page	آغاز کا صفحہ
 Start scan	سکین شروع کریں
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	یہ فولڈر رکھا گیا۔ {0}
 This history record is damaged.	سرگزشت کا یہ ریکارڈ خراب ہے۔
 This includes {0} your filters hide.	اس میں آپ کے فلٹرز سے چھپی {0} بھی شامل ہیں۔
 This is a file. Choose a folder.	یہ فائل ہے۔ فولڈر چنیں۔
+This is a temporary copy. Restore the file to keep it.	یہ ایک عارضی نقل ہے۔ فائل رکھنے کے لیے اسے بحال کریں۔
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	یہ Linux ڈسٹرو {0} (WSL 1) کے اندر ہے۔ اس کی فائلوں میں Linux کی اپنی تفصیلات ہوتی ہیں، جو Windows سے تبدیلی پر ضائع ہو جاتی ہیں۔ اسے Linux سے بدلیں۔
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	یہ Linux ڈسٹرو {0} (WSL) کے اندر ہے۔ SpaceTide وہاں صرف دیکھتا ہے: Linux کے اپنے اصول ہیں کہ کون فائل بدل سکتا ہے، اور وہاں حذف ہونے والی کوئی چیز ری سائیکل بِن میں نہیں جاتی۔ اسے Linux سے بدلیں۔
 This is internal NTFS file-system data managed by Windows.	یہ Windows کا سنبھالا ہوا اندرونی NTFS فائل سسٹم ڈیٹا ہے۔

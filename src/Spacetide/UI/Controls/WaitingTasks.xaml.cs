@@ -33,7 +33,7 @@ namespace Spacetide.UI.Controls
         {
             InitializeComponent();
             Rows.ItemsSource = _waiting;
-            Rows.Moved += (from, gap) => Put(new[] { _waiting[from] }, gap);
+            Rows.Moved += (task, gap) => Put(new[] { (MainWindow.WorkSlot)task }, gap);
             // (the handle moves along with what it makes higher, a whole task at a time)
             Handle.DragDelta += (s, e) =>
             {
@@ -79,6 +79,8 @@ namespace Spacetide.UI.Controls
         /// <summary>Puts tasks, in their own order, into the gap before the task at that place.</summary>
         void Put(MainWindow.WorkSlot[] tasks, int gap)
         {
+            tasks = tasks.Where(_waiting.Contains).ToArray();   // (one may have started since it was picked)
+            if (tasks.Length == 0) return;
             var others = _waiting.Except(tasks).ToList();
             others.InsertRange(_waiting.Take(gap).Except(tasks).Count(), tasks);
             if (others.SequenceEqual(_waiting)) return;
@@ -158,19 +160,21 @@ namespace Spacetide.UI.Controls
     internal sealed class OrderedList : ListBox
     {
         readonly OrderDrag _drag;
+        object _held;   // the item pressed: the list may change while it is dragged
 
-        /// <summary>The row at a place was dropped into the gap before another.</summary>
-        internal event Action<int, int> Moved;
+        /// <summary>An item was dropped into the gap before another.</summary>
+        internal event Action<object, int> Moved;
 
         public OrderedList()
         {
             SetResourceReference(StyleProperty, typeof(ListBox));
-            _drag = new OrderDrag(this, Orientation.Vertical, (from, gap) => Moved?.Invoke(from, gap));
+            _drag = new OrderDrag(this, Orientation.Vertical, (from, gap) => Moved?.Invoke(_held, gap));
         }
 
         protected override DependencyObject GetContainerForItemOverride()
         {
             var row = new ListBoxItem();
+            row.PreviewMouseLeftButtonDown += (s, e) => _held = row.DataContext;
             _drag.Attach(row, () => ItemContainerGenerator.IndexFromContainer(row));
             return row;
         }

@@ -184,7 +184,7 @@ La [guida utente](../user-guide.md) mostra ogni pagina con esempi. Una traduzion
 
 <a id="suite"></a>
 
-## Una sola piccola app al posto di una cartella piena di strumenti
+## L’unica app di cui le tue unità avranno mai bisogno
 
 | Per | Molti installano | SpaceTide ha |
 | --- | --- | --- |

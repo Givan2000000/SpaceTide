@@ -61,7 +61,7 @@ namespace Spacetide.UI.Views
             int held = 0;
             try
             {
-                await Until(() => Rows().Any() && _runs.Select((r, i) => r.Progress.Read.Fraction >= (i == 0 ? 0.999 : i / 5.0)).All(reached => reached));
+                await Until(() => _runs != null && Rows().Any() && _runs.Select((r, i) => r.Progress.Read.Fraction >= (i == 0 ? 0.999 : i / 5.0)).All(reached => reached));
                 bool preview = !ClearList.IsEnabled && !_work.IsCompleted && !HasSearch && Rows().All(r => r.State == RecoverState.FoundRecord) &&
                     DriveProgress.RowDefinitions.Count == 5 && DriveHeadings.IsVisible && ScanPanel.IsVisible && List.IsEnabled && !CheckBtn.IsEnabled &&
                     Work.IsVisible && Work.Running && StopOfWork.IsEnabled && !FindBtn.IsEnabled &&

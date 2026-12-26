@@ -229,7 +229,7 @@ namespace Spacetide.UI.Views
             if (e.Key == Key.Delete && held is ModifierKeys.None or ModifierKeys.Shift)
             {
                 if (Marks.Marked > 0) RemoveMarked(permanent: held == ModifierKeys.Shift);
-                else if (!Searching) _main.Toast(Words.Get("Nothing marked"));
+                else _main.Toast(Words.Get(Searching ? "Wait until the list is ready." : "Nothing marked"));
             }
             else if (e.Key == Key.Space && held == ModifierKeys.None && e.OriginalSource is RangeItem && Results.SelectedItem is DupRow { IsSet: false } row) row.Marked = !row.Marked;
             else return;

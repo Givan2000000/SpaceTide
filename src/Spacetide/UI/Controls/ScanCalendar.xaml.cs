@@ -22,7 +22,7 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>One scan of the list.  The texts are made as they are shown.</summary>
-        public sealed class SavedScan
+        public sealed class SavedScan : FixedRow
         {
             readonly ScanCalendar _card;
             readonly Scan _scan;

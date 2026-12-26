@@ -325,7 +325,7 @@ namespace Spacetide.UI.Views
             if (S.Tree != null && S.Folder >= 0)
             {
                 GiveFolder(chart, S.Tree, S.Folder);
-                chart.SetHighlight(S.Selected);
+                chart.SetHighlight(Marked);
             }
             FitPanelPicker(panel.Picker, kind);
         }

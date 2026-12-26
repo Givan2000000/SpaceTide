@@ -101,7 +101,29 @@ namespace Spacetide.UI
                     bool another = await Until(() => list.Items.Count == 1) && UndoNote != null;
                     ApplicationCommands.Undo.Execute(null, ViewHost);
                     Check(added && cleared && another && await Until(() => list.Items.Count == 2) && UndoNote == null, $"{page}: Undo brings a cleared list back beside what was added since");
+                    if (view is RenameView) continue;
+                    var queue = Descendants<QueueList>(view).First();
+                    Click(queue.ClearList);
+                    bool offered = await Until(() => UndoNote != null);
+                    queue.Locked = true;
+                    bool ended = UndoNote == null;
+                    queue.Locked = false;
+                    Check(offered && ended && list.Items.Count == 0, $"{page}: once the work on a list begins, no Undo can change it");
                 }
+
+                // a rename stopped on the way: its button goes on with the rest, and Undo takes back both runs
+                foreach (string name in new[] { "third.txt", "fourth.txt" }) File.WriteAllText(Path.Combine(folder, name), "made up");
+                ShowView("rename");
+                await Idle();
+                var renames = GetView<RenameView>("rename");
+                string[] Names() => Directory.GetFiles(folder).Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+                var before = Names();
+                int reported = RenameView.RenderReport.Count;
+                renames.PrepareForRender(folder + "|add:New |stop:2|run|undo");
+                await renames.RenderSteps;
+                var did = RenameView.RenderReport.Skip(reported).ToArray();
+                Check(did.Length == 3 && did[0].Contains("[2 renamed, 0 failed]") && did[1].Contains($"[{before.Length} renamed, 0 failed]") && Names().SequenceEqual(before),
+                    "rename: stopped on the way, its button does the rest and Undo takes back all of it" + string.Concat(did.Select(line => "\r\n     " + line)));
 
                 ShowView("explore");
                 await Idle();

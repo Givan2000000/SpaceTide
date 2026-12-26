@@ -12,10 +12,7 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    public sealed class RecoveryList : RowList
-    {
-        internal void SelectRows(IEnumerable<RecoverRow> rows) => SetSelectedItems(rows);
-    }
+    public sealed class RecoveryList : RowList { }
 
     // The list: every file found, in one long list.  An entry is a number (which drive, which of its records); its row is made
     // when it comes into view.

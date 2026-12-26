@@ -19,7 +19,7 @@ namespace Spacetide.UI.Views
     /// The Duplicates page: the sets of equal files a search found, each with its copies, which of them are marked, and what
     /// taking the marked ones away gives back to each drive.  Here: where it looks, and the search.
     /// </summary>
-    public partial class DuplicatesView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable
+    public partial class DuplicatesView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable, IHoldsWork
     {
         readonly MainWindow _main;
         readonly GridColumns _columns;
@@ -108,6 +108,8 @@ namespace Spacetide.UI.Views
 
         /// <summary>The scan was replaced (rescan or refresh): keep looking at the same folder, found again by path.
         /// Results stay usable because files are always addressed by path, never by their position in a scan.</summary>
+        public bool HoldsWork => _groups.Count > 0 || _done != null;
+
         public void Detach()
         {
             _main.ShowToolActivity(this, "dupes", null);

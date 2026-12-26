@@ -136,12 +136,13 @@ namespace Spacetide.UI.Views
                 Picked.Locked = false;
                 MethodPicker.IsEnabled = OverwriteOptions.IsEnabled = true;
                 if (went?.Paths.Count > 0) _drives.Forget();
-                Refilter();
-                if (went == null)
+                if (went != null) Refilter();
+                else
                 {
+                    Picked.Relist();   // (what was chosen stays so: the button would take the whole list the next time)
                     if (gone.Length > 0) Picked.ShowGone(more: true);
                 }
-                else
+                if (went != null)
                 {
                     var left = new HashSet<string>(went.Left.Where(item => !went.TakenOut.Contains(item.Path)).Concat(went.Parts.Select(part => part.Was)).Select(item => item.Path), StringComparer.Ordinal);
                     var outcome = Result(went);

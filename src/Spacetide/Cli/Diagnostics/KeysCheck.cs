@@ -68,6 +68,26 @@ namespace Spacetide.UI
             {
                 foreach (char letter in keys) await Press(Key.A + (char.ToUpperInvariant(letter) - 'A'), char.IsUpper(letter) ? ModifierKeys.Shift : 0);
             }
+            // as Windows sends them: a press, the same one held, and a new one whose release before it another program got
+            async Task CheckHeld()
+            {
+                var said = new List<string>();
+                void Seen(object sender, KeyEventArgs e) { if (e.Key == Key.F23) { said.Add(e.Held() ? "held" : "new"); e.Handled = true; } }
+                var window = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(Seen), true);
+                try
+                {
+                    foreach (long down in new[] { 0x006E0001L, 0x406E0001L, 0x006E0001L })
+                    {
+                        PostMessage(window, 0x100, new IntPtr(0x86), new IntPtr(down));
+                        await Idle();
+                    }
+                    PostMessage(window, 0x101, new IntPtr(0x86), new IntPtr(unchecked((int)0xC06E0001)));
+                    await Idle();
+                }
+                finally { RemoveHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(Seen)); }
+                Check(string.Join(" ", said) == "new held new", "A held key is told from a new press: " + string.Join(" ", said));
+            }
             var s = AppState.I;
             var explore = GetView<ExploreView>("explore");
             // every chart: the arrow keys reach all that lies side by side, Enter goes in, minus comes out, and the menu key opens a menu at the box
@@ -142,7 +162,7 @@ namespace Spacetide.UI
                     await Press(Key.Right);
                     if (s.Selected == first) await Press(Key.Down);
                     if (s.Selected == first) await Press(Key.Left);
-                    Check(boxes.Count < 2 || s.Selected != first && at.IsKeyboardFocused, $"{kind}: an arrow key goes to {(s.Selected >= 0 ? s.Tree.ShownName(s.Selected) : "nothing")} and the chart keeps the keyboard");
+                    Check(boxes.Count < 2 || s.Selected != first && at.IsKeyboardFocused, $"{kind}: an arrow key goes from {(first >= 0 ? s.Tree.ShownName(first) : "nothing")} to {(s.Selected >= 0 ? s.Tree.ShownName(s.Selected) : "nothing")} and the chart keeps the keyboard ({Keyboard.FocusedElement?.GetType().Name})");
                     var into = boxes.Keys.Where(node => s.Tree.IsDir(node) && s.Tree.ChildCount[node] > 0).ToList();
                     if (into.Count == 0) continue;
                     s.Select(into[0]);
@@ -225,7 +245,7 @@ namespace Spacetide.UI
                 ShowView("explore");
                 await Idle();
                 int root = s.Folder, folder = s.Tree.Children(root).First(n => s.Tree.IsDir(n));
-                s.Navigate(folder);
+                s.Open(folder);
                 await Idle();
                 await Press(Key.Up, ModifierKeys.Alt);
                 Check(s.Folder == root, "Alt+Up goes up");
@@ -315,6 +335,7 @@ namespace Spacetide.UI
                 V.GoTo(explore.Folders, 2);
                 await Idle();
                 await Press(Key.F5);
+                await CheckHeld();
                 Check(_current == "copy", "Commander: F5 adds to Copy / Move: " + _current);
                 Check(Words.Get("Press F5 to refresh the scan.").IndexOf("F5", StringComparison.Ordinal) < 0 && Words.Get("Ctrl+F5 scans everything again.").Contains("F5"), "Commander: texts name the key that refreshes there: " + Words.Get("Press F5 to refresh the scan."));
             }

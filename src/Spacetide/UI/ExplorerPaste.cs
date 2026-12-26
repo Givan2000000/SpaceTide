@@ -69,7 +69,7 @@ namespace Spacetide.UI
 
         internal static bool Enabled(PasteMode mode) => mode == PasteMode.Ask || mode == PasteMode.SpaceTide;
 
-        // Respect Windows' Startup apps switch. A manual choice can run the listener now,
+        // Respect Windows' Startup apps switch. A manual choice, or a paste, can run the listener now,
         // but it cannot change that independent Windows preference for future sign-ins.
         internal static bool StartupAllowed(RegistryKey user)
         {
@@ -391,12 +391,13 @@ namespace Spacetide.UI
         uint _watching;
 
         // A paste may revive a stopped listener. Recheck the opt-in after launch,
-        // without repairing or changing the user's shell registration.
+        // without repairing or changing the user's shell registration. Windows' Startup apps
+        // switch has no say here: it is about starting at sign-in, and this is the user's paste.
         internal static bool CanWake(RegistryKey user)
         {
             using var run = user.OpenSubKey(Run);
             using var classes = user.OpenSubKey(@"Software\Classes");
-            return Enabled(Inspect(run)) && StartupAllowed(user) && ShellInstalled(classes);
+            return Enabled(Inspect(run)) && ShellInstalled(classes);
         }
 
         internal static int Listen(bool fromShell = false)

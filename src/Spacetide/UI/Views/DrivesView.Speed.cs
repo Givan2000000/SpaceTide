@@ -53,6 +53,7 @@ namespace Spacetide.UI.Views
 
         string WhyNoTest(DriveHealth d) => TestVolume(d) == null
             ? d.Volumes.Count == 0 ? Words.Get("A drive letter is required for the speed test.") : Words.Get("Too little free space for a test file.")
+            : _reading ? Words.Get("Reading the drives…")
             : _test != null ? Words.Get("Wait for the current drive speed test to finish.")
             : Words.Get("The test file could overwrite deleted data. Recover any files you need before testing this drive.");
 

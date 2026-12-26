@@ -28,6 +28,8 @@ namespace Spacetide.Core.Recover
             public int Share;
             /// <summary>In plain words: what was kept.</summary>
             public string What;
+            /// <summary>Of a picture, how much of its height is there (1: what is missing is spread over it).</summary>
+            internal double Top => What.Contains(": the top ") ? Kept / (double)Math.Max(1, Of) : 1;
         }
 
         /// <summary>Where the saved parts go; with no stream, they are only counted.</summary>

@@ -66,8 +66,7 @@ namespace Spacetide.UI.Views
         {
             // Ctrl+wheel can explicitly select an enclosing folder. Otherwise,
             // a right-click inside the current zoom is for the tile under the pointer.
-            if (hit >= 0 && (S.Selected < 0 || (S.Selected == S.ExploreRoot || S.Selected == S.Folder) && _reselectChildren.Count == 0 ||
-                !S.Tree.IsAncestorOrSelf(S.Selected, hit))) S.Select(hit);
+            if (hit >= 0 && (S.Selected < 0 || _reselectChildren.Count == 0 || !S.Tree.IsAncestorOrSelf(S.Selected, hit))) S.Select(hit);
             int target = hit >= 0 ? S.Selected : hit == -1 ? map.NodeAt(at) : -1;
             int zoom = ZoomFolder(target);
             void Zooming(PageMenu m)

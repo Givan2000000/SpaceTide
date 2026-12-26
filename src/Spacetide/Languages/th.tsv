@@ -364,7 +364,6 @@ Apps on	แอปใน
 Archives	ไฟล์เก็บถาวร
 Archives & disk images	ไฟล์เก็บถาวรและอิมเมจดิสก์
 Archives in Downloads older than a year	ไฟล์เก็บถาวรใน Downloads ที่เก่ากว่าหนึ่งปี
-Around the first damaged part	รอบส่วนที่เสียหายส่วนแรก
 Arrange chart shortcuts	จัดเรียงทางลัดแผนภูมิ
 Arrange chart shortcuts…	จัดเรียงทางลัดแผนภูมิ…
 Arrange charts	จัดเรียงแผนภูมิ
@@ -2349,6 +2348,7 @@ No more copies	ไม่มีสำเนาอีกแล้ว
 No names change	ไม่มีชื่อเปลี่ยน
 No names change. Select “Include extension” to match the dot before the extension	ไม่มีชื่อเปลี่ยน เลือก “รวมส่วนขยาย” เพื่อให้ตรงกับจุดก่อนส่วนขยาย
 No new paths to ignore. See Settings → Ignore list.	ไม่มีพาธใหม่ที่จะยกเว้น โปรดดูที่ การตั้งค่า → รายการยกเว้น
+No other drive has room for a temporary copy. Restore the file to open it.	ไม่มีไดรฟ์อื่นที่มีพื้นที่สำหรับสำเนาชั่วคราว กู้คืนไฟล์เพื่อเปิด
 No physical drive matches the selected locations.	ไม่มีไดรฟ์จริงที่ตรงกับตำแหน่งที่เลือก
 No recoverable file matched these locations.	ไม่มีไฟล์ที่กู้คืนได้ซึ่งตรงกับตำแหน่งเหล่านี้
 No restore points were found for this drive.	ไม่พบจุดคืนค่าสำหรับไดรฟ์นี้
@@ -3362,6 +3362,8 @@ Shared	ใช้ร่วมกัน
 Shared color presets	พรีเซ็ตสีที่ใช้ร่วมกัน
 Sharp	คมชัด
 Sharpness	ความคมชัด
+Sheet {0}	แผ่นงาน {0}
+Sheets	แผ่นงาน
 Shift	Shift
 Short	สั้น
 Shorter months use their last day.	เดือนที่สั้นกว่าจะใช้วันสุดท้ายของเดือน
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	ข้าม {0} ที่มีอ
 Skips the folders of Windows and your apps, which may need their copies.	ข้ามโฟลเดอร์ของ Windows และแอปของคุณ ซึ่งอาจต้องใช้สำเนาของตัวเอง
 Slack cache	แคช Slack
 Slate	หินชนวน
+Slide {0}	สไลด์ {0}
+Slides	สไลด์
 Slowed down heavily to cool off	ลดความเร็วลงมากเพื่อระบายความร้อน
 Slowed down to cool off	ลดความเร็วเพื่อระบายความร้อน
 Slower compression for files you rarely open.	การบีบอัดข้อมูลช้าลงสำหรับแฟ้มที่คุณไม่ค่อยเปิดใช้
@@ -3611,6 +3615,7 @@ Start at {0} after the name	เริ่มที่ {0} หลังชื่�
 Start at {0} before the name	เริ่มที่ {0} ก่อนชื่อ
 Start in the tray at sign-in	เริ่มในพื้นที่แจ้งเตือนเมื่อลงชื่อเข้าใช้
 Start now	เริ่มตอนนี้
+Start of the file	ส่วนต้นของไฟล์
 Start over in each folder	เริ่มใหม่ในแต่ละโฟลเดอร์
 Start page	หน้าเริ่มต้น
 Start scan	เริ่มการสแกน
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	เก็บโฟลเดอร์นี้ไว้
 This history record is damaged.	ระเบียนประวัตินี้เสียหาย
 This includes {0} your filters hide.	รวม {0} ที่ตัวกรองซ่อนไว้
 This is a file. Choose a folder.	นี่คือไฟล์ เลือกโฟลเดอร์
+This is a temporary copy. Restore the file to keep it.	นี่คือสำเนาชั่วคราว กู้คืนไฟล์เพื่อเก็บไว้
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	รายการนี้อยู่ภายใน Linux distro {0} (WSL 1) ไฟล์ของ distro มีรายละเอียดเฉพาะของ Linux ซึ่งจะหายไปเมื่อเปลี่ยนจาก Windows ให้เปลี่ยนจาก Linux
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	รายการนี้อยู่ภายใน Linux distro {0} (WSL) SpaceTide ทำได้แค่ดูที่นั่น: Linux มีกฎของตัวเองว่าใครเปลี่ยนไฟล์ได้ และสิ่งที่ลบที่นั่นจะไม่ไปที่ถังรีไซเคิล ให้เปลี่ยนจาก Linux
 This is internal NTFS file-system data managed by Windows.	นี่คือข้อมูลภายในของระบบไฟล์ NTFS ที่ Windows จัดการ

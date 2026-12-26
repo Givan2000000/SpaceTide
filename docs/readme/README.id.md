@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Satu aplikasi kecil, bukan satu folder penuh alat
+## Satu-satunya aplikasi yang dibutuhkan drive Anda
 
 | Untuk | Banyak orang memasang | SpaceTide punya |
 | --- | --- | --- |

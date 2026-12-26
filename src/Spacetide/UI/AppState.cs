@@ -171,9 +171,17 @@ namespace Spacetide.UI
                 if (tree.LiveSession == null && !Settings.Disabled)
                     Application.Current?.Dispatcher.BeginInvoke(new Action(() => Settings.Current.NoteShown(shown)), DispatcherPriority.ApplicationIdle);
                 Apps.Attach(tree);
-                int start = tree.FindByPath(folder ?? tree.RequestedPath);
+                int Nearest(string path)   // where it is gone, the nearest folder above that is still there
+                {
+                    int at = -1;
+                    if (ScanSet.IsSet(path)) return at;     // (several drives are the scan itself, not the first of them)
+                    for (; path != null && (at = tree.FindByPath(path)) < 0; path = FileTree.Above(path)) { }
+                    return at;
+                }
+                int start = folder == null ? tree.FindByPath(tree.RequestedPath) : Nearest(folder);
                 Folder = start >= 0 && tree.IsDir(start) ? start : tree.Root;
-                int root = tree.FindByPath(exploreLocation ?? Now(tree, scope) ?? tree.RequestedPath);
+                string location = exploreLocation ?? Now(tree, scope);
+                int root = location == null ? tree.FindByPath(tree.RequestedPath) : Nearest(location);
                 if (root < 0 && tree.IsSet && tree.Parts.Length == 1 && tree.ChildCount[tree.Root] == 1)
                 {
                     root = tree.ChildList[tree.ChildStart[tree.Root]];
@@ -185,14 +193,22 @@ namespace Spacetide.UI
             else ExploreRoot = Folder = -1;
             int picked = selection == null || tree == null ? -1 : tree.FindByPath(selection);
             Selected = picked >= 0 && (ExploreRoot == tree.Root || tree.IsAncestorOrSelf(ExploreRoot, picked)) ? picked : Folder;
-            long tApps = sw.ElapsedMilliseconds;
-            TreeChanged?.Invoke();
-            long tTree = sw.ElapsedMilliseconds;
-            FolderChanged?.Invoke();
-            long tFolder = sw.ElapsedMilliseconds;
-            SelectionChanged?.Invoke();
+            long tApps = sw.ElapsedMilliseconds, tTree, tFolder;
+            Renewing = true;
+            try
+            {
+                TreeChanged?.Invoke();
+                tTree = sw.ElapsedMilliseconds;
+                FolderChanged?.Invoke();
+                tFolder = sw.ElapsedMilliseconds;
+                SelectionChanged?.Invoke();
+            }
+            finally { Renewing = false; }
             LastSetTreeInfo = $"apps {tApps} ms, tree handlers {tTree - tApps} ms, folder handlers {tFolder - tTree} ms, selection handlers {sw.ElapsedMilliseconds - tFolder} ms";
         }
+
+        /// <summary>A scan takes the place of the one on show: what is chosen then is what was chosen before, and nobody's new choice.</summary>
+        internal bool Renewing { get; private set; }
 
         (string From, string To) _renamed;
 
@@ -204,6 +220,14 @@ namespace Spacetide.UI
 
         /// <summary>An item of an earlier scan in this one, also under the name it was just given; -1 where it is gone.</summary>
         internal int Find(FileTree tree, string path) => tree.FindByPath(Now(tree, path));
+
+        /// <summary>For a menu or a path left open: finds this item again in the scan on show then, which numbers its items anew when it
+        /// was read again; -1 where it is gone.</summary>
+        internal static Func<FileTree, int> Again(FileTree tree, int node)
+        {
+            string target = tree.Target, path = node == tree.Root ? null : tree.GetPath(node);
+            return now => now == null || now.Target != target ? -1 : path == null ? now.Root : I.Find(now, path);
+        }
 
         internal void ApplyExclusions()
         {
@@ -340,9 +364,20 @@ namespace Spacetide.UI
 
         public void NotifyDataChanged()
         {
-            if (Tree != null && !Tree.IsAlive(ExploreRoot)) ExploreRoot = Tree.Root;
+            // (what was removed keeps its parent: the nearest folder above that is still there)
+            int Left(int node)
+            {
+                while (node >= 0 && node != Tree.Root && !Tree.IsAlive(node)) node = Tree.Parent[node];
+                return node < 0 ? Tree.Root : node;
+            }
+            if (Tree != null) ExploreRoot = Left(ExploreRoot);
             bool moved = false;
-            if (Tree != null && (Folder < 0 || !Tree.IsAlive(Folder))) { Folder = ExploreRoot; moved = true; }
+            if (Tree != null && (Folder < 0 || !Tree.IsAlive(Folder)))
+            {
+                int left = Left(Folder);
+                Folder = Tree.IsAncestorOrSelf(ExploreRoot, left) ? left : ExploreRoot;
+                moved = true;
+            }
             if (Tree != null && Selected >= 0 && !Tree.IsAlive(Selected)) Selected = Folder;
             DataChanged?.Invoke();
             // the folder on show went with what was removed: what follows the folder (the charts) is told it is another now

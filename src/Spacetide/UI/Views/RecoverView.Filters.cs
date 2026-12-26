@@ -19,7 +19,7 @@ namespace Spacetide.UI.Views
         void Where_Changed(object sender, RoutedEventArgs e)
         {
             if (!_ready || _sources.Length == 0) return;
-            _saved = null;
+            DropSaved();
             Rebuild();
         }
 

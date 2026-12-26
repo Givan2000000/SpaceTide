@@ -420,6 +420,7 @@ namespace Spacetide.UI.Views
             _automaticChecks = false;
             _checking?.Cancel();
             _checkPause?.Set(false);
+            _looking?.Cancel();
             LostBtn.IsEnabled = false;
             try { await _checkTask; }
             catch (OperationCanceledException) { }
@@ -438,7 +439,10 @@ namespace Spacetide.UI.Views
                 await _previewRead;
             }
             if (!stop.IsCancellationRequested)
+            {
+                ForgetCopies();
                 foreach (var source in sources) source.ClearSearch();
+            }
             UpdateFreeSpaceButton();
         }
 

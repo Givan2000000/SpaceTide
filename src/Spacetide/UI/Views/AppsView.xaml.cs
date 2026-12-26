@@ -308,7 +308,7 @@ namespace Spacetide.UI.Views
         {
             if (e.Key is not (Key.Space or Key.Enter) || Keyboard.Modifiers != ModifierKeys.None) return;
             e.Handled = true;
-            if (!e.IsRepeat) ((GridViewColumnHeader)sender).RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+            if (!e.Held()) ((GridViewColumnHeader)sender).RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
         }
 
         void Filter_Changed(object sender, EventArgs e) => ApplyFilter();

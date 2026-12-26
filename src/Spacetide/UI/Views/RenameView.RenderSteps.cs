@@ -169,8 +169,9 @@ namespace Spacetide.UI.Views
                         var dialog = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.Title == accept + "?");
                         if (dialog == null) return;
                         var buttons = Descend(dialog).OfType<Button>().ToList();
-                        bool safe = buttons.Any(b => b.IsCancel && b.IsDefault);
-                        buttons.First(b => Equals(b.Content, !cancel && safe ? accept : "Cancel"))
+                        // (Enter does what the button says: Undo takes a rename back)
+                        bool ready = buttons.Any(b => b.IsDefault && Equals(b.Content, accept)) && buttons.Any(b => b.IsCancel && !b.IsDefault);
+                        buttons.First(b => Equals(b.Content, !cancel && ready ? accept : "Cancel"))
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         answer.Stop();
                     };

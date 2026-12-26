@@ -217,7 +217,7 @@ namespace Spacetide.UI.Views
         {
             if (Keyboard.Modifiers != ModifierKeys.None || Keyboard.FocusedElement is GridViewColumnHeader || !(List.SelectedItem is AppRow row)) return;
             if (e.Key == Key.Enter) Open(row);
-            else if (e.Key == Key.Delete) { if (row.CanUninstall && !e.IsRepeat) Uninstall(row); }
+            else if (e.Key == Key.Delete) { if (row.CanUninstall && !e.Held()) Uninstall(row); }
             else if (e.Key == Key.Escape) List.UnselectAll();
             else return;
             e.Handled = true;

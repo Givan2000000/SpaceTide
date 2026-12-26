@@ -209,7 +209,7 @@ namespace Spacetide.UI
             if (_sending || (mods & ModifierKeys.Windows) != 0) return;
             bool typing = Keyboard.FocusedElement is TextBox;
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            _altAlone = key == Key.LeftAlt && mods == ModifierKeys.Alt && (_altAlone || !e.IsRepeat);
+            _altAlone = key == Key.LeftAlt && mods == ModifierKeys.Alt && (_altAlone || !e.Held());
             if (Arranging && !BusyOverlay.IsVisible)
             {
                 if (key != Key.Escape) return;
@@ -227,10 +227,10 @@ namespace Spacetide.UI
             }
             else if (!under && mods == 0 && _begun.Length == 0 && Keyboard.FocusedElement is IKeyChart && ChartKeys.Takes(key)) return;
             else if (!under && key == Key.Enter && mods == 0 && InUse is RenameView or DeleteFilesView or CopyView or DuplicatesView &&
-                (e.IsRepeat || EnterIsForPage(Keyboard.FocusedElement)))
+                (e.Held() || EnterIsForPage(Keyboard.FocusedElement)))
             {
                 e.Handled = true;
-                if (!e.IsRepeat) MainButton(typing);
+                if (!e.Held()) MainButton(typing);
             }
             else if (!under && key == Key.Escape && mods == 0 && InUse is ExploreView enlarged && enlarged.LeaveEnlarged()) e.Handled = true;
             else if (!under && key == Key.Escape && mods == 0 && _sheet != null && Keyboard.FocusedElement is not TextBox { Text: { Length: > 0 } })
@@ -238,7 +238,7 @@ namespace Spacetide.UI
                 CloseSheet();
                 e.Handled = true;
             }
-            else if (Answer(KeyTable.Said(key, mods, Settings.Current.Keys == KeySet.Vim), typing, e.IsRepeat, under)) e.Handled = true;
+            else if (Answer(KeyTable.Said(key, mods, Settings.Current.Keys == KeySet.Vim), typing, e.Held(), under)) e.Handled = true;
             else if (!under) e.Handled = OfPage(key, mods, typing);
         }
 
@@ -371,7 +371,7 @@ namespace Spacetide.UI
 
         void NextPage(int way)
         {
-            var shown = Pages.Concat(new[] { "settings", "about" }).Where(key => _navMap[key].Visibility == Visibility.Visible).ToList();
+            var shown = Pages.Concat(new[] { "settings", "about" }).Where(key => _navMap[key].Visibility != Visibility.Collapsed).ToList();
             int at = shown.IndexOf(PageUnder);
             ShowView(shown[at < 0 ? 0 : (at + way + shown.Count) % shown.Count]);
         }

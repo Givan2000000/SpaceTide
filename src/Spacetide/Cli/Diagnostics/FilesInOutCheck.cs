@@ -225,7 +225,7 @@ namespace Spacetide.UI
                 await Back(File0(4));
                 await Give(File0(4), "wave 🌊.txt");
                 await Back(File0(4));
-                s.Open(s.Tree.FindByPath(deep));
+                s.Navigate(s.Tree.FindByPath(deep));
                 await Give(other, "Another");
                 Check(s.Tree.GetPath(s.Folder) == Path.Combine(root, "Another", "deep"), "the open folder in it stays open: " + s.Tree.GetPath(s.Folder));
                 await Back(other);

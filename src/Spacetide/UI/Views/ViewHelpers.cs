@@ -18,6 +18,11 @@ namespace Spacetide.UI.Views
         public static Brush Res(string key) => Theme.Live(key);   // follows theme switches (see Theme.Live)
         public static Style StyleOf(string key) => (Style)Application.Current.FindResource(key);
 
+        /// <summary>The key is still held down from before. WPF alone also says so of a new press, when another program got the last
+        /// release: after an Enter that opened one.</summary>
+        internal static bool Held(this KeyEventArgs e) =>
+            e.IsRepeat && ((long)System.Windows.Interop.ComponentDispatcher.CurrentKeyboardMessage.lParam & 1 << 30) != 0;
+
         /// <summary>The first list on show in here that can be used, or null.</summary>
         internal static ListBox FirstList(DependencyObject within)
         {

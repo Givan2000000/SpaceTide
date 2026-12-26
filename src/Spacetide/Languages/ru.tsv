@@ -364,7 +364,6 @@ Apps on	Приложения на
 Archives	Архивы
 Archives & disk images	Архивы и образы дисков
 Archives in Downloads older than a year	Архивы в папке «Загрузки» старше года
-Around the first damaged part	Около первой поврежденной части
 Arrange chart shortcuts	Упорядочить ярлыки диаграмм
 Arrange chart shortcuts…	Упорядочить ярлыки диаграмм…
 Arrange charts	Упорядочить диаграммы
@@ -2349,6 +2348,7 @@ No more copies	Копий больше нет
 No names change	Имена не меняются
 No names change. Select “Include extension” to match the dot before the extension	Имена не меняются. Включите «Включить расширение», чтобы найти точку перед расширением
 No new paths to ignore. See Settings → Ignore list.	Новых путей для игнорирования нет. См. «Настройки → Исключения».
+No other drive has room for a temporary copy. Restore the file to open it.	Ни на одном другом диске нет места для временной копии. Восстановите файл, чтобы открыть его.
 No physical drive matches the selected locations.	Ни один физический диск не соответствует выбранным расположениям.
 No recoverable file matched these locations.	Ни один восстанавливаемый файл не соответствует этим местоположениям.
 No restore points were found for this drive.	Для этого диска точки восстановления не найдены.
@@ -3362,6 +3362,8 @@ Shared	Общая
 Shared color presets	Общие наборы цветов
 Sharp	Чётко
 Sharpness	Чёткость
+Sheet {0}	Лист {0}
+Sheets	Листы
 Shift	Shift
 Short	Короткое
 Shorter months use their last day.	В коротких месяцах это будет последний день.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Уже есть в месте на�
 Skips the folders of Windows and your apps, which may need their copies.	Пропускает папки Windows и ваших приложений: им их копии могут быть нужны.
 Slack cache	Кэш Slack
 Slate	Сланец
+Slide {0}	Слайд {0}
+Slides	Слайды
 Slowed down heavily to cool off	Сильное замедление для охлаждения
 Slowed down to cool off	Замедление для охлаждения
 Slower compression for files you rarely open.	Медленное сжатие для файлов, которые вы редко открываете.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Начать с {0} после имени
 Start at {0} before the name	Начать с {0} перед именем
 Start in the tray at sign-in	Запускать в области уведомлений при входе
 Start now	Начать сейчас
+Start of the file	Начало файла
 Start over in each folder	Заново в каждой папке
 Start page	Начальная страница
 Start scan	Начать сканирование
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Эта папка сохранена. {0}
 This history record is damaged.	Эта запись истории повреждена.
 This includes {0} your filters hide.	Сюда входит и скрытое фильтрами: {0}.
 This is a file. Choose a folder.	Это файл. Выберите папку.
+This is a temporary copy. Restore the file to keep it.	Это временная копия. Восстановите файл, чтобы сохранить его.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Это внутри дистрибутива Linux {0} (WSL 1). Его файлы несут собственные сведения Linux, которые теряются при изменении из Windows. Изменяйте это из Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Это внутри дистрибутива Linux {0} (WSL). SpaceTide там только просматривает: у Linux свои правила о том, кто может менять файл, и удаленное там не попадает в корзину. Изменяйте это из Linux.
 This is internal NTFS file-system data managed by Windows.	Это внутренние данные файловой системы NTFS, которыми управляет Windows.

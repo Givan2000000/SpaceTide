@@ -468,9 +468,10 @@ SpaceTide can also do the copying when you press **Ctrl+V** in File Explorer. Th
 asks once, and **Copy and move in File Explorer** in **Settings → Copy / Move** turns it on or off at any time. It
 starts a small helper when you sign in to Windows. Updates keep your choice.
 
-Closing the main window leaves Paste available. With the x64 Explorer extension, the next file paste can restart
-a stopped helper. This works with **Ctrl+V**, right-click **Paste** and the toolbar. If you disable startup in
-Windows or the helper cannot start promptly, Windows handles that paste.
+Paste also works while SpaceTide is closed. If the helper is not running either, the next file paste starts it again,
+with **Ctrl+V**, right-click **Paste** and the toolbar. That stays so when you turn off SpaceTide under **Startup apps**
+in Windows: the helper then starts with your first paste instead of at sign-in. If it cannot start within a few
+seconds, Windows handles that paste.
 
 Then copy or cut files in File Explorer as always, open the folder they go to and paste. A small window shows what you
 paste and where it goes:
@@ -622,13 +623,20 @@ Every file is read and checked before the list says how it is:
 | **Version from** a day | The file as it was on that day. Later changes are missing. |
 | **Erased**, **Overwritten**, **Name only** | The data is gone. |
 
-Select a checked file to preview a picture, the start of a text file or the contents of a ZIP archive.
-For a partial file, the damage map shows where data is missing. SpaceTide shows what it can rebuild, such as
-the top of a photo or the text around a gap. If checks are paused, choose **Check now** to check just that file.
+Select a checked file to see what is there of it. A picture is shown as it will be saved, and what is gone of it stays
+gray. A text shows its first lines. A Word, Excel, PowerPoint or OpenDocument file and a ZIP archive are drawn as a map
+of their parts, such as slides, sheets and pictures, with the missing ones framed. Point at a slide or a sheet to read
+its first words. Any other file is a map of squares that shows where data is missing. If checks are paused, choose
+**Check now** to check just that file.
 
-Double-click a file or press **Enter** to enlarge its preview. Press **Esc** to close it. Previews stay in memory.
-If a complete file has no preview, double-clicking it opens the restore dialog for that file alone. Choose a
-folder on a different drive to save it before opening it in another app.
+Choose **Open**, double-click a document, picture, video or sound, or press **Enter**, to open it in its usual program
+before you restore it. The program gets a temporary, read-only copy. SpaceTide never puts that copy on a drive you are
+searching, and deletes it when you start another search or close SpaceTide. Restore the file to keep it. A file you
+already restored opens where you saved it.
+
+**Preview** shows the picture or the map of parts larger inside SpaceTide. Press **Esc** to close it. A double-click
+does the same for other kinds of files and when no other drive has room for a copy. A complete file without a preview
+then opens the restore dialog for that file alone.
 
 Below **Permanently deleted**, **Mark all complete files** marks the complete files that match your filters.
 **Clear marks** unchecks everything in the list, including hidden rows. **Clear list** discards the search results
@@ -640,6 +648,9 @@ files…** puts what is left of the others into a folder named "Not complete", w
 that cannot be checked, versions from restore points and files from free space get folders of their own too.
 
 ![Restoring: the file as a bar, piece by piece](screenshots/recover-restoring.png)
+
+While files are restored, the pictures that came back appear one after the other. Partial ones show what is there and
+what is missing.
 
 What to expect:
 

@@ -1896,6 +1896,8 @@ namespace Spacetide.Cli
                 foreach (string path in group) File.Delete(path);
             }
 
+            await WhatTheBinCannotTake(main, pane, folder, Check);
+
             // A verification veto aborts the shell batch. Only the unattempted paths may be queued again.
             var reviewed = new[] { "checked.tmp", "changed.tmp", "remaining.tmp" }.Select(name => Path.Combine(folder, name)).ToArray();
             foreach (string path in reviewed) File.WriteAllText(path, "scratch");
@@ -2393,6 +2395,67 @@ namespace Spacetide.Cli
             page.FilesTab.IsChecked = true;
             Directory.Delete(first, true);
             Directory.Delete(second, true);
+        }
+
+        /// <summary>An item whose path is too long for the Recycle Bin stays where it is, on the page and in a scan, until its
+        /// permanent deletion is confirmed.</summary>
+        static async Task WhatTheBinCannotTake(MainWindow main, DeleteFilesView pane, string folder, Action<bool, string> check)
+        {
+            string easy = Path.Combine(folder, "easy.tmp"), deep = Path.Combine(folder, new string('a', 120)), hard = Path.Combine(deep, new string('b', 120), "hard.tmp");
+            Directory.CreateDirectory(@"\\?\" + Path.GetDirectoryName(hard));
+            foreach (string path in new[] { easy, hard }) File.WriteAllText(@"\\?\" + path, "scratch");
+            string told = null;
+            var answers = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            answers.Tick += (s, e) =>
+            {
+                var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible);
+                if (dialog == null) return;
+                var yes = Children<Button>(dialog).FirstOrDefault(b => Equals(b.Content, "Move 2 files to Recycle Bin"));
+                if (yes != null) { yes.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); return; }
+                told = dialog.Title + " " + string.Join(" ", Children<TextBlock>(dialog).Select(t => t.Text));
+                dialog.Close();
+            };
+            bool OnlyHardLeft()
+            {
+                bool left = !File.Exists(easy) && File.Exists(@"\\?\" + hard);
+                foreach (var item in Core.Recover.RecycleBinList.ForDrive(Path.GetPathRoot(folder)).Items)
+                    if (item.Present && item.Original == easy) left &= Core.Recover.RecycleBinList.PutBack(item, out _);
+                return left && File.Exists(easy);
+            }
+            var earlier = (AppState.I.Tree, AppState.I.FolderTarget);
+            answers.Start();
+            try
+            {
+                await pane.AddPaths(new[] { easy, hard });
+                pane.MethodPicker.Choices[(int)Core.FileErasure.Method.Recycle].IsChecked = true;
+                pane.Review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (int i = 0; i < 500 && File.Exists(easy); i++) await Task.Delay(20);
+                for (int i = 0; i < 500 && (main.HasActiveWork || !pane.Retry.IsVisible); i++) await Task.Delay(20);
+                var row = pane.Picked.Outcome?.Rows().Cast<UI.Controls.OutcomeRow>().FirstOrDefault(one => one.Path == hard);
+                var listed = pane.Listed.Select(item => item.Path).ToArray();
+                string why = $" (asked {told ?? "nothing"}; listed {listed.Length}; button {pane.Retry.Content}; reason {row?.Why})";
+                check(OnlyHardLeft() && told == null && listed.Length == 1 && listed[0] == hard && row?.Why == Core.ShellRecycle.TooLong &&
+                    pane.Retry.Content is string retry && retry.StartsWith("Delete 1 "), "Delete keeps what the Recycle Bin cannot take, with the reason" + why);
+                pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                told = null;
+                var scan = await Task.Run(() => Core.Scanning.ScanEngine.Scan(new Core.Scanning.ScanOptions
+                    { Path = folder, Method = Core.Scanning.ScanMethod.Enumerate }, new Core.Scanning.ScanProgress(), CancellationToken.None));
+                AppState.I.SetTree(scan);
+                int gone = scan.FindByPath(easy), stays = scan.FindByPath(hard);
+                Actions.Recycle(main, scan, new[] { gone, stays }, ask: false);
+                for (int i = 0; i < 500 && told == null; i++) await Task.Delay(20);
+                await main.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                check(OnlyHardLeft() && told != null && told.StartsWith("Delete 1 file permanently?") && told.Contains(Core.ShellRecycle.TooLong) && !scan.IsAlive(gone) && scan.IsAlive(stays),
+                    "a scan keeps what the Recycle Bin cannot take, and nothing is deleted without a yes (asked " + (told ?? "nothing") + ")");
+            }
+            finally
+            {
+                answers.Stop();
+                AppState.I.SetTree(earlier.Tree, earlier.FolderTarget);
+                File.Delete(easy);
+                Directory.Delete(@"\\?\" + deep, true);
+            }
         }
 
         static async Task FinderScans(MainWindow main, string scratch, Action<bool, string> check)

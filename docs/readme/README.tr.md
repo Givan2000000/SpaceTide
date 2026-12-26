@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Bir klasör dolusu araç yerine tek bir küçük uygulama
+## Sürücülerinizin ihtiyaç duyacağı tek uygulama
 
 | Yapmak istediğiniz | Çoğu kişinin kurduğu | SpaceTide'da |
 | --- | --- | --- |

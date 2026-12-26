@@ -319,7 +319,7 @@ namespace Spacetide.UI.Views
             RenameList was = null;
             Change((list, ct) => { was = list; return RenameList.Empty; });
             var protect = Protect();
-            _main.Toast(Words.Get("List cleared. No files were deleted."), Words.Get("Undo"), () =>
+            _main.Toast(ToolList.Cleared, Words.Get("Undo"), () =>
             {
                 // (what was added since stays, after it)
                 if (!_running) Change((list, ct) => list.Count == 0 ? was : Added(was, Enumerable.Range(0, list.Count).Select(list.PathOf).ToArray(), Array.Empty<string>(), false, protect.Files, ct, true, protect.Folders));

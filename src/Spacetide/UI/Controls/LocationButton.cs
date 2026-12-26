@@ -279,7 +279,7 @@ namespace Spacetide.UI.Controls
             int node = state.ExploreRoot;
             if (IsDrive(tree.Target)) NoteUse(tree.Target, tree.VolumeTotalBytes, tree.VolumeFreeBytes);
             if (node == tree.Root) SetTarget(tree.Target);
-            else SetInside(tree.GetPath(node), tree.Target, () => state.Open(tree.Root));
+            else SetInside(tree.GetPath(node), tree.Target, Opening(tree, tree.Root));
             var scan = new System.WeakReference(tree);   // (the window keeps this button when it lets go of the scan)
             Above = () => scan.Target is FileTree held ? Parents(held, node) : NoParents;
             if (node == tree.Root && wide == null) return;
@@ -287,15 +287,14 @@ namespace Spacetide.UI.Controls
             var nodes = new List<int>();
             for (int at = node; at >= 0 && at != tree.Root; at = tree.Parent[at])
             {
-                int folder = at;
-                nodes.Add(folder);
-                way.Add((tree.ShownName(folder), Format.Bytes(tree.MetricOf(folder)), () => state.Open(folder)));
+                nodes.Add(at);
+                way.Add((tree.ShownName(at), Format.Bytes(tree.MetricOf(at)), Opening(tree, at)));
             }
             // Enlarged charts have no location button before the path.
             if (wide != null)
             {
                 nodes.Add(tree.Root);
-                way.Add((Label(tree.Target), ScanSet.Describe(tree.Target), () => state.Open(tree.Root)));
+                way.Add((Label(tree.Target), ScanSet.Describe(tree.Target), Opening(tree, tree.Root)));
             }
             (wide ?? Trail).Show(way, after: wide == null, menu: at => scan.Target is FileTree held && held.IsAlive(nodes[at])
                 ? Views.ItemMenu.For(Window.GetWindow(this) as MainWindow, held, new[] { nodes[at] }, keys: false) : null);
@@ -305,12 +304,17 @@ namespace Spacetide.UI.Controls
         internal System.Func<IEnumerable<(string Path, Action Open)>> Above { get; private set; } = () => NoParents;
         static IEnumerable<(string, Action)> NoParents => Enumerable.Empty<(string, Action)>();
 
+        static Action Opening(FileTree tree, int folder)
+        {
+            var again = AppState.Again(tree, folder);
+            return () => AppState.I.Open(again(AppState.I.Tree));
+        }
+
         static IEnumerable<(string, Action)> Parents(FileTree tree, int node)
         {
             while (node != tree.Root && node >= 0 && (node = tree.Parent[node]) >= 0)
             {
-                int parent = node;
-                yield return (tree.IsSet && parent == tree.Root ? Label(tree.Target) : tree.GetPath(parent), () => AppState.I.Open(parent));
+                yield return (tree.IsSet && node == tree.Root ? Label(tree.Target) : tree.GetPath(node), Opening(tree, node));
             }
         }
 

@@ -30,6 +30,14 @@ namespace Spacetide.Core.Cleanup
                     return same;
                 }
 
+                /// <summary>The choice as it is now, whatever is marked after it.</summary>
+                internal FolderSelection Copy()
+                {
+                    var same = new FolderSelection(_preview);
+                    same._rules.AddRange(_rules);
+                    return same;
+                }
+
                 internal int Files => _rules.Sum(r => (r.Folder.End - r.Folder.First) * (r.Include ? 1 : -1));
                 internal long Bytes => _rules.Sum(r => r.Include ? r.Folder.Bytes : -r.Folder.Bytes);
                 internal IEnumerable<(Entry Folder, bool Include)> Rules => _rules.OrderBy(r => r.Folder.Path, StringComparer.Ordinal);

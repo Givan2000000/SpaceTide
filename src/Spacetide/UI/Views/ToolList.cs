@@ -40,6 +40,8 @@ namespace Spacetide.UI.Views
 #if !NATIVE_PASTE
         /// <summary>Said by the empty list: other pages fill themselves from the scan, these do not.</summary>
         internal static string FilledByHand => Words.Get("Only what you add is listed here. A scan does not fill this list.");
+        /// <summary>What Clear list says, with an Undo.</summary>
+        internal static string Cleared => Words.Get("List cleared. No files were deleted.");
         /// <summary>What a second look at a list found missing.</summary>
         internal static string Gone(int count) => count == 1 ? Words.Get("1 no longer there") : string.Format(Words.Get("{0} no longer there"), count.ToString("N0"));
         /// <summary>Why Refresh has nothing to do on a page with an empty list.</summary>

@@ -24,11 +24,13 @@ namespace Spacetide.UI.Views
         sealed class Job
         {
             internal CleanRow Row;
+            /// <summary>The folders chosen in it when it was asked about: the marks can change while the run waits its turn.  None: all of it.</summary>
+            internal FilePreview.FolderSelection Part;
             internal ScannedDelete.Stamp Reviewed;
             internal bool Bin => Row.Item?.Action == CleanupAction.EmptyRecycleBin;
             internal long Bytes, Files;
             // what came of it
-            internal bool Done, RootRemoved;
+            internal bool Done, Stopped, RootRemoved;
             internal long Before, Freed;   // (Before: what the run had freed when it came to this one)
             internal int Failed;
             internal string Why;
@@ -78,49 +80,61 @@ namespace Spacetide.UI.Views
 
         // ---- the Recycle Bin by itself
 
-        /// <summary>
-        /// Counted now, not when the page was measured: the question names what is in the bin as it is asked, and asks again if
-        /// more went into the bin while it was open.
-        /// </summary>
         async Task EmptyBin(CleanRow row)
         {
-            var it = row.Item;
+            if (_asked) { SayQueued(); return; }
+            _asked = true;
+            try
+            {
+                if (await EmptyBin(_main, this, "clean", row.Item, row.Changed, turn => _waits = turn) is not bool emptied) return;
+                if (emptied) row.Mark(false);
+            }
+            finally { _asked = false; }
+            _drives.Forget();
+            await Remeasure(new[] { row });
+        }
+
+        /// <summary>
+        /// Counted now, not when the page was measured: the question names what is in the bin as it is asked, and asks again if
+        /// more went into the bin while it was open or while other work on files had its turn.  Null: it was not emptied, as was wished.
+        /// </summary>
+        internal static async Task<bool?> EmptyBin(MainWindow main, FrameworkElement page, string key, CleanupItem bin, Action counted = null, Action<MainWindow.WorkSlot> waits = null)
+        {
             MainWindow.WorkSlot turn = null;
-            await CountBin(it);
+            await CountBin(page, bin);
             while (true)
             {
-                row.Changed();
-                if (!await _main.AnswerOn("clean")) { turn?.Dispose(); return; }
-                long files = it.Files, bytes = it.Bytes;
-                if (!Dialogs.Confirm(_main, Words.Get("Empty the Recycle Bin?"), ToolList.Say(files, "1 item ({1}) on all drives will be deleted permanently.", "{0} items ({1}) on all drives will be deleted permanently.", Format.Bytes(bytes)), Words.Get("Empty Recycle Bin"), danger: true, review: true))
-                { turn?.Dispose(); return; }
-                turn ??= _main.ScheduleWork("clean", string.Format(Words.Get("Clean {0}"), row.Name), operation: "clean-files", resource: MainWindow.WorkResource.FileChanges);
-                if (!await turn.Ready) return;
-                await CountBin(it);
-                if (!BinGrew(it, files, bytes)) break;
+                counted?.Invoke();
+                if (!await main.AnswerOn(key)) { turn?.Dispose(); return null; }
+                long files = bin.Files, bytes = bin.Bytes;
+                if (!Dialogs.Confirm(main, Words.Get("Empty the Recycle Bin?"), ToolList.Say(files, "1 item ({1}) on all drives will be deleted permanently.", "{0} items ({1}) on all drives will be deleted permanently.", Format.Bytes(bytes)), Words.Get("Empty Recycle Bin"), danger: true, review: true))
+                { turn?.Dispose(); return null; }
+                turn ??= main.ScheduleWork(key, string.Format(Words.Get("Clean {0}"), Words.Get(bin.Title)), operation: "clean-files", resource: MainWindow.WorkResource.FileChanges);
+                waits?.Invoke(turn);
+                if (!await turn.Ready) return null;
+                await CountBin(page, bin);
+                if (!BinGrew(bin, files, bytes)) break;
             }
             using var _ = turn;
-            using var busy = _main.ShowBusy("clean", Words.Get("Emptying the Recycle Bin…"), holdsResults: false,
+            using var busy = main.ShowBusy(key, Words.Get("Emptying the Recycle Bin…"), holdsResults: false,
                 about: Words.Get("Windows empties the bin in one step, so it cannot be paused or stopped."));
-            IntPtr hwnd = new WindowInteropHelper(_main).Handle;
-            bool emptied = await Task.Run(() => RecycleBins.Empty(hwnd, it.SilentDrives));
+            IntPtr hwnd = new WindowInteropHelper(main).Handle;
+            bool emptied = await Task.Run(() => RecycleBins.Empty(hwnd, bin.SilentDrives));
             busy.Dispose();
             if (emptied)
             {
                 using var history = Actions.History("Cleanup");
                 history.Record(FileHistory.Emptied, "Recycle Bin");
-                row.Mark(false);
-                _main.RefreshAfterFileChanges(MainWindow.ChangedBins());
-                _main.Toast(Words.Get("Recycle Bin emptied"), kind: NoteKind.Done);
+                main.RefreshAfterFileChanges(MainWindow.ChangedBins());
+                main.Toast(Words.Get("Recycle Bin emptied"), kind: NoteKind.Done);
             }
-            else _main.Toast(Words.Get("Could not empty the Recycle Bin"), kind: NoteKind.Problem);
-            _drives.Forget();
-            await Remeasure(new[] { row });
+            else main.Toast(Words.Get("Could not empty the Recycle Bin"), kind: NoteKind.Problem);
+            return emptied;
         }
 
-        async Task CountBin(CleanupItem bin)
+        static async Task CountBin(FrameworkElement page, CleanupItem bin)
         {
-            using (Loading.Begin(this, Words.Get("Checking the Recycle Bin"), delayBar: true))
+            using (Loading.Begin(page, Words.Get("Checking the Recycle Bin"), delayBar: true))
                 await Task.Run(() => CleanupCatalog.Measure(bin, null, CancellationToken.None, Words.Get));
         }
 
@@ -129,9 +143,25 @@ namespace Spacetide.UI.Views
 
         // ---- everything that is marked, or one row
 
+        bool _asked;    // a run is being asked about, waits its turn or is at work: a second click asks nothing
+        MainWindow.WorkSlot _waits;
+
+        void SayQueued()
+        {
+            if (_waits?.Waiting == true) _main.SayWaits(_waits);
+        }
+
         async Task Run(IList<CleanRow> asked)
         {
             if (asked.Count == 0) return;
+            if (_asked) { SayQueued(); return; }
+            _asked = true;
+            try { await RunOnce(asked); }
+            finally { _asked = false; }
+        }
+
+        async Task RunOnce(IList<CleanRow> asked)
+        {
             bool one = asked.Count == 1;
             var tree = _searched;
             int version = tree?.Version ?? 0;
@@ -176,17 +206,23 @@ namespace Spacetide.UI.Views
             }
             if (AllBlocked()) return;
             // the bin is counted now too; it is emptied, last of all, only if it holds no more than this then
-            foreach (var bin in jobs.Where(job => job.Bin)) await CountBin(bin.Row.Item);
+            foreach (var bin in jobs.Where(job => job.Bin)) await CountBin(this, bin.Row.Item);
             jobs = jobs.OrderBy(job => job.Bin ? 2 : job.Row.Folder != null ? 1 : 0).ToList();
-            foreach (var job in jobs) (job.Bytes, job.Files) = one ? Whole(job.Row) : (job.Row.MarkedBytes, job.Row.MarkedFiles);
-            if (!await _main.AnswerOn("clean") || !Ask(jobs, one ? null : Waiting(), kept.Count)) { Later(); return; }
+            if (!await _main.AnswerOn("clean")) { Later(); return; }
+            foreach (var job in jobs)
+            {
+                (job.Bytes, job.Files) = Whole(job.Row);
+                job.Part = job.Row.Part?.Copy();
+            }
+            if (!Ask(jobs, one ? null : Waiting(), kept.Count)) { Later(); return; }
 #if TESTS
             if (Actions.Film != null) { Later(); return; }   // (a film asks the real question; what follows is its own command)
 #endif
             using var turn = _main.ScheduleWork("clean", one ? string.Format(Words.Get("Clean {0}"), asked[0].Name) : Words.Get("Clean marked items"),
-                operation: "clean-files", resource: MainWindow.WorkResource.FileChanges);
+                operation: "clean-files", resource: MainWindow.WorkResource.FileChanges, shows: true);
             if (turn.Waiting)
             {
+                _waits = turn;
                 if (!await turn.Ready) return;
                 await Task.Run(() => { foreach (var job in jobs) if (job.Row.Folder == null) job.Row.Blocked = InUse(job.Row); });   // (its app may have been started meanwhile)
                 if (AllBlocked()) return;
@@ -363,7 +399,11 @@ namespace Spacetide.UI.Views
                             else CleanItem(jobs[i], hwnd, cleaning, items, stop.Token);
                         }
                         // files removed before a stop stay removed: say what was really freed
-                        catch (OperationCanceledException) { jobs[i].Freed = Gone() - gone; }
+                        catch (OperationCanceledException)
+                        {
+                            jobs[i].Freed = Gone() - gone;
+                            jobs[i].Stopped = true;
+                        }
                         // one that cannot be cleaned says why in the result, and the others go on
                         catch (Exception ex) when (!(ex is OutOfMemoryException))
                         {
@@ -395,9 +435,8 @@ namespace Spacetide.UI.Views
 
         static void CleanItem(Job job, IntPtr hwnd, CleanupRunner.Progress progress, FileHistory history, CancellationToken stop)
         {
-            var row = job.Row;
-            var result = job.Bin ? EmptyBinToo(row.Item, hwnd, progress, history) :
-                row.Part is FilePreview.FolderSelection part ? part.Clean(stop, progress) : CleanupCatalog.Clean(row.Item, stop, progress);
+            var item = job.Row.Item;
+            var result = job.Bin ? EmptyBinToo(item, hwnd, progress, history) : job.Part?.Clean(stop, progress) ?? CleanupCatalog.Clean(item, stop, progress);
             job.Freed = result.Bytes;
             job.Failed = result.Failed;
             if (result.Errors.Contains(BinChanged)) job.Why = Words.Get(BinChanged);
@@ -411,6 +450,7 @@ namespace Spacetide.UI.Views
             // (what is hard-linked elsewhere was not freed)
             job.Freed = result.RootRemoved ? folder.Reclaimable : Math.Min(folder.Reclaimable, result.Bytes);
             if (result.RootRemoved) return;
+            job.Stopped = stop.IsCancellationRequested;
             job.Failed = result.Errors;
             job.Why = stop.IsCancellationRequested ? null : result.ErrorSamples.Select(CopyStatus.Reason).FirstOrDefault();
         }
@@ -453,7 +493,8 @@ namespace Spacetide.UI.Views
         async Task Tell(List<Job> jobs, FileTree tree, string drive, long before, TimeSpan took, bool stopped)
         {
             var done = jobs.Where(job => job.Done).ToList();
-            foreach (var job in done) job.Row.Mark(false);
+            // (one that was stopped half way stays marked, as what was not reached; which folders were chosen in it is no longer known)
+            foreach (var job in done.Where(job => !job.Stopped || job.Part != null || job.Row.Part != null)) job.Row.Mark(false);
             var gone = done.Where(job => job.RootRemoved).ToList();
             foreach (var job in gone)
                 if (tree.IsAlive(job.Row.Folder.Node)) tree.Remove(job.Row.Folder.Node);

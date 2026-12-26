@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Spacetide.Core;
@@ -177,6 +178,41 @@ namespace Spacetide.UI
                 ScanCache.TrySave(tree);
             });
             BackgroundTasks.ForgetChecksForTest();
+        }
+
+        /// <summary>What somebody put together is there again after the window was closed: a list of files, and the place in Explore.</summary>
+        async Task<bool> CheckKeptWork(StringBuilder sb)
+        {
+            async Task Idle() => await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            var (state, tree) = (AppState.I, AppState.I.Tree);
+            int folder = Enumerable.Range(1, tree.Count - 1).First(i => tree.IsAlive(i) && tree.IsDir(i) && tree.ChildCount[i] > 0);
+            int inside = tree.ChildList[tree.ChildStart[folder]], file = Enumerable.Range(1, tree.Count - 1).First(i => tree.IsAlive(i) && !tree.IsDir(i));
+            var (shown, chosen, listed) = (tree.GetPath(folder), tree.GetPath(inside), tree.GetPath(file));
+            ShowView("explore");
+            await Idle();
+            state.OpenExploreLocation(tree.Root);
+            state.Navigate(folder);
+            state.Select(inside);
+            await Idle();
+            var pane = GetView<Views.DeleteFilesView>("delete");
+            await pane.AddPaths(new[] { listed });
+            bool added = pane.Picked.Files.Items.Count == 1;
+            Close();
+            for (int i = 0; i < 100 && (IsVisible || _hiddenSave != null); i++) await Task.Delay(50);
+            bool hidden = !IsVisible;
+            BackgroundTasks.ShowMain();
+            await _opening;
+            for (int i = 0; i < 150 && (state.Tree == null || IsBusy); i++) await Task.Delay(100);
+            await Idle();
+            bool list = added && hidden && ReferenceEquals(pane, GetView("delete")) && pane.Picked.Files.Items.Count == 1;
+            sb.AppendLine((list ? "PASS  " : "FAIL  ") + "a list of files to delete is still there when the window opens again");
+            tree = state.Tree;
+            bool place = tree != null && state.ExploreRoot == tree.Root && tree.GetPath(state.Folder) == shown && state.Selected >= 0 && tree.GetPath(state.Selected) == chosen;
+            sb.AppendLine((place ? "PASS  " : "FAIL  ") + $"so is the place in Explore: the charts show {shown}, {chosen} is chosen, and the location is the same" +
+                (place || tree == null ? "" : $" (now {tree.GetPath(state.Folder)}, {(state.Selected < 0 ? "nothing" : tree.GetPath(state.Selected))}, {tree.GetPath(state.ExploreRoot)})"));
+            pane.Picked.ClearList.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            EndUndo();
+            return list && place;
         }
 
         /// <summary>Part of --tray-test, with the window open: what a check whose time has come does to what the person has under their hands.</summary>

@@ -42,6 +42,7 @@ namespace Spacetide.UI.Views
                 _work = PutBack(rows);
                 UpdateBar();
                 await _work;
+                UpdateWriteHold();
                 UpdateBar();
                 return;
             }
@@ -54,10 +55,11 @@ namespace Spacetide.UI.Views
             string folder = RestoreToDialog.Ask(owner, OrderOf(rows));
             if (folder == null) return;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            var restoring = RestoreBetweenChecks(rows, folder, inPart);
+            var restoring = BetweenChecks(() => RestoreRows(rows, folder, inPart));
             _work = restoring;
             UpdateBar();
             var done = await restoring;
+            UpdateWriteHold();
             if (!_main.IsClosed && done.WrittenFolders.Count > 0) _main.RefreshAfterFileChanges(done.WrittenFolders);
             if (_detached) return;
             foreach (var row in rows)
@@ -65,7 +67,10 @@ namespace Spacetide.UI.Views
             if (done.FirstPath != null)
             {
                 List.UnselectAll();
-                _saved = new SavedFiles(_main, rows.Where(row => RecoverStates.Saved(row.State)).ToList(), done.Restored, done.InPart, folder, clock.Elapsed, () => { _saved = null; UpdateBar(); });
+                DropSaved();
+                _looking = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+                var token = _looking.Token;
+                _saved = new SavedFiles(_main, rows.Where(row => RecoverStates.Saved(row.State)).ToList(), done.Restored, done.InPart, folder, clock.Elapsed, row => LookOf(row, token), () => { DropSaved(); UpdateBar(); });
             }
             _columns.ContentChanged();
             ShowMarks();
@@ -91,22 +96,28 @@ namespace Spacetide.UI.Views
             From = _sources.Select(source => source.Volume.Root).ToArray(), IsFrom = IsSourceDrive,
         };
 
-        /// <summary>Checks that run make way for what was asked for, and carry on after it.</summary>
-        async Task<Restoring> RestoreBetweenChecks(List<RecoverRow> rows, string folder, bool inPart)
+        /// <summary>Checks that run make way for what was asked for, and carry on after it: paused if they were, and with the files picked by hand.</summary>
+        async Task<T> BetweenChecks<T>(Func<Task<T>> work)
         {
-            bool carryOn = _automaticChecks && !_checkTask.IsCompleted;
-            if (!_checkTask.IsCompleted)
+            bool ran = !_checkTask.IsCompleted, automatic = _automaticChecks, held = _checkPause?.Paused == true;
+            var picked = _sources.Select(source => (Source: source, Keys: source.PriorityChecks.Concat(automatic ? Enumerable.Empty<int>() : source.Checking).ToArray())).ToList();
+            if (ran)
             {
                 PauseChecks();
                 try { await _checkTask; }
                 catch (OperationCanceledException) { }
             }
-            var done = await RestoreRows(rows, folder, inPart);
-            if (carryOn && !_detached)
+            var done = await work();
+            if (ran && !_detached)
             {
-                _automaticChecks = true;
-                foreach (var source in _sources)
-                    if (source.Search != null) StartSourceChecks(source);
+                _automaticChecks = automatic;
+                foreach (var (source, keys) in picked)
+                {
+                    if (source.Search == null) continue;
+                    foreach (int key in keys) source.PriorityChecks.Enqueue(key);
+                    if (automatic || keys.Length > 0) StartSourceChecks(source);
+                }
+                if (held && !_checkTask.IsCompleted) _checkPause.Set(true);
             }
             return done;
         }
@@ -143,6 +154,8 @@ namespace Spacetide.UI.Views
             // a new search would replace the rows that say what became of each file
             busy.Holds(Searches, RestoreHold);
             Locations.IsEnabled = false;
+            var pictures = CameBack.For(rows, _main.ActualHeight < 760 ? 90 : 130);
+            if (pictures != null) busy.Shows(pictures);
             // several are listed on the card, each to be held back or taken off while the others go on
             BusyItem[] items = null;
             void Waits(BusyItem item) => item.Show(Words.Get("Waiting"), "", -1, false);
@@ -240,9 +253,7 @@ namespace Spacetide.UI.Views
                                 bar.Show(pieces, gone);
                                 busy.BarSays(bar.Pieces > 1 ? string.Format(Words.Get("{0} lies in {1} pieces"), row.Name, bar.Pieces) : row.Name);
                             })).Task;
-                            return row.File >= 0 ? Recovery.Restore(found.Files, row.File, found.ClusterSize, read, folder, inPart, found.InUse, found.Points, wrote, known)
-                                 : row.Found >= 0 ? Recovery.RestoreFound(free, row.Found, found.Files.Root, found.ClusterSize, folder, wrote)
-                                                  : Recovery.RestoreGone(found.Files, row.Deletion, found.Points, found.ClusterSize, folder, wrote);
+                            return WriteTo(folder, row, found, free, read, inPart, wrote, known);
                         });
                     }
                     catch (OperationCanceledException)
@@ -276,6 +287,7 @@ namespace Spacetide.UI.Views
                         // (the folder shown afterwards is that of a complete file, when there is one)
                         if (done.FirstPath == null || (o.Proof != Proof.Partly && done.Restored == 1)) done.FirstPath = o.Path;
                         Tell(one => one.Set(o.Proof == Proof.Partly ? RecoverState.SavedInPart : RecoverState.Restored, WrittenTip(o), o.Share));
+                        pictures?.Add(row);
                     }
                     else
                     {
@@ -307,6 +319,11 @@ namespace Spacetide.UI.Views
             }
             return done;
         }
+
+        static Recovery.Outcome WriteTo(string folder, RecoverRow row, DeletedSearch found, FreeSpace free, ClusterRead read, bool inPart, Action<long> wrote, Recovery.Outcome known) =>
+            row.File >= 0 ? Recovery.Restore(found.Files, row.File, found.ClusterSize, read, folder, inPart, found.InUse, found.Points, wrote, known)
+            : row.Found >= 0 ? Recovery.RestoreFound(free, row.Found, found.Files.Root, found.ClusterSize, folder, wrote)
+                             : Recovery.RestoreGone(found.Files, row.Deletion, found.Points, found.ClusterSize, folder, wrote);
 
         async Task PutBack(List<RecoverRow> rows)
         {

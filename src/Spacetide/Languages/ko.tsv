@@ -364,7 +364,6 @@ Apps on	앱 위치
 Archives	압축 파일
 Archives & disk images	압축 파일 및 디스크 이미지
 Archives in Downloads older than a year	다운로드 폴더에 있는 1년 넘은 압축 파일
-Around the first damaged part	첫 번째 손상 부분 주변
 Arrange chart shortcuts	차트 바로 가기 배치
 Arrange chart shortcuts…	차트 바로 가기 배치…
 Arrange charts	차트 배치
@@ -2349,6 +2348,7 @@ No more copies	더 이상 복사본 없음
 No names change	바뀌는 이름 없음
 No names change. Select “Include extension” to match the dot before the extension	바뀌는 이름이 없습니다. 확장자 앞의 점까지 일치시키려면 "확장자 포함"을 선택하십시오
 No new paths to ignore. See Settings → Ignore list.	제외할 새 경로가 없습니다. 설정 → 제외 목록을 참조하십시오.
+No other drive has room for a temporary copy. Restore the file to open it.	임시 복사본을 저장할 공간이 있는 다른 드라이브가 없습니다. 파일을 열려면 복원하세요.
 No physical drive matches the selected locations.	선택한 위치와 일치하는 물리적 드라이브가 없습니다.
 No recoverable file matched these locations.	이 위치와 일치하는 복구 가능한 파일이 없습니다.
 No restore points were found for this drive.	이 드라이브의 복원 지점을 찾지 못했습니다.
@@ -3362,6 +3362,8 @@ Shared	공유됨
 Shared color presets	공유 색상 미리 설정
 Sharp	선명하게
 Sharpness	선명도
+Sheet {0}	시트 {0}
+Sheets	시트
 Shift	Shift
 Short	짧게
 Shorter months use their last day.	짧은 달에는 마지막 날에 실행합니다.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	대상 위치에 이미 있는 {0}�
 Skips the folders of Windows and your apps, which may need their copies.	자체 복사본이 필요할 수 있는 Windows와 앱의 폴더는 건너뜁니다.
 Slack cache	Slack 캐시
 Slate	슬레이트
+Slide {0}	슬라이드 {0}
+Slides	슬라이드
 Slowed down heavily to cool off	냉각을 위해 크게 감속
 Slowed down to cool off	냉각을 위해 감속
 Slower compression for files you rarely open.	거의 열지 않는 파일에 대해 느린 압축.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	이름 뒤에 {0}부터 시작
 Start at {0} before the name	이름 앞에 {0}부터 시작
 Start in the tray at sign-in	로그인할 때 트레이에서 시작하기
 Start now	지금 시작하기
+Start of the file	파일의 시작 부분
 Start over in each folder	폴더마다 번호 새로 시작
 Start page	시작 페이지
 Start scan	스캔 시작
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	이 폴더를 유지했습니다. {0}
 This history record is damaged.	이 기록이 손상되었습니다.
 This includes {0} your filters hide.	필터로 숨겨진 {0}도 포함됩니다.
 This is a file. Choose a folder.	파일입니다. 폴더를 선택하십시오.
+This is a temporary copy. Restore the file to keep it.	임시 사본입니다. 파일을 보관하려면 복원하세요.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Linux 배포판 {0}(WSL 1) 안에 있습니다. 이 파일에는 Linux 고유의 정보가 있으며, Windows에서 변경하면 사라집니다. Linux에서 변경하십시오.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Linux 배포판 {0}(WSL) 안에 있습니다. SpaceTide는 여기를 보기만 합니다. Linux에는 파일을 변경할 수 있는 사람에 대한 자체 규칙이 있고, 여기서 삭제한 항목은 휴지통으로 가지 않습니다. Linux에서 변경하십시오.
 This is internal NTFS file-system data managed by Windows.	Windows가 관리하는 내부 NTFS 파일 시스템 데이터입니다.

@@ -38,12 +38,12 @@
 - **Duplicates** finds whole folders that are alike and compares two of them side by side. You can choose for one set alone which copy stays, and see how much the marked copies free.
 - **Cleanup** is one list. **Mark suggested** marks what Windows and your apps make again by themselves, and a map shows what takes the space.
 - **Changes** has buttons for both ends of a comparison, such as **7 days ago**, and arrows to the scan before and after.
-- **Recover** keeps everything it finds in one list. See what is left of a damaged file before you save it, and choose where files go from a list of your drives. It searches exFAT drives of up to 32 TB and goes on after a damaged folder.
+- **Recover** keeps everything it finds in one list. Double-click a document, picture, video or sound to open it before you restore it. See what is left of a damaged photo, which slides, sheets or pictures of a document are missing, and watch the pictures come back while they are restored. Choose where files go from a list of your drives. It searches exFAT drives of up to 32 TB and goes on after a damaged folder.
 - **Drive health** shows the main figures of a drive in large, with its SMART values in a table. It reads the wear of more SATA SSDs.
 
 ### Copy and paste in File Explorer
 
-- SpaceTide can do the copying when you paste in File Explorer. This is optional: the installer asks once, and **Copy and move in File Explorer** in **Settings → Copy / Move** turns it on or off. Updates keep your choice. If the paste helper closes, File Explorer can start it again the next time you paste.
+- SpaceTide can do the copying when you paste in File Explorer. This is optional: the installer asks once, and **Copy and move in File Explorer** in **Settings → Copy / Move** turns it on or off. Updates keep your choice. It also works while SpaceTide is closed: File Explorer starts the paste helper again when you paste.
 - With each paste, choose SpaceTide, SpaceTide with replacing, or the usual paste of Windows. **Always use SpaceTide** skips the question.
 - One window shows all pastes, each with its own **Pause** and **Stop**. **Show activity** has the speed and every file. Pastes that need the same drive wait for each other.
 - When a file already exists, compare the two by size and date, then keep both, replace or skip. **Enter** skips, so nothing is replaced by habit.
@@ -58,6 +58,7 @@
 - **F5** in the lists of **Copy / Move** and **Delete** takes a large folder from the scan of its drive and reads only what changed since.
 - **Stop** answers at once, even when a drive does not. A scan of several drives keeps the ones that are finished.
 - Fixed: where Windows cannot put an item in the Recycle Bin, such as on a USB stick, **Move to Recycle Bin** could delete it for good. SpaceTide now leaves it where it is and asks.
+- Fixed: what you deleted in Explore no longer shows up again after you close SpaceTide to the tray and open it again.
 - Fixed: a duplicate search could use an outdated result after a file changed.
 - Fixed: after an update, the treemap could keep the bright colors of an older version although nobody had chosen them.
 - Fixed: a drive chosen at the top of Overview changed the other pages instead of Overview.

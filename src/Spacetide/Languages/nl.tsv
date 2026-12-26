@@ -364,7 +364,6 @@ Apps on	Apps op
 Archives	Archieven
 Archives & disk images	Archieven en schijfkopieën
 Archives in Downloads older than a year	Archieven in Downloads die ouder zijn dan een jaar
-Around the first damaged part	Rond het eerste beschadigde deel
 Arrange chart shortcuts	Snelkoppelingen voor grafieken rangschikken
 Arrange chart shortcuts…	Snelkoppelingen voor grafieken rangschikken…
 Arrange charts	Grafieken rangschikken
@@ -2349,6 +2348,7 @@ No more copies	Geen kopieën meer
 No names change	Geen namen veranderen
 No names change. Select “Include extension” to match the dot before the extension	Geen namen veranderen. Kies “Extensie opnemen” om de punt vóór de extensie te vinden
 No new paths to ignore. See Settings → Ignore list.	Geen nieuwe paden om te negeren. Zie Instellingen → Uitsluitingen.
+No other drive has room for a temporary copy. Restore the file to open it.	Op geen enkel ander station is ruimte voor een tijdelijke kopie. Zet het bestand terug om het te openen.
 No physical drive matches the selected locations.	Er komt geen fysieke schijf overeen met de geselecteerde locaties.
 No recoverable file matched these locations.	Geen herstelbaar bestand gevonden op deze locaties.
 No restore points were found for this drive.	Er zijn geen herstelpunten gevonden voor deze schijf.
@@ -3362,6 +3362,8 @@ Shared	Gedeeld
 Shared color presets	Gedeelde kleurvoorinstellingen
 Sharp	Scherp
 Sharpness	Scherpte
+Sheet {0}	Blad {0}
+Sheets	Bladen
 Shift	Shift
 Short	Kort
 Shorter months use their last day.	Bij kortere maanden is het de laatste dag.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	{0} overgeslagen om de bestaande be
 Skips the folders of Windows and your apps, which may need their copies.	Slaat de mappen van Windows en uw apps over, want die hebben hun kopieën misschien nodig.
 Slack cache	Slack-cache
 Slate	Leisteen
+Slide {0}	Dia {0}
+Slides	Dia’s
 Slowed down heavily to cool off	Sterk vertraagd om af te koelen
 Slowed down to cool off	Vertraagd om af te koelen
 Slower compression for files you rarely open.	Langzamere compressie voor bestanden die u zelden opent.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Beginnen bij {0} na de naam
 Start at {0} before the name	Beginnen bij {0} voor de naam
 Start in the tray at sign-in	Start in het systeemvak bij aanmelding
 Start now	Nu starten
+Start of the file	Begin van het bestand
 Start over in each folder	In elke map opnieuw beginnen
 Start page	Startpagina
 Start scan	Scan starten
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Deze map is behouden. {0}
 This history record is damaged.	Deze geschiedenisrecord is beschadigd.
 This includes {0} your filters hide.	Inclusief {0} die uw filters verbergen.
 This is a file. Choose a folder.	Dit is een bestand. Kies een map.
+This is a temporary copy. Restore the file to keep it.	Dit is een tijdelijke kopie. Herstel het bestand om het te bewaren.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Dit staat in de Linux-distro {0} (WSL 1). De bestanden ervan bevatten eigen Linux-gegevens die verloren gaan bij een wijziging vanuit Windows. Wijzig het vanuit Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Dit staat in de Linux-distro {0} (WSL). SpaceTide kijkt daar alleen: Linux heeft eigen regels over wie een bestand mag wijzigen, en niets wat daar wordt verwijderd, gaat naar de Prullenbak. Wijzig het vanuit Linux.
 This is internal NTFS file-system data managed by Windows.	Dit zijn interne gegevens van het NTFS-bestandssysteem die Windows beheert.

@@ -38,7 +38,7 @@ namespace Spacetide.UI
         internal void TransferEnded(CopyView page)
         {
             if (IsClosed || !_transfers.Contains(page)) return;
-            if (_transfers.Count > 1 && page != _views["copy"] && page.EmptyList)
+            if (_transfers.Count > 1 && page != _views["copy"] && page.EmptyList && page.Picked.Outcome == null)   // (what came of it is still to be seen there)
                 ForgetTransfer(page);
             UpdateTransferBar();
         }
@@ -92,7 +92,7 @@ namespace Spacetide.UI
 
         void NewTransfer_Click(object sender, RoutedEventArgs e) => AnotherTransfer();
 
-        void AnotherTransfer() => SelectTransfer(_transfers.FirstOrDefault(p => p.EmptyList) ?? CreateTransfer());
+        void AnotherTransfer() => SelectTransfer(_transfers.FirstOrDefault(p => p.EmptyList && p.Picked.Outcome == null) ?? CreateTransfer());
 
         void PickTransfer_Click(object sender, RoutedEventArgs e)
         {

@@ -184,7 +184,7 @@ La [guía de uso](../user-guide.md) muestra cada página con ejemplos. ¿Ves alg
 
 <a id="suite"></a>
 
-## Una sola app pequeña en lugar de una carpeta llena de herramientas
+## La única aplicación que sus unidades necesitarán
 
 | Para | Mucha gente instala | SpaceTide trae |
 | --- | --- | --- |

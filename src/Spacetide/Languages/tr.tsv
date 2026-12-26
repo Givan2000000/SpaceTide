@@ -364,7 +364,6 @@ Apps on	Uygulamaların yeri
 Archives	Arşivler
 Archives & disk images	Arşivler ve disk görüntüleri
 Archives in Downloads older than a year	İndirilenler içindeki bir yıldan eski arşivler
-Around the first damaged part	İlk hasarlı bölümün çevresi
 Arrange chart shortcuts	Grafik kısayollarını düzenle
 Arrange chart shortcuts…	Grafik kısayollarını düzenle…
 Arrange charts	Grafikleri düzenle
@@ -2349,6 +2348,7 @@ No more copies	Başka kopya yok
 No names change	Hiçbir ad değişmiyor
 No names change. Select “Include extension” to match the dot before the extension	Hiçbir ad değişmiyor. Uzantıdan önceki noktayı eşleştirmek için “Uzantıyı dahil et” seçeneğini işaretleyin
 No new paths to ignore. See Settings → Ignore list.	Göz ardı edilecek yeni yol yok. Ayarlar → Hariç tutulanlar bölümüne bakın.
+No other drive has room for a temporary copy. Restore the file to open it.	Başka hiçbir sürücüde geçici bir kopya için yer yok. Dosyayı açmak için geri yükleyin.
 No physical drive matches the selected locations.	Seçilen konumlarla eşleşen fiziksel bir sürücü yok.
 No recoverable file matched these locations.	Bu konumlarla eşleşen kurtarılabilir dosya yok.
 No restore points were found for this drive.	Bu sürücü için geri yükleme noktası bulunamadı.
@@ -3362,6 +3362,8 @@ Shared	Paylaşılan
 Shared color presets	Paylaşılan renk hazır ayarları
 Sharp	Keskin
 Sharpness	Keskinlik
+Sheet {0}	Sayfa {0}
+Sheets	Sayfalar
 Shift	Shift
 Short	Kısa
 Shorter months use their last day.	Kısa aylarda son gün geçerlidir.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Hedefte zaten bulunan {0} atlandı.
 Skips the folders of Windows and your apps, which may need their copies.	Windows'un ve uygulamalarınızın dizinlerini atlar, çünkü kopyalarına ihtiyaçları olabilir.
 Slack cache	Slack önbelleği
 Slate	Arduvaz
+Slide {0}	Slayt {0}
+Slides	Slaytlar
 Slowed down heavily to cool off	Soğumak için çok yavaşladı
 Slowed down to cool off	Soğumak için yavaşladı
 Slower compression for files you rarely open.	Nadiren açtığınız dosyalar için daha yavaş sıkıştırma.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Addan sonra {0} ile başla
 Start at {0} before the name	Addan önce {0} ile başla
 Start in the tray at sign-in	Oturum açılırken bildirim alanında başlat
 Start now	Şimdi başlat
+Start of the file	Dosyanın başı
 Start over in each folder	Her dizinde baştan başla
 Start page	Başlangıç sayfası
 Start scan	Taramayı başlat
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Bu dizin korundu. {0}
 This history record is damaged.	Bu geçmiş kaydı hasarlı.
 This includes {0} your filters hide.	Filtrelerinizin gizlediği {0} da dahildir.
 This is a file. Choose a folder.	Bu bir dosya. Bir dizin seçin.
+This is a temporary copy. Restore the file to keep it.	Bu geçici bir kopya. Dosyayı saklamak için geri yükleyin.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Bu, {0} Linux dağıtımının (WSL 1) içinde. Dosyaları Linux'a özgü bilgiler taşır ve Windows'tan yapılan bir değişiklik bunları kaybeder. Linux'tan değiştirin.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Bu, {0} Linux dağıtımının (WSL) içinde. SpaceTide orada yalnızca bakar: Linux'un bir dosyayı kimin değiştirebileceğine dair kendi kuralları vardır ve orada silinen hiçbir şey Geri Dönüşüm Kutusu'na gitmez. Linux'tan değiştirin.
 This is internal NTFS file-system data managed by Windows.	Bu, Windows tarafından yönetilen dahili NTFS dosya sistemi verisidir.

@@ -24,7 +24,7 @@ namespace Spacetide.UI.Views
     /// a file was deleted from - there every byte written could land on a file being looked for.  The page deletes
     /// nothing and changes nothing on the drive it looks at.
     /// </summary>
-    public partial class RecoverView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable
+    public partial class RecoverView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IRefreshable, IHoldsWork
     {
         int _format = Format.SizeFormatKey;
         readonly MainWindow _main;
@@ -109,6 +109,7 @@ namespace Spacetide.UI.Views
             LoadParts();
             _ready = true;
             Rebuild();
+            Task.Run(() => DropCopies(LeftBehind()));
         }
 
         /// <summary>
@@ -131,6 +132,8 @@ namespace Spacetide.UI.Views
             }
         }
 
+        public bool HoldsWork => !_demo && HasSearch;
+
         public void Detach()
         {
             _detached = true;
@@ -149,6 +152,7 @@ namespace Spacetide.UI.Views
             var sources = _sources;
             Task.WhenAll(_checkTask, _work, _listReaders, _previewRead).ContinueWith(_ =>
             {
+                if (_home != null) DropCopies(new[] { _home });
                 foreach (var source in sources) source.ClearSearch();
             });
         }
@@ -202,8 +206,9 @@ namespace Spacetide.UI.Views
             var page = new PageMenu(menu.Items);
             bool can = RestoreRefused() == null;
             var row = rows[0];
-            if (rows.Count == 1 && _preview != null)
-                page.Add(Words.Get("Preview"), () => OpenFile(row), "IcExpand", keys: Words.Get("Enter"));
+            bool opens = rows.Count == 1 && CanOpen(row);
+            if (opens) page.Add(Words.Get("Open"), () => OpenFile(row), "IcFile", keys: Words.Get("Enter"));
+            if (rows.Count == 1 && _preview != null) page.Add(Words.Get("Preview"), ShowLarge, "IcExpand", keys: opens ? null : Words.Get("Enter"));
             if (rows.Count == 1 && row.State == RecoverState.Partly) page.Add(Words.Get("Save partial file…"), () => Restore(rows), "IcDownload", enabled: can);
             else page.Add(rows.Count == 1 ? Words.Get("Restore…") : string.Format(Words.Get("Restore {0} selected…"), rows.Count.ToString("N0")), () => Restore(rows), "IcUndo",
                 enabled: can && rows.Any(r => RecoverStates.CanMark(r.State)));
@@ -298,7 +303,6 @@ namespace Spacetide.UI.Views
         void List_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_updatingRows) return;
-            if (List.SelectedItems.Count > 0) _saved = null;
             UpdateBar();
         }
 
@@ -317,7 +321,7 @@ namespace Spacetide.UI.Views
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && _detailed != null)
             {
                 e.Handled = true;
-                if (!e.IsRepeat) OpenFile(_detailed);
+                if (!e.Held()) OpenFile(_detailed);
                 return;
             }
             bool all = e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control;
@@ -348,7 +352,10 @@ namespace Spacetide.UI.Views
         {
             if (!row.OfDrive && on) _binMarks.Add(BinKey(row));
             else if (!row.OfDrive) _binMarks.Remove(BinKey(row));
-            if (!_marking) UpdateBar();
+            if (_marking) return;
+            // what is marked is also shown: how much of it is there, and what that looks like
+            if (on && _space == null && !List.SelectedItems.Contains(row)) List.SelectedItem = row;
+            UpdateBar();
         }
 
         void MarkAll_Click(object sender, RoutedEventArgs e) => MarkEverything(MarkAll.IsChecked == true);

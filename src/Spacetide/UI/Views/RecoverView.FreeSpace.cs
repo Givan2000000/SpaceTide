@@ -27,7 +27,7 @@ namespace Spacetide.UI.Views
             try
             {
                 _freeStop = stop;
-                _saved = null;
+                DropSaved();
                 _work = FindFreeSpace(stop);
                 UpdateBar();
                 await _work;
@@ -158,6 +158,7 @@ namespace Spacetide.UI.Views
             await history.FinishAsync(free.Stopped ? "Stopped" : "Completed", $"{free.Count:N0} files");
             if (_detached || found != source.Search) return;        // another drive was picked meanwhile
             source.Found(free);
+            ForgetCopies();                                         // (a found file is known by its place among them)
             _searchTook = sw.Elapsed;
             Rebuild();
             _main.Toast((free.Count == 0 ? string.Format(Words.Get("No file was found whole in the free space of {0}"), volume.Root)

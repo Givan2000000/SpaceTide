@@ -54,6 +54,7 @@ namespace Spacetide.UI
             }
             var tree = FileTree.Build(b, root, path);
             AppState.I.SetTree(tree);
+            var files = Enumerable.Range(1, tree.Count - 1).Where(i => !tree.IsDir(i)).Take(2).ToArray();   // (a folder alone opens the window for adding)
             var rename = GetView<RenameView>("rename");
             using var gate = new ManualResetEventSlim();
             int calls = 0;
@@ -88,8 +89,8 @@ namespace Spacetide.UI
                 await Capture(image + ".reading.png");
 
                 // A second selection while the first is at work joins it: one Stop ends both.
-                RenameFiles(tree, new[] { 1 });
-                RenameFiles(tree, new[] { 2 });
+                RenameFiles(tree, new[] { files[0] });
+                RenameFiles(tree, new[] { files[1] });
                 Check(await WaitForPage(() => rename.BuildParts == 3 && card.BusyNames.Text.Split('\n').Length == 2) && rename.BuildCard == card,
                     "What is added meanwhile joins the same task, and the card counts it.");
                 await Capture(image + ".waiting.png");
@@ -108,7 +109,7 @@ namespace Spacetide.UI
                 Gather();
                 Check(await WaitForPage(() => rename.BuildCard?.BusyProgress.Value == 0.25), "The same names can be added again.");
                 rename.BuildCard.BusyCancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                RenameFiles(tree, new[] { 2 });
+                RenameFiles(tree, new[] { files[1] });
                 gate.Set();
                 Check(await WaitForPage(() => rename.PreviewIdle && rename.BuildCard == null) && rename.PreviewCount == 1 && !rename.StripText.Contains(Words.Get("Stopped. No items were added.")),
                     "What is added right after Stop comes, and only that.");
@@ -136,7 +137,7 @@ namespace Spacetide.UI
 
                 // Stopped from another page, a list that was there stays.
                 Hold(0);
-                RenameFiles(tree, new[] { 1 });
+                RenameFiles(tree, new[] { files[0] });
                 Check(await WaitForPage(() => calls > 0 && rename.BuildCard != null), "An addition to a list is one task of its own.");
                 card = rename.BuildCard;
                 ShowView("about");

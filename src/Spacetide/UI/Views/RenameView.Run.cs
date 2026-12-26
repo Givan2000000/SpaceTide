@@ -116,8 +116,9 @@ namespace Spacetide.UI.Views
             }
             else if (before.Left == 0) return;
             string what = before == null ? Items(plan.Ready, plan.DirectoriesReady) : Items(before.Left, before.LeftFolders);
-            var (list, order) = (plan.List, before?.Rest ?? plan.Order);
+            var (list, order, shown) = (plan.List, before?.Rest ?? plan.Order, _list);
             Busy(Words.Get("Checking items to rename"), 0, quiet: true);
+            _main.EndUndo(ToolList.Cleared);   // (it would bring a cleared list back in the middle of the work)
             using var turn = _main.ScheduleWork("rename", string.Format(Words.Get("Renaming {0}"), what), _run.Token, resource: MainWindow.WorkResource.FileChanges, places: () =>
             {
                 var places = new WorkPlaces();
@@ -133,7 +134,13 @@ namespace Spacetide.UI.Views
             void Leave()
             {
                 Idle();
-                CheckBehind();   // (it was ended for the run)
+                // (an undo that went first changed the list: the names are worked out again for what it is now)
+                if (!ReferenceEquals(_list, shown))
+                {
+                    if (!_run.IsCancellationRequested) _main.Toast(Words.Get("Nothing was renamed"));
+                    SetList(_list, sameFiles: true);
+                }
+                else CheckBehind();   // (it was ended for the run)
             }
             if (!await turn.Ready || _run.IsCancellationRequested) { Leave(); return; }
             if (before == null)   // (else the names are those agreed on before, and each is looked at as it is renamed)
@@ -147,6 +154,7 @@ namespace Spacetide.UI.Views
             var items = ReviewNames(plan, before?.Rest ?? plan.Order, out var places);
             string title = string.Format(Words.Get("Renamed {0} in {1}"), targetCount,
                 places.Count == 1 ? places[0] : string.Format(Words.Get("{0} locations"), places.Count.ToString("N0")));
+            if (!await _main.AnswerOn("rename", stopped: _run.Token) || !ReferenceEquals(_list, shown)) { Leave(); return; }
             // nothing has begun: behind the question the page is as it was
             _quiet = true;
             ShowState();

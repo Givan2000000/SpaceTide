@@ -364,7 +364,6 @@ Apps on	アプリの場所
 Archives	アーカイブ
 Archives & disk images	アーカイブとディスクイメージ
 Archives in Downloads older than a year	Downloads 内の 1 年以上前のアーカイブ
-Around the first damaged part	最初の破損部分の周辺
 Arrange chart shortcuts	チャートのショートカットを並べ替え
 Arrange chart shortcuts…	チャートのショートカットを並べ替え…
 Arrange charts	チャートを並べ替え
@@ -2349,6 +2348,7 @@ No more copies	コピーはもうありません
 No names change	名前は変わりません
 No names change. Select “Include extension” to match the dot before the extension	名前は変わりません。拡張子の前のドットに一致させるには「拡張子を含める」を選んでください
 No new paths to ignore. See Settings → Ignore list.	除外する新しいパスはありません。「設定 → 除外リスト」を参照してください。
+No other drive has room for a temporary copy. Restore the file to open it.	一時的なコピーを置ける空きのあるドライブがほかにありません。開くにはファイルを復元してください。
 No physical drive matches the selected locations.	選択した場所に一致する物理ドライブがありません。
 No recoverable file matched these locations.	これらの場所に一致する復元可能なファイルはありません。
 No restore points were found for this drive.	このドライブの復元ポイントは見つかりませんでした。
@@ -3362,6 +3362,8 @@ Shared	共有
 Shared color presets	共有カラープリセット
 Sharp	くっきり
 Sharpness	鮮明さ
+Sheet {0}	シート {0}
+Sheets	シート
 Shift	Shift
 Short	短め
 Shorter months use their last day.	短い月は月末の日に行います。
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	転送先に既にある{0}をス�
 Skips the folders of Windows and your apps, which may need their copies.	Windows とアプリのフォルダは飛ばします。それぞれのコピーが必要な場合があるためです。
 Slack cache	Slack のキャッシュ
 Slate	スレート
+Slide {0}	スライド {0}
+Slides	スライド
 Slowed down heavily to cool off	冷却のため大幅に減速
 Slowed down to cool off	冷却のため減速
 Slower compression for files you rarely open.	めったに開かないファイル向けの、より時間のかかる圧縮です。
@@ -3611,6 +3615,7 @@ Start at {0} after the name	名前の後に {0} から開始
 Start at {0} before the name	名前の前に {0} から開始
 Start in the tray at sign-in	サインイン時にトレイで起動
 Start now	今すぐ始める
+Start of the file	ファイルの先頭
 Start over in each folder	フォルダごとに番号を振り直す
 Start page	開始ページ
 Start scan	スキャンを開始
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	このフォルダは残されました。{0}
 This history record is damaged.	この履歴の記録は破損しています。
 This includes {0} your filters hide.	フィルターで非表示の{0}も含まれます。
 This is a file. Choose a folder.	これはファイルです。フォルダを選んでください。
+This is a temporary copy. Restore the file to keep it.	これは一時的なコピーです。残しておくにはファイルを復元してください。
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	これは Linux ディストリビューション {0} (WSL 1) の中にあります。そのファイルには Linux 独自の情報があり、Windows から変更すると失われます。Linux から変更してください。
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	これは Linux ディストリビューション {0} (WSL) の中にあります。SpaceTide はそこでは表示のみ行います。Linux にはファイルを変更できるユーザーについて独自のルールがあり、そこで削除したものはごみ箱に入りません。Linux から変更してください。
 This is internal NTFS file-system data managed by Windows.	これは Windows が管理する NTFS ファイルシステムの内部データです。

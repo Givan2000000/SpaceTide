@@ -219,6 +219,17 @@ namespace Spacetide.Core.Recover
             return had == e.Unpacked && ~sum == e.Sum ? e : null;
         }
 
+        /// <summary>What an entry of the list holds; null when it is locked or packed in a way that is not read here.</summary>
+        internal static Stream Unpacked(Stream s, long at, Listed entry)
+        {
+            var h = new byte[30];
+            if (at < 0 || at > s.Length) return null;       // (a damaged list)
+            s.Position = at;
+            if (ReadUpTo(s, h, 30) < 30 || !(h[0] == 'P' && h[1] == 'K' && h[2] == 3 && h[3] == 4) || (LE16(h, 6) & 1) != 0) return null;
+            var part = new Part(s, at + 30 + LE16(h, 26) + LE16(h, 28), entry.Packed);
+            return LE16(h, 8) switch { 0 => part, 8 => new DeflateStream(part, CompressionMode.Decompress), _ => null };
+        }
+
         static int ReadInto(Stream s, byte[] b, int at, int n)
         {
             int got = 0, k;

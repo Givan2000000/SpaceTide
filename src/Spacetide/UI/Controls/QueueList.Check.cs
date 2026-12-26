@@ -235,7 +235,7 @@ namespace Spacetide.UI.Controls
 
         // Keep a selection through a sort or a fresh reading of the same list.
         // The old rows still refer to the snapshot from before _put.
-        void Relist(bool sorted = false)
+        internal void Relist(bool sorted = false)
         {
             var before = _items;
             int count = Files.PickedCount;

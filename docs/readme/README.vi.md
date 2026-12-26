@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Một ứng dụng nhỏ thay cho cả thư mục đầy công cụ
+## Ứng dụng duy nhất mà ổ đĩa của bạn cần đến
 
 | Việc cần làm | Nhiều người cài | SpaceTide có |
 | --- | --- | --- |

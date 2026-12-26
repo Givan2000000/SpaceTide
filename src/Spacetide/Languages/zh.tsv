@@ -364,7 +364,6 @@ Apps on	应用位于
 Archives	压缩包
 Archives & disk images	压缩包和磁盘映像
 Archives in Downloads older than a year	Downloads 中超过一年的压缩包
-Around the first damaged part	第一个损坏部分附近
 Arrange chart shortcuts	排列图表快捷方式
 Arrange chart shortcuts…	排列图表快捷方式…
 Arrange charts	排列图表
@@ -2349,6 +2348,7 @@ No more copies	没有更多副本
 No names change	没有名称变化
 No names change. Select “Include extension” to match the dot before the extension	没有名称变化。要匹配扩展名前的点，请选择“包括扩展名”
 No new paths to ignore. See Settings → Ignore list.	没有新的路径要忽略。 参见设置 → 忽略列表。
+No other drive has room for a temporary copy. Restore the file to open it.	其他驱动器都没有空间存放临时副本。请还原该文件后再打开。
 No physical drive matches the selected locations.	没有物理驱动器与所选位置匹配。
 No recoverable file matched these locations.	没有可恢复的文件与这些位置匹配。
 No restore points were found for this drive.	未找到此驱动器的还原点。
@@ -3362,6 +3362,8 @@ Shared	共享
 Shared color presets	共享颜色预设
 Sharp	锐利
 Sharpness	清晰度
+Sheet {0}	工作表 {0}
+Sheets	工作表
 Shift	Shift
 Short	简短
 Shorter months use their last day.	天数较少的月份使用最后一天。
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	已跳过目标位置已有的 {0}�
 Skips the folders of Windows and your apps, which may need their copies.	跳过 Windows 和应用的文件夹，它们可能需要自己的副本。
 Slack cache	Slack 缓存
 Slate	石板
+Slide {0}	幻灯片 {0}
+Slides	幻灯片
 Slowed down heavily to cool off	为降温而大幅降速
 Slowed down to cool off	为降温而降速
 Slower compression for files you rarely open.	对于您很少打开的文件,压缩速度较慢。
@@ -3611,6 +3615,7 @@ Start at {0} after the name	从 {0} 开始，位于名称之后
 Start at {0} before the name	从 {0} 开始，位于名称之前
 Start in the tray at sign-in	登录时在托盘中启动
 Start now	立即开始
+Start of the file	文件开头
 Start over in each folder	每个文件夹重新编号
 Start page	起始页
 Start scan	开始扫描
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	已保留此文件夹。{0}
 This history record is damaged.	此历史记录已损坏。
 This includes {0} your filters hide.	其中包括被筛选条件隐藏的 {0}。
 This is a file. Choose a folder.	这是一个文件。请选择文件夹。
+This is a temporary copy. Restore the file to keep it.	这是临时副本。如需保留，请还原该文件。
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	此项位于 Linux 发行版 {0} (WSL 1) 中。其文件带有 Linux 自己的详细信息，从 Windows 进行更改会丢失这些信息。请从 Linux 中更改。
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	此项位于 Linux 发行版 {0} (WSL) 中。SpaceTide 只在其中查看：Linux 对谁可以更改文件有自己的规则，而且在其中删除的内容不会进入回收站。请从 Linux 中更改。
 This is internal NTFS file-system data managed by Windows.	这是由 Windows 管理的 NTFS 文件系统内部数据。

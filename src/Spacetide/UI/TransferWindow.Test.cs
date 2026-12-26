@@ -238,9 +238,9 @@ namespace Spacetide.UI
             foreach (byte state in new byte[] { 2, 3, 6, 7 })
             {
                 approval.SetValue(name, new byte[] { state, 0, 0, 0 });
-                check(ExplorerPaste.CanWake(user) == (state == 2 || state == 6) &&
+                check(ExplorerPaste.CanWake(user) &&
                     ExplorerPaste.StartupAllowed(user) == (state == 2 || state == 6) && ((byte[])approval.GetValue(name))[0] == state,
-                    "Respect Windows startup state " + state);
+                    "Respect Windows startup state " + state + " at sign-in, and restart on Paste in any");
             }
             approval.SetValue(name, new byte[] { 2 });
             check(!ExplorerPaste.StartupAllowed(user), "An incomplete Windows startup preference cannot enable sign-in");

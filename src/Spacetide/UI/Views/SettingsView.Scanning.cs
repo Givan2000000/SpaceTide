@@ -34,7 +34,7 @@ namespace Spacetide.UI.Views
                         if (Settings.Disabled) return;
                         string problem = JournalFollower.SetEnabled(v);
                         if (problem == null) S.FollowChanges = v;
-                        else { _main.Toast(Words.Get(problem), kind: NoteKind.Problem); Dispatcher.BeginInvoke(new Action(Build)); }
+                        else { _main.Toast(Words.Get(problem), kind: NoteKind.Problem); Dispatcher.BeginInvoke(new Action(Rebuild)); }
                     }))));
 
             page.Children.Add(Section("Advanced scan options",
@@ -71,7 +71,8 @@ namespace Spacetide.UI.Views
                 S.ScheduleSince = DateTime.Now;
                 S.Save();
                 BackgroundTasks.Apply();
-                if (rebuild) Dispatcher.BeginInvoke(new Action(Build));   // the rows that depend on it, and when the next one is
+                if (rebuild) Dispatcher.BeginInvoke(new Action(Rebuild));   // the rows that depend on it, and when the next one is
+                else RefreshPreview();   // when the next one is: the page stays, with what is being clicked on it
             }
             var schedule = S.Schedule;
             scheduled.Add(Row("Frequency",
@@ -92,7 +93,7 @@ namespace Spacetide.UI.Views
                     if (minute >= 0 && minute != schedule.Minute)
                     {
                         schedule.Minute = minute;
-                        ScheduleChanged();
+                        ScheduleChanged(rebuild: false);
                     }
                     box.Text = Region.Unmarked(schedule.Clock);   // as it is kept, or - not a time - what it was
                 }
@@ -125,8 +126,9 @@ namespace Spacetide.UI.Views
                     var day = new CheckBox { Content = Words.Get(ScanSchedule.DayNames[i]), IsChecked = (schedule.Days & bit) != 0, Margin = new Thickness(days.Children.Count == 0 ? 0 : 10, 5, 0, 5), VerticalAlignment = VerticalAlignment.Center };
                     day.Click += (s, e) =>
                     {
+                        int before = schedule.Days;
                         schedule.Days = day.IsChecked == true ? schedule.Days | bit : schedule.Days & ~bit;
-                        ScheduleChanged();
+                        ScheduleChanged(rebuild: before == 0 || schedule.Days == 0);   // (what is said under it)
                     };
                     days.Children.Add(day);
                 }
@@ -142,7 +144,7 @@ namespace Spacetide.UI.Views
                     if (int.TryParse(dayBox.Text.Trim(), out int d) && d >= 1 && d <= 31 && d != schedule.Day)
                     {
                         schedule.Day = d;
-                        ScheduleChanged();
+                        ScheduleChanged(rebuild: false);
                     }
                     dayBox.Text = schedule.Day.ToString();
                 }
@@ -161,7 +163,7 @@ namespace Spacetide.UI.Views
                         ScheduleChanged();
                     }, (Words.Get("Saved locations"), 0), (Words.Get("Include all drives"), 1), (Words.Get("Selected drives"), 2))));
                 if (S.ScheduleSelected)
-                    scheduled.Add(Wide("Selected drives", DriveChoices(() => ScheduleChanged())));
+                    scheduled.Add(Wide("Selected drives", DriveChoices(ScheduleChanged)));
             }
             scheduled.Add(Row("Scheduled scans so far", null, V.Button(Words.Get("Scan history"),
                 (s, e) => _main.ShowLog("scans", ScanSource.ScheduledKind), null, "IcHistory")));
@@ -183,7 +185,8 @@ namespace Spacetide.UI.Views
             return true;
         }
 
-        FrameworkElement DriveChoices(Action changed)
+        /// <param name="changed">Told whether the boxes have to be made again: another drive took the letter of one that was chosen.</param>
+        FrameworkElement DriveChoices(Action<bool> changed)
         {
             var drives = new WrapPanel();
             var settings = S;
@@ -215,8 +218,9 @@ namespace Spacetide.UI.Views
                         Margin = V.Space(top: 4, right: 18, bottom: 6) };
                     box.Click += (sender, args) =>
                     {
+                        bool replaces = settings.ScheduleVolumes.TryGetValue(letter, out string was) && !string.Equals(was, id, StringComparison.OrdinalIgnoreCase);
                         if (settings == S && SelectScheduledDrive(settings.ScheduleVolumes, letter, id, box.IsChecked == true))
-                            changed();
+                            changed(replaces);
                     };
                     drives.Children.Add(box);
                 }

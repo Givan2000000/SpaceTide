@@ -364,7 +364,6 @@ Apps on	التطبيقات على
 Archives	أرشيفات
 Archives & disk images	أرشيفات وصور أقراص
 Archives in Downloads older than a year	ملفات أرشيف في Downloads عمرها أكثر من سنة
-Around the first damaged part	حول أول جزء تالف
 Arrange chart shortcuts	ترتيب اختصارات الرسم البياني
 Arrange chart shortcuts…	ترتيب اختصارات الرسم البياني…
 Arrange charts	ترتيب الرسوم البيانية
@@ -2349,6 +2348,7 @@ No more copies	لا نسخ أخرى
 No names change	لا أسماء تتغير
 No names change. Select “Include extension” to match the dot before the extension	لا أسماء تتغير. حدد «تضمين الامتداد» لمطابقة النقطة قبل الامتداد
 No new paths to ignore. See Settings → Ignore list.	لا توجد مسارات جديدة لتجاهلها. انظر الإعدادات → قائمة التجاهل.
+No other drive has room for a temporary copy. Restore the file to open it.	لا توجد مساحة كافية لنسخة مؤقتة على أي محرك أقراص آخر. استعد الملف لفتحه.
 No physical drive matches the selected locations.	لا يوجد محرك أقراص فعلي يطابق المواقع المحددة.
 No recoverable file matched these locations.	لم يطابق أي ملف قابل للاستعادة هذه المواقع.
 No restore points were found for this drive.	لم يتم العثور على نقاط استعادة لهذا المحرك.
@@ -3362,6 +3362,8 @@ Shared	مشترك
 Shared color presets	إعدادات الألوان المسبقة المشتركة
 Sharp	حاد
 Sharpness	الحدة
+Sheet {0}	ورقة العمل {0}
+Sheets	أوراق العمل
 Shift	Shift
 Short	قصيرة
 Shorter months use their last day.	في الأشهر الأقصر يُستخدم آخر يوم.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	تم تخطي {0} لوجودها ف
 Skips the folders of Windows and your apps, which may need their copies.	يتخطى مجلدات Windows وتطبيقاتك، فقد تحتاج إلى نسخها.
 Slack cache	ذاكرة التخزين المؤقت لـ Slack
 Slate	أردواز
+Slide {0}	الشريحة {0}
+Slides	الشرائح
 Slowed down heavily to cool off	تباطأ بشدة ليبرد
 Slowed down to cool off	تباطأ ليبرد
 Slower compression for files you rarely open.	ضغط أبطأ للملفات التي نادراً ما تفتحها.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	البدء من {0} بعد الاسم
 Start at {0} before the name	البدء من {0} قبل الاسم
 Start in the tray at sign-in	البدء في علبة النظام عند تسجيل الدخول
 Start now	ابدأ الآن
+Start of the file	بداية الملف
 Start over in each folder	البدء من جديد في كل مجلد
 Start page	صفحة البدء
 Start scan	بدء المسح
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	تم الاحتفاظ بهذا المجلد. {0}
 This history record is damaged.	سجل المحفوظات هذا تالف.
 This includes {0} your filters hide.	يشمل ذلك {0} تخفيها عوامل التصفية.
 This is a file. Choose a folder.	هذا ملف. اختر مجلدًا.
+This is a temporary copy. Restore the file to keep it.	هذه نسخة مؤقتة. استعد الملف للاحتفاظ به.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	هذا داخل توزيعة Linux {0} (WSL 1). تحمل ملفاتها تفاصيل Linux الخاصة، التي يفقدها أي تغيير يُجرى من Windows. غيّره من Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	هذا داخل توزيعة Linux {0} (WSL). يكتفي SpaceTide بالنظر هناك: لدى Linux قواعده الخاصة بشأن من يحق له تغيير ملف، ولا يذهب أي شيء يُحذف هناك إلى سلة المحذوفات. غيّره من Linux.
 This is internal NTFS file-system data managed by Windows.	هذه بيانات داخلية لنظام ملفات NTFS يديرها Windows.

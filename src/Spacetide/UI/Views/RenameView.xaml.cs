@@ -29,7 +29,7 @@ namespace Spacetide.UI.Views
     /// done, and Undo puts the names back.</item>
     /// </list>
     /// </summary>
-    public partial class RenameView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu
+    public partial class RenameView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu, IHoldsWork
     {
         // kept while the app runs: the page is built again when the window comes back from the notification area
         static readonly List<Rule> Rules = new List<Rule>();
@@ -153,6 +153,8 @@ namespace Spacetide.UI.Views
             SetList(restored, sameFiles: true);
             ShowState();
         }
+
+        public bool HoldsWork => _list.Count > 0;
 
         public void Detach()
         {

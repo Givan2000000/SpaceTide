@@ -285,12 +285,17 @@ namespace Spacetide.UI.Views
         /// <summary>Made again after a choice on it changed what it shows, with the keyboard where it was.</summary>
         void Rebuild()
         {
-            string group = (Keyboard.FocusedElement as RadioButton)?.GroupName;
+            var at = Keyboard.FocusedElement;
+            string group = (at as RadioButton)?.GroupName;
+            string title = at is CheckBox ? RowWith(row => row.Control == at)?.TitleText : null;
             Build();
-            if (string.IsNullOrEmpty(group)) return;
+            if (string.IsNullOrEmpty(group) && title == null) return;
             _scroll.UpdateLayout();
-            (FindChecked(_body, group))?.Focus();
+            if (title != null) RowWith(row => row.TitleText == title)?.Control.Focus();
+            else FindChecked(_body, group)?.Focus();
         }
+
+        SettingRow RowWith(Func<SettingRow, bool> wanted) => _cards.SelectMany(card => card.Rows).Select(at => at.Row).FirstOrDefault(wanted);
 
         static RadioButton FindChecked(DependencyObject root, string group)
         {

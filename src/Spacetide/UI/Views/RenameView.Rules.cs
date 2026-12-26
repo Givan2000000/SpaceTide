@@ -232,7 +232,7 @@ namespace Spacetide.UI.Views
             {
                 // Space sets a choice, so Enter does what it does everywhere on the page
                 e.Handled = true;
-                if (!e.IsRepeat) DefaultAction(typing: false);
+                if (!e.Held()) DefaultAction(typing: false);
                 return;
             }
             if (e.Key == Key.Escape && _open != null && !(e.OriginalSource is ComboBoxItem) && !(e.OriginalSource is ComboBox { IsDropDownOpen: true }))

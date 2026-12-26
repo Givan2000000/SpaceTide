@@ -85,7 +85,7 @@ namespace Spacetide.UI.Views
             _runs = null;
             _searchedTarget = null;
             _searchTook = null;
-            _saved = null;
+            DropSaved();
             _checkFilterDirty = false;
             ShowDriveRows();
             ClearFilters();
@@ -108,7 +108,7 @@ namespace Spacetide.UI.Views
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _scanStop = stop;
             _searchPause = new WorkPause();
-            _saved = null;
+            DropSaved();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             using var turn = _main.ScheduleWork("recover", string.Format(Words.Get("Find deleted files in {0}"), Words.Label(_target)), stop.Token);
             Locations.IsEnabled = false;
@@ -422,7 +422,7 @@ namespace Spacetide.UI.Views
                 head.VerticalAlignment = VerticalAlignment.Center;
                 head.TextTrimming = TextTrimming.CharacterEllipsis;
                 if (c == 1) head.HorizontalAlignment = HorizontalAlignment.Right;
-                head.Margin = V.Space(left: c == 0 ? 21 : c == 1 ? 0 : 18);
+                head.Margin = V.Space(left: c == 0 ? 21 : 18);
                 Grid.SetColumn(head, c);
                 DriveHeadings.Children.Add(head);
             }

@@ -185,6 +185,9 @@ namespace Spacetide.UI.Views
                 _taken = ToolList.TakeOff(_queue, completed.Where(_queue.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).Select(path => _queue[path]));
                 if (scan != null)
                 {
+                    // (an undo lists them again by their paths: the scan has changed by then)
+                    if (progress.Done <= QueueList.Many)
+                        _taken = _taken.Concat(numbers.Where(i => scan.Node(i) is int node && node >= 0 && removed[node]).Select(i => new Item(items.Path(i), false, items.Bytes(i), modified: items.Modified(i)))).ToArray();
                     scan.Remove(removed);
                     if (scan.Empty) Picked.Scanned = null;
                 }

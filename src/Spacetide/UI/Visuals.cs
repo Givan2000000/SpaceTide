@@ -56,6 +56,13 @@ namespace Spacetide.UI
             if (block.TemplatedParent is Controls.SearchBox { InList: true } && room > 0 && WidthOf(block, block.Text) > room) block.Text = Words.Get("Filter");
         }
 
+        /// <summary>Something that had to be read first comes in softly instead of all at once.</summary>
+        internal static void Arrives(UIElement part)
+        {
+            int time = Settings.Current.Moves(160);
+            if (time > 0) part.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(time)) { FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
+        }
+
         /// <summary>How wide a text is in the letters of this block.</summary>
         internal static double WidthOf(TextBlock block, string text) => string.IsNullOrEmpty(text) ? 0 :
             Reading.Drawn(text, new Typeface(block.FontFamily, block.FontStyle, block.FontWeight, block.FontStretch), block.FontSize, null,

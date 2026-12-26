@@ -49,10 +49,25 @@ namespace Spacetide.UI.Views
             return (going, elsewhere);
         }
 
-        bool _askingDrives;
+        bool _asked;    // a removal is being asked about, waits its turn or is at work: a second click asks nothing
+        MainWindow.WorkSlot _waits;
+
+        void SayQueued()
+        {
+            if (_waits?.Waiting == true) _main.SayWaits(_waits);
+        }
+
+        async Task Remove(bool hardLink, bool permanent = false, HashSet<DupFile> only = null)
+        {
+            if (_cts != null) { _main.Toast(Words.Get("Wait until the list is ready.")); return; }
+            if (_asked) { SayQueued(); return; }
+            _asked = true;
+            try { await RemoveOnce(hardLink, permanent, only); }
+            finally { _asked = false; }
+        }
 
         /// <param name="only">Of the marked copies only these: what Windows could not recycle.</param>
-        async Task Remove(bool hardLink, bool permanent = false, HashSet<DupFile> only = null)
+        async Task RemoveOnce(bool hardLink, bool permanent, HashSet<DupFile> only)
         {
             var t = _searchTree;
             if (t == null || _cts != null) return;
@@ -62,18 +77,12 @@ namespace Spacetide.UI.Views
             {
                 // Which drive a folder is on is Windows' to say (one may be mounted in a folder), once for each folder and not in the
                 // window's thread: a share that is off, or a hundred thousand sets, would hold it up.
-                if (_askingDrives) return;
-                _askingDrives = true;
-                try
+                var folders = _groups.Where(group => group.Files.Any(file => file.Selected)).SelectMany(group => group.Files).Select(file => FileTree.FolderOf(file.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                using (Loading.Begin(this, Words.Get("Checking selected items…"), delayBar: true))
                 {
-                    var folders = _groups.Where(group => group.Files.Any(file => file.Selected)).SelectMany(group => group.Files).Select(file => FileTree.FolderOf(file.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    using (Loading.Begin(this, Words.Get("Checking selected items…"), delayBar: true))
-                    {
-                        var drives = await Task.Run(() => folders.ToDictionary(folder => folder, VolumeInfo.GetVolumeRoot, StringComparer.OrdinalIgnoreCase));
-                        driveOf = path => drives.TryGetValue(FileTree.FolderOf(path), out string root) ? root : VolumeInfo.GetVolumeRoot(path);
-                    }
+                    var drives = await Task.Run(() => folders.ToDictionary(folder => folder, VolumeInfo.GetVolumeRoot, StringComparer.OrdinalIgnoreCase));
+                    driveOf = path => drives.TryGetValue(FileTree.FolderOf(path), out string root) ? root : VolumeInfo.GetVolumeRoot(path);
                 }
-                finally { _askingDrives = false; }
                 if (_searchTree != t || _cts != null) return;
             }
             var (plan, elsewhere) = Plan(hardLink, driveOf);
@@ -90,7 +99,8 @@ namespace Spacetide.UI.Views
                 Dialogs.Info(owner, Words.Get("Protected item"), copy.Path + "\n\n" + CopyStatus.Reason(reason));
                 return;
             }
-            await ReadDrives();
+            using (Loading.Begin(this, Words.Get("Checking selected items…"), delayBar: true)) await ReadDrives();
+            if (_searchTree != t || _cts != null) return;
             var others = Others.Leave;
             if (!await _main.AnswerOn("dupes") || !(hardLink ? AskLinks(owner, plan, elsewhere, out others) : AskRemove(owner, plan, permanent))) return;
             // (each copy is compared with the one that stays when its turn comes, so nothing need be asked again)
@@ -104,6 +114,7 @@ namespace Spacetide.UI.Views
                 }
                 return places;
             }, shows: true);
+            _waits = turn;
             if (!await turn.Ready || _searchTree != t || _cts != null) return;
             var run = new DoneRun { Going = plan, Permanent = permanent, Links = hardLink };
             if (others != Others.Leave) run.Going = plan.Concat(elsewhere).ToList();

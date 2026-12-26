@@ -364,7 +364,6 @@ Apps on	Aplikasi di
 Archives	Arsip
 Archives & disk images	Arsip dan image disk
 Archives in Downloads older than a year	Arsip di Unduhan yang berumur lebih dari setahun
-Around the first damaged part	Sekitar bagian rusak pertama
 Arrange chart shortcuts	Atur jalan pintas grafik
 Arrange chart shortcuts…	Atur jalan pintas grafik…
 Arrange charts	Atur grafik
@@ -2349,6 +2348,7 @@ No more copies	Tak ada salinan lagi
 No names change	Tak ada nama berubah
 No names change. Select “Include extension” to match the dot before the extension	Tak ada nama berubah. Pilih "Sertakan ekstensi" untuk mencocokkan titik sebelum ekstensi
 No new paths to ignore. See Settings → Ignore list.	Tidak ada path baru untuk diabaikan. Lihat Pengaturan → Daftar pengecualian.
+No other drive has room for a temporary copy. Restore the file to open it.	Tidak ada drive lain yang memiliki ruang untuk salinan sementara. Pulihkan file untuk membukanya.
 No physical drive matches the selected locations.	Tidak ada drive fisik yang cocok dengan lokasi yang dipilih.
 No recoverable file matched these locations.	Tidak ada berkas yang dapat dipulihkan yang cocok dengan lokasi ini.
 No restore points were found for this drive.	Tidak ditemukan titik pemulihan untuk drive ini.
@@ -3362,6 +3362,8 @@ Shared	Bersama
 Shared color presets	Preset warna bersama
 Sharp	Tajam
 Sharpness	Ketajaman
+Sheet {0}	Lembar {0}
+Sheets	Lembar
 Shift	Shift
 Short	Pendek
 Shorter months use their last day.	Untuk bulan yang lebih pendek, dipakai hari terakhir.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Melewati {0} yang sudah ada di tuju
 Skips the folders of Windows and your apps, which may need their copies.	Melewati folder Windows dan aplikasi Anda, yang mungkin membutuhkan salinannya.
 Slack cache	Cache Slack
 Slate	Batu tulis
+Slide {0}	Slide {0}
+Slides	Slide
 Slowed down heavily to cool off	Sangat melambat untuk mendinginkan diri
 Slowed down to cool off	Melambat untuk mendinginkan diri
 Slower compression for files you rarely open.	Kompresi lebih lambat untuk berkas yang jarang Anda buka.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Mulai dari {0} setelah nama
 Start at {0} before the name	Mulai dari {0} sebelum nama
 Start in the tray at sign-in	Mulai di area notifikasi saat masuk
 Start now	Mulai sekarang
+Start of the file	Awal file
 Start over in each folder	Mulai ulang di tiap folder
 Start page	Halaman awal
 Start scan	Mulai pemindaian
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Folder ini dipertahankan. {0}
 This history record is damaged.	Catatan riwayat ini rusak.
 This includes {0} your filters hide.	Termasuk {0} yang disembunyikan filter Anda.
 This is a file. Choose a folder.	Ini berkas. Pilih folder.
+This is a temporary copy. Restore the file to keep it.	Ini adalah salinan sementara. Pulihkan file untuk menyimpannya.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Ini ada di dalam distro Linux {0} (WSL 1). Berkasnya membawa detail khas Linux, yang hilang jika diubah dari Windows. Ubah dari Linux.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Ini ada di dalam distro Linux {0} (WSL). SpaceTide hanya melihat di sana: Linux punya aturan sendiri tentang siapa yang boleh mengubah berkas, dan apa pun yang dihapus di sana tidak masuk ke Keranjang Sampah. Ubah dari Linux.
 This is internal NTFS file-system data managed by Windows.	Ini adalah data internal sistem berkas NTFS yang dikelola oleh Windows.

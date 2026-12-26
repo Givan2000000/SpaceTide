@@ -31,9 +31,9 @@ namespace Spacetide.UI.Views
 
         bool Busy()
         {
-            bool busy = _adding || _stop != null;
-            if (busy) _main.Toast(Words.Get("Wait for Copy / Move to finish before adding more."));
-            return busy;
+            if (_adding) _main.Toast(Words.Get("Wait until the items are added, or stop."));
+            else if (_stop != null) _main.Toast(Words.Get("Wait for Copy / Move to finish before adding more."));
+            return _adding || _stop != null;
         }
 
         // An empty list, and every choice of a move as it starts out; false when what is listed is to stay.
@@ -59,6 +59,7 @@ namespace Spacetide.UI.Views
         {
             if (Busy()) return;
             _adding = true;
+            UpdateBar();
             var watch = System.Diagnostics.Stopwatch.StartNew();
             List<Item> files = null;
             var inside = new List<string>();
@@ -76,6 +77,7 @@ namespace Spacetide.UI.Views
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { problem = ex.Message; }
             finally { _adding = false; }
             if (_main.IsClosed) return;
+            UpdateBar();
             if (problem != null)
             {
                 Dialogs.Info(_main, Words.Get("Move and sort files"), string.Format(Words.Get("Could not list it: {0}"), CopyStatus.Reason(problem)));
@@ -84,6 +86,7 @@ namespace Spacetide.UI.Views
             if (!NewMove()) return;
             InPlace.IsChecked = true;
             _adding = true;
+            UpdateBar();
             var rules = IgnoredPaths.Current;
             try { await Picked.Grow(files, () => { foreach (var file in files) Add(file); }, watch, findFirst: false); }
             finally { FinishAdding(rules); }

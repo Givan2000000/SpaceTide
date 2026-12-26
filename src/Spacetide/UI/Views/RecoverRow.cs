@@ -148,8 +148,6 @@ namespace Spacetide.UI.Views
         internal int Share { get; private set; } = -1;
         /// <summary>Where it was saved to.</summary>
         internal string Saved => Source?.Outcomes.TryGetValue(Key, out var o) == true ? o.Path : null;
-        /// <summary>Shows what is left of it, where that was looked at before it was saved.</summary>
-        internal Func<FrameworkElement> Look;
         /// <summary>What the list said of it when it was checked, before anything was restored.</summary>
         public string StateTextWhenChecked { get; private set; }
         public long Bytes, When;                // what the columns sort by

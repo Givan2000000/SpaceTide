@@ -184,7 +184,7 @@ Das [Benutzerhandbuch](../user-guide.md) zeigt jede Seite mit Beispielen. Eine Ã
 
 <a id="suite"></a>
 
-## Eine kleine App statt eines Ordners voller Tools
+## Die einzige App, die Ihre Laufwerke je brauchen
 
 | Du willst | Viele installieren dafÃ¼r | SpaceTide hat |
 | --- | --- | --- |

@@ -364,7 +364,6 @@ Apps on	Aplikace na
 Archives	Archivy
 Archives & disk images	Archivy a obrazy disků
 Archives in Downloads older than a year	Archivy ve složce Stažené soubory starší než rok
-Around the first damaged part	Okolí první poškozené části
 Arrange chart shortcuts	Uspořádání zkratek grafu
 Arrange chart shortcuts…	Uspořádání zkratek grafu…
 Arrange charts	Uspořádat grafy
@@ -2349,6 +2348,7 @@ No more copies	Žádné další kopie
 No names change	Žádné názvy se nemění
 No names change. Select “Include extension” to match the dot before the extension	Žádné názvy se nemění. Zaškrtněte „Zahrnout příponu“, aby se shodovala i tečka před příponou
 No new paths to ignore. See Settings → Ignore list.	Žádné nové cesty k ignorování. Viz Nastavení → Seznam ignorovaných.
+No other drive has room for a temporary copy. Restore the file to open it.	Na žádném jiném disku není místo pro dočasnou kopii. Chcete-li soubor otevřít, obnovte ho.
 No physical drive matches the selected locations.	Žádný fyzický disk neodpovídá vybraným umístěním.
 No recoverable file matched these locations.	Těmto umístěním neodpovídá žádný obnovitelný soubor.
 No restore points were found for this drive.	Pro tento disk nebyly nalezeny žádné body obnovení.
@@ -3362,6 +3362,8 @@ Shared	Sdílené
 Shared color presets	Sdílené předvolby barev
 Sharp	Ostré
 Sharpness	Ostrost
+Sheet {0}	List {0}
+Sheets	Listy
 Shift	Shift
 Short	Krátké
 Shorter months use their last day.	V kratších měsících to bude poslední den.
@@ -3483,6 +3485,8 @@ Skipped {0} to keep the files already there.	Přeskočeno {0}, které již jsou 
 Skips the folders of Windows and your apps, which may need their copies.	Přeskočí složky Windows a vašich aplikací, které mohou své kopie potřebovat.
 Slack cache	Mezipaměť Slack
 Slate	Břidlice
+Slide {0}	Snímek {0}
+Slides	Snímky
 Slowed down heavily to cool off	Výrazně zpomaleno kvůli ochlazení
 Slowed down to cool off	Zpomaleno kvůli ochlazení
 Slower compression for files you rarely open.	Pomalejší komprese pro soubory, které málokdy otevíráte.
@@ -3611,6 +3615,7 @@ Start at {0} after the name	Začít od {0} za názvem
 Start at {0} before the name	Začít od {0} před názvem
 Start in the tray at sign-in	Spustit v oznamovací oblasti při přihlášení
 Start now	Spustit hned
+Start of the file	Začátek souboru
 Start over in each folder	Začít znovu v každé složce
 Start page	Úvodní stránka
 Start scan	Spustit skenování
@@ -4027,6 +4032,7 @@ This folder was kept. {0}	Tato složka byla zachována. {0}
 This history record is damaged.	Tento záznam historie je poškozený.
 This includes {0} your filters hide.	Zahrnuje i to, co skrývají vaše filtry: {0}.
 This is a file. Choose a folder.	To je soubor. Zvolte složku.
+This is a temporary copy. Restore the file to keep it.	Toto je dočasná kopie. Chcete-li si soubor nechat, obnovte ho.
 This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.	Toto je uvnitř distribuce Linuxu {0} (WSL 1). Její soubory nesou vlastní údaje Linuxu, které změna provedená z Windows ztratí. Změňte to z Linuxu.
 This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.	Toto je uvnitř distribuce Linuxu {0} (WSL). SpaceTide tam jen nahlíží: Linux má vlastní pravidla, kdo smí soubor měnit, a nic, co se tam smaže, nejde do Koše. Změňte to z Linuxu.
 This is internal NTFS file-system data managed by Windows.	Toto jsou interní data systému souborů NTFS spravovaná systémem Windows.

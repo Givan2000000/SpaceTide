@@ -609,11 +609,6 @@ namespace Spacetide.UI
         void CloseTasks()
         {
             _tasksOpen = false;
-            if (Settings.Current.KeepTasksOpen)
-            {
-                Settings.Current.KeepTasksOpen = false;
-                Settings.Current.Save();
-            }
             ShowTasks();
         }
 

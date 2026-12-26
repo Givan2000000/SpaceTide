@@ -120,29 +120,43 @@ namespace Spacetide.UI.Views
                 Dialogs.PictureIn = null;
                 try
                 {
-                    List.ScrollIntoView(png);
-                    UpdateLayout();
-                    var item = (ListViewItem)List.ItemContainerGenerator.ContainerFromItem(png);
-                    bool Opens(object hit)
+                    bool shown = false;
+                    var close = Dispatcher.BeginInvoke(new Action(() =>
                     {
-                        bool shown = false;
-                        var close = Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            var viewer = _main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible);
-                            if (viewer == null) return;
-                            shown = viewer.Title == png.Name && MainWindow.Descendants<PartPhoto>(viewer).Any();
-                            viewer.Close();
-                        }), System.Windows.Threading.DispatcherPriority.Loaded);
-                        List.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                            { RoutedEvent = Control.MouseDoubleClickEvent, Source = hit });
-                        close.Abort();
-                        return shown;
-                    }
-                    bool opens = !Opens(MainWindow.Descendants<CheckBox>(item).First()) && Opens(item) && source.Marked == 0 && png.Saved == null;
-                    report.Add($"Double click opens a larger preview without marking or restoring. Checkboxes do not open it: {opens}.");
-                    preview &= opens;
+                        var viewer = _main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible);
+                        if (viewer == null) return;
+                        shown = viewer.Title == png.Name && MainWindow.Descendants<PartPhoto>(viewer).Any();
+                        viewer.Close();
+                    }), System.Windows.Threading.DispatcherPriority.Loaded);
+                    Enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    close.Abort();
+                    report.Add($"Preview opens a larger picture: {shown}.");
+                    preview &= shown;
                 }
                 finally { Dialogs.PictureIn = previous; }
+
+                // A double click opens the file itself; here the program is not started, only what it would be given is noted.
+                string opened = null;
+                _launch = path => opened = path;
+                async Task<string> Opened(RecoverRow row, Func<ListViewItem, object> hit = null)
+                {
+                    opened = null;
+                    List.SelectedItem = row;
+                    List.ScrollIntoView(row);
+                    UpdateLayout();
+                    var item = (ListViewItem)List.ItemContainerGenerator.ContainerFromItem(row);
+                    List.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                        { RoutedEvent = Control.MouseDoubleClickEvent, Source = hit?.Invoke(item) ?? item });
+                    for (int wait = 0; opened == null && wait < (hit == null ? 200 : 10); wait++) await Task.Delay(25);
+                    return opened;
+                }
+                bool boxOpens = await Opened(png, item => MainWindow.Descendants<CheckBox>(item).First()) != null;
+                string copy = await Opened(png);
+                bool isCopy = copy != null && System.IO.Path.GetFileName(copy) == png.Name && System.IO.File.ReadAllBytes(copy).SequenceEqual(original["picture.png"]) &&
+                    (System.IO.File.GetAttributes(copy) & System.IO.FileAttributes.ReadOnly) != 0 && !IsSourceDrive(copy) && source.Marked == 0 && png.Saved == null && RecoverStates.Complete(png.State);
+                bool once = await Opened(png) == copy;
+                report.Add($"Double click opens a read-only copy on another drive with the same bytes, without marking or restoring: {isCopy}; again the same copy: {once}; check boxes do not open it: {!boxOpens}.");
+                preview &= isCopy && once && !boxOpens;
                 List.UnselectAll();
                 StartCheck(Rows());
                 await _checkTask;
@@ -162,21 +176,53 @@ namespace Spacetide.UI.Views
                 var partly = all.Where(r => r.State == RecoverState.Partly).ToList();
                 List.SelectedItem = partly.Single(r => r.Name == "shared.txt");
                 await _previewRead;
-                bool partialView = PartView.Content is DockPanel && Enlarge.IsVisible;
+                bool partialView = PartView.Content == null && DamageMap.IsVisible && !Enlarge.IsVisible && OpenBtn.IsVisible &&
+                    System.Text.Encoding.UTF8.GetString(original["shared.txt"]).StartsWith(DamageMap.WordsAt(0).Split('\n')[0].TrimEnd('…'));
                 bool checkedMap = DamagePanel.Visibility == Visibility.Visible && _ranges.Length == 1 && _ranges[0].Unavailable &&
                                   _ranges[0].Start == scan.ClusterSize && _ranges[0].End == 2L * scan.ClusterSize;
                 List.SelectedItem = all.Single(r => r.Name == "photo.jpg");
                 List.SelectedItem = all.Single(r => r.Name == "tiny.txt");
                 await _previewRead;
-                bool resident = PartView.Content is TextBlock text && text.Text == System.Text.Encoding.UTF8.GetString(original["tiny.txt"]);
+                bool resident = PartView.Content is TextBlock text && text.Text == System.Text.Encoding.UTF8.GetString(original["tiny.txt"]).TrimEnd();
                 List.SelectedItem = all.Single(r => r.Name == "taken.jpg");
                 await _previewRead;
                 bool pointView = PartView.Content is PartPhoto;
                 List.SelectedItem = all.Single(r => r.Name == "two pieces.pdf");
                 await _previewRead;
-                bool unavailable = PartView.Content == null && PreviewHint.IsVisible && PreviewAction.IsVisible;
-                report.Add($"Partial text: {partialView}, resident text after switching rows: {resident}, restore point: {pointView}, unavailable preview: {unavailable}.");
+                bool unavailable = PartView.Content == null && !PreviewHint.IsVisible && DamageMap.IsVisible && !RangeLine.IsVisible && OpenBtn.IsVisible;
+                report.Add($"Partial text: {partialView}, resident text after switching rows: {resident}, restore point: {pointView}, a complete file without a preview is shown as a whole map: {unavailable}.");
                 preview &= partialView && resident && pointView && unavailable;
+                // other bytes than the check saw: it is not shown as whole any more
+                var seen = source.Outcomes[png.File];
+                seen.Hash ^= 1;
+                List.SelectedItem = png;
+                await _previewRead;
+                bool changed = PreviewHint.IsVisible && PreviewStatus.Text == Words.Get("Unavailable") && PartView.Content == null && !DamagePanel.IsVisible;
+                seen.Hash ^= 1;
+                List.SelectedItem = null;
+                List.SelectedItem = png;
+                await _previewRead;
+                bool again = !PreviewHint.IsVisible && PartView.Content is PartPhoto;
+                report.Add($"A complete file whose bytes changed since its check is not shown as whole: {changed}; unchanged it shows its picture: {again}.");
+                preview &= changed && again;
+                string home = _home, partCopy = await Opened(partly.Single(r => r.Name == "shared.txt")), pointCopy = await Opened(all.Single(r => r.Name == "taken.jpg"));
+                bool opensRest = partCopy != null && System.IO.Path.GetFileName(partCopy).Contains("shared") && pointCopy != null && System.IO.File.ReadAllBytes(pointCopy).SequenceEqual(original["taken.jpg"]) &&
+                    all.All(r => r.Saved == null) && Homes().SequenceEqual(new[] { home });
+                DropCopies(new[] { home });
+                bool gone = !System.IO.Directory.Exists(home) && Homes().Length == 0;
+                // what a SpaceTide that was ended left goes with the next start of the page, also under a very long name; nothing else in there does
+                string copies = System.IO.Path.Combine(System.IO.Path.GetTempPath(), CopiesFolder), left = System.IO.Path.Combine(copies, int.MaxValue + "-0123abcd"), own = System.IO.Path.Combine(copies, "my notes");
+                string deep = Core.Organize.Organizer.Long(System.IO.Path.Combine(left, "1", new string('d', 120), new string('n', 120) + ".txt"));
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(deep));
+                System.IO.File.WriteAllText(deep, "left");
+                System.IO.File.SetAttributes(deep, System.IO.FileAttributes.ReadOnly);
+                System.IO.Directory.CreateDirectory(own);
+                await Task.Run(() => DropCopies(LeftBehind()));
+                gone &= !System.IO.Directory.Exists(left) && System.IO.Directory.Exists(own);
+                System.IO.Directory.Delete(own);
+                _copies.Clear();
+                report.Add($"What is left of a partial file and a file of a restore point open too, unrestored: {opensRest}; the copies are gone when the page is left: {gone}.");
+                preview &= opensRest && gone;
                 List.SelectedItem = null;
                 // all of them, as "Restore" does with rows that were not asked for in part: only complete files are written
                 _partsSeen = new List<string>();
@@ -195,6 +241,9 @@ namespace Spacetide.UI.Views
                     if (ok) same++;
                     report.Add($"restored: {r.Name,-22} {(ok ? "the bytes it should hold" : "NOT the bytes it should hold")}  ->  {path}");
                 }
+                bool opensSaved = await Opened(Rows().Single(r => r.Name == "picture.png")) == source.Outcomes[png.File].Path;
+                report.Add($"A restored file is opened where it was saved, without another copy: {opensSaved && _copies.Count == 0}.");
+                preview &= opensSaved && _copies.Count == 0;
                 foreach (var r in all.Where(r => r.State != RecoverState.Restored).OrderBy(r => r.Name)) report.Add($"not restored: {r.Name,-18} {r.StateText}");
                 int files = System.IO.Directory.GetFiles(folder, "*", System.IO.SearchOption.AllDirectories).Length;
                 report.Add($"files in the folder: {files}");

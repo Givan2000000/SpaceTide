@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## En liten app i stället för en mapp full av verktyg
+## Den enda appen dina enheter någonsin behöver
 
 | För att | Många installerar | SpaceTide har |
 | --- | --- | --- |

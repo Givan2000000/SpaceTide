@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using Spacetide.Core;
+using Spacetide.Core.Cleanup;
 using Spacetide.Core.Duplicates;
 using Spacetide.UI.Controls;
 
@@ -155,16 +156,14 @@ namespace Spacetide.UI.Views
 
         async Task EmptyBin()
         {
-            var owner = Window.GetWindow(this);
-            if (!Dialogs.Confirm(owner, Words.Get("Empty the Recycle Bin?"), Words.Get("Everything in the Recycle Bin, on all drives, will be deleted permanently. These copies can't be restored after that."),
-                    Words.Get("Empty Recycle Bin"), danger: true, review: true)) return;
-            IntPtr hwnd = new WindowInteropHelper(owner).Handle;
-            bool emptied;
-            using (_main.ShowBusy("dupes", Words.Get("Emptying the Recycle Bin…"), holdsResults: false, about: Words.Get("Windows empties the bin in one step, so it cannot be paused or stopped.")))
-                emptied = await Task.Run(() => ShellOps.EmptyRecycleBin(hwnd));
-            _main.Toast(Words.Get(emptied ? "Recycle Bin emptied" : "Could not empty the Recycle Bin"), kind: emptied ? NoteKind.Done : NoteKind.Problem);
-            if (!emptied) return;
-            using (var history = Actions.History("Cleanup")) history.Record(FileHistory.Emptied, "Recycle Bin");
+            if (_asked) { SayQueued(); return; }
+            _asked = true;
+            try
+            {
+                var bin = CleanupCatalog.Build().Find(item => item.Action == CleanupAction.EmptyRecycleBin);
+                if (await CleanupView.EmptyBin(_main, this, "dupes", bin, waits: turn => _waits = turn) != true) return;
+            }
+            finally { _asked = false; }
             if (_done == null) return;
             _done.Recycled = 0;
             _done.Permanent = _done.Emptied = true;

@@ -184,12 +184,12 @@ namespace Spacetide.UI
 
         /// <summary>A question about files belongs on the page it was asked for on: whoever went on to another meanwhile is
         /// told, and finds it there.  False when it was stopped instead.</summary>
-        /// <param name="transfer">The list of Copy / Move it is about; null for a deletion.</param>
+        /// <param name="transfer">The list of Copy / Move it is about.</param>
         internal async Task<bool> AnswerOn(string page, Views.CopyView transfer = null, CancellationToken stopped = default)
         {
             bool There() => _current == page && (transfer == null || InUse == transfer);
             if (There()) return true;
-            string waits = transfer == null ? Words.Get("The deletion waits for your answer") : string.Format(Words.Get("{0} waits for your answer"), Words.Get("Copy / Move"));
+            string waits = page is "copy" or "rename" ? string.Format(Words.Get("{0} waits for your answer"), Words.Get(page == "copy" ? "Copy / Move" : "Rename")) : Words.Get("The deletion waits for your answer");
             Toast(waits, Words.Get("Show"), () => { if (transfer == null) ShowView(page); else SelectTransfer(transfer); });
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopped);
             using (ShowBusy(page, waits, stop.Cancel, holdsResults: false, transfer: transfer))
@@ -297,8 +297,8 @@ namespace Spacetide.UI
 
         void OrderQueue(IEnumerable<WorkSlot> waiting)
         {
-            var order = waiting.ToArray();
-            _slots.RemoveAll(slot => slot.Waiting);
+            var order = waiting.Where(slot => slot.Waiting && _slots.Contains(slot)).ToArray();
+            _slots.RemoveAll(order.Contains);
             _slots.AddRange(order);
             DispatchQueue();
         }

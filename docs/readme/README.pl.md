@@ -184,7 +184,7 @@ SpaceTide.exe --drives
 
 <a id="suite"></a>
 
-## Jedna mała aplikacja zamiast folderu pełnego narzędzi
+## Jedyna aplikacja, jakiej potrzebują Twoje dyski
 
 | Żeby | Wiele osób instaluje | SpaceTide ma |
 | --- | --- | --- |
