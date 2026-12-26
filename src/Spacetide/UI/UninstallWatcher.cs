@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Spacetide.Core;
 using Spacetide.Core.Programs;
+using Spacetide.UI.Views;
 
 namespace Spacetide.UI
 {
@@ -36,7 +37,7 @@ namespace Spacetide.UI
             {
                 // The catalog confirms removal even if saves remain. Remeasure the shared archives as well.
                 if (node >= 0 || t.FindByPath(app.InstallLocation) >= 0)
-                    (Application.Current?.MainWindow as MainWindow)?.RefreshAfterFileChanges();
+                    (Application.Current?.MainWindow as MainWindow)?.RefreshAfterFileChanges(new[] { folder, app.InstallLocation, app.DiskFolder, app.OwnFolder });
                 return;
             }
             if (node < 0 || node == t.Root || !t.IsDir(node) || !t.IsAlive(node)) return;   // not in this scan: nothing on screen changes
@@ -49,7 +50,7 @@ namespace Spacetide.UI
             long size = t.Alloc[node];
             t.Remove(node);
             AppState.I.NotifyDataChanged();
-            (Application.Current?.MainWindow as MainWindow)?.Toast($"{app.Name} was uninstalled - about {Format.Bytes(size)} freed");
+            (Application.Current?.MainWindow as MainWindow)?.Toast(string.Format(Words.Get("{0} was uninstalled, about {1} freed"), app.Name, Format.Bytes(size)), kind: NoteKind.Done);
         }
 
         public static void Watch(InstalledApp app)
@@ -58,10 +59,10 @@ namespace Spacetide.UI
             // which game was removed when two installations share files or the launcher keeps the game folder.
             if (app.UninstallInLauncher || app.SharesFolder) return;
             var shown = AppState.I.Tree;
-            string folder = app.Folder.Length > 0 ? app.Folder : app.InstallLocation;
+            string folder = app.Folder.Length > 0 ? app.Folder : InstalledApps.Usable(app, app.OwnFolder) ? app.OwnFolder : "";
             // by its folder: the app's own number may be of a scan measured for the Apps page alone, where the same
             // number in the scan on show is some other folder
-            int node = shown == null ? -1 : shown.FindByPath(folder);
+            int node = shown == null || folder.Length == 0 ? -1 : shown.FindByPath(folder);
             long size = node >= 0 ? shown.Alloc[node] : app.EstimatedBytes;
             // Only a weak hold on the scan: the watch can run for half an hour, and a scan replaced in that time (or let
             // go when the window closes to the notification area) must not be kept in memory by it - a whole drive's
@@ -101,8 +102,10 @@ namespace Spacetide.UI
                         t.Remove(now);
                         AppState.I.NotifyDataChanged();
                     }
-                    string freed = size > 0 ? $" - about {Format.Bytes(size)} freed" : "";
-                    main?.Toast(watchReg && !regGone ? $"{app.Name}'s folder was removed{freed}" : $"{app.Name} was uninstalled{freed}");
+                    bool folderOnly = watchReg && !regGone;
+                    main?.Toast(size > 0
+                        ? string.Format(Words.Get(folderOnly ? "{0}'s folder was removed, about {1} freed" : "{0} was uninstalled, about {1} freed"), app.Name, Format.Bytes(size))
+                        : string.Format(Words.Get(folderOnly ? "{0}'s folder was removed" : "{0} was uninstalled"), app.Name), kind: NoteKind.Done);
                     AppState.I.LoadAppsAsync();
                     return;
                 }
@@ -116,7 +119,7 @@ namespace Spacetide.UI
                     if (!watchFolder)
                     {
                         Done();
-                        main?.Toast($"{app.Name} was uninstalled");
+                        main?.Toast(string.Format(Words.Get("{0} was uninstalled"), app.Name), kind: NoteKind.Done);
                         return;
                     }
                     // Some uninstallers remove their registry entry first and delete files for minutes afterwards, so
@@ -124,12 +127,28 @@ namespace Spacetide.UI
                     if (!reportedLeftover && (DateTime.Now - regGoneAt.Value).TotalMinutes >= 2)
                     {
                         reportedLeftover = true;
-                        main?.Toast($"{app.Name} was uninstalled. Its folder still exists. Press F5 to see what remains.");
+                        if (main != null) TellLeft(main, app, folder, size);
                     }
                 }
                 if (timedOut) Done(); // still running, abandoned, or files left behind: stop quietly
             };
             timer.Start();
+        }
+
+        /// <summary>The app is gone and its folder is not: Apps &amp; games lists what is in it.</summary>
+        static void TellLeft(MainWindow main, InstalledApp app, string folder, long before)
+        {
+            main.RefreshAfterFileChanges(new[] { folder });   // (what went is still in the scan on show)
+            if (main.ViewHost.Content is AppsView { IsVisible: true } page)
+            {
+                page.ShowLeft(app, folder, before);
+                return;
+            }
+            main.Toast(string.Format(Words.Get("{0} was uninstalled. Its folder still exists."), app.Name), Words.Get("Show what is left"), () =>
+            {
+                main.ShowView("apps");
+                main.GetView<AppsView>("apps").ShowLeft(app, folder, before);
+            }, kind: NoteKind.Done);
         }
 
         static bool RegistryEntryExists(string path)

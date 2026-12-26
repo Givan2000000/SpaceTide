@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -20,7 +21,7 @@ namespace Spacetide.Cli
     /// </summary>
     static class TextAlignCheck
     {
-        const double InControl = 1.5;      // from the middle of its own button
+        const double InControl = 1.2;      // from the middle of its own button
         const double BesideControl = 2;    // from the middle of an icon, mark or control beside it
         const double OnBaseline = 1.5;     // from the baseline of the text beside it
         const double RowHeight = 56;       // anything taller (a picture, a gauge) sets a row of its own design
@@ -32,7 +33,7 @@ namespace Spacetide.Cli
             foreach (var tb in Descendants(root).OfType<TextBlock>())
             {
                 if (!SingleLine(tb) || !(Measure(tb, root) is (double middle, double baseline))) continue;
-                string text = Shorten(tb.Text);
+                string text = Shorten(Words(tb));
 
                 // the words of a button, toggle or drop-down: level with its middle
                 var host = Ancestors(tb, root).TakeWhile(a => !(a is ScrollViewer) && !(a is TextBoxBase) && !(a is UserControl))
@@ -59,7 +60,7 @@ namespace Spacetide.Cli
                                 if (OnlyText(sibling) is TextBlock other)
                                 {
                                     if (Measure(other, root) is (double _, double theirs) && Math.Abs(baseline - theirs) >= OnBaseline)
-                                        problems.Add(Say(tb, where, $"off the baseline of \"{Shorten(other.Text)}\" beside it", text, baseline - theirs));
+                                        problems.Add(Say(tb, where, $"off the baseline of \"{Shorten(Words(other))}\" beside it", text, baseline - theirs));
                                     continue;
                                 }
                                 if (Reference(sibling, root) is (double y, string what) && Math.Abs(middle - y) >= BesideControl)
@@ -110,13 +111,16 @@ namespace Spacetide.Cli
             finally { host.Children.Remove(both); }
         }
 
+        /// <summary>What a line says, also when it is made of pieces in several colors (its Text is empty then).</summary>
+        internal static string Words(TextBlock tb) => tb.Text.Length > 0 || tb.Inlines.Count == 0 ? tb.Text : new TextRange(tb.ContentStart, tb.ContentEnd).Text;
+
         /// <summary>Where a line's capitals stand (their middle and the baseline), in the root's coordinates.</summary>
         static (double Middle, double Baseline)? Measure(TextBlock tb, FrameworkElement root)
         {
             // a line height set with BlockLineHeight places the line otherwise; the app sets none, so it is not worked out here
-            if (string.IsNullOrWhiteSpace(tb.Text) || !tb.IsDescendantOf(root) || tb.LineStackingStrategy == LineStackingStrategy.BlockLineHeight) return null;
+            if (string.IsNullOrWhiteSpace(Words(tb)) || !tb.IsDescendantOf(root) || tb.LineStackingStrategy == LineStackingStrategy.BlockLineHeight) return null;
             var face = new Typeface(tb.FontFamily, tb.FontStyle, tb.FontWeight, tb.FontStretch);
-            var ft = new FormattedText(tb.Text.Split('\n')[0], CultureInfo.CurrentCulture, tb.FlowDirection, face, tb.FontSize, Brushes.Black, null,
+            var ft = new FormattedText(Words(tb).Split('\n')[0], CultureInfo.CurrentCulture, tb.FlowDirection, face, tb.FontSize, Brushes.Black, null,
                                        TextOptions.GetTextFormattingMode(tb), VisualTreeHelper.GetDpi(tb).PixelsPerDip);
             // a taller LineHeight leaves the baseline where it is and adds the height below the line (measured on Drive health)
             double top = tb.Padding.Top, baseline = ft.Baseline;
@@ -131,7 +135,8 @@ namespace Spacetide.Cli
         /// <summary>A line of text with nothing else on it: a block that does not wrap onto a second line.</summary>
         static bool SingleLine(TextBlock tb)
         {
-            if (!tb.IsVisible || tb.ActualWidth <= 0 || tb.ActualHeight <= 0 || string.IsNullOrWhiteSpace(tb.Text) || tb.Text.IndexOf('\n') >= 0) return false;
+            if (!tb.IsVisible || tb.ActualWidth <= 0 || tb.ActualHeight <= 0 || string.IsNullOrWhiteSpace(Words(tb)) || Words(tb).IndexOf('\n') >= 0) return false;
+            if (VisualTreeHelper.GetOffset(tb).Y < -9000) return false;   // (left out of its line for now: OneLine)
             if (tb.TextWrapping == TextWrapping.NoWrap) return true;
             double natural = tb.DesiredSize.Height - tb.Margin.Top - tb.Margin.Bottom - tb.Padding.Top - tb.Padding.Bottom;
             double line = double.IsNaN(tb.LineHeight) ? tb.FontFamily.LineSpacing * tb.FontSize : tb.LineHeight;
@@ -146,7 +151,7 @@ namespace Spacetide.Cli
                 : Descendants(branch).OfType<FrameworkElement>().Where(e => e is TextBlock || e is TextBoxBase).ToArray();
             foreach (var line in lines.Where(e => e.IsVisible && e.ActualHeight > 0))
             {
-                if (line is TextBlock tb && (string.IsNullOrWhiteSpace(tb.Text) || tb.TemplatedParent is TextBoxBase)) continue;
+                if (line is TextBlock tb && (string.IsNullOrWhiteSpace(Words(tb)) || tb.TemplatedParent is TextBoxBase)) continue;
                 if (line is TextBlock one && !SingleLine(one)) return 2;
                 if (line is TextBox box && (string.IsNullOrEmpty(box.Text) || box.LineCount > 1)) { if (box.LineCount > 1) return 2; continue; }
                 double top = line.TranslatePoint(new Point(0, 0), branch).Y;   // a read-only box showing a path is a line too
@@ -159,7 +164,7 @@ namespace Spacetide.Cli
         static TextBlock OnlyText(FrameworkElement sibling)
         {
             if (IsControl(sibling) || IsMark(sibling) || Descendants(sibling).OfType<FrameworkElement>().Any(d => d.IsVisible && (IsControl(d) || IsMark(d)))) return null;
-            var texts = (sibling is TextBlock self ? new[] { self } : Descendants(sibling).OfType<TextBlock>()).Where(t => t.IsVisible && t.ActualHeight > 0 && !string.IsNullOrWhiteSpace(t.Text)).ToList();
+            var texts = (sibling is TextBlock self ? new[] { self } : Descendants(sibling).OfType<TextBlock>()).Where(t => t.IsVisible && t.ActualHeight > 0 && !string.IsNullOrWhiteSpace(Words(t))).ToList();
             return texts.Count == 1 ? texts[0] : null;   // a name over a subtitle is set as a block, not by its first line
         }
 
@@ -202,6 +207,8 @@ namespace Spacetide.Cli
             {
                 case StackPanel s: return s.Orientation == Orientation.Horizontal;
                 case WrapPanel w: return w.Orientation == Orientation.Horizontal;
+                case UI.Controls.OneLine _:
+                case UI.Controls.FormLine _: return true;
                 case DockPanel d: return DockPanel.GetDock(child) == Dock.Left || DockPanel.GetDock(child) == Dock.Right || (d.LastChildFill && ReferenceEquals(d.Children[d.Children.Count - 1], child));
                 case Grid g: return g.ColumnDefinitions.Count > 1;
                 default: return false;
@@ -217,6 +224,8 @@ namespace Spacetide.Cli
                 case DockPanel d:
                     return DockPanel.GetDock(sibling) == Dock.Left || DockPanel.GetDock(sibling) == Dock.Right || (d.LastChildFill && ReferenceEquals(d.Children[d.Children.Count - 1], sibling));
                 case WrapPanel _:
+                case UI.Controls.OneLine _:
+                case UI.Controls.FormLine _:
                     var a = child.TranslatePoint(new Point(0, child.ActualHeight / 2), panel).Y;
                     var b = sibling.TranslatePoint(new Point(0, sibling.ActualHeight / 2), panel).Y;
                     return Math.Abs(a - b) < child.ActualHeight;

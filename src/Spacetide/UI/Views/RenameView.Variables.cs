@@ -43,99 +43,40 @@ namespace Spacetide.UI.Views
             var description = new StringBuilder();
             foreach (var part in parts)
                 if (part.Kind == PartKind.Literal) description.Append(part.Text);
-                else description.Append('[').Append(Variable(part.Kind).Label).Append(']');
+                else description.Append('[').Append(Words.Get(Variable(part.Kind).Label)).Append(']');
             return description.ToString();
         }
 
         static string TakenSource(FileTags tags) => tags == null || tags.Taken == 0
-            ? "Photo EXIF date taken or digitized, or video creation date"
+            ? Words.Get("Photo EXIF date taken or digitized, or video creation date")
             : tags.TakenFrom switch
             {
-                FileTags.DateSource.Digitized => "EXIF date digitized (may be the scan date)",
-                FileTags.DateSource.Video => "Video creation date",
-                _ => "EXIF date taken (original)"
+                FileTags.DateSource.Digitized => Words.Get("EXIF date digitized (may be the scan date)"),
+                FileTags.DateSource.Video => Words.Get("Video creation date"),
+                _ => Words.Get("EXIF date taken (original)")
             };
 
-        static string ExplainReads(RuleSet rules)
+        /// <param name="whole">With what can be used instead, which does not have to be read.</param>
+        static string ExplainReads(RuleSet rules, bool whole = true)
         {
             var fields = rules.EmbeddedFields().Distinct().ToArray();
             if (fields.Length == 0) return "";
             var numbers = fields.Select(x => x.Rule).Distinct().ToArray();
-            string who = numbers.Length == 1 ? $"Rule {numbers[0]} needs " :
-                numbers.Length <= 4 ? "Rules " + string.Join(", ", numbers) + " need " : $"{numbers.Length} rules need ";
+            // the sentence for one rule, a few named or many counted
+            string Who(string one, string few, string many, string names = null) => numbers.Length == 1 ? string.Format(Words.Get(one), numbers[0], names) :
+                numbers.Length <= 4 ? string.Format(Words.Get(few), string.Join(", ", numbers), names) : string.Format(Words.Get(many), numbers.Length, names);
             var keys = fields.Select(x => x.Field).Distinct().ToArray();
             if (keys.All(k => k is PartKind.Taken or PartKind.TakenOrModified))
-                return who + "the date taken from photo EXIF or video headers. " +
-                    (keys.Contains(PartKind.TakenOrModified) ? "Date taken or modified uses the Windows date if this is missing."
-                        : "Windows date modified is available without opening files.");
+                return Who("Rule {0} needs the date taken from photo EXIF or video headers.", "Rules {0} need the date taken from photo EXIF or video headers.",
+                        "{0} rules need the date taken from photo EXIF or video headers.") + (!whole ? "" : " " +
+                    (keys.Contains(PartKind.TakenOrModified) ? Words.Get("Date taken or modified uses the Windows date if this is missing.")
+                        : Words.Get("Windows date modified is available without opening files.")));
             if (keys.Length == 1 && keys[0] == PartKind.Camera)
-                return who + "the camera model stored in the photo’s EXIF data.";
+                return Who("Rule {0} needs the camera model stored in the photo’s EXIF data.", "Rules {0} need the camera model stored in the photo’s EXIF data.",
+                    "{0} rules need the camera model stored in the photo’s EXIF data.");
             string names = string.Join(", ", keys.Select(k => Variable(k).Token));
-            return who + "tags stored inside files (" + names + "). Windows doesn’t include these in the folder listing.";
-        }
-
-        void RuleGuide_Click(object sender, RoutedEventArgs e)
-        {
-            const string title = "Guide to rules and variables";
-            var window = Dialogs.NewWindow(_main, title);
-            var body = new StackPanel { Margin = V.Space(right: 14) };
-            void Line(string text, bool heading = false)
-            {
-                var block = V.Text(text, heading ? "H3" : "Sub");
-                block.Margin = V.Space(top: heading ? 16 : 5);
-                body.Children.Add(block);
-            }
-            void Row(string label, string description, string example = null)
-            {
-                var row = new DockPanel { Margin = V.Space(top: 6) };
-                var field = V.Text(label);
-                field.Width = 170;
-                row.Children.Add(field);
-                if (example != null)
-                {
-                    var value = V.Text(example, brush: V.Res("Accent2"));
-                    value.Width = 114;
-                    DockPanel.SetDock(value, Dock.Right);
-                    row.Children.Add(value);
-                }
-                row.Children.Add(V.Text(description, "Sub"));
-                body.Children.Add(row);
-            }
-            Line(Words.Get("Start with Presets for a common task, or choose + Add a rule. A rule makes one change to every matching name. Select a file to follow it through the rules from top to bottom."));
-            Line(Words.Get("For example, replace IMG with Trip, then add a number. Switch a rule off to compare, or use the arrows to change the order."));
-            Line("IMG.jpg   →   Trip.jpg   →   Trip 01.jpg");
-            Line(Words.Get("Build a new name"), true);
-            Line("Choose New name, then Insert variable or type { to see suggestions. Use the arrow keys and Tab or Enter to insert one. Escape closes the list. Type spaces or words between variables. The extension stays.");
-            Line("Trip {date modified} {number:3}   →   Trip 2024-07-15 001.jpg");
-            Line(Words.Get("Which date should I use?"), true);
-            Row("{date modified}", Words.Get("Windows last change time. Shown in the Last change column."));
-            Row("{date created}", Words.Get("When Windows created this copy. Copying can change the date."));
-            Row("{date taken}", Words.Get("Photo EXIF original date, then date digitized, or video creation time. A scan can record the scanning date."));
-            Row("{date taken or modified}", Words.Get("Use the recorded date when available. Otherwise use Windows date modified. Check the source below the editor."));
-            Line(Words.Get("Windows dates come from the folder listing. Date taken can take longer because SpaceTide opens each relevant file. It checks up to the first 64 KB of a photo or looks for the creation date in a video header."));
-            Line(Words.Get("Rules that need details inside files automatically sample up to eight files and the selected file. Select a file to see its example."));
-            Line(Words.Get("Choose Preview all names to check the remaining files and name conflicts. Rename stays disabled until the check finishes. Items missing a required value keep their names."));
-            Line(Words.Get("Full previews can skip unchanged photos without usable tags on local NTFS drives. SpaceTide saves only fingerprints of those files, without names, paths or photo contents."));
-            Line(Words.Get("Other variables"), true);
-            foreach (PartKind kind in Enum.GetValues(typeof(PartKind)))
-            {
-                if (kind is PartKind.Literal or PartKind.Date or PartKind.Created or PartKind.Taken or PartKind.TakenOrModified) continue;
-                var (key, label, example) = Variable(kind);
-                Row("{" + key + "}", label, example);
-            }
-            Line(Words.Get("What each rule does"), true);
-            foreach (var (_, name, tip) in Kinds) Row(name, tip);
-            var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = Math.Min(540, Math.Max(180, SystemParameters.WorkArea.Height / MainWindow.UiScale - 200)) };
-            var close = V.Button(Words.Get("Close"), (s, args) => window.Close());
-            close.IsCancel = true;
-            close.HorizontalAlignment = HorizontalAlignment.Right;
-            close.Margin = V.Space(top: 14);
-            var card = new Border { Style = V.StyleOf("Card"), Width = 620, Margin = new Thickness(18), Padding = new Thickness(20),
-                LayoutTransform = new System.Windows.Media.ScaleTransform(MainWindow.UiScale, MainWindow.UiScale),
-                Child = new StackPanel { Children = { Dialogs.Header(title, window.Close), scroll, close } } };
-            window.Content = Dialogs.Shadowed(card);
-            Dialogs.ShowModal(window);
+            return Who("Rule {0} needs tags stored inside files ({1}).", "Rules {0} need tags stored inside files ({1}).",
+                "{0} rules need tags stored inside files ({1}).", names) + (whole ? " " + Words.Get("Windows doesn’t include these in the folder listing.") : "");
         }
 
         RuleSet.Example _example;
@@ -155,11 +96,19 @@ namespace Spacetide.UI.Views
             if (VariableGuide.Visibility != Visibility.Visible) return;
             var runs = VariableGuide.Inlines;
             runs.Clear();
+            void Say(string text, string colour = null)
+            {
+                foreach (var run in Reading.Runs(text))
+                {
+                    if (colour != null) run.Foreground = V.Res(colour);
+                    runs.Add(run);
+                }
+            }
             if (date)
             {
-                runs.Add(_editing.Of == DateOf.Taken ? TakenSource(_exampleTags) + ". Items without this date keep their names." :
-                    _editing.Of == DateOf.Made ? "Windows date created on this drive. Copying a file can change this date." :
-                    "Windows date modified, shown in the Last change column.");
+                Say(_editing.Of == DateOf.Taken ? TakenSource(_exampleTags) + ". " + Words.Get("Items without this date keep their names.") :
+                    _editing.Of == DateOf.Made ? Words.Get("When the file came onto this drive. A copy gets a new date.") :
+                    Words.Get("Windows date modified, shown in the Last change column."));
             }
             else
             {
@@ -172,22 +121,26 @@ namespace Spacetide.UI.Views
                     {
                         var kind = parts[i].Kind;
                         if (kind == PartKind.Literal) continue;
-                        string label = Variable(kind).Label;
+                        string label = Words.Get(Variable(kind).Label);
                         if (kind == PartKind.Taken) label = TakenSource(_exampleTags);
                         if (kind == PartKind.TakenOrModified && values?.Length == parts.Count && values[i] != null)
                             label = _exampleTags?.Taken > 0 ? TakenSource(_exampleTags) : Words.Get("Windows date modified (no date taken)");
                         embedded |= kind >= PartKind.Taken && kind != PartKind.TakenOrModified;
-                        runs.Add(new Run("{" + parts[i].Token + "}") { Foreground = V.Res("Accent2") });
-                        runs.Add("  " + label);
-                        if (values?.Length == parts.Count && values[i] != null)
-                            runs.Add(new Run(" → " + values[i]) { Foreground = V.Res("Text") });
-                        runs.Add("       ");
+                        if (runs.Count > 0) runs.Add(new LineBreak());
+                        Say("{" + parts[i].Token + "}", "Text");
+                        Say("  " + label);
+                        if (values?.Length != parts.Count || values[i] == null) continue;
+                        Say(Reading.To);
+                        Say(values[i], "Text");
                     }
-                if (parts == null) runs.Add("Choose a suggestion or type } to finish a variable.");
-                else if (embedded) runs.Add("Missing required details leave the name unchanged.");
-                else if (runs.Count == 0) runs.Add("For example, Trip {number} gives Trip 01, Trip 02…");
+                if (parts == null) Say(Words.Get("Choose a suggestion or type } to finish a variable."));
+                else if (embedded)
+                {
+                    runs.Add(new LineBreak());
+                    Say(Words.Get("Missing required details leave the name unchanged."));
+                }
+                else if (runs.Count == 0) Say(Words.Get("For example, Trip {number} gives Trip 01, Trip 02…"));
             }
-            VariableGuide.ToolTip = VariableGuide.Text;
         }
 
         static readonly (string Format, string Example)[] DateFormats = {
@@ -199,8 +152,7 @@ namespace Spacetide.UI.Views
         {
             var button = new Button
             {
-                Content = Words.Get("Insert variable…"), ClickMode = ClickMode.Press, Height = RowHeight, FontSize = 12.5,
-                Padding = V.Space(left: 8, right: 8, bottom: 2),
+                Style = V.StyleOf("HeadMenu"), Content = Words.Get("Insert variable"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-9, 0, 0, 0),
                 ToolTip = Words.Get("Pick a value for each item. Insert at the cursor or replace the selected text.")
             };
             button.Click += (s, e) => ButtonMenu.Toggle(button, () =>
@@ -210,7 +162,8 @@ namespace Spacetide.UI.Views
                 void Heading(string text) => menu.Items.Add(new MenuItem { Header = text, Style = (Style)button.FindResource("MenuHeading") });
                 void Add(ItemsControl parent, PartKind kind, string format = null, string example = null)
                 {
-                    var (key, label, sample) = Variable(kind);
+                    var (key, english, sample) = Variable(kind);
+                    string label = Words.Get(english);
                     string token = "{" + key + (format == null ? "" : ":" + format) + "}";
                     var item = new MenuItem { Header = label, InputGestureText = token + "  →  " + (example ?? sample) };
                     AutomationProperties.SetName(item, label + ", " + item.InputGestureText);

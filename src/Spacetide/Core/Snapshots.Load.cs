@@ -20,22 +20,16 @@ namespace Spacetide.Core
 
 #if TESTS   // the developer copy only: tests and checks use it
         public static Data Load(Info info) => Load(info.File);
-#endif
 
         /// <summary>Reconstructs a scan (its keyframe plus the deltas up to it).</summary>
         public static Data Load(string file)
         {
             var s = ReadState(file, out var info);
-            return Materialize(s, info);
-        }
-
-        static Data Materialize(State s, Info info)
-        {
-            var d = new Data(s.Count) { Info = info };
-            for (int i = 0; i < s.Count; i++)
-                d.ByPath[s.Paths[i]] = new Entry { LoadSlot = i + 1, Alloc = s.Alloc[i], Size = s.Size[i], Files = s.Files[i] };
+            var d = new Data { Info = info };
+            for (int i = 0; i < s.Count; i++) d.ByPath[s.Paths[i]] = new Entry { Alloc = s.Alloc[i], Size = s.Size[i], Files = s.Files[i] };
             return d;
         }
+#endif
 
         static State ReadState(string file, out Info info)
         {
@@ -54,7 +48,7 @@ namespace Spacetide.Core
         }
 
         /// <summary>The state of a scan: from the nearest cached scan on its chain, or its keyframe, forward.</summary>
-        static State LoadState(DirIndex idx, string name)
+        static State LoadState(DirIndex idx, string name, ImportChain import = null)
         {
             for (int attempt = 0; ; attempt++)
             {
@@ -69,7 +63,7 @@ namespace Spacetide.Core
                         var cur = target;
                         while (true)
                         {
-                            s = CacheGet(cur);
+                            s = import == null ? CacheGet(cur) : cur == import.Previous ? import.State : null;
                             if (s != null) break;
                             chain.Add(cur);
                             if (cur.IsKeyframe) break;
@@ -86,10 +80,11 @@ namespace Spacetide.Core
                         for (; at >= 0; at--) ApplyDelta(chain[at], w);
                         s = w.ToState();
                     }
-                    if (chain.Count > 0) CachePut(target, s);
+                    if (import != null) { import.Previous = target; import.State = s; }
+                    else if (chain.Count > 0) CachePut(target, s);
                     return s;
                 }
-                catch (Exception ex) when (attempt < 2 && (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException))
+                catch (Exception ex) when (import == null && attempt < 2 && (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException))
                 {
                     Refresh(idx); // another process may have rebased or deleted files under us: look again
                 }
@@ -283,15 +278,23 @@ namespace Spacetide.Core
             lock (Gate) Cache.RemoveAll(c => string.Equals(c.File, file, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Drops reconstructed snapshot folder tables so post-scan cleanup returns private memory to baseline.</summary>
+        /// <summary>Release the folder tables and idle history headers after a scan.</summary>
         internal static void TrimStateCache()
         {
-            lock (Gate) Cache.Clear();
+            lock (Gate)
+            {
+                Cache.Clear();
+                WarmIndexes.Clear();
+                foreach (string dir in Indexes.Keys.Where(k => !Indexes[k].TryGetTarget(out _)).ToArray())
+                    Indexes.Remove(dir);
+            }
         }
 
 #if TESTS   // the developer copy only: tests and screenshots use it
         /// <summary>Which named mutex serializes writers here ("Global", "Local", or "none" = within this process only).</summary>
         internal static string WriterLockKind => RootLock.LastKind;
+
+        internal static WeakReference WatchIndex(string rootPath) => new WeakReference(IndexOf(DirFor(rootPath)));
 
         /// <summary>Forgets the cached states and (unless <paramref name="statesOnly"/>) the indexes (tests measure cold loading with it).</summary>
         internal static void ClearCaches(bool statesOnly = false)
@@ -299,7 +302,7 @@ namespace Spacetide.Core
             lock (Gate)
             {
                 Cache.Clear();
-                if (!statesOnly) Indexes.Clear();
+                if (!statesOnly) { WarmIndexes.Clear(); Indexes.Clear(); }
             }
         }
 #endif

@@ -22,6 +22,11 @@ namespace Spacetide.Core.Scanning
         const int ERROR_JOURNAL_ENTRY_DELETED = 1181;
         const int ERROR_JOURNAL_NOT_ACTIVE = 1179;
         const uint USN_REASON_CLOSE = 0x80000000;
+        /// <summary>What changes a file's size, size on disk, dates or attributes: contents overwritten, extended or cut,
+        /// dates or attributes set, compressed, encrypted, a link or packed data attached. (A new name does not.)</summary>
+        const uint Written = 0x1 | 0x2 | 0x4 | 0x8000 | 0x20000 | 0x40000 | 0x100000;
+        /// <summary>What makes the way through a folder lead elsewhere: deleted, given another name or place, made a link.</summary>
+        const uint Moved = 0x200 | 0x1000 | 0x2000 | 0x100000;
         const string WrappedMessage = "the change journal no longer reaches back to the last scan";
 
         [StructLayout(LayoutKind.Sequential)]
@@ -96,6 +101,12 @@ namespace Spacetide.Core.Scanning
             public long OldestTime, NewestTime;
             /// <summary>Ids of the entries themselves that changed (only when asked for).</summary>
             public HashSet<long> Files;
+            /// <summary>Ids of the files whose contents, dates or attributes changed (only when asked for). A record names
+            /// the folder of a file's first name only, whichever of its names it was written through.</summary>
+            public HashSet<long> WrittenFiles;
+            /// <summary>Ids of the folders that were renamed, moved, deleted or made a link (only when asked for): what is
+            /// inside them is not where it was, though nothing happened in the folders below.</summary>
+            public HashSet<long> MovedFolders;
             /// <summary>Position of the first record written at or after the "recent" time that was asked for
             /// (the journal's end when there is none).</summary>
             public long RecentUsn;
@@ -103,6 +114,100 @@ namespace Spacetide.Core.Scanning
 
         /// <summary>Test hook: pretend the journal has already dropped everything before this position.</summary>
         internal static long TestFloorUsn = 0;          // set by the developer copy's tests only
+
+        // A standard scan only needs the files still open for writing. Keep a
+        // private checkpoint per local drive. Every scan still reads all records
+        // since that checkpoint before it publishes any refresh state.
+        sealed class OpenCheckpoint
+        {
+            internal string Volume;
+            internal Position End;
+            internal Dictionary<long, long> Files;
+        }
+
+        static readonly OpenCheckpoint[] _checkpoints = new OpenCheckpoint[26];
+
+        internal static bool CanContinue(string volume, string previous, Position current, Position saved) =>
+            !string.IsNullOrEmpty(volume) && volume == previous && current.IsValid &&
+            saved.JournalId == current.JournalId && saved.FirstUsn == current.FirstUsn &&
+            saved.Usn >= current.FirstUsn && saved.Usn <= current.Usn;
+
+        internal static Changes OpenFilesForScan(VolumeInfo vol, Position start)
+        {
+            int slot = vol.Letter - 'A';
+            if (vol.Kind != DriveKind.Fixed || (uint)slot >= _checkpoints.Length || TestFloorUsn != 0)
+                return History(vol.Root);
+            string name = VolumeInfo.VolumeName(vol.Letter);
+            if (string.IsNullOrEmpty(name)) return History(vol.Root);
+
+            var prior = System.Threading.Volatile.Read(ref _checkpoints[slot]);
+            Changes state = null;
+            if (prior != null && CanContinue(name, prior.Volume, start, prior.End))
+            {
+                // ReadSince copies the dictionary and checks the journal on the opened
+                // volume. If the oldest record changed meanwhile, replay from scratch.
+                state = ReadSince(vol.Root, start.JournalId, prior.End.Usn, prior.Files, out _);
+                if (state != null && state.End.FirstUsn != start.FirstUsn) state = null;
+            }
+            state ??= History(vol.Root);
+            if (state == null || state.End.JournalId != start.JournalId || state.End.Usn < start.Usn ||
+                VolumeInfo.VolumeName(vol.Letter) != name) return null;
+            // Avoid keeping large write bursts alive. Never share the dictionary
+            // returned to a caller or keep a handle open on the volume.
+            OpenCheckpoint next = null;
+            if (state.OpenFiles.Count <= 1024 && state.End.FirstUsn == start.FirstUsn)
+                next = new OpenCheckpoint
+                {
+                    Volume = name, End = state.End,
+                    Files = new Dictionary<long, long>(state.OpenFiles)
+                };
+            System.Threading.Interlocked.CompareExchange(ref _checkpoints[slot], next, prior);
+            return state;
+        }
+
+
+        [DllImport("kernel32.dll")]
+        static extern ulong GetTickCount64();
+
+#if TESTS
+        /// <summary>Tests: when Windows was started, less the day that is allowed for a wrong clock.</summary>
+        internal static DateTime? StartForTests;
+#endif
+
+        /// <summary>
+        /// Whether every change since Windows was started last has been read, by the full scan (made at
+        /// <paramref name="fullScan"/>, it reads all that the journal holds) or a refresh after it.  No file has been open
+        /// for longer than that, so each one that is open and has changed is among the <see cref="Changes.OpenFiles"/>,
+        /// however long ago it was opened.
+        /// </summary>
+        internal static bool KnowsAllOpenFiles(string volumeRoot, Position now, DateTime fullScan)
+        {
+            // (a day more: a PC can start with a clock that is wrong by its time zone)
+            var start = DateTime.UtcNow.AddMilliseconds(-(double)GetTickCount64()).AddDays(-1);
+#if TESTS
+            start = StartForTests ?? start;
+#endif
+            return fullScan.ToUniversalTime() < start || OldestChange(volumeRoot, now) < start.ToFileTimeUtc();
+        }
+
+        /// <summary>When the oldest change was made that the journal still holds (UTC file time; the largest number when it
+        /// does not say).</summary>
+        static long OldestChange(string volumeRoot, Position now)
+        {
+            using var h = OpenVolume(volumeRoot);
+            if (h == null) return long.MaxValue;
+            const int Length = 4096;
+            byte* p = stackalloc byte[Length];
+            var input = new READ_USN_JOURNAL_DATA_V0 { StartUsn = Math.Max(now.FirstUsn, TestFloorUsn), ReasonMask = 0xFFFFFFFF, UsnJournalID = now.JournalId };
+            foreach (uint code in new[] { FSCTL_READ_UNPRIVILEGED_USN_JOURNAL, FSCTL_READ_USN_JOURNAL })
+                if (Native.DeviceIoControl(h, code, &input, (uint)sizeof(READ_USN_JOURNAL_DATA_V0), p, Length, out uint got, IntPtr.Zero))
+                {
+                    // the next position, then the records, as in ReadSince
+                    long time = got >= 8 + 60 && *(ushort*)(p + 8 + 4) == 2 ? *(long*)(p + 8 + 32) : 0;
+                    return time > 0 ? time : long.MaxValue;
+                }
+            return long.MaxValue;
+        }
 
         /// <summary>
         /// Everything the journal still holds, read at the start of a full scan: the position to refresh from later and
@@ -131,8 +236,10 @@ namespace Spacetide.Core.Scanning
         /// <param name="lastUsnByFolder">Optional: receives, per changed folder, the position of its latest change.</param>
         /// <param name="recentAfter">Optional: a time (UTC file time); <see cref="Changes.RecentUsn"/> is where the records since then begin.</param>
         /// <param name="collectFiles">Also collect the ids of the changed entries themselves (<see cref="Changes.Files"/>).</param>
+        /// <param name="collectWritten">Also collect the ids of the files that were written (<see cref="Changes.WrittenFiles"/>).</param>
+        /// <param name="collectMoved">Also collect the ids of the folders that are not where they were (<see cref="Changes.MovedFolders"/>).</param>
         public static Changes ReadSince(string volumeRoot, ulong journalId, long since, Dictionary<long, long> openBefore, out string whyNot,
-            Dictionary<long, long> lastUsnByFolder = null, long recentAfter = 0, bool collectFiles = false)
+            Dictionary<long, long> lastUsnByFolder = null, long recentAfter = 0, bool collectFiles = false, bool collectWritten = false, bool collectMoved = false)
         {
             whyNot = null;
             try
@@ -152,6 +259,8 @@ namespace Spacetide.Core.Scanning
                     if (since > d.NextUsn) { whyNot = "the change journal position is not valid"; return null; }
                     var c = new Changes { StartUsn = since, End = new Position { JournalId = d.UsnJournalID, Usn = d.NextUsn, FirstUsn = d.FirstUsn }, RecentUsn = d.NextUsn };
                     if (collectFiles) c.Files = new HashSet<long>();
+                    if (collectWritten) c.WrittenFiles = new HashSet<long>();
+                    if (collectMoved) c.MovedFolders = new HashSet<long>();
                     bool recentFound = recentAfter == 0;
                     if (openBefore != null) c.OpenFiles = new Dictionary<long, long>(openBefore);
                     var open = c.OpenFiles;
@@ -199,9 +308,14 @@ namespace Spacetide.Core.Scanning
                                     {
                                         c.Parents.Add(file); // a folder whose own attributes / permissions changed is looked at again as well
                                         if (lastUsnByFolder != null) lastUsnByFolder[file] = usn;
+                                        if ((reason & Moved) != 0) c.MovedFolders?.Add(file);
                                     }
-                                    else if ((reason & USN_REASON_CLOSE) != 0) open.Remove(file);
-                                    else open[file] = parent;
+                                    else
+                                    {
+                                        if ((reason & USN_REASON_CLOSE) != 0) open.Remove(file);
+                                        else open[file] = parent;
+                                        if ((reason & Written) != 0) c.WrittenFiles?.Add(file);
+                                    }
                                     long ts = *(long*)(p + ofs + 32);
                                     c.Files?.Add(file);
                                     if (!recentFound && ts >= recentAfter)

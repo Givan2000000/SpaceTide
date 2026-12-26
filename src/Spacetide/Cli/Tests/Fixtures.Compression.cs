@@ -36,8 +36,32 @@ namespace Spacetide.Cli
                 var tree = Scan();
                 return Review(tree, tree.FindByPath(path));
             }
+            Check(sb, FileCompression.Supported(Mode.Ntfs, 6) && FileCompression.Supported(Mode.Remove, 6) &&
+                FileCompression.Supported(Mode.Sparse, 6) && !FileCompression.Supported(Mode.Xpress4K, 6) &&
+                !FileCompression.Supported(Mode.Lzx, 6) && FileCompression.Supported(Mode.Lzx, 10),
+                "legacy Windows keeps NTFS storage options and avoids the Windows 10 compression provider");
+            Check(sb, FileCompression.NoBacking(1, (uint)FileAttributes.Archive) &&
+                FileCompression.NoBacking(1, (uint)FileAttributes.Compressed) &&
+                !FileCompression.NoBacking(1, (uint)FileAttributes.ReparsePoint) &&
+                !FileCompression.NoBacking(1, (uint)FileAttributes.SparseFile) &&
+                !FileCompression.NoBacking(1, (uint)FileAttributes.Offline) &&
+                !FileCompression.NoBacking(5, (uint)FileAttributes.Archive),
+                "an absent backing provider allows ordinary NTFS files only and never masks access errors");
             foreach (var mode in new[] { Mode.Ntfs, Mode.Xpress4K, Mode.Xpress8K, Mode.Xpress16K, Mode.Lzx })
             {
+                if (mode == Mode.Ntfs && !FileCompression.OffersNtfs(volume.Root))
+                {
+                    var unavailable = Apply(Single(), mode);
+                    Check(sb, !unavailable.Touched && unavailable.Changed == 0 && unavailable.Failed == 0 && unavailable.Skipped == 1 &&
+                        unavailable.Notes.Single().EndsWith(FileCompression.NtfsUnavailable, StringComparison.Ordinal) &&
+                        !File.GetAttributes(path).HasFlag(FileAttributes.Compressed) && File.ReadAllBytes(path).SequenceEqual(data),
+                        "a volume without LZNT1 reports the method unavailable and leaves the file intact");
+                    var plain = Apply(Single(), Mode.Remove);
+                    Check(sb, !plain.Touched && plain.Changed == 0 && plain.Failed == 0 && plain.Skipped == 1 &&
+                        plain.Notes.Single().EndsWith("Already uncompressed.", StringComparison.Ordinal) && File.ReadAllBytes(path).SequenceEqual(data),
+                        "removing compression on the uncompressed file does not alter its bytes");
+                    continue;
+                }
                 var reduced = Apply(Single(), mode);
                 Check(sb, reduced.Changed == 1 && File.ReadAllBytes(path).SequenceEqual(data), mode + " compresses in place without changing file data");
                 var repeat = Apply(Single(), Mode.Sparse);

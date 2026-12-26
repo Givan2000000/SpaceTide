@@ -100,6 +100,12 @@
         <Style.Triggers>
             <Trigger Property="ui:Loading.Animation" Value="Chomper"><Setter Property="Template" Value="{StaticResource TaskChomper}" /></Trigger>
             <Trigger Property="ui:Loading.Animation" Value="Pulse"><Setter Property="Template" Value="{StaticResource TaskPulse}" /></Trigger>
+            <Trigger Property="ui:Loading.Animation" Value="Tide"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
+                <Viewbox><c:DrawnTask Kind="Tide" Ink="{DynamicResource Accent}" /></Viewbox></ControlTemplate></Setter.Value></Setter></Trigger>
+            <Trigger Property="ui:Loading.Animation" Value="Orbit"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
+                <Viewbox><c:DrawnTask Kind="Orbit" Ink="{DynamicResource Accent}" /></Viewbox></ControlTemplate></Setter.Value></Setter></Trigger>
+            <Trigger Property="ui:Loading.Animation" Value="Bars"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
+                <Viewbox><c:DrawnTask Kind="Bars" Ink="{DynamicResource Accent}" /></Viewbox></ControlTemplate></Setter.Value></Setter></Trigger>
             <Trigger Property="ui:Loading.Animation" Value="Still">
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Control">
                     <Viewbox><Canvas Width="20" Height="20"><Ellipse Canvas.Left="4" Canvas.Top="4" Width="12" Height="12" Fill="{DynamicResource Accent}" /></Canvas></Viewbox>

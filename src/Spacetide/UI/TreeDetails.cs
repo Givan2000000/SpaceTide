@@ -17,7 +17,7 @@ namespace Spacetide.UI
             internal int Parent;
             internal Kind Type;
             internal long Bytes;
-            internal string Name => Type == Kind.Free ? "Free space" : Type == Kind.Unaccounted ? "Unaccounted space" : "Hard links";
+            internal string Name => Words.Get(Type == Kind.Free ? "Free space" : Type == Kind.Unaccounted ? "Unaccounted space" : "Hard links");
         }
 
         readonly FileTree _tree;

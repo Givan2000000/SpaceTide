@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -27,7 +28,7 @@ namespace Spacetide.Cli
             sb.AppendLine();
             sb.AppendLine("Words, and patterns with * and ?:");
             int mp4 = 0;
-            foreach (string text in new[] { "setup", "report final", "*.mp4", "IMG_20??05*", "e", "zzzz" })
+            foreach (string text in new[] { "setup", "report final", "*.mp4", "IMG_20??05*", "*report*", "*jpg*", "*cache*.dll", "e", "zzzz" })
             {
                 var q = new NameSearch.Query(text);
                 double ms = Best(5, () => { NameSearch.Find(t, q, NameSearch.Kind.All, 1000, out int n); return n; }, out int found);
@@ -66,7 +67,8 @@ namespace Spacetide.Cli
             sb.AppendLine("Sizes, dates, kinds, folders, not, either:");
             string below = t.GetName(t.ChildList[t.ChildStart[t.Root]]);
             foreach (string text in new[] { "size:>3mb", "setup size:>2mb", "date:7days", "video:", "ext:mp4;heic", "setup !*.dll", "setup|report", "report date:thisyear !draft",
-                                            "path:holiday", "\"" + below + "\\\"", "\"" + below + "\\*.mp4\"", "e !path:holiday" })
+                                            "path:holiday", "\"" + below + "\\\"", "\"" + below + "\\*.mp4\"", "e !path:holiday",
+                                            "video: !is:offline", "is:noext" })
             {
                 double ms = Best(5, () => { NameSearch.Find(t, new NameSearch.Query(text), NameSearch.Kind.All, 1000, out int n); return n; }, out int found);
                 sb.AppendLine($"  {text,-34}{ms,8:N1} ms   {found,10:N0} found");
@@ -104,6 +106,8 @@ namespace Spacetide.Cli
                 ("the whole scan, videos", t.Root, video, anyDate, ""),
                 ("the whole scan, the last month", t.Root, 0, (0L, month), ""),
                 ("the whole scan, \"report\"", t.Root, 0, anyDate, "report"),
+                ("the whole scan, \"jpg\"", t.Root, 0, anyDate, "jpg"),
+                ("the whole scan, *report*", t.Root, 0, anyDate, "*report*"),
                 ("the whole scan, /\\d{4}-\\d{2}/", t.Root, 0, anyDate, @"/\d{4}-\d{2}/"),
                 ("its largest folder", folder, 0, anyDate, ""),
                 ("recent videos and images", t.Root, video | images, (month, DateTime.UtcNow.ToFileTimeUtc()), ""),
@@ -113,10 +117,54 @@ namespace Spacetide.Cli
                 double ms = Best(5, () => { LargestFilesView.Collect(t, scope, kinds, dates, q, CancellationToken.None, out _, out int n); return n; }, out int found);
                 sb.AppendLine($"  {what,-34}{ms,8:N1} ms   {found,10:N0} found");
             }
+            ok &= TimeEveryFile(t, sb);
             sb.AppendLine();
             sb.AppendLine(ok ? "RESULT: PASS - each regular expression found the same names either way, and \\.mp4$ the same as *.mp4"
                              : "RESULT: FAIL - the ways of searching do not agree");
             return ok;
+        }
+
+        static bool TimeEveryFile(FileTree tree, StringBuilder sb)
+        {
+            var query = new NameSearch.Query("");
+            IList<int> files = null;
+            int count = tree.Files[tree.Root];
+            double best = double.MaxValue;
+            var clock = new Stopwatch();
+            for (int repeat = 0; repeat < 5; repeat++)
+            {
+                clock.Restart();
+                var rows = LargestFilesView.Collect(tree, tree.Root, 0, (0, long.MaxValue), query,
+                    CancellationToken.None, out long bytes, out int matches, int.MaxValue);
+                clock.Stop();
+                files = rows;
+                best = Math.Min(best, clock.Elapsed.TotalMilliseconds);
+                bool valid = rows.Count == count && matches == count;
+                long sum = 0, previous = long.MaxValue;
+                int last = -1;
+                foreach (int id in rows)
+                {
+                    long size = tree.MetricOf(id);
+                    valid &= !tree.IsDir(id) && (size < previous || (size == previous && id > last));
+                    sum += size;
+                    previous = size;
+                    last = id;
+                }
+                if (!valid || sum != bytes)
+                {
+                    sb.AppendLine("  WRONG: Largest files returned an incorrect count, byte total or row order.");
+                    return false;
+                }
+            }
+            sb.AppendLine($"  {"the whole scan, every file",-34}{best,8:N1} ms   {count,10:N0} found");
+            // the same files put in the order of another header
+            foreach (string header in new[] { "name", "folder", "age", "kind", "type" })
+            {
+                double ms = Best(3, () => LargestFilesView.Arrange(tree, files, header, descending: false, CancellationToken.None).Count, out int sorted);
+                sb.AppendLine($"  {"  then sorted by " + header,-34}{ms,8:N1} ms   {sorted,10:N0} files" + (sorted == count ? "" : "   WRONG: not every file"));
+                if (sorted != count) return false;
+            }
+            return true;
         }
 
         static double Best(int rounds, Func<int> search, out int found)

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -6,8 +7,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Spacetide.Core;
@@ -21,7 +20,7 @@ namespace Spacetide.UI
     /// lot, and the start with Windows.  While the window is closed the app holds no scan in memory: a check loads the
     /// saved scan, updates it, saves it and lets go of it again, at background priority.
     /// </summary>
-    public static class BackgroundTasks
+    public static partial class BackgroundTasks
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunValue = "Spacetide";
 
@@ -29,30 +28,41 @@ namespace Spacetide.UI
         static DispatcherTimer _timer;
         static DateTime _nextCheck;
         static bool _checking;
-        static string _lastAlertTarget = "explore";
+        static string _lastAlertPage;   // where a click on the last notification leads (null: the window as it was)
 
         /// <summary>The app is really ending (Exit in the menu, a restart as administrator, Windows signing out).</summary>
         public static bool Exiting { get; set; }
 
         /// <summary>Closing the window leaves the app running in the notification area.</summary>
-        public static bool KeepsRunning => !Settings.Disabled && Settings.Current.TrayMode;
+        public static bool KeepsRunning => !Settings.Disabled && (Settings.Current.TrayMode || _once);
+
+        static bool _once;
+
+        /// <summary>For the tasks that run now, whatever is chosen in Settings; until the window comes back.</summary>
+        internal static void StayOnce(bool stay = true)
+        {
+            if (_once == stay) return;
+            _once = stay;
+            Apply();
+        }
 
         /// <summary>When the last background check ran and what it said (the tooltip and the tests read it).</summary>
         public static string LastCheck { get; private set; } = "";
 
         /// <summary>Puts everything in place for the current settings; called at start and whenever they change.</summary>
-        public static void Apply()
+        public static void Apply(bool startupChanged = false)
         {
             var app = Application.Current;
-            if (app == null || Settings.Disabled) return;
+            if (app == null || Settings.Disabled || Exiting) return;
             if (KeepsRunning)
             {
                 if (_tray == null)
                 {
                     _tray = new TrayIcon();
                     _tray.Clicked += () => ShowMain();
-                    _tray.NotificationClicked += () => ShowMain(_lastAlertTarget, _lastAlertScan);
+                    _tray.NotificationClicked += () => ShowMain(_lastAlertPage, _lastAlertScan);
                     _tray.MenuRequested += ShowMenu;
+                    _tray.Hovered += Hovered;
                     UpdateTip();
                     app.Exit += (s, e) => Stop();
                 }
@@ -75,14 +85,30 @@ namespace Spacetide.UI
                         // Between checks a tick only reads the clock. Revisit the list periodically for
                         // newly attached drives, and immediately on a clock rollback or settings change.
                         var now = DateTime.Now;
-                        if (now >= _nextCheck || _nextCheck > now.AddMinutes(15)) _ = Check(dueOnly: true);
+                        bool look = _look;
+                        _look = false;
+                        if (look || now >= _nextCheck || _nextCheck > now.AddMinutes(15))
+                        {
+                            _timer.Interval = TimeSpan.FromMinutes(1);
+                            _ = Check(dueOnly: true, look);
+                        }
+                        else TickAt(_nextCheck, now);
                     };
                 }
+                // a look at what comes next soon after the start or a change; what is already due waits for the minute after it
+                _look = true;
+                _timer.Interval = TimeSpan.FromSeconds(5);
                 _timer.Start();
             }
             else _timer?.Stop();
-            SetStartWithWindows(Settings.Current.TrayMode && Settings.Current.StartInTray);
+            SetStartWithWindows(Settings.Current.TrayMode && Settings.Current.StartInTray, startupChanged);
         }
+
+        static bool _look;
+
+        /// <summary>A tick right at the time, or in a minute when that is sooner: in steps of a minute it would come up to a minute late.</summary>
+        static void TickAt(DateTime next, DateTime now) =>
+            _timer.Interval = TimeSpan.FromSeconds(Math.Max(1, Math.Min(60, Math.Ceiling((next - now).TotalSeconds))));
 
         static void Stop()
         {
@@ -96,7 +122,7 @@ namespace Spacetide.UI
         /// Shows the window (making it if the app started in the notification area), optionally on a page, and
         /// optionally with a saved scan other than the last one (the one a notification was about).
         /// </summary>
-        public static async void ShowMain(string view = null, string scan = null, string scanTarget = null, string settingsCategory = null)
+        public static async void ShowMain(string view = null, string scan = null, string scanTarget = null, string settingsCategory = null, string explorerItem = null)
         {
             var app = Application.Current;
             // a check started while the window was closed lowered the whole process, the window with it: it goes on at
@@ -104,17 +130,23 @@ namespace Spacetide.UI
             SetBackgroundMode(false);
             if (!(app.MainWindow is MainWindow w) || w.IsClosed)
             {
-                w = new MainWindow(scanTarget == null ? Array.Empty<string>() : new[] { "--scan", scanTarget });
+                Core.Region.FollowWindows();   // no window was there to hear of a change
+                w = explorerItem != null ? new MainWindow(null, null, explorerItem) : new MainWindow(scanTarget == null ? Array.Empty<string>() : new[] { "--scan", scanTarget });
                 app.MainWindow = w;
                 w.Show();
             }
             else
             {
                 var opening = w.ShowFromTray();
-                if (scanTarget != null)
+                if (explorerItem != null)
                 {
                     await opening;
-                    if (!w.IsClosed) w.StartScan(scanTarget);
+                    if (!w.IsClosed) await w.OpenExplorerItem(explorerItem);
+                }
+                else if (scanTarget != null)
+                {
+                    await opening;
+                    if (!w.IsClosed) await w.OpenExplorerFolder(scanTarget);
                 }
             }
             if (scan != null)
@@ -128,7 +160,7 @@ namespace Spacetide.UI
                     if (info != null) await w.OpenSavedScan(info);
                 }
             }
-            if (view != null) w.ShowView(view);
+            if (view != null) w.OpenAt(view);
             if (settingsCategory != null) w.GetView<Views.SettingsView>("settings").ShowCategory(settingsCategory);
         }
 
@@ -140,87 +172,11 @@ namespace Spacetide.UI
             Application.Current.Shutdown();
         }
 
-        static void ShowMenu(Point screenPixels)
+        /// <summary>Exit in the icon's menu: asks about the tasks that still run.</summary>
+        static void Quit()
         {
-            var m = Menu();
-            m.Placement = PlacementMode.AbsolutePoint;
-            // the point arrives in screen pixels; the menu is placed in device-independent units
-            double scale = Math.Max(0.5, PixelsPerDip());
-            m.HorizontalOffset = screenPixels.X / scale;
-            m.VerticalOffset = screenPixels.Y / scale;
-            m.Opened += (s, e) => _tray?.BringMenuToFront(m);
-            m.IsOpen = true;
-        }
-
-        /// <summary>
-        /// The icon's right-click menu, in short groups: what it keeps an eye on (a line to read, not a button), the
-        /// app and its quickest uses, the pages a check leads to, then Settings and Exit.  The app's own menu look,
-        /// with an icon on each line.
-        /// </summary>
-        internal static ContextMenu Menu()
-        {
-            var m = new ContextMenu();
-            void Item(string header, string icon, Action a, bool bold = false, string keys = null, bool enabled = true)
-            {
-                var path = new System.Windows.Shapes.Path { Data = Visuals.Icon(icon), Width = 14, Height = 14, Stretch = System.Windows.Media.Stretch.Uniform, Fill = Theme.Live("Text2") };
-                var mi = new MenuItem { Header = header, Icon = path, InputGestureText = keys ?? "", IsEnabled = enabled, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal };
-                mi.Click += (s, e) => a();
-                m.Items.Add(mi);
-            }
-            string status = StatusText();
-            if (status != null)
-            {
-                // a TextBlock: paths keep their underscores (a plain header reads one as a shortcut key)
-                var line = new TextBlock { Text = status, FontSize = 12, Foreground = Theme.Live("Muted"), TextWrapping = TextWrapping.Wrap, MaxWidth = 276, LineHeight = 17, Margin = new Thickness(-26, 0, 0, 0) };   // level with the icons below
-                m.Items.Add(new MenuItem { Header = line, IsHitTestVisible = false, Focusable = false });
-                m.Items.Add(new Separator());
-            }
-            Item(Words.Get("Open SpaceTide"), "IcLogo", () => ShowMain(), bold: true);
-            Item(Words.Get("Search..."), "IcSearch", () => ShowMain("search"), keys: "Ctrl+F");
-            Item(_checking ? Words.Get("Checking...") : Words.Get("Check now"), "IcRefresh", () => CheckNow(), enabled: !_checking);
-            m.Items.Add(new Separator());
-            Item(Words.Get("Changes"), "IcHistory", () => ShowMain("changes"));
-            Item(Words.Get("Free up space"), "IcBroom", () => ShowMain("clean"));
-            m.Items.Add(new Separator());
-            Item(Words.Get("Scheduled scans"), "IcCalendar", () => ShowMain("settings", settingsCategory: "schedule"));
-            Item(Words.Get("Settings"), "IcCog", () => ShowMain("settings"));
-            Item(Words.Get("Exit"), "IcClose", Exit);
-            return m;
-        }
-
-        /// <summary>What the icon keeps an eye on, in two lines: the drive's free space, and when it was checked (and how
-        /// often it will be).  Null before anything was scanned.</summary>
-        static string StatusText()
-        {
-            try
-            {
-                var info = LastSaved();
-                if (info == null) return null;
-                // (a Linux distro is not asked how full it is: asking would start it)
-                VolumeInfo vol = null;
-                if (!info.IsSet && !Wsl.Touches(info.Target))
-                {
-                    // asked away from the window and waited for a moment only: a network drive whose server is off
-                    // held the menu up until Windows gave up on it (its path stands in for its free space then)
-                    string path = info.VolumeRoot.Length > 0 ? info.VolumeRoot : info.RootPath;
-                    var ask = Task.Run(() => VolumeInfo.ForPath(path));
-                    if (ask.Wait(300)) vol = ask.Result;
-                }
-                string first = info.IsSet ? info.RootPath : vol != null && vol.TotalBytes > 0 ? $"{Format.Bytes(vol.FreeBytes)} free on {vol.Root.TrimEnd('\\')}" : info.RootPath;
-                var schedule = Settings.Current.Schedule;
-                string how = schedule.IsOff ? "no regular checks" : "checked " + schedule.Describe();
-                return first + "\nLast checked " + Format.Age(info.ScannedAt.ToUniversalTime().ToFileTimeUtc()) + ", " + how;
-            }
-            catch { return null; }
-        }
-
-        static double PixelsPerDip()
-        {
-            try
-            {
-                using (var g = System.Drawing.Graphics.FromHwnd(IntPtr.Zero)) return g.DpiX / 96.0;
-            }
-            catch { return 1; }
+            if (Application.Current.MainWindow is MainWindow main && !main.IsClosed && main.StaysForTasks()) return;
+            Exit();
         }
 
         // ------------------------------------------------------------------ start with Windows
@@ -235,27 +191,39 @@ namespace Spacetide.UI
         internal static bool SkipStartupRegistration;
 #endif
 
-        public static void SetStartWithWindows(bool on)
+        // The setting is shared by installed and portable copies. A refresh may restore a missing
+        // entry, but only an explicit choice in Settings may change which copy starts at sign-in.
+        internal static void WriteTrayStart(RegistryKey key, bool on, bool startupChanged = false)
+        {
+            var current = key.GetValue(RunValue, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (current == null)
+            {
+                if (on) key.SetValue(RunValue, StartCommand);
+                return;
+            }
+            if (!(current is string command)) return;
+            string ours = StartCommand;
+            if (!string.Equals(command, ours, StringComparison.OrdinalIgnoreCase))
+            {
+                const string suffix = "\" --tray";
+                if (!startupChanged || key.GetValueKind(RunValue) != RegistryValueKind.String ||
+                    !command.StartsWith("\"", StringComparison.Ordinal) ||
+                    !command.EndsWith("\\SpaceTide.exe" + suffix, StringComparison.OrdinalIgnoreCase) ||
+                    !ShellIntegration.AbsolutePath(command.Substring(1, command.Length - suffix.Length - 1))) return;
+                if (on) key.SetValue(RunValue, ours);
+            }
+            if (!on) key.DeleteValue(RunValue, false);
+        }
+
+        public static void SetStartWithWindows(bool on, bool startupChanged = false)
         {
 #if TESTS
             if (SkipStartupRegistration) return;
 #endif
             try
             {
-                if (!on)
-                {
-                    using (var ro = Registry.CurrentUser.OpenSubKey(RunKey, writable: false))
-                        if (ro == null || ro.GetValue(RunValue) == null) return;
-                }
-                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-                {
-                    if (k == null) return;
-                    if (on)
-                    {
-                        if (!string.Equals(k.GetValue(RunValue) as string, StartCommand, StringComparison.OrdinalIgnoreCase)) k.SetValue(RunValue, StartCommand);
-                    }
-                    else if (k.GetValue(RunValue) != null) k.DeleteValue(RunValue, false);
-                }
+                using var key = on ? Registry.CurrentUser.CreateSubKey(RunKey) : Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+                if (key != null) WriteTrayStart(key, on, startupChanged);
             }
             catch { }
         }
@@ -276,7 +244,7 @@ namespace Spacetide.UI
             if (settings.ScheduleSelected && !settings.Schedule.IsOff)
             {
                 // Never fall back to the last location, even if all selected drives are offline.
-                foreach (var letter in settings.ScheduleVolumes.Keys.OrderBy(c => c))
+                foreach (var letter in settings.ScheduleVolumes.Keys.ToArray().OrderBy(c => c))
                     if (settings.WatchesDrive(letter)) AddDrive(letter + @":\");
                 return result;
             }
@@ -321,13 +289,15 @@ namespace Spacetide.UI
         /// </summary>
         internal static ScanCache.Info LastSaved(List<ScanCache.Info> all = null)
         {
-            all = all ?? ScanCache.List();
             string last = Settings.Current.LastScan;
+            // (its own file tells: the others need not be opened for it)
+            if (all == null && !string.IsNullOrEmpty(last) && ScanCache.Find(last) is ScanCache.Info found) return found;
+            all = all ?? ScanCache.List();
             return (string.IsNullOrEmpty(last) ? null : all.FirstOrDefault(i => SameTarget(i.Target, last))) ?? all.FirstOrDefault();
         }
 
         /// <summary>When each scan was last checked, for scans a check did not save again (it failed, or yielded).</summary>
-        static readonly Dictionary<string, DateTime> CheckedAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        static readonly ConcurrentDictionary<string, DateTime> CheckedAt = new ConcurrentDictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>The watched scans whose time has come by the schedule, each on its own clock.</summary>
         internal static List<ScanCache.Info> DueNow(DateTime now)
@@ -342,12 +312,31 @@ namespace Spacetide.UI
         {
             var schedule = Settings.Current.Schedule;
             var since = Settings.Current.ScheduleSince;
-            var last = CheckedAt.TryGetValue(i.Target, out var c) && c > i.ScannedAt ? c : i.ScannedAt;
-            if ((schedule.Kind != ScheduleKind.Every || string.IsNullOrEmpty(i.File)) && since > last) last = since;
+            // A time from the future was written before the clock was put back, and counts for nothing: it would stay
+            // ahead, and no check would come until the clock is there again. (The hour of autumn is waited for.)
+            bool Ahead(DateTime time) => time > now.AddHours(2);
+            var last = Ahead(i.ScannedAt) ? DateTime.MinValue : i.ScannedAt;
+            if (CheckedAt.TryGetValue(i.Target, out var c) && c > last && !Ahead(c)) last = c;
+            if ((schedule.Kind != ScheduleKind.Every || string.IsNullOrEmpty(i.File)) && since > last && !Ahead(since)) last = since;
             return schedule.NextDue(last, now);
         }
 
         static CancellationTokenSource _checkCts;
+
+        static ScanProgress _windowless;       // of the check made without the window
+        static string _checkedTarget;
+        static bool _stopped;
+
+        /// <summary>How far the check is that runs now, with the window or without it.</summary>
+        static ScanProgress Progress => _windowless ?? Main?.QuietProgress;
+
+        /// <summary>Stop, in the footer or the icon's menu: what is left of this round waits for its next time.</summary>
+        internal static void StopChecks()
+        {
+            _stopped = true;
+            _checkCts?.Cancel();
+            Main?.StopQuietUpdate();
+        }
 
         /// <summary>The user started something (a scan, F5): a check running without the window stops and is done later.</summary>
         public static void YieldToUser() => _checkCts?.Cancel();
@@ -362,6 +351,11 @@ namespace Spacetide.UI
             await Check(dueOnly: false);
             return _lastCheckCount;
         }
+
+        internal static Task CheckDueForTest() => Check(dueOnly: true);
+        internal static bool HoldChecksForTest;   // a check without the window begins paused
+        internal static bool Holding => _windowless?.Pause.Paused == true;
+        internal static void ForgetChecksForTest() => CheckedAt.Clear();
 #endif
 
         static int _lastCheckCount;
@@ -370,17 +364,20 @@ namespace Spacetide.UI
         /// Brings the watched scans up to date, one after the other: the one on screen behind the page, every other one
         /// without the window (loaded, updated, saved, let go of) at background priority.
         /// </summary>
-        static async Task Check(bool dueOnly)
+        static async Task Check(bool dueOnly, bool look = false)
         {
             if (_checking || (dueOnly && Settings.Current.Schedule.IsOff)) return;
             _checking = true;
+            _stopped = false;
             try
             {
                 var settings = Settings.Current;
                 var since = settings.ScheduleSince;
                 var selected = settings.ScheduleSelected && !settings.Schedule.IsOff;
-                var targets = Watched();
                 _nextCheck = default;
+                // (it reads every saved scan's head and asks the drives: a sleeping disk must not hold the window up every quarter of an hour)
+                var targets = await Task.Run(Watched);
+                if (settings != Settings.Current || since != settings.ScheduleSince || dueOnly && settings.Schedule.IsOff) return;
                 if (dueOnly)
                 {
                     var now = DateTime.Now;
@@ -392,7 +389,12 @@ namespace Spacetide.UI
                         if (due < next) next = due.Value;
                         return true;
                     });
-                    if (targets.Count == 0) { _nextCheck = next; return; }
+                    if (targets.Count == 0)
+                    {
+                        _nextCheck = next;
+                        if (_timer != null) TickAt(next, now);
+                    }
+                    if (look || targets.Count == 0) return;
                 }
                 int done = 0;
                 foreach (var info in targets)
@@ -403,13 +405,14 @@ namespace Spacetide.UI
                     var w = Application.Current.MainWindow as MainWindow;
                     bool visible = w != null && w.IsVisible && !w.IsClosed;
                     var shown = AppState.I.Tree;
-                    if (w != null && !w.IsClosed && w.HasActiveWork) break;
+                    if (w != null && !w.IsClosed && w.Works) break;
                     // a check saves the scan and a snapshot: none while SpaceTide's data drive is searched for deleted files
                     if (Core.AppData.WritesHeld) break;
-                    if (visible && shown != null && SameTarget(shown.Target, info.Target))
+                    _checkedTarget = info.Target;
+                    if (w != null && !w.IsClosed && shown != null && SameTarget(shown.Target, info.Target))   // (closed, too, while it keeps the results of its work)
                     {
                         long usedBefore = Measure(shown);
-                        await w.CheckQuietly(dueOnly);
+                        if (!await w.CheckQuietly(dueOnly) || _stopped) break;
                         var after = AppState.I.Tree;
                         // a set with a drive missing on either side: its total says nothing about growth
                         if (after != null && SameTarget(after.Target, shown.Target) && shown.MissingParts.Length == 0 && after.MissingParts.Length == 0)
@@ -419,11 +422,19 @@ namespace Spacetide.UI
                     {
                         using var cts = _checkCts = new CancellationTokenSource();
                         using var turn = w == null || w.IsClosed ? null :
-                            w.ScheduleWork("home", "Check " + ScanSet.Label(info.Target), cts.Token, "background-check");
-                        if (turn != null && !await turn.Ready) { _checkCts = null; break; }
+                            w.ScheduleWork("home", string.Format(Words.Get("Check {0}"), Words.Label(info.Target)), cts.Token, "background-check");
+                        if (turn != null && !await turn.Ready)
+                        {
+                            _stopped |= !cts.IsCancellationRequested;   // (taken off the footer's list by hand)
+                            _checkCts = null;
+                            break;
+                        }
                         if (settings != Settings.Current || since != settings.ScheduleSince ||
                             selected && !settings.WatchesDrive(info.RootPath[0])) { _checkCts = null; continue; }
-                        var progress = new ScanProgress { Pause = new WorkPause() };
+                        var progress = _windowless = new ScanProgress { Pause = new WorkPause() };
+#if TESTS
+                        progress.Pause.Set(HoldChecksForTest);
+#endif
                         // background priority is for the whole process: only while there is no window to slow down
                         bool lowPriority = !visible;
                         CheckResult r = null;
@@ -432,7 +443,7 @@ namespace Spacetide.UI
                         void ReportProgress()
                         {
                             if (Application.Current.MainWindow is MainWindow window && window.IsVisible && !window.IsClosed)
-                                window.ShowBackgroundCheck(info.Target, progress, cts);
+                                window.ShowBackgroundCheck(info.Target, progress, StopChecks, cts.IsCancellationRequested);
                         }
                         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
                         timer.Tick += (s, e) => ReportProgress();
@@ -443,8 +454,9 @@ namespace Spacetide.UI
                         finally
                         {
                             timer.Stop();
-                            if (Application.Current.MainWindow is MainWindow window && !window.IsClosed) window.ShowBackgroundCheck(null, null, null);
+                            if (Application.Current.MainWindow is MainWindow window && !window.IsClosed) window.ShowBackgroundCheck(null, null);
                             _checkCts = null;
+                            _windowless = null;
                         }
                         if (cts.IsCancellationRequested) break;   // yielded to the user: done later
                         if (r != null && !r.Incomplete) Report(r.Root, r.Target, r.IsSet, r.UsedBefore, r.UsedNow, r.Total, r.Since);
@@ -454,11 +466,14 @@ namespace Spacetide.UI
                     CheckedAt[info.Target] = DateTime.Now;
                     done++;
                 }
+                if (_stopped)
+                    foreach (var info in targets) CheckedAt[info.Target] = DateTime.Now;
                 _lastCheckCount = done;
                 if (done > 0)
                 {
                     UpdateTip();
                     if (Application.Current.MainWindow is MainWindow mw && mw.IsVisible) mw.RefreshOverview();
+                    else MainWindow.TrimWorkingSet();
                 }
             }
             catch (Exception ex) { App.WriteCrash("background check", ex); }
@@ -475,7 +490,7 @@ namespace Spacetide.UI
         }
 
         /// <summary>What a check compares: the drive's used space, or for a set what was scanned.</summary>
-        static long Measure(FileTree t) => t.IsSet ? t.Alloc[t.Root] : t.VolumeTotalBytes - t.VolumeFreeBytes;
+        static long Measure(FileTree t) => t.IsSet ? t.FullIndex.Alloc[t.Root] : t.VolumeTotalBytes - t.VolumeFreeBytes;
 
 #if TESTS   // the developer copy only: tests and checks use it
         /// <summary>The last scan, checked without the window (the tests, and the tray test).</summary>
@@ -496,11 +511,19 @@ namespace Spacetide.UI
             bool background = lowPriority && SetBackgroundMode(true);
             try
             {
+#if TESTS
+                while (HoldChecksForTest && progress.Pause?.Paused == true && !ct.IsCancellationRequested) Thread.Sleep(20);   // (a small folder is read before it could be paused)
+                ct.ThrowIfCancellationRequested();
+#endif
                 var r = new CheckResult { Root = info.RootPath, Target = info.Target, IsSet = info.IsSet };
-                var opts = Settings.Current.ScanOptionsFor(info.Target);
+                // Older drive indexes remember which folder was originally selected.
+                // A scheduled drive check still covers the drive the user scheduled.
+                var opts = Settings.Current.ScanOptionsFor(!scheduled && !string.IsNullOrEmpty(info.RequestedPath)
+                    ? info.RequestedPath : info.Target);
                 opts.HistoryName = null;   // one record includes opening the saved scan, the check and any full-scan fallback
                 opts.Background = true;   // nobody waits for a check: the window comes first
                 FileTree fresh;
+                string note = null;
                 if (info.IsSet)
                 {
                     opts.UseSavedDriveIndex = opts.KeepRefreshState && Settings.Current.ReopenLastScan;
@@ -531,16 +554,15 @@ namespace Spacetide.UI
                 }
                 else
                 {
-                    var t = ScanCache.Load(info.File, Settings.Current.RecentDays);
-                    opts = Settings.Current.ScanOptionsFor(scheduled && ScanSet.IsDriveRoot(info.Target) ? info.Target :
-                        !string.IsNullOrEmpty(t.RequestedPath) ? t.RequestedPath : t.RootPath);
-                    opts.HistoryName = null;
-                    opts.Background = true;
-                    r.UsedBefore = Measure(t);
+                    FileTree t = null;
+                    try { t = ScanCache.Load(info.File, Settings.Current.RecentDays); }
+                    catch (Exception ex) when (ScanCache.UnreadableCache(ex)) { }   // damaged, by a power cut say: scanned again whole
+                    r.UsedBefore = t == null ? info.UsedBytes : Measure(t);
                     fresh = null;
-                    if ((opts.KeepRefreshState && t.Mft != null) || (t.FileId != null && t.JournalId != 0))
+                    if (t != null && ((opts.KeepRefreshState && t.Mft != null) || (t.FileId != null && t.JournalId != 0)))
                         fresh = ScanEngine.Refresh(t, opts, progress, ct, out _);
                     r.How = fresh == null ? "scanned again" : ReferenceEquals(fresh, t) ? "nothing had changed" : "updated";
+                    if (fresh != null) note = (ReferenceEquals(fresh, t) ? "No changes found." : fresh.RefreshNote) + Environment.NewLine;
                     if (fresh == null) fresh = ScanEngine.Scan(opts, progress, ct);
                     // nothing had changed: the scan is still right, as of now - so it is saved with this time and the growth
                     // history gets a point for it (a few bytes) instead of a gap
@@ -552,7 +574,7 @@ namespace Spacetide.UI
                 Snapshots.TrySave(fresh);
                 r.UsedNow = Measure(fresh);
                 r.Total = fresh.VolumeTotalBytes;
-                history.Finish(fresh.MissingParts.Length > 0 ? "Partial" : "Completed", r.How + Environment.NewLine + ScanHistory.Summary(fresh));
+                history.Finish(fresh.MissingParts.Length > 0 ? "Partial" : "Completed", note + ScanHistory.Summary(fresh));
                 LastCheck = $"{DateTime.Now:HH:mm}: {r.Root} {r.How}";
                 return r;
             }
@@ -578,43 +600,18 @@ namespace Spacetide.UI
         static void Report(string root, string target, bool set, long usedBefore, long usedNow, long total, TimeSpan since)
         {
             long alert = Settings.Current.AlertGB > 0 ? (long)Settings.Current.AlertGB << 30 : 0;
-            string text = set ? BackgroundSchedule.AlertScanned(root, usedBefore, usedNow, alert, since)
-                              : BackgroundSchedule.Alert(root, usedBefore, usedNow, total, alert, since, Settings.Current.LowSpacePercent);
+            string text = set ? BackgroundSchedule.AlertScanned(root, usedBefore, usedNow, alert, since, Words.Get)
+                              : BackgroundSchedule.Alert(root, usedBefore, usedNow, total, alert, since, Settings.Current.LowSpacePercent, Words.Get);
             if (text == null || _tray == null) return;
-            _lastAlertTarget = "changes";
-            _lastAlertScan = target;
-            _tray.Notify("SpaceTide", text + " Click to see which folders grew.");
+            (_lastAlertPage, _lastAlertScan) = ("changes", target);
+            _tray.Notify("SpaceTide", text + " " + Words.Get("Click to see which folders grew."));
         }
 
         /// <summary>A notification from the icon (nothing when there is no icon).</summary>
-        public static void Notify(string text) => _tray?.Notify("SpaceTide", text);
-
-        /// <summary>The icon's tooltip: the drive of the last scan and its free space.  Worked out away from the window: a
-        /// network drive whose server is off held up the window (at start, too) until Windows gave up on it.</summary>
-        public static async void UpdateTip()
+        public static void Notify(string text)
         {
-            if (_tray == null) return;
-            string tip = await Task.Run(TipText);
-            if (tip != null) _tray?.SetTip(tip);
-        }
-
-        static string TipText()
-        {
-            try
-            {
-                var info = LastSaved();
-                string tip = "SpaceTide";
-                if (info != null)
-                {
-                    var vol = info.IsSet || Wsl.Touches(info.Target) ? null : VolumeInfo.ForPath(info.VolumeRoot.Length > 0 ? info.VolumeRoot : info.RootPath);
-                    tip += info.IsSet ? " - " + info.RootPath : vol != null && vol.TotalBytes > 0 ? $" - {Format.Bytes(vol.FreeBytes)} free on {vol.Root}" : "";
-                    tip += $"\nLast checked {Format.Age(info.ScannedAt.ToUniversalTime().ToFileTimeUtc())}";
-                    int watched = !Settings.Current.Schedule.IsOff ? Watched().Count : 0;
-                    if (watched > 1) tip += $"\nKeeping {watched} scans up to date";
-                }
-                return tip;
-            }
-            catch { return null; }
+            (_lastAlertPage, _lastAlertScan) = (null, null);
+            _tray?.Notify("SpaceTide", text);
         }
 
         // ------------------------------------------------------------------ priority

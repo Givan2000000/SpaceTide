@@ -18,7 +18,7 @@ namespace Spacetide.Core
         internal sealed class Filter
         {
             internal string Account = "", Owner = "";
-            internal TextFilter AccountFilter, OwnerFilter;
+            internal NameSearch.Query AccountFilter, OwnerFilter;
             internal Source Origin;
             internal AceQualifier? Access;
             internal Right Permission;
@@ -84,6 +84,8 @@ namespace Spacetide.Core
 
         sealed class DescriptorPool
         {
+            /// <summary>The reader's word list, for the rules' descriptions (null: English).</summary>
+            internal Func<string, string> Say;
             readonly Dictionary<ArraySegment<byte>, (byte[] Copy, Profile Profile)> _profiles =
                 new Dictionary<ArraySegment<byte>, (byte[], Profile)>(DescriptorComparer.Instance);
 
@@ -99,7 +101,7 @@ namespace Spacetide.Core
                     }
                     canonicalCopy = new byte[length];
                     Buffer.BlockCopy(buffer, 0, canonicalCopy, 0, length);
-                    var profile = new Profile { Acl = new FilePermissions(new RawSecurityDescriptor(canonicalCopy, 0)) };
+                    var profile = new Profile { Acl = new FilePermissions(new RawSecurityDescriptor(canonicalCopy, 0), Say) };
                     _profiles.Add(new ArraySegment<byte>(canonicalCopy), (canonicalCopy, profile));
                     return profile;
                 }
@@ -183,14 +185,15 @@ namespace Spacetide.Core
             }
         }
 
-        internal static PermissionReport Read(FileTree tree, int[] selected, Scope scope, bool resolveNames, Progress progress, CancellationToken token)
+        internal static PermissionReport Read(FileTree tree, int[] selected, Scope scope, bool resolveNames, Progress progress, CancellationToken token,
+                                               Func<string, string> say = null)
         {
             int version = tree.Version;
             if (selected.Length != 1) scope = Scope.Selection;
             var ids = Nodes(tree, selected, scope, token).ToArray();
             var items = new Item[ids.Length];
             Volatile.Write(ref progress.Total, ids.Length);
-            var pool = new DescriptorPool();
+            var pool = new DescriptorPool { Say = say };
             var errors = new Dictionary<string, Profile>();
             // On a local NTFS volume, NtOpenFile + NtQuerySecurityObject contends on Windows' per-volume security
             // lock above ~4 threads (4 threads ran ~1.8x faster than 16 on C:\Windows\System32). Keep 16 for network shares / sets.
@@ -359,12 +362,14 @@ namespace Spacetide.Core
                 default: return (bits & (uint)FileSystemRights.FullControl) == (uint)FileSystemRights.FullControl;
             }
         }
-        bool HasName(SecurityIdentifier sid, string query, TextFilter filter) => query.Length == 0 || sid != null &&
-            (filter.Matches(sid.Value) || filter.Matches(Name(sid)));
+        bool HasName(SecurityIdentifier sid, string query, NameSearch.Query filter) => query.Length == 0 || sid != null &&
+            NameSearch.Matches(new NameSearch.Row { Text = Name(sid) + "\n" + sid.Value }, filter);
+        /// <summary>The words for an account, in which a colon or a \ is a letter: BUILTIN\Administrators.</summary>
+        static NameSearch.Query Account(string words) => new NameSearch.Query(words, false, null, NameSearch.RowFacts.Text);
 
         internal bool Matches(FilePermissions.Entry e, Filter f) =>
             (f.Origin == Source.All || (f.Origin == Source.Inherited) == e.Inherited) &&
-            (!f.Access.HasValue || f.Access == e.Qualifier) && HasRight(e.AccessMask, f.Permission) && HasName(e.Identity, f.Account, f.AccountFilter ??= new TextFilter(f.Account, false));
+            (!f.Access.HasValue || f.Access == e.Qualifier) && HasRight(e.AccessMask, f.Permission) && HasName(e.Identity, f.Account, f.AccountFilter ??= Account(f.Account));
 
         internal sealed class Summary
         {
@@ -383,7 +388,7 @@ namespace Spacetide.Core
         {
             var acl = p.Acl;
             if (acl == null) return filter.HasRuleFilter || filter.ProtectedOnly || filter.Owner.Length > 0 ? null : new Summary { State = p.Error };
-            if (filter.ErrorsOnly || (filter.ProtectedOnly && acl.InheritanceEnabled) || !HasName(acl.Owner, filter.Owner, filter.OwnerFilter ??= new TextFilter(filter.Owner, false))) return null;
+            if (filter.ErrorsOnly || (filter.ProtectedOnly && acl.InheritanceEnabled) || !HasName(acl.Owner, filter.Owner, filter.OwnerFilter ??= Account(filter.Owner))) return null;
             var own = new Dictionary<(SecurityIdentifier Sid, string Type), int>();
             var inherited = new Dictionary<(SecurityIdentifier Sid, string Type), int>();
             int explicitCount = 0, inheritedCount = 0, deniedCount = 0;

@@ -31,7 +31,7 @@ namespace Spacetide.UI.Controls
         readonly List<Band> _bands = new List<Band>();
         readonly List<Stop> _stops = new List<Stop>();
         double[] _x = new double[0], _next = new double[0];
-        int _levels;
+        int _levels, _deepest;
         double _top, _bottom;
 
         protected override void Layout(Size size, long now)
@@ -44,16 +44,18 @@ namespace Spacetide.UI.Controls
             if (total <= 0) return;
             // as many levels as fit with room for a name beside each bar
             _levels = Detail == 0 ? 2 : Detail == 2 ? 5 : Math.Max(2, Math.Min(5, (int)(w / 150)));
-            double unit = w / (0.4 + (_levels - 1) + 0.85);
             _x = new double[_levels + 1];
             _next = new double[_levels + 1];
-            for (int k = 1; k <= _levels; k++) _x[k] = Snap(0.4 * unit + (k - 1) * unit);
             _top = HeadH + 2;
             _bottom = h - 2;
             double room = _bottom - _top;
             // Once to see how much the gaps between the bars push the columns down, then again with the bars that
             // much shorter; what a last folder's gaps still add is squeezed out of every height alike.
+            _deepest = 1;
             double over = Run(room / total, now, false) - _bottom;
+            _levels = _deepest;   // (folders that go less deep have the whole width all the same)
+            double unit = w / (0.4 + (_levels - 1) + 0.85);
+            for (int k = 1; k <= _levels; k++) _x[k] = Snap(0.4 * unit + (k - 1) * unit);
             double scale = over > 0 ? room / total * Math.Max(0.45, (room - over) / room) : room / total;
             double end = Run(scale, now, true);
             double squeeze = end > _bottom ? room / (end - _top) : 1;
@@ -98,6 +100,7 @@ namespace Spacetide.UI.Controls
             if (level > _levels) return;
             long total = Tree.MetricOf(node);
             if (total <= 0) return;
+            _deepest = Math.Max(_deepest, level);
             double gap = level == 1 ? 8 : level == 2 ? 5 : 3, min = level == 1 ? 2 : 3;
             double x = _x[level], labelW = (level < _levels ? _x[level + 1] : ActualWidth) - x - BarW - 14;
             double from = fromTop;           // where on the folder's own bar the next band leaves
@@ -170,15 +173,15 @@ namespace Spacetide.UI.Controls
             {
                 if (budget <= 0) break;
                 if (s.H < 12 || s.LabelW < 30) continue;
-                string name = s.Node >= 0 ? NameOf(s.Node) : $"{s.Count:N0} smaller";
+                string name = s.Node >= 0 ? NameOf(s.Node) : string.Format(Words.Get("{0} smaller"), s.Count.ToString("N0"));
                 double tx = s.X + BarW + 6;
                 bool two = s.H >= 30;
-                var nameFt = Line(name, s.H < 16 ? 10.5 : 12, s.Node >= 0 ? Ink : InkSoft, s.LabelW, semibold: s.Node >= 0 && s.H >= 16);
-                double ty = s.Y + (s.H - nameFt.Height - (two ? 13 : 0)) / 2;
-                dc.DrawText(nameFt, new Point(tx, ty));
-                if (two) dc.DrawText(Line(Format.Bytes(s.Bytes), 11, InkSoft, s.LabelW), new Point(tx, ty + nameFt.Height - 1));
+                var nameFt = Line(name, s.H < 16 ? 11 : 12, s.Node >= 0 ? Ink : InkSoft, s.LabelW, semibold: s.Node >= 0 && s.H >= 16);
+                double ty = s.Y + (s.H - nameFt.Height - (two ? 15 : 0)) / 2;
+                dc.Write(nameFt, new Point(tx, ty));
+                if (two) dc.Write(Line(Format.Bytes(s.Bytes), 12, InkSoft, s.LabelW), new Point(tx, ty + nameFt.Height - 1));
                 else if (s.LabelW - nameFt.Width > 56)
-                    dc.DrawText(Text(Format.Bytes(s.Bytes), 10.5, InkSoft), new Point(tx + nameFt.Width + 7, ty + (nameFt.Height - 14) / 2 + 0.5));
+                    dc.Write(Text(Format.Bytes(s.Bytes), 11, InkSoft), new Point(tx + nameFt.Width + 7, ty + (nameFt.Height - 14) / 2 + 0.5));
                 budget--;
             }
         }

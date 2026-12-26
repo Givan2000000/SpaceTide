@@ -13,11 +13,19 @@ namespace Spacetide.Core.Scanning
             SafeFileHandle[] queries = null;
             try
             {
-                if (depth > 1) { ReadQueued(w, depth, stride); return; }
-                if (_tryRecordReads) queries = OpenRecordReaders();
-                int misses = 0;
+                if (_tryRecordReads) queries = OpenRecordReaders(Environment.ProcessorCount >= 12 ? 6 : 4);
+                const int firstProbeGap = 4;
+                int misses = 0, probeGap = firstProbeGap;
                 while (!_ct.IsCancellationRequested && _error == null)
                 {
+                    // Two slow or inconsistent chunks switch a hard disk to read-ahead.
+                    // The queue can hand back an unclaimed chunk if NTFS responds quickly again.
+                    if (depth > 1 && !_tryRecordReads)
+                    {
+                        if (!ReadQueued(w, depth, stride, queries, ref probeGap)) return;
+                        _tryRecordReads = true;
+                        misses = 1;
+                    }
                     _p.WaitWhilePaused(_ct);
                     int ci = Interlocked.Increment(ref _nextChunk);
                     if (ci >= _chunks.Length) break;
@@ -27,7 +35,7 @@ namespace Spacetide.Core.Scanning
                     long readFrom = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
                     bool queried = _tryRecordReads && TryQueryChunk(queries, c, buf);
-                    if (queried) { _queriedBytes += c.Bytes; misses = 0; }
+                    if (queried) { _queriedBytes += c.Bytes; misses = 0; probeGap = firstProbeGap; }
                     else if (_tryRecordReads && ++misses == 2) _tryRecordReads = false;
                     bool read = queried || ReadStream(w.Handle, _mftExtents, c.StreamOffset, c.Bytes, buf);
 #if TESTS
@@ -51,9 +59,9 @@ namespace Spacetide.Core.Scanning
             }
         }
 
-        SafeFileHandle[] OpenRecordReaders()
+        SafeFileHandle[] OpenRecordReaders(int limit = 4)
         {
-            var queries = new SafeFileHandle[Math.Min(4, Environment.ProcessorCount)];
+            var queries = new SafeFileHandle[Math.Min(limit, Environment.ProcessorCount)];
             try
             {
                 if (_image == null)
@@ -68,19 +76,47 @@ namespace Spacetide.Core.Scanning
             }
         }
 
+        // Sample the first three 64 KiB windows. Staying close to the current head position
+        // avoids forcing distant disk reads when Windows does not have the next chunk.
+        // The sample is never published. The full query still checks every ordinal and trailer.
+        bool RecordReady(SafeFileHandle handle, Chunk chunk)
+        {
+            byte* output = stackalloc byte[1024 + 16];
+            int span = Math.Min(64, chunk.Records / 3);
+            long start = Stopwatch.GetTimestamp();
+            try
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    int r = chunk.FirstRecord + i * span;
+                    int end = r + span;
+                    while (r < end && !InUse(r)) r++;
+                    if (r == end || QueryRecord(handle, output, r) == null) return false;
+#if TESTS
+                    if (_image != null) continue;
+#endif
+                    if (Stopwatch.GetTimestamp() - start >= Stopwatch.Frequency / 10_000) return false;
+                }
+                return true;
+            }
+            catch (ScanException) { return false; }
+        }
+
         // Windows may already hold much of a rotating drive's index. Ask NTFS for every allocated
         // record, validating its ordinal and sector trailers just as during a refresh. Never publish
         // a partial chunk. A miss or a slow read leaves the original sequential path to fill it.
         bool TryQueryChunk(SafeFileHandle[] handles, Chunk c, byte* buf)
         {
-            // Limit speculative reads to 20 ms per 8 MiB. A seek plus a transfer on a hard disk takes longer.
+            // Limit speculative reads to 20 ms. A seek plus a transfer on a hard disk takes longer.
             long stop = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 50;
 #if TESTS
             // Keep the simulated disk's response time independent of host scheduling.
             if (_image != null) stop = _stallFirstTwoForTest && _queriesForTest++ < 2 ? 0 : long.MaxValue;
 #endif
+            var calls = StuckCalls.Mine;
             var result = Parallel.For(0, handles.Length, (i, loop) =>
             {
+                using var working = calls?.Enter();
                 byte* output = stackalloc byte[1024 + 16];
                 int start = c.Records * i / handles.Length, end = c.Records * (i + 1) / handles.Length;
                 try
@@ -121,6 +157,9 @@ namespace Spacetide.Core.Scanning
             byte[] bitmap = _bitmap;
             // Pin NameBuf once per chunk (re-pinning only if it ever grows) instead of once per record.
             int i = 0;
+#if !NATIVE_PASTE
+            if (!queried && TryBatch(w, c, buf)) i = count;
+#endif
             while (i < count)
             {
                 fixed (byte* nameDst = w.NameBuf)

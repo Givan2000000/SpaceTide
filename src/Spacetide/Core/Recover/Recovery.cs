@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using Spacetide.Core.Duplicates;
+using Spacetide.Core.Organize;
 
 namespace Spacetide.Core.Recover
 {
@@ -33,7 +34,7 @@ namespace Spacetide.Core.Recover
     /// every byte written may land on the very clusters being read - under a name that is free, reads the copy back,
     /// and keeps it only if it is worth keeping.  Nothing on the drive it was deleted from is changed.</para>
     /// </summary>
-    public static class Recovery
+    public static partial class Recovery
     {
         internal readonly struct DamageRange
         {
@@ -106,6 +107,8 @@ namespace Spacetide.Core.Recover
         public const string AsOfPointFolder = "As of the restore point";
         /// <summary>The note in <see cref="NotCompleteFolder"/> that says of each file there what is missing.</summary>
         public const string NoteName = "What is missing.txt";
+        /// <summary>What a check says of a file that held nothing: only its name comes back, so lists keep it apart from complete files.</summary>
+        public const string EmptyFile = "an empty file";
 
         /// <summary>What a list says of each <see cref="Proof"/>.</summary>
         public static string Says(Proof p)
@@ -306,8 +309,8 @@ namespace Spacetide.Core.Recover
                 pieces[p] = Math.Max(0, Math.Min(left, d.RunLen[d.RunStart[i] + p] * clusterSize));
                 left -= pieces[p];
             }
-            var holes = Holes(d, i, inUse);
-            gone = ByteRanges(holes, clusterSize, Math.Min(size, d.Written[i]));
+            try { gone = ByteRanges(Holes(d, i, inUse), clusterSize, Math.Min(size, d.Written[i])); }
+            catch (IOException) { }     // (reading the file, which follows, says what is wrong)
         }
 
         static long[] ByteRanges(long[] holes, int clusterSize, long written)
@@ -368,7 +371,7 @@ namespace Spacetide.Core.Recover
             if (certain)
             {
                 o.Proof = Proof.InRecord;
-                o.What = o.Bytes == 0 ? "an empty file" : "its contents are inside the record itself";
+                o.What = o.Bytes == 0 ? EmptyFile : "its contents are inside the record itself";
                 return o;
             }
             if (o.Blank == clusters)
@@ -424,6 +427,8 @@ namespace Spacetide.Core.Recover
 
         // ------------------------------------------------------------------ restoring
 
+        const string SameDrive = "choose a folder on another drive to avoid overwriting the deleted file";
+
         /// <summary>
         /// Writes file <paramref name="i"/> into <paramref name="folder"/>, which must be on another drive than the
         /// one it was deleted from: under the folders it was in as far as they are known, under a name that is free.
@@ -448,14 +453,13 @@ namespace Spacetide.Core.Recover
                 string full = Path.GetFullPath(folder);
                 if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), d.Root, StringComparison.OrdinalIgnoreCase) ||
                     VolumeInfo.IsShareOf(full, d.Root))   // the same drive through a network path back to this PC
-                    return Not("choose a folder on another drive to avoid overwriting the deleted file");
+                    return Not(SameDrive);
                 string name = d.PathOf(i, out _), target = Target(d, i, full);
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
                 ulong hash;
                 long bytes = 0, taken, unreadable;
                 var holes = Holes(d, i, inUse);
                 using (var source = new DeletedStream(d, i, clusterSize, read, holes, allowGaps: true))
-                using (var copy = CreatePart(target, out part))
+                using (var copy = CreatePart(full, out part))
                 {
                     var buf = new byte[1 << 20];
                     var x = new XxHash64();
@@ -493,18 +497,14 @@ namespace Spacetide.Core.Recover
                 if (!o.Usable && !(inPart && o.Proof == Proof.Partly))
                     return o;
                 // only what was found complete goes into the folder itself
-                if (!o.Whole)
-                {
-                    target = Target(d, i, Path.Combine(full, o.Proof == Proof.Partly ? NotCompleteFolder : NotCheckedFolder));
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                }
+                if (!o.Whole) target = Target(d, i, Path.Combine(full, o.Proof == Proof.Partly ? NotCompleteFolder : NotCheckedFolder));
                 if (o.Left != null)
                 {
                     // Written anew from the parts that are whole - and what was written must itself pass as a file
                     // of its kind, or the copy is kept as it is instead.
                     Salvage.Left left;
                     using (var from = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
-                    using (var to = CreatePart(target, out anew))
+                    using (var to = CreatePart(full, out anew))
                     {
                         left = Salvage.Try(name, from, o.Blanks, to);
                         to.Flush(true);
@@ -556,14 +556,12 @@ namespace Spacetide.Core.Recover
             lock (points) return points.Find(d.Reference(i), kind == DeletedFiles.PathLost ? null : path, d.Size[i], d.Modified[i]);     // (one asker at a time)
         }
 
-        static string Day(long fileTime) => DateTime.FromFileTimeUtc(fileTime).ToLocalTime().ToString("d MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-
         /// <summary>What is said of a file that a restore point gives back.</summary>
         static Outcome OfCopy(RestorePoints.Copy c, Outcome onDrive)
         {
             string what = c.AsDeleted
-                ? $"The restore point from {Day(c.From.Made)} has a complete copy matching the deleted file's size and date"
-                : $"The restore point from {Day(c.From.Made)} has an earlier version, last changed {Day(c.Modified)}";
+                ? $"The restore point from {Format.Date(c.From.Made)} has a complete copy matching the deleted file's size and date"
+                : $"The restore point from {Format.Date(c.From.Made)} has an earlier version, last changed {Format.Date(c.Modified)}";
             return new Outcome
             {
                 Proof = Proof.RestorePoint, Copy = c, Bytes = c.Size, What = what + (c.SameFile ? "" : " - found by its place and name"),
@@ -605,10 +603,15 @@ namespace Spacetide.Core.Recover
         public static Outcome Restore(DeletedFiles d, int i, int clusterSize, ClusterRead read, string folder, bool inPart, ClusterBits inUse, RestorePoints points, Action<long> wrote = null,
                                       Outcome known = null)
         {
+            // Known not to be whole, and asked for all the same: where no restore point has it either, what is left of it
+            // is written with the first reading. (It was read once to be weighed, and all of it once more to be written.)
+            bool less = inPart && (known?.Proof == Proof.Partly || WhyNot(d, i) != null);
+            var c = less ? Kept(d, i, points) : null;
+            bool atOnce = less && c == null;
             // what the drive holds first: a complete file is written, a maybe too (apart), anything less is only weighed
-            var o = Restore(d, i, clusterSize, read, folder, false, inUse, wrote, known);
-            if (o.Whole && o.Path != null) return o;
-            var c = o.Proof == Proof.NotRead && o.What.StartsWith("the folder to restore into", StringComparison.Ordinal) ? null : Kept(d, i, points);
+            var o = Restore(d, i, clusterSize, read, folder, atOnce, inUse, wrote, known);
+            if ((o.Whole || atOnce) && o.Path != null) return o;
+            if (!less && !(o.Proof == Proof.NotRead && o.What == SameDrive)) c = Kept(d, i, points);
             if (c != null && (c.AsDeleted || o.Proof != Proof.NoCheck))
             {
                 var kept = FromPoint(c, d.PathOf(i, out int kind), kind, d.Root, clusterSize, folder, o, wrote);
@@ -618,7 +621,7 @@ namespace Spacetide.Core.Recover
                     return kept;
                 }
             }
-            if (o.Path == null && inPart && o.Proof == Proof.Partly) o = Restore(d, i, clusterSize, read, folder, true, inUse, wrote, known);
+            if (o.Path == null && inPart && !atOnce && o.Proof == Proof.Partly) o = Restore(d, i, clusterSize, read, folder, true, inUse, wrote, known);
             if (c != null && o.Proof != Proof.RestorePoint) o.Copy = c;
             return o;
         }
@@ -665,14 +668,13 @@ namespace Spacetide.Core.Recover
             {
                 string full = Path.GetFullPath(folder);
                 if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
-                    return Not("choose a folder on another drive to avoid overwriting the deleted file");
+                    return Not(SameDrive);
                 // (found by its number, it may have had another name and place then: it goes where it was when it was deleted)
                 string target = Target(path, kind, c.AsDeleted ? full : Path.Combine(full, AsOfPointFolder));
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
                 var x = new XxHash64();
                 long bytes = 0;
                 using (var from = RestorePoints.Open(c))
-                using (var copy = CreatePart(target, out part))
+                using (var copy = CreatePart(full, out part))
                 {
                     var buf = new byte[1 << 20];
                     for (int n; (n = from.Read(buf, 0, buf.Length)) > 0; bytes += n)
@@ -724,11 +726,10 @@ namespace Spacetide.Core.Recover
                 if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
                     return Not("choose a folder on another drive to avoid overwriting the file being recovered");
                 string target = Target("?\\" + found.FileName(k), DeletedFiles.PathKnown, Path.Combine(full, FoundFolder));
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
                 var x = new XxHash64();
                 long bytes = 0;
                 using (var from = found.Open(k))
-                using (var copy = CreatePart(target, out part))
+                using (var copy = CreatePart(full, out part))
                 {
                     var buf = new byte[1 << 20];
                     for (int n; (n = from.Read(buf, 0, buf.Length)) > 0; bytes += n)
@@ -761,10 +762,14 @@ namespace Spacetide.Core.Recover
             finally { Remove(part); }
         }
 
-        /// <summary>What a file that is there only in part is, in a sentence or two - for a list, and for the note.</summary>
-        public static string InPart(Outcome o) =>
-            (o.Left != null ? "Rebuilt from the parts that could be read. " + Sentence(o.Left.What)
-                            : "Missing parts were left blank. The file may only open partly, or may not open at all. " + Sentence(o.What)).Trim();
+        /// <summary>What a file that is there only in part is, in a sentence or two - for a list, and for the note.
+        /// <paramref name="say"/> translates its first sentence (null: English).</summary>
+        public static string InPart(Outcome o, Func<string, string> say = null)
+        {
+            string Say(string english) => say == null ? english : say(english);
+            return (o.Left != null ? Say("Rebuilt from the parts that could be read.") + " " + Sentence(o.Left.What)
+                                   : Say("Missing parts were left blank. The file may only open partly, or may not open at all.") + " " + Sentence(o.What)).Trim();
+        }
 
         static string Sentence(string what) => string.IsNullOrEmpty(what) ? "" : char.ToUpper(what[0]) + what.Substring(1) + ".";
 
@@ -798,10 +803,16 @@ namespace Spacetide.Core.Recover
             catch (UnauthorizedAccessException) { }
         }
 
-        // Only a successfully created file belongs to this restore and may be cleaned up on failure.
-        static FileStream CreatePart(string target, out string part)
+        // Only a successfully created file belongs to this restore and may be cleaned up on failure. It is written in the
+        // chosen folder itself: the folders a file was in are made for one that is given back (Publish), not for one that
+        // turns out to be erased.
+        // (A file from deep in a drive, put below the chosen folder with the folders it was in, easily has a longer path than
+        // Windows takes in its usual form: files are named here in the form without that limit.)
+        static FileStream CreatePart(string folder, out string part)
         {
-            string path = Path.Combine(Path.GetDirectoryName(target), Guid.NewGuid().ToString("N") + ".part");
+            folder = Organizer.Long(folder);
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".part");
             var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20);
             part = path;
             return stream;
@@ -821,7 +832,7 @@ namespace Spacetide.Core.Recover
         static string Target(string path, int kind, string folder)
         {
             string[] parts = path.Split('\\');     // "C:", folders, the name - or "?", the name
-            string dir = kind == DeletedFiles.PathLost ? Path.Combine(folder, "(folder not known)") : folder;
+            string dir = kind == DeletedFiles.PathLost ? Path.Combine(folder, "Original folder unknown") : folder;
             for (int k = 1; k < parts.Length - 1; k++) dir = Path.Combine(dir, Safe(parts[k]));
             return Available(dir, Safe(parts[parts.Length - 1]));
         }
@@ -829,18 +840,19 @@ namespace Spacetide.Core.Recover
         static string Available(string dir, string name)
         {
             string target = Path.Combine(dir, name);
-            for (int n = 2; File.Exists(target) || Directory.Exists(target) || File.Exists(target + ".part"); n++)
+            for (int n = 2; Organizer.There(Organizer.Long(target)) || File.Exists(Organizer.Long(target + ".part")); n++)
                 target = Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + " (" + n + ")" + Path.GetExtension(name));
             return target;
         }
 
         static string Publish(string part, string target)
         {
+            Directory.CreateDirectory(Organizer.Long(Path.GetDirectoryName(target)));
             string candidate = target;
             while (true)
             {
-                try { File.Move(part, candidate); return candidate; }
-                catch (IOException) when (File.Exists(candidate) || Directory.Exists(candidate))
+                try { File.Move(part, Organizer.Long(candidate)); return candidate; }
+                catch (IOException) when (Organizer.There(Organizer.Long(candidate)))
                 {
                     candidate = Available(Path.GetDirectoryName(target), Path.GetFileName(target));
                 }
@@ -855,22 +867,25 @@ namespace Spacetide.Core.Recover
             for (int k = 0; k < c.Length; k++)
                 if (c[k] < 32 || "<>:\"/\\|?*".IndexOf(c[k]) >= 0) c[k] = '_';
             string s = new string(c).TrimEnd(' ', '.');
-            if (s.Length == 0) s = "_";
-            string stem = s.Split('.')[0].ToUpperInvariant();
-            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
-                (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] >= '1' && stem[3] <= '9')) s = "_" + s;
             if (s.Length > 200)
             {
                 string ext = Path.GetExtension(s);
                 if (ext.Length > 20) ext = "";
-                s = s.Substring(0, 200 - ext.Length) + ext;
+                int cut = 200 - ext.Length;
+                if (char.IsHighSurrogate(s[cut - 1])) cut--;   // (no half of an emoji)
+                s = s.Substring(0, cut).TrimEnd(' ', '.') + ext;
             }
+            if (s.Length == 0) s = "_";
+            string stem = s.Split('.')[0].ToUpperInvariant();
+            if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+                (stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] >= '1' && stem[3] <= '9')) s = "_" + s;
             return s;
         }
 
         static void SetTimes(string path, long created, long modified)
         {
             // the dates the file had; a record that holds nonsense there leaves the copy with today's
+            path = Organizer.Long(path);
             try
             {
                 if (modified > 0) File.SetLastWriteTimeUtc(path, DateTime.FromFileTimeUtc(modified));

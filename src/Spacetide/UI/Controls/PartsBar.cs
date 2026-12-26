@@ -19,7 +19,25 @@ namespace Spacetide.UI.Controls
         double _filled;
         Recovery.DamageRange[] _damage;
         long _fileBytes;
+        Brush _ink;
         int _selectedRange = -1;
+        PartsBar _twin;
+
+        /// <summary>A second bar that shows the same as this one: the task's row in the footer, beside its card.</summary>
+        internal PartsBar Twin
+        {
+            get => _twin;
+            set
+            {
+                _twin = value;
+                if (value == null) return;
+                value._ends = _ends; value._gone = _gone; value._filled = _filled;
+                value._damage = _damage; value._fileBytes = _fileBytes; value._selectedRange = _selectedRange;
+                value._marks.Clear();
+                value._marks.AddRange(_marks);
+                value.InvalidateVisual();
+            }
+        }
 
         /// <summary>The pieces now shown, and how far they are filled (for the page's own check).</summary>
         public int Pieces => _ends.Length;
@@ -49,17 +67,21 @@ namespace Spacetide.UI.Controls
             _marks.Clear();
             _filled = 0;
             InvalidateVisual();
+            _twin?.Show(pieces, gone);
         }
 
-        internal void ShowDamage(long bytes, Recovery.DamageRange[] damage)
+        /// <param name="ink">The colour of what is there.</param>
+        internal void ShowDamage(long bytes, Recovery.DamageRange[] damage, Brush ink)
         {
+            _ink = ink;
             _fileBytes = bytes;
             _damage = damage;
             _selectedRange = -1;
             InvalidateVisual();
+            _twin?.ShowDamage(bytes, damage, ink);
         }
 
-        internal void SelectRange(int index) { _selectedRange = index; InvalidateVisual(); }
+        internal void SelectRange(int index) { _selectedRange = index; InvalidateVisual(); _twin?.SelectRange(index); }
 
         /// <summary>How far it is filled in now, as a share of the whole.</summary>
         public void Fill(double share)
@@ -68,6 +90,7 @@ namespace Spacetide.UI.Controls
             if (share == _filled) return;
             _filled = share;
             InvalidateVisual();
+            _twin?.Fill(share);
         }
 
         /// <summary>Which piece is being filled at that share of the whole (the first is 1).</summary>
@@ -83,17 +106,18 @@ namespace Spacetide.UI.Controls
         {
             if (_marks.Count < 4096) _marks.Add(Math.Max(0, Math.Min(1, at)));
             InvalidateVisual();
+            _twin?.Mark(at);
         }
 
         protected override void OnRender(DrawingContext dc)
         {
             double w = ActualWidth, h = ActualHeight;
             if (w <= 0 || h <= 0) return;
-            Brush track = Theme.Track, fill = TryFindResource("Accent") as Brush ?? Brushes.Teal, gone = TryFindResource("Warning") as Brush ?? Brushes.Orange,
+            Brush track = Theme.Track, fill = TryFindResource("Water") as Brush ?? Brushes.SteelBlue, gone = TryFindResource("Warning") as Brush ?? Brushes.Orange,
                   mark = TryFindResource("Text") as Brush ?? Brushes.White;
             if (_damage != null)
             {
-                dc.DrawRectangle(track, null, new Rect(0, 0, w, h));
+                dc.DrawRectangle(_ink ?? track, null, new Rect(0, 0, w, h));
                 if (_fileBytes <= 0) return;
                 // Distinct shapes as well as colors. Coalesce subpixel ranges of the same kind for drawing.
                 void DrawRanges(bool unavailable, Brush brush, double y, double height)
@@ -110,7 +134,7 @@ namespace Spacetide.UI.Controls
                     }
                     if (start >= 0) dc.DrawRectangle(brush, null, new Rect(start, y, end - start, height));
                 }
-                DrawRanges(false, fill, h / 2, h / 2);
+                DrawRanges(false, gone, h / 2, h / 2);
                 DrawRanges(true, gone, 0, h);
                 if (_damage.Length > 1 && _selectedRange >= 0)
                 {

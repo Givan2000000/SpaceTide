@@ -32,7 +32,7 @@ namespace Spacetide.UI.Views
             public Border Heading;
             public Button Close;
             public Button Options;
-            public Button Resize;
+            public Button Resize, ZoomOut;
             public RadioButton[] Shortcuts = new RadioButton[Charts.ShortcutCount];
             public ToggleButton More;
             public System.Windows.Shapes.Path MoreIcon;
@@ -55,7 +55,7 @@ namespace Spacetide.UI.Views
         IFolderChart ChartUnder(object source)
         {
             // The card's own padding belongs to the visible chart. Its controls don't navigate folders.
-            if (source == ChartCard) return VisibleChart;
+            if (source == ChartBody) return VisibleChart;
             for (var d = source as DependencyObject; d != null && d != ChartSplit;
                  d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
                 if (d is IFolderChart chart) return chart;
@@ -67,6 +67,18 @@ namespace Spacetide.UI.Views
             chart.NodeClicked += node => ChartClicked(chart, node);
             chart.NodeContextMenu += (node, at) => ChartContext(chart, node, at);
             chart.NodeOpened += OpenFile;
+            void Into(int node) { if (S.Tree.IsDir(node)) { if (S.Tree.ChildCount[node] > 0 || S.Tree.LiveSession != null) WheelInto(node); } }
+            ItemMenu.SetPicked((UIElement)chart, () => (S.Tree, S.Selected));
+            new Controls.ChartKeys(chart)
+            {
+                Within = node => S.Tree.Parent[node],
+                Chosen = () => S.Selected,
+                Reach = S.Select,
+                Enter = node => { if (S.Tree.IsDir(node)) Into(node); else OpenFile(node); },
+                In = Into,
+                Out = () => { if (S.CanGoUp) WheelOut(); },
+                Menu = (node, at) => ChartContext(chart, node, at, byKey: true),
+            };
             if (chart is TreemapChart map)
             {
                 map.ExploreMode = true;
@@ -77,13 +89,13 @@ namespace Spacetide.UI.Views
 
         void AddChart_Click(object sender, RoutedEventArgs e) => AddChartPanel();
         void CloseChart_Click(object sender, RoutedEventArgs e) => CloseMainChart();
-        void ShowChart_Click(object sender, RoutedEventArgs e) => SetChartPaneVisible(true);
 
         void SetChartPaneVisible(bool visible)
         {
             var settings = Settings.Current;
             if (settings.ExploreChartVisible == visible) return;
             settings.ExploreChartVisible = visible;
+            if (!visible) settings.ExploreTreeVisible = true;
             settings.Save();
             if (!visible && _room != ChartRoom.Page) LeaveFull();
             else ApplyPaneLayout();
@@ -129,9 +141,10 @@ namespace Spacetide.UI.Views
         void AddPanel(ChartKind kind, ChartDisplay[] displays = null)
         {
             var panel = new ChartPanel { Host = new Grid { ClipToBounds = true }, Displays = displays ?? new ChartDisplay[Charts.All.Length] };
+            Controls.Pane.SetPart(panel.Host, true);
             panel.Host.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             panel.Host.RowDefinitions.Add(new RowDefinition());
-            var heading = new Border();
+            var heading = new Border { Margin = MainHeading.Margin };
             panel.Host.Children.Add(heading);
             _panels.Add(panel);
             ChartSplit.Children.Add(panel.Host);
@@ -140,7 +153,7 @@ namespace Spacetide.UI.Views
             SetPanelChart(panel, kind);
         }
 
-        const int PanelShortcutWidth = 23, PanelMenuWidth = 34, PanelArrowWidth = 20, PanelOptionsWidth = 28, PanelOptionsGap = 6;
+        const int PanelShortcutWidth = 23, PanelShortcutGap = 2, PanelMenuWidth = 34, PanelArrowWidth = 20, PanelOptionsWidth = 28, PanelOptionsGap = 6;
 
         PanelPicker CreatePanelPicker(Border heading, Func<ChartKind> current, Action<ChartKind> choose,
             Func<ContextMenu> menu, Func<ContextMenu> settings, Action closeChart)
@@ -148,42 +161,33 @@ namespace Spacetide.UI.Views
             var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
             heading.Child = bar;
             var picker = new PanelPicker { Heading = heading };
-            picker.Close = new Button
-            {
-                Style = (Style)FindResource("IconButton"), Width = 26, Height = 26, Padding = new Thickness(7),
-                ToolTip = Words.Get("Close this chart"), VerticalAlignment = VerticalAlignment.Center,
-                Content = new System.Windows.Shapes.Path { Data = Visuals.Icon("IcClose"), Style = (Style)FindResource("Icon"), Width = 10, Height = 10 },
-            };
-            picker.Close.Click += (s, e) => closeChart();
+            picker.Close = V.Button(null, (s, e) => closeChart(), "CloseButton");
+            Controls.Pane.SetCloses(picker.Close, true);
+            picker.Close.ToolTip = Words.Get("Close this chart");
             DockPanel.SetDock(picker.Close, Dock.Right);
             bar.Children.Add(picker.Close);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
             var controls = new StackPanel { Orientation = Orientation.Horizontal };
             bar.Children.Add(new Border { ClipToBounds = true, Child = controls });
-            controls.Children.Add(new Border
-            {
-                Style = (Style)FindResource("SegmentHost"), Padding = new Thickness(2),
-                HorizontalAlignment = HorizontalAlignment.Left, Child = buttons,
-            });
+            controls.Children.Add(buttons);
             var style = (Style)FindResource("ChartChoice");
             for (int i = 0; i < picker.Shortcuts.Length; i++)
             {
-                var button = new RadioButton { Style = style, Width = PanelShortcutWidth, Height = 23, Padding = new Thickness(0) };
+                var button = new RadioButton { Style = style, Width = PanelShortcutWidth, Height = 23, Padding = new Thickness(0), Margin = new Thickness(0, 0, PanelShortcutGap, 0) };
                 button.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { PickerIcon(button, 13) } };
                 button.Click += (s, e) => choose((ChartKind)button.Tag);
                 buttons.Children.Add(picker.Shortcuts[i] = button);
             }
-            var more = new ToggleButton { Style = style, Width = PanelMenuWidth, Height = 23, Padding = new Thickness(0), ClickMode = ClickMode.Press };
+            var more = new ToggleButton { Style = style, Width = PanelMenuWidth, Height = 23, Padding = new Thickness(0), Margin = new Thickness(0), ClickMode = ClickMode.Press };
             picker.More = more;
             picker.MoreIcon = PickerIcon(more, 13);
             picker.Name = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(5, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center };
-            picker.Name.SetResourceReference(TextBlock.ForegroundProperty, "PrimaryInk");
-            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            var content = new StackPanel { Orientation = Orientation.Horizontal, MinHeight = 13 };   // (as tall where only the arrow is left: it would be cut)
             content.Children.Add(picker.MoreIcon);
             var arrow = PickerIcon(more, 7);
             arrow.Data = Visuals.Icon("IcChevronDown");
-            arrow.Margin = new Thickness(4, 1, 0, 0);
+            arrow.Margin = new Thickness(4, 1, 0, -1);
             content.Children.Add(arrow);
             more.Content = content;
             more.Click += (s, e) =>
@@ -196,7 +200,7 @@ namespace Spacetide.UI.Views
             {
                 var button = new Button
                 {
-                    Style = (Style)FindResource("IconButton"), Width = PanelOptionsWidth, Height = 26, Padding = new Thickness(6),
+                    Style = (Style)FindResource("IconButton"), Width = PanelOptionsWidth, Height = 26, Padding = new Thickness(5),
                     ToolTip = label, VerticalAlignment = VerticalAlignment.Center,
                     Content = new System.Windows.Shapes.Path { Data = Visuals.Icon(icon), Style = (Style)FindResource("Icon"), Width = 15, Height = 15 },
                 };
@@ -204,11 +208,14 @@ namespace Spacetide.UI.Views
                 controls.Children.Add(button);
                 return button;
             }
-            var options = picker.Options = ActionButton("IcMore", "Chart settings");
+            var options = picker.Options = ActionButton("IcMore", Words.Get("Chart settings"));
             options.Margin = new Thickness(PanelOptionsGap, 0, 0, 0);
             options.ClickMode = ClickMode.Press;
             options.Click += (s, e) => ToggleMenu(options, settings);
-            picker.Resize = ActionButton("IcFullscreenExit", "Exit full screen (Esc)");
+            picker.ZoomOut = ActionButton("IcZoomOut", Words.Get("Zoom out"));
+            picker.ZoomOut.ToolTip = Controls.MapZoom.OutTip;
+            picker.ZoomOut.Click += ZoomOut_Click;
+            picker.Resize = ActionButton("IcFullscreenExit", Words.Get("Exit full screen (Esc)"));
             picker.Resize.Click += (s, e) => LeaveEnlarged();
             heading.SizeChanged += (s, e) => { if (e.WidthChanged) FitPanelPicker(picker, current()); };
             RefreshPanelShortcuts(picker, current());
@@ -230,7 +237,7 @@ namespace Spacetide.UI.Views
                 var info = Charts.Of(Settings.Current.ChartOrder[i]);
                 button.Tag = info.Kind;
                 ((System.Windows.Shapes.Path)((StackPanel)button.Content).Children[0]).Data = Visuals.Icon(info.Icon);
-                button.ToolTip = info.Name + " — " + info.About;
+                button.ToolTip = info.Name + " - " + info.About;
                 AutomationProperties.SetName(button, info.Name);
             }
             FitPanelPicker(picker, current);
@@ -252,14 +259,7 @@ namespace Spacetide.UI.Views
             if (PanelAddBtn.Visibility == Visibility.Visible && Grid.GetRow(cell) == 0 &&
                 Grid.GetColumn(cell) + Grid.GetColumnSpan(cell) == ChartSplit.ColumnDefinitions.Count)
             {
-                PanelAddBtn.Content = Words.Get("Add chart");
-                PanelAddBtn.Measure(any);
-                if (space < PanelAddBtn.DesiredSize.Width + 4 + nameWidth + PanelOptionsWidth)
-                {
-                    PanelAddBtn.Content = "";
-                    PanelAddBtn.Measure(any);
-                }
-                reserve = PanelAddBtn.DesiredSize.Width + 4;
+                reserve = PanelAddBtn.Width + 2;
                 space -= reserve;
             }
             picker.Close.Margin = new Thickness(0, 0, reserve, 0);
@@ -272,6 +272,8 @@ namespace Spacetide.UI.Views
                 picker.Resize.ToolTip = label;
                 AutomationProperties.SetName(picker.Resize, label);
             }
+            picker.ZoomOut.Visibility = S.CanGoUp ? Visibility.Visible : Visibility.Collapsed;
+            if (S.CanGoUp) space -= PanelOptionsWidth;
             if (space < nameWidth)
             {
                 picker.Name.Visibility = Visibility.Collapsed;
@@ -279,7 +281,7 @@ namespace Spacetide.UI.Views
             }
             // Reserve room for a long shortcut name, so switching from Bars to Folder map keeps the bar in place.
             double extra = IsShortcut(current) ? PanelMenuWidth - PanelArrowWidth : 0;
-            bool shortcuts = space + extra >= Charts.ShortcutCount * PanelShortcutWidth + Math.Max(80, nameWidth) &&
+            bool shortcuts = space + extra >= Charts.ShortcutCount * (PanelShortcutWidth + PanelShortcutGap) + Math.Max(80, nameWidth) &&
                 (!Settings.Current.Simple || _panels.Count > 0);
             ToggleButton selected = picker.More;
             for (int i = 0; i < picker.Shortcuts.Length; i++)
@@ -295,23 +297,16 @@ namespace Spacetide.UI.Views
             {
                 (picker.Name.Parent as Panel)?.Children.Remove(picker.Name);
                 target.Children.Insert(1, picker.Name);
+                picker.Name.SetBinding(TextBlock.ForegroundProperty, new Binding(nameof(Control.Foreground)) { Source = selected });
             }
             picker.More.IsChecked = selected == picker.More;
             picker.More.Width = selected == picker.More ? PanelMenuWidth + nameWidth : PanelArrowWidth;
             picker.MoreIcon.Visibility = selected == picker.More ? Visibility.Visible : Visibility.Collapsed;
             picker.MoreIcon.Data = Visuals.Icon(info.Icon);
-            picker.More.ToolTip = "Choose a chart. Current chart: " + info.Name;
+            picker.More.ToolTip = string.Format(Words.Get("Choose a chart. Current chart: {0}"), info.Name);
             AutomationProperties.SetName(picker.More, (string)picker.More.ToolTip);
-            AutomationProperties.SetName(picker.Options, info.Name + " chart settings");
-            AutomationProperties.SetName(picker.Close, "Close " + info.Name + " chart");
-        }
-
-        ContextMenu MainPanelMenu()
-        {
-            var menu = ChartMenu();
-            menu.Items.Add(new Separator());
-            Choice(menu.Items, Words.Get("Close this chart"), CloseMainChart);
-            return menu;
+            AutomationProperties.SetName(picker.Options, string.Format(Words.Get("{0} chart settings"), info.Name));
+            AutomationProperties.SetName(picker.Close, string.Format(Words.Get("Close {0} chart"), info.Name));
         }
 
         void SetPanelChart(ChartPanel panel, ChartKind kind)
@@ -344,8 +339,6 @@ namespace Spacetide.UI.Views
                 item.Click += (s, a) => ChoosePanelChart(panel, kind);
                 menu.Items.Add(item);
             }
-            menu.Items.Add(new Separator());
-            Choice(menu.Items, Words.Get("Close this chart"), () => RemovePanel(panel));
             return menu;
         }
 
@@ -445,7 +438,7 @@ namespace Spacetide.UI.Views
             if (count > 1)
             {
                 var parts = new FrameworkElement[] { MainCell }.Concat(_panels.Select(p => p.Host)).ToArray();
-                var names = Enumerable.Range(1, count).Select(i => "Chart " + i).ToArray();
+                var names = Enumerable.Range(1, count).Select(i => string.Format(Words.Get("Chart {0}"), i)).ToArray();
                 _chartMoves = new SectionMoves(ChartSplit, "Charts." + count, parts, names, () =>
                 {
                     for (int i = 0; i < parts.Length; i++) Position(parts[i], _chartMoves.Position(i));
@@ -472,6 +465,9 @@ namespace Spacetide.UI.Views
                 int across = spanTop && index == 0 ? 2 : 1;
                 int down = span && !spanTop && index == 0 ? 2 : 1;
                 Place(cell, 2 * column, 2 * row, 2 * across - 1, 2 * down - 1);
+                // as far from a line between two charts as from the edges of the pane
+                double rim = Controls.TreemapChart.Rim, room = ChartSplit.Margin.Left - rim;
+                cell.Margin = new Thickness(column > 0 ? room : -rim, 0, column + across < columns ? room : -rim, 0);
             }
             DrawDividers(columns, rows, spanTop, span && !spanTop, Save, Reset);
             UpdateChartHeader();
@@ -488,15 +484,19 @@ namespace Spacetide.UI.Views
         void UpdateChartHeader()
         {
             bool compact = _panels.Count > 0 || Settings.Current.Simple;
+            Controls.Pane.SetPart(MainCell, _panels.Count > 0);   // (closed alone, it takes the whole side along)
             if (compact && _mainPicker == null)
-                _mainPicker = CreatePanelPicker(MainHeading, () => _kind, ShowChart, MainPanelMenu, () => ChartSettingsMenu(), CloseMainChart);
+                _mainPicker = CreatePanelPicker(MainHeading, () => _kind, ShowChart, ChartMenu, () => ChartSettingsMenu(), CloseMainChart);
             MainHeading.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             ChartTools.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             PanelAddBtn.Visibility = compact && _room != ChartRoom.Screen && _panels.Count < Charts.MostPanels
                 ? Visibility.Visible : Visibility.Collapsed;
-            FitChartFooter();
-            if (compact) FitPanelHeaders();
-            else FitToolbar();
+            if (!compact) FitToolbar();
+            else
+            {
+                FitPanelHeaders();
+                FitLegend();
+            }
             AddChartBtn.IsEnabled = _panels.Count < Charts.MostPanels;
         }
 
@@ -522,7 +522,9 @@ namespace Spacetide.UI.Views
         internal bool ChartsOnlyForTest => _room != ChartRoom.Page;
         internal MenuItem ChartsOnlyMenuForTest() => ChartSettingsMenu().Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Hide folder list and navigation")));
         internal int PanelCountForTest => _panels.Count;
+        internal void RestorePanelsForTest() => RestorePanels();
         internal IFolderChart PanelChartForTest(int i) => _panels[i].Chart;
+        internal ChartDisplay PanelDisplayForTest(int i) => DisplayFor(_panels[i].Kind, _panels[i]);
         internal ChartKind PanelKindForTest(int i) => _panels[i].Kind;
         internal RadioButton[] PanelShortcutsForTest(int i) => _panels[i].Picker.Shortcuts;
         internal Button PanelSettingsButtonForTest(int i) => i < 0 ? _mainPicker.Options : _panels[i].Picker.Options;

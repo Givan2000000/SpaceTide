@@ -86,7 +86,11 @@ namespace Spacetide.Core.Scanning
             public readonly List<int> DosOnly = new List<int>();
             public long Files, Dirs, Bytes;
             public int Damaged;
+#if !NATIVE_PASTE
+            public int[] Other; // offsets of records for the general parser
+#endif
 #if TESTS
+            public long NativeFiles;
             public long TRead, TParse;  // Stopwatch ticks this reader spent waiting for the drive, and taking records apart
 #endif
             // a refresh only: records that must be read as well - the base record of an extension record that was
@@ -108,6 +112,7 @@ namespace Spacetide.Core.Scanning
         long _clusterSize;
         int _records;
         List<Extent> _mftExtents;
+        bool _orderedExtents;
         byte[] _bitmap;
         Chunk[] _chunks;
         int _nextChunk = -1;
@@ -219,6 +224,7 @@ namespace Spacetide.Core.Scanning
 
         FileTree Run(VolumeInfo vol, SizeMetric metric, int recentDays, bool keepState = true)
         {
+            ScanWarmUp.Start();   // compiled on spare cores while the drive opens
             var sw = Stopwatch.StartNew();
             _p.Method = "NTFS MFT";
             _p.Phase = "Getting ready";
@@ -243,8 +249,21 @@ namespace Spacetide.Core.Scanning
 #endif
             bool queued = disk && vol.SeekPenalty == false && vol.BusType == "NVMe" &&
                           (long)_records * _recSize >= (256L << 20) && ChunkMBOverride == 0 && ChunkBytesForTests == 0 &&
-                          HasReadGaps() && OrderedExtents();
-            PlanChunks(vol.SeekPenalty, queued);
+                          HasReadGaps() && _orderedExtents;
+            // On many-core machines split dense reads among more parsers, keeping the
+            // combined input buffers below the eight-reader budget. Sparse reads have their own queue.
+            bool split = !queued && (!disk && _image != null || vol.SeekPenalty == false && vol.BusType == "NVMe") &&
+                Environment.ProcessorCount >= 24 &&
+                (long)_records * _recSize >= (512L << 20) && WorkersOverride == 0 &&
+                ChunkMBOverride == 0 && ChunkBytesForTests == 0;
+            bool moreReaders = split && Environment.ProcessorCount >= 32;
+            // On a rotating disk overlap the next sequential read with decoding the
+            // current one. Two slots share the same 8 MiB budget as the old single read.
+            bool sequential = disk && vol.SeekPenalty == true && _orderedExtents &&
+                (long)_records * _recSize >= (256L << 20) && _clusterSize <= (4 << 20) &&
+                WorkersOverride == 0 && ChunkMBOverride == 0 && ChunkBytesForTests == 0;
+            PlanChunks(vol.SeekPenalty, queued, moreReaders ? 2 : split || sequential ? 4 : 8);
+            sequential &= _p.BytesToRead >= (long)_records * _recSize;
             queued &= _p.BytesToRead >= (32L << 20);
             long tVolume = sw.ElapsedMilliseconds;
 
@@ -298,23 +317,24 @@ namespace Spacetide.Core.Scanning
                 long tLayout = sw.ElapsedMilliseconds;
 
                 _p.Phase = "Reading the drive";
-                int readers = WorkerCount(vol.SeekPenalty);
+                int readers = moreReaders ? 16 : split ? 12 : WorkerCount(vol.SeekPenalty);
                 // When the whole index must be read from a spinning disk, one reader keeps successive requests in order.
-                if (_direct && vol.SeekPenalty == true && WorkersOverride <= 0 && _p.BytesToRead >= (long)_records * _recSize)
+                if (sequential || _direct && vol.SeekPenalty == true && WorkersOverride <= 0 && _p.BytesToRead >= (long)_records * _recSize)
                 {
                     readers = 1;
-                    _tryRecordReads = _recSize == 1024 && _bitmap != null && _p.BytesToRead >= (256L << 20) &&
+                    _tryRecordReads = _direct && _recSize == 1024 && _bitmap != null && _p.BytesToRead >= (256L << 20) &&
                         ChunkMBOverride == 0 && ChunkBytesForTests == 0 && RouteOverride == 0;
                 }
 #if TESTS
                 if (RawMftBenchmark) _tryRecordReads = false;
+                if (_imageFile != null && _stallFirstTwoForTest) _tryRecordReads = true;
                 if (_image != null && _tryRecordReads) readers = 1;
 #endif
                 int workerCount = Math.Min(readers, Math.Max(1, _chunks.Length));
                 var workers = new Worker[workerCount];
                 var threads = new Thread[workerCount];
                 int maxChunkBytes = MaxChunkBytes();
-                int depth = queued ? Math.Min(QueueDepth, (_chunks.Length - 1) / workerCount + 1) : 1;
+                int depth = sequential ? 2 : queued ? Math.Min(QueueDepth, (_chunks.Length - 1) / workerCount + 1) : 1;
                 int stride = depth > 1 ? (int)RoundUp(maxChunkBytes, 65536) : maxChunkBytes;
                 int bufBytes = checked(stride * depth);
                 int started = 0;
@@ -329,7 +349,7 @@ namespace Spacetide.Core.Scanning
                     for (int i = 0; i < workerCount; i++)
                     {
                         var w = workers[i];
-                        threads[i] = new Thread(() => WorkerLoop(w, depth, stride)) { IsBackground = true, Name = "mft-" + i, Priority = _p.WorkerPriority };
+                        threads[i] = new Thread(StuckCalls.Shared(() => WorkerLoop(w, depth, stride))) { IsBackground = true, Name = "mft-" + i, Priority = _p.WorkerPriority };
                         threads[i].Start();
                         started++;
                     }
@@ -350,7 +370,7 @@ namespace Spacetide.Core.Scanning
                 if (_error != null) throw new ScanException(_error);
                 if (_readErrors > _chunks.Length / 10 + 2) throw new ScanException("Too many read errors while reading the MFT.");
                 // on the direct route not a single unreadable block is accepted: the caller repeats the scan through the volume
-                if ((_direct || queued) && _readErrors > 0) throw new ScanException(_readErrors + " blocks could not be read from the index.");
+                if ((_direct || depth > 1) && _readErrors > 0) throw new ScanException(_readErrors + " blocks could not be read from the index.");
 
                 _b.EstimateNameCapacity = null;
                 long tRead = sw.ElapsedMilliseconds - tLayout;
@@ -398,8 +418,9 @@ namespace Spacetide.Core.Scanning
                                $"links {tLink:N0} ms (names and hard links {tNames:N0} ms, checks {tLink - tNames:N0} ms), " +
                                $"tree {tBuild:N0} ms ({FileTree.LastBuildInfo}); {linkNames:N0} extra hard-link names.");
 #if TESTS
-                long ticksRead = 0, ticksParse = 0;
-                foreach (var w in workers) { ticksRead += w.TRead; ticksParse += w.TParse; }
+                long ticksRead = 0, ticksParse = 0, nativeFiles = 0;
+                foreach (var w in workers) { ticksRead += w.TRead; ticksParse += w.TParse; nativeFiles += w.NativeFiles; }
+                tree.Notes.Add($"The native parser handled {nativeFiles:N0} file and folder records.");
                 tree.Notes.Add($"The reader time across {workerCount} {(workerCount == 1 ? "thread" : "threads")}: " +
                                $"{ticksRead * 1000 / System.Diagnostics.Stopwatch.Frequency:N0} ms issuing and waiting for reads, " +
                                $"{ticksParse * 1000 / System.Diagnostics.Stopwatch.Frequency:N0} ms taking the records apart (of {workerCount * tRead:N0} ms).");
@@ -589,6 +610,7 @@ namespace Spacetide.Core.Scanning
 #if TESTS   // the developer copy only: tests and screenshots use it
         // Benchmark the usual disk plan even when Windows already holds the records in memory.
         internal static bool RawMftBenchmark;
+        bool _managedParser;
 
         /// <summary>Tests: the made-up index (<see cref="_image"/>) is read from this file instead, the way a drive is read
         /// (unbuffered, in large pieces by several readers).</summary>
@@ -596,11 +618,12 @@ namespace Spacetide.Core.Scanning
 
         /// <summary>Tests: a full scan of a made-up index that was written to a file, read from the file.</summary>
         internal static FileTree ScanImageFile(MftImage img, string file, VolumeInfo volume, bool keepState = true,
-            ScanProgress progress = null, CancellationToken cancel = default)
+            ScanProgress progress = null, CancellationToken cancel = default, bool stallFirstTwo = false)
         {
             var s = new NtfsMftScanner("image", progress ?? new ScanProgress(), cancel);
             s.PrepareImage(img);
             s._imageFile = file;
+            s._stallFirstTwoForTest = stallFirstTwo;
             return s.Run(new VolumeInfo { Root = img.Root, SeekPenalty = volume.SeekPenalty, BusType = volume.BusType }, SizeMetric.OnDisk, 30, keepState);
         }
 

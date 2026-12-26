@@ -23,11 +23,12 @@ namespace Spacetide.Core
 
         const uint DeleteAccess = 0x10000, GenericWrite = 0x40000000;
 
-        internal sealed class Target
+        internal sealed class Target : IListedItem
         {
-            internal Target(string path, RawFiles.BY_HANDLE_FILE_INFORMATION info)
+            internal Target(string path, RawFiles.BY_HANDLE_FILE_INFORMATION info, long onDisk)
             {
                 Path = path;
+                OnDisk = onDisk;
                 Volume = info.VolumeSerialNumber;
                 Id = ((long)info.IndexHigh << 32) | info.IndexLow;
                 Bytes = ((long)info.SizeHigh << 32) | info.SizeLow;
@@ -38,55 +39,91 @@ namespace Spacetide.Core
 
             public string Path { get; }
             internal Target(string path, FileTree folder, ScannedDelete.Stamp stamp)
-                : this(path, stamp, folder.Size[folder.Root], folder.Files[folder.Root], folder.Dirs[folder.Root])
+                : this(path, stamp, folder, folder.Root)
             {
                 Folder = folder;
             }
 
-            internal Target(string path, ScannedDelete.Stamp stamp, long bytes, int files, int subfolders)
+            internal Target(string path, ScannedDelete.Stamp stamp, FileTree scan, int node)
             {
                 Path = path;
                 Stamp = stamp;
-                Bytes = bytes;
-                FileCount = files;
-                SubfolderCount = subfolders;
+                Bytes = scan.Size[node];
+                OnDisk = scan.Alloc[node];
+                FileCount = scan.Files[node];
+                SubfolderCount = scan.Dirs[node];
+                Modified = scan.Modified[node];
                 IsFolder = true;
             }
 
+            /// <summary>A file as a scan has it: nothing is read of it before it is deleted, and then it must still be that file.</summary>
+            internal Target(string path, FileTree scan, int node)
+            {
+                Path = path;
+                Id = scan.IdentityOf(node);
+                Bytes = scan.Size[node];
+                OnDisk = scan.Has(node, NodeFlags.HardLink) ? 0 : scan.Alloc[node];
+                Modified = scan.Modified[node];
+                FileCount = 1;
+                _scanned = true;
+            }
+
+            /// <summary>As a scan knows it: not when it was made, and maybe not which file of the drive it is.</summary>
+            readonly bool _scanned;
+
             public string Name => System.IO.Path.GetFileName(Path);
-            public string Size => Format.Bytes(Bytes);
             public bool IsFolder { get; }
-            public string Contents => !IsFolder ? "File" : $"{FileCount:N0} {(FileCount == 1 ? "file" : "files")}, " +
-                $"{SubfolderCount:N0} {(SubfolderCount == 1 ? "subfolder" : "subfolders")}";
+            public bool Gone { get; private set; }
+            public IListedItem AsGone()
+            {
+                var gone = (Target)MemberwiseClone();
+                gone.Gone = true;
+                return gone;
+            }
+            long IPickedItem.Bytes => Bytes;
+            long IPickedItem.FileCount => FileCount;
+            long IPickedItem.Modified => Modified;
+            public string Contents => !IsFolder ? Say("File") : $"{FileCount:N0} {Say(FileCount == 1 ? "file" : "files")}, " +
+                $"{SubfolderCount:N0} {Say(SubfolderCount == 1 ? "subfolder" : "subfolders")}";
+            /// <summary>The reader's word list for <see cref="Contents"/>, which the Delete list shows: the page sets it.</summary>
+            internal static Func<string, string> Say = text => text;
             internal bool NeedsFolderReview => IsFolder && Folder == null;
             internal readonly int FileCount, SubfolderCount;
             internal readonly FileTree Folder;
             internal readonly ScannedDelete.Stamp Stamp;
             internal readonly long Id, Bytes, Modified, Created;
+            /// <summary>What its drive gets back: less than its size when it is compressed, sparse or not all there, and
+            /// nothing for a file that has another name.</summary>
+            internal readonly long OnDisk;
             internal readonly uint Volume;
-            internal bool Same(Target other) => Volume == other.Volume && Id == other.Id && Created == other.Created &&
-                Bytes == other.Bytes && Modified == other.Modified;
+            internal bool Same(Target now) => Bytes == now.Bytes && Modified == now.Modified &&
+                (_scanned ? Id == 0 || Id == now.Id : Volume == now.Volume && Id == now.Id && Created == now.Created);
         }
 
         [DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte disposition, uint length);
-        [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int kind, byte[] buffer, uint length);
 
+        /// <summary>The item is opened by exactly this name: it may end in a dot or a space or be called "nul", which
+        /// Windows' own path calls read as something else.</summary>
         internal static void CheckLocalPath(string path)
         {
             if (string.IsNullOrEmpty(path) || path.Length < 3 || !char.IsLetter(path[0]) || path[1] != ':' ||
-                path[2] != '\\' || path.IndexOf(':', 2) >= 0 || path != System.IO.Path.GetFullPath(path) ||
+                path[2] != '\\' || path.IndexOf(':', 2) >= 0 || path != Copy.CopyPlan.Full(path) ||
                 Native.GetDriveTypeW(path.Substring(0, 3)) is not (2 or 3))
                 throw new IOException("Choose a location on a local drive.");
         }
 
-        static SafeFileHandle Open(string path, uint access, uint sharing, bool folder = false)
+        static SafeFileHandle TryOpen(string path, uint access, uint sharing, bool folder)
         {
             if (path?.Length == 3) throw new IOException("Choose a file on a local drive.");
             CheckLocalPath(path);
-            var h = Native.CreateFileW(@"\\?\" + path, access | Native.FILE_READ_ATTRIBUTES, sharing, IntPtr.Zero,
+            return Native.CreateFileW(@"\\?\" + path, access | Native.FILE_READ_ATTRIBUTES, sharing, IntPtr.Zero,
                 Native.OPEN_EXISTING, Native.FILE_FLAG_OPEN_REPARSE_POINT | (folder ? Native.FILE_FLAG_BACKUP_SEMANTICS : 0), IntPtr.Zero);
+        }
+
+        static SafeFileHandle Open(string path, uint access, uint sharing, bool folder = false)
+        {
+            var h = TryOpen(path, access, sharing, folder);
             if (h.IsInvalid) { int error = Marshal.GetLastWin32Error(); h.Dispose(); throw new Win32Exception(error); }
             return h;
         }
@@ -102,15 +139,24 @@ namespace Spacetide.Core
             string why = Safety.WhyKept(path, false);
             if (why != null) throw new IOException(why);
             if ((info.IndexHigh | info.IndexLow) == 0) throw new IOException("The drive could not identify this file.");
-            return new Target(path, info);
+            return new Target(path, info, info.Links > 1 ? 0 : Stored(h) ?? ((long)info.SizeHigh << 32 | info.SizeLow));
+        }
+
+        /// <summary>How much of the drive a file takes: its size, or less where Windows keeps it compressed or with holes; null when it does not say.</summary>
+        static long? Stored(SafeFileHandle h)
+        {
+            const int compression = 8;   // FileCompressionInfo, which begins with that number
+            var said = new byte[16];
+            return GetFileInformationByHandleEx(h, compression, said, (uint)said.Length) ? BitConverter.ToInt64(said, 0) : (long?)null;
         }
 
         static void CheckOriginalLocation(string path, SafeFileHandle h, string kind)
         {
-            var final = new StringBuilder(Math.Max(512, path.Length + 8));
-            uint length = Native.GetFinalPathNameByHandleW(h, final, (uint)final.Capacity, 0);
-            if (length == 0 || length >= final.Capacity || !string.Equals(final.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
-                throw new IOException($"The {kind}'s location could not be verified. Choose the {kind} at its original location.");
+            // CheckLocalPath requires a local drive. Compare the same open handle as
+            // a scan pick, retaining the final path limit including prefix and terminator.
+            if (path.Length >= 32768 - 4 || !ScannedDelete.AtLocation(h, path, exactLocation: true))
+                throw new IOException(kind == "file" ? "The file's location could not be verified. Choose the file at its original location."
+                    : "The folder's location could not be verified. Choose the folder at its original location.");
         }
 
         internal static Target Review(string path)
@@ -119,11 +165,37 @@ namespace Spacetide.Core
             return Inspect(path, h, out _);
         }
 
+        // Inspect already checks the open file's attributes. Only a failed file open
+        // needs a separate lookup to decide whether to review a folder instead.
+        internal static Target ReviewUnlessFolder(string path)
+        {
+            using var h = TryOpen(path, 0, Native.FILE_SHARE_ALL, folder: false);
+            if (!h.IsInvalid) return Inspect(path, h, out _);
+            int error = Marshal.GetLastWin32Error();
+            if ((File.GetAttributes(Organize.Organizer.Long(path)) & FileAttributes.Directory) != 0) return null;
+            throw new Win32Exception(error);
+        }
+
         internal static bool MatchesScan(Target target, FileTree tree, int node)
         {
             long id = tree.IdentityOf(node);
             return (id == 0 || id == target.Id) && (tree.Has(node, NodeFlags.LinkDuplicate) || target.Bytes == tree.Size[node]) &&
                 (tree.Modified[node] == 0 || tree.Modified[node] == target.Modified);
+        }
+
+        /// <summary>A file of a scan as that has it, so that many are taken without a look at the drive for each; the few a scan
+        /// does not know well enough are read there.</summary>
+        internal static Target FromScan(FileTree tree, int node, string path)
+        {
+            const NodeFlags inspect = NodeFlags.LinkDuplicate | NodeFlags.Reparse | NodeFlags.System | NodeFlags.Offline;
+            if (tree.Modified[node] != 0 && !tree.Has(node, inspect))
+            {
+                CheckLocalPath(path);
+                return new Target(path, tree, node);
+            }
+            var target = Review(path);
+            if (!MatchesScan(target, tree, node)) throw new IOException("This file changed since the scan. Refresh and select it again.");
+            return target;
         }
 
         // A second stream would be unlinked without ever passing through our writer. Inspect the open file,
@@ -144,6 +216,11 @@ namespace Spacetide.Core
             readonly int _passes;
             readonly byte[] _buffer, _readBack;
             readonly RandomNumberGenerator _random;
+            /// <summary>How far the run is, counted on as it writes; null for nobody who asks.</summary>
+            internal FastDelete.Progress Progress;
+            long _counted;
+            /// <summary>The last file it was given stayed although it was written to.</summary>
+            internal bool Damaged { get; private set; }
 
             internal Writer(Method method, int passes, bool verify = false)
             {
@@ -179,22 +256,49 @@ namespace Spacetide.Core
             }
 
             internal void Remove(Target target, CancellationToken stop, Action<int, long> progress = null)
-                => Remove(target.Path, target, null, 0, stop, progress);
+                => Counted(target.Bytes, () => Remove(target.Path, target, null, 0, stop, progress));
 
             internal void RemoveFromScan(FileTree tree, int node, string path, CancellationToken stop)
-                => Remove(path, null, tree, node, stop, null);
+                => Counted(tree.Size[node], () => Remove(path, null, tree, node, stop, null));
+
+            // What is not written of a file that stays is not to come either: the run is that much further all the same.
+            void Counted(long bytes, Action remove)
+            {
+                if (Progress == null || _buffer == null) { remove(); return; }
+                _counted = 0;
+                try { remove(); }
+                finally { Interlocked.Add(ref Progress.Written, bytes * (_passes + (_verify ? 1 : 0)) - _counted); }
+            }
+
+            // (offset: how far this pass is)
+            void Wrote(int pass, long offset, long bytes)
+            {
+                if (Progress == null) return;
+                long all = (pass - 1) * bytes + offset;
+                Progress.Pass = pass;
+                Interlocked.Add(ref Progress.Written, all - _counted);
+                _counted = all;
+            }
+
+            SafeFileHandle Take(string path)
+            {
+                try { return Open(path, DeleteAccess | (_buffer != null ? GenericWrite : 0) | (_verify ? Native.GENERIC_READ : 0), 0); }
+                catch (Win32Exception ex) when (_buffer != null && ex.NativeErrorCode == 5 &&
+                    (File.GetAttributes(@"\\?\" + path) & FileAttributes.ReadOnly) != 0)
+                { throw new IOException("This file is read-only, so it cannot be overwritten.", ex); }
+            }
 
             void Remove(string path, Target target, FileTree tree, int node, CancellationToken stop, Action<int, long> progress)
             {
                 WorkPause.Point(stop);   // between files
                 stop.ThrowIfCancellationRequested();
-                using var h = Open(path, DeleteAccess | (_buffer != null ? GenericWrite : 0) | (_verify ? Native.GENERIC_READ : 0), 0);
+                using var h = Take(path);
                 var current = Inspect(path, h, out var info);
                 if (tree == null ? !target.Same(current) : !MatchesScan(current, tree, node))
                     throw new IOException("The file changed since review. Remove it from the list and add it again.");
-                if ((info.Attributes & Native.FILE_ATTRIBUTE_READONLY) != 0) throw new IOException("This file is read-only.");
                 FileStream stream = null;
-                bool wrote = false;
+                bool wrote = Damaged = false;
+                if (Progress != null) Progress.Now = path;
                 try
                 {
                     if (_buffer != null)
@@ -221,6 +325,7 @@ namespace Spacetide.Core
                                 wrote = true;
                                 stream.Write(_buffer, 0, n);
                                 offset += n;
+                                Wrote(pass, offset, current.Bytes);
                                 progress?.Invoke(pass, offset);
                             }
                             stream.Flush(true);
@@ -228,16 +333,22 @@ namespace Spacetide.Core
                         if (_verify)
                         {
                             expected.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-                            Verify(stream, expected.Hash, stop, offset => progress?.Invoke(_passes + 1, offset));
+                            Verify(stream, expected.Hash, stop, offset =>
+                            {
+                                Wrote(_passes + 1, offset, current.Bytes);
+                                progress?.Invoke(_passes + 1, offset);
+                            });
                         }
                     }
                     stop.ThrowIfCancellationRequested();
-                    byte disposition = 1;
-                    if (!SetFileInformationByHandle(h, 4, ref disposition, 1)) throw new Win32Exception();
+                    if (!ScannedDelete.Unlink(h, (FileAttributes)info.Attributes, out string error)) throw new IOException(error);
                 }
                 catch (Exception ex) when (wrote)
                 {
-                    throw new IOException("Overwriting started. The file may be partly or fully overwritten and still at its path. " + ex.Message, ex);
+                    Damaged = true;
+                    Progress?.Damaged?.Invoke(path, current.Bytes);
+                    throw new IOException("Overwriting started. The file may be partly or fully overwritten and still at its path. " +
+                        (ex is OperationCanceledException ? "The run was stopped before this item was done." : ex.Message), ex);
                 }
                 finally { stream?.Dispose(); }
             }

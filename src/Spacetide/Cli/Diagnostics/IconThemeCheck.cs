@@ -23,16 +23,14 @@ namespace Spacetide.UI
             void Check(bool ok, string message) => report.Add((ok ? "PASS " : "FAIL ") + message);
             Task Draw() => Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle).Task;
             var settings = GetView<SettingsView>("settings");
-            settings.ShowCategory("appearance");
+            settings.ShowCategory("theme");
             await Draw();
             var page = settings.Scroller;
-            RadioButton Option(string name) => Descendants<RadioButton>(page).Single(r => r.IsVisible &&
-                (Equals(r.Content, name) || r.GroupName == "settings-icons" && AutomationProperties.GetName(r) == name));
+            RadioButton Option(string name) => Descendants<RadioButton>(page).Single(r => r.IsVisible && (Equals(r.Content, name) || Equals(r.Tag, name)));
             var tree = AppState.I.Tree;
             var folder = ItemSymbol.ForPath("Sample", true);
             var files = FileTypes.All.Select(ItemSymbol.File).ToArray();
             var charts = Charts.All.Select(c => Visuals.Icon(c.Icon)).ToArray();
-            var shield = Visuals.Icon("ItemShield");
             bool Matches(Geometry shape, string key, IconTheme theme) => shape is GeometryGroup group &&
                 group.Children.Count == 1 && ReferenceEquals(group.Children[0], IconThemes.Sample(theme, key)) && !group.Bounds.IsEmpty;
             foreach (var (theme, colors) in new[] { (IconTheme.Outline, SidebarColors.Multicolor),
@@ -46,12 +44,12 @@ namespace Spacetide.UI
                 var general = Descendants<RadioButton>(settings).Single(b => AutomationProperties.GetAutomationId(b) == "settings-section-general");
                 Check(ReferenceEquals(general.Tag, IconThemes.Sample(theme, "IcCog")), $"{theme} also reaches the Settings category list");
                 Check(Matches(folder.Shape, "ItemFolder", theme) && FileTypes.All.Select((kind, i) =>
-                    Matches(files[i].Shape, "Item" + kind, theme) && ReferenceEquals(files[i], ItemSymbol.File(kind))).All(x => x)
-                    && ReferenceEquals(shield, Visuals.Icon("ItemShield")), $"{theme} updates cached file and folder icons and preserves protection");
+                    Matches(files[i].Shape, "Item" + kind, theme) && ReferenceEquals(files[i], ItemSymbol.File(kind))).All(x => x), $"{theme} updates cached file and folder icons");
                 Check(Charts.All.Select((chart, i) => Matches(charts[i], chart.Icon, theme)).All(x => x), $"{theme} updates every chart shortcut");
                 var home = (System.Windows.Shapes.Path)NavHome.Template.FindName("Ic", NavHome);
                 Check(home.Fill == (colors == SidebarColors.Neutral ? NavHome.Foreground :
                     FindResource(colors == SidebarColors.Accent ? "AccentHover" : "ItemInkDocuments")), $"{colors} sidebar color");
+                CheckIconPlaces(theme, Check);
                 await Task.Delay(250);
                 await Capture(output + "." + theme + ".png");
                 if (theme == IconTheme.SpaceTide) continue;
@@ -63,13 +61,36 @@ namespace Spacetide.UI
                 await Draw();
                 Check(Option(theme.ToString()).IsChecked == true, $"{theme} remains selected after returning to Settings");
             }
+            // the same on every page as it stands, for the icons its markup places
+            ShowUpdate(new UpdateCheck.Release { Version = new Version(9, 0, 0), Page = "" });   // (the title row's note of a newer version, too)
+            var astray = new SortedSet<string>();
+            int beside = 0;
+            foreach (string view in _views.Keys.Concat(new[] { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "clean", "recover", "changes", "drives", "log", "about" }).Distinct().ToArray())
+            {
+                ShowView(view);
+                await Draw();
+                foreach (var sign in Descendants<System.Windows.Shapes.Path>(this).Where(p => p.IsVisible && p.Stretch == Stretch.Uniform && p.ActualWidth > 0))
+                {
+                    double Across(TextBlock t) => Math.Min(Math.Abs(t.TranslatePoint(new Point(), sign).X - sign.ActualWidth), Math.Abs(t.TranslatePoint(new Point(t.ActualWidth, 0), sign).X));
+                    double Down(TextBlock t) => sign.ActualHeight / 2 - t.TranslatePoint(new Point(0, LettersMiddle(t)), sign).Y;
+                    var words = VisualTreeHelper.GetParent(sign) is not Panel panel ? null : Descendants<TextBlock>(panel)
+                        .Where(t => t.IsVisible && t.ActualHeight > 0 && t.ActualHeight < t.FontSize * 1.7 && t.Text.Length > 0 && Across(t) < 24 && Math.Abs(Down(t)) < 6).OrderBy(Across).FirstOrDefault();
+                    if (words == null) continue;
+                    beside++;
+                    if (Math.Abs(Down(words)) > .55) astray.Add($"{view}: {Down(words):+0.0;-0.0} beside \"{words.Text}\"");
+                }
+            }
+            Check(astray.Count == 0, $"On every page the {beside:N0} icons beside words stand on the middle of their letters" + (astray.Count == 0 ? "" : ", but not " + string.Join("; ", astray)));
+            ShowView("settings");
+            await Draw();
             settings.SearchField.Text = "Chomper";
             await Draw();
-            Option("Chomper").IsChecked = true;
-            Option("Moving chomper").IsChecked = true;
+            RadioButton Moving(string group) => Descendants<RadioButton>(page).Single(r => r.IsVisible && r.GroupName.EndsWith(group) && Equals(r.Tag, "Chomper"));
+            var tiles = new[] { Moving("taskanimation"), Moving("progress") };
+            foreach (var tile in tiles) tile.IsChecked = true;
             await Draw();
             var faces = Descendants<Control>(page).Where(c => c.IsVisible && c.Template == FindResource("TaskChomper")).ToArray();
-            Check(faces.Length == 2, "The task and progress previews share the Chomper template");
+            Check(faces.Length == 2 && tiles.All(tile => faces.Count(tile.IsAncestorOf) == 1), "The task and progress choices share the Chomper template");
             foreach (var face in faces)
             {
                 var upper = (RotateTransform)face.Template.FindName("UpperJaw", face);
@@ -93,6 +114,31 @@ namespace Spacetide.UI
             await Capture(output + ".chomper.png");
             report.Add(report.All(line => line.StartsWith("PASS ")) ? "ICON THEMES PASSED" : "ICON THEMES FAILED");
             File.WriteAllLines(output + ".icons.txt", report);
+        }
+
+        /// <summary>From the top of one line of text to the middle between the foot and the head of its capitals.</summary>
+        static double LettersMiddle(TextBlock text) => Math.Round(text.BaselineOffset) - text.FontSize * .35;
+
+        /// <summary>What is drawn of every icon has its middle on the middle of the letters beside it and of the room kept for it, whatever the shape of the sign.</summary>
+        void CheckIconPlaces(IconTheme theme, Action<bool, string> check)
+        {
+            var off = new List<string>();
+            double worst = 0;
+            foreach (string key in IconThemes.Keys)
+            {
+                var row = (StackPanel)V.Button("H", (s, e) => { }, null, key).Content;
+                row.UseLayoutRounding = true;
+                row.Measure(new Size(200, 100));
+                row.Arrange(new Rect(row.DesiredSize));
+                var sign = (System.Windows.Shapes.Path)row.Children[0];
+                var words = (TextBlock)row.Children[1];
+                var ink = sign.TransformToAncestor(row).TransformBounds(sign.RenderedGeometry.Bounds);
+                double left = sign.TranslatePoint(new Point(), row).X, across = ink.X + ink.Width / 2 - left - sign.Width / 2,
+                    down = ink.Y + ink.Height / 2 - words.TranslatePoint(new Point(0, LettersMiddle(words)), row).Y;
+                worst = Math.Max(worst, Math.Max(Math.Abs(across), Math.Abs(down)));
+                if (Math.Abs(across) > .5 || Math.Abs(down) > .5) off.Add($"{key} {across:+0.0;-0.0} {down:+0.0;-0.0}");
+            }
+            check(off.Count == 0, $"{theme}: every icon stands in the middle of its room and on that of the letters beside it, {worst:0.00} units off at most" + (off.Count == 0 ? "" : ": " + string.Join("; ", off)));
         }
     }
 }

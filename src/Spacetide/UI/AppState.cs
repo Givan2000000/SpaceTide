@@ -14,21 +14,21 @@ namespace Spacetide.UI
     public enum ColorMode { Folder, Type, Age }
 
     /// <summary>Process-wide UI state shared by all views (current scan, folder, selection, installed apps).</summary>
-    public sealed class AppState
+    public sealed partial class AppState
     {
         public static readonly AppState I = new AppState();
 
         public FileTree Tree { get; private set; }
+        // The charts can look inside the location without changing the lists or their shared path.
         public int Folder { get; private set; } = -1;
         public int ExploreRoot { get; private set; } = -1;
         internal string BrowseTarget => Tree == null ? null : ExploreRoot >= 0 && ExploreRoot != Tree.Root ?
             Tree.GetPath(ExploreRoot) : Tree.Target;
         internal string FolderTarget => Tree == null ? null : Folder >= 0 && Folder != Tree.Root ? Tree.GetPath(Folder) : Tree.Target;
         internal int NavigationVersion { get; private set; }
-        internal bool CanGoUpFrom(FileTree tree, int node) => tree != null && node != (tree.Source == Tree ? ExploreScope.I.ExploreRoot : tree.Root);
+        internal bool CanGoUpFrom(FileTree tree, int node) => tree != null && node >= 0 && node != tree.Root && (tree.Source != Tree || node != ExploreRoot);
         public int Selected { get; private set; } = -1;
         public readonly Dictionary<string, FileTree> Trees = new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase);
-        readonly Stack<int> _back = new Stack<int>();
 
         public InstalledApps Apps { get; private set; } = InstalledApps.Empty;
         public Task AppsLoading { get; private set; }
@@ -147,14 +147,15 @@ namespace Spacetide.UI
             var sw = System.Diagnostics.Stopwatch.StartNew();
             tree = IgnoredPaths.Current.Apply(tree);
             var previous = Tree;
+            (folder, selection, exploreLocation) = (Now(tree, folder), Now(tree, selection), Now(tree, exploreLocation));
             string scope = previous != null && ExploreRoot >= 0 && ExploreRoot != previous.Root &&
                 tree != null && string.Equals(previous.Target, tree.Target, StringComparison.OrdinalIgnoreCase)
                 ? previous.GetPath(ExploreRoot) : null;
-            var back = previous != null && tree != null && (previous.FullIndex == tree.FullIndex ||
-                previous.LiveSession != null && (tree.LiveSession == previous.LiveSession || tree.Target == previous.Target))
-                ? _back.Reverse().Select(previous.GetPath).ToArray() : null;
+            bool same = previous != null && tree != null && (previous.FullIndex == tree.FullIndex ||
+                previous.LiveSession != null && (tree.LiveSession == previous.LiveSession || tree.Target == previous.Target));
             Tree = tree;
-            _back.Clear();
+            if (same) FollowFolders(previous, tree);
+            else ForgetFolders();
             if (tree != null)
             {
                 // Keep only the most recent set's extra drive indexes, even when Overview remembers several sets.
@@ -172,23 +173,18 @@ namespace Spacetide.UI
                 Apps.Attach(tree);
                 int start = tree.FindByPath(folder ?? tree.RequestedPath);
                 Folder = start >= 0 && tree.IsDir(start) ? start : tree.Root;
-                int root = tree.FindByPath(exploreLocation ?? scope ?? tree.RequestedPath);
+                int root = tree.FindByPath(exploreLocation ?? Now(tree, scope) ?? tree.RequestedPath);
                 if (root < 0 && tree.IsSet && tree.Parts.Length == 1 && tree.ChildCount[tree.Root] == 1)
                 {
                     root = tree.ChildList[tree.ChildStart[tree.Root]];
                     if (Folder == tree.Root) Folder = root;
                 }
-                ExploreRoot = root >= 0 && tree.IsAncestorOrSelf(root, Folder) ? root : tree.Root;
-                if (back != null)
-                    foreach (string path in back)
-                    {
-                        int n = path == previous.RootPath ? tree.Root : tree.FindByPath(path);
-                        if (n >= 0) _back.Push(n);
-                    }
+                ExploreRoot = root >= 0 && tree.IsDir(root) ? root : tree.Root;
+                if (ExploreRoot != tree.Root && !tree.IsAncestorOrSelf(ExploreRoot, Folder)) Folder = ExploreRoot;
             }
             else ExploreRoot = Folder = -1;
             int picked = selection == null || tree == null ? -1 : tree.FindByPath(selection);
-            Selected = picked >= 0 ? picked : Folder;
+            Selected = picked >= 0 && (ExploreRoot == tree.Root || tree.IsAncestorOrSelf(ExploreRoot, picked)) ? picked : Folder;
             long tApps = sw.ElapsedMilliseconds;
             TreeChanged?.Invoke();
             long tTree = sw.ElapsedMilliseconds;
@@ -197,6 +193,17 @@ namespace Spacetide.UI
             SelectionChanged?.Invoke();
             LastSetTreeInfo = $"apps {tApps} ms, tree handlers {tTree - tApps} ms, folder handlers {tFolder - tTree} ms, selection handlers {sw.ElapsedMilliseconds - tFolder} ms";
         }
+
+        (string From, string To) _renamed;
+
+        /// <summary>One item got another name: the next scan of it shows the open folder and the selection under that name.</summary>
+        internal void Follow(string from, string to) => _renamed = (from, to);
+
+        string Now(FileTree tree, string path) => path != null && tree != null && _renamed.From != null && PathScope.IsUnder(path, _renamed.From) &&
+            tree.FindByPath(path) < 0 ? _renamed.To + path.Substring(_renamed.From.Length) : path;
+
+        /// <summary>An item of an earlier scan in this one, also under the name it was just given; -1 where it is gone.</summary>
+        internal int Find(FileTree tree, string path) => tree.FindByPath(Now(tree, path));
 
         internal void ApplyExclusions()
         {
@@ -220,6 +227,50 @@ namespace Spacetide.UI
             if (tree != Tree) tree.TrimWorkingSet();
         }
 
+        /// <summary>Tools changed files at these paths, and the scans held here have taken that in as far as they can: a scan as
+        /// new as the time given knows of it.</summary>
+        internal event Action<IReadOnlyCollection<string>, DateTime> FilesChanged;
+
+        internal void TellChanged(IReadOnlyCollection<string> paths, DateTime since) => FilesChanged?.Invoke(paths, since);
+
+        /// <summary>Takes what a tool deleted off every scan held here, the folders it was in getting smaller at once.</summary>
+        internal async Task TakeOff(IReadOnlyCollection<string> paths)
+        {
+            if (paths.Count == 0) return;
+            // (a scan of a deleted folder itself has nothing left to show)
+            foreach (var held in Trees.Where(held => held.Value != Tree && !held.Value.IsSet && held.Value.RootPath is string root &&
+                paths.Any(path => path.Length <= root.Length && PathScope.IsUnder(root, path))).ToList())
+                Trees.Remove(held.Key);
+            foreach (var tree in Trees.Values.Append(Tree).Where(tree => tree != null && tree.LiveSession == null).Distinct().ToList())
+            {
+                // (very many are looked up beside the window's thread, and again if the scan changed meanwhile)
+                List<int> went;
+                int version;
+                do
+                {
+                    version = tree.Version;
+                    went = paths.Count < 5000 ? NodesOf(tree, paths) : await Task.Run(() => NodesOf(tree, paths));
+                }
+                while (version != tree.Version);
+                if (went.Count == 0) continue;
+                tree.RemoveMany(went);
+                if (tree == Tree) NotifyDataChanged();
+            }
+            TellChanged(paths, DateTime.Now);
+        }
+
+        /// <summary>The paths a scan has, each once: an item inside another of them goes with it.</summary>
+        static List<int> NodesOf(FileTree tree, IReadOnlyCollection<string> paths)
+        {
+            var ids = new HashSet<int>(paths.Select(tree.FindByPath).Where(id => id >= 0 && id != tree.Root && tree.IsAlive(id)));
+            return ids.Where(id =>
+            {
+                for (int a = tree.Parent[id]; a >= 0; a = a == tree.Root ? -1 : tree.Parent[a])
+                    if (ids.Contains(a)) return false;
+                return true;
+            }).ToList();
+        }
+
         internal void RequestFolder(int node)
         {
             var tree = Tree;
@@ -233,8 +284,8 @@ namespace Spacetide.UI
                 root = Tree.ChildList[Tree.ChildStart[root]];
             RequestFolder(root);
             NavigationVersion++;
-            if (ExploreRoot == root && Folder == root && Selected == root && _back.Count == 0) return;
-            _back.Clear();
+            if (ExploreRoot == root && Folder == root && Selected == root && !KnowsFolders) return;
+            ForgetFolders();
             Folder = Selected = ExploreRoot = root;
             FolderChanged?.Invoke();
             SelectionChanged?.Invoke();
@@ -246,32 +297,31 @@ namespace Spacetide.UI
             if (!Tree.IsDir(folder)) folder = Tree.Parent[folder];
             RequestFolder(folder);
             if (folder < 0 || folder == Folder) return;
-            if (ExploreRoot != Tree.Root && !Tree.IsAncestorOrSelf(ExploreRoot, folder))
-            {
-                ExploreRoot = Tree.Root;
-                _back.Clear();
-            }
-            if (pushHistory && Folder >= 0) _back.Push(Folder);
+            if (pushHistory && Folder >= 0) Leave();
+            // An explicit reveal from another page can be outside the current location.
+            if (ExploreRoot != Tree.Root && !Tree.IsAncestorOrSelf(ExploreRoot, folder)) ExploreRoot = Tree.Root;
             NavigationVersion++;
             Folder = folder;
             FolderChanged?.Invoke();
         }
 
-        public bool CanGoBack => _back.Count > 0;
-
-        public void GoBack()
+        /// <summary>Changes the shared location within this scan, keeping the previous one on the way back.</summary>
+        internal void Open(int folder)
         {
-            while (_back.Count > 0)
-            {
-                int f = _back.Pop();
-                if (Tree != null && f < Tree.Count && Tree.IsAlive(f)) { Navigate(f, false); return; }
-            }
+            if (Tree == null || !Tree.IsAlive(folder) || !Tree.IsDir(folder)) return;
+            if (folder == ExploreRoot && Folder == folder) { Select(folder); return; }
+            Leave();
+            RequestFolder(folder);
+            NavigationVersion++;
+            ExploreRoot = Folder = Selected = folder;
+            FolderChanged?.Invoke();
+            SelectionChanged?.Invoke();
         }
 
         public void GoUp()
         {
-            if (Tree == null || Folder < 0 || Folder == ExploreRoot) return;
-            Navigate(Tree.Parent[Folder]);
+            if (Tree == null || ExploreRoot < 0 || ExploreRoot == Tree.Root) return;
+            Open(Tree.Parent[ExploreRoot]);
         }
 
         public void Select(int id)

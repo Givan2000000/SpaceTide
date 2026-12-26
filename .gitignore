@@ -5,6 +5,7 @@ dist/
 *.exe
 *.dll
 *.pdb
+*.obj
 *.msi
 *.zip
 *.user
@@ -12,6 +13,8 @@ dist/
 .vs/
 
 # local test artefacts
+/build/
+/.artifacts/
 selftest/
 selftest-results*.txt
 fixtures*/
@@ -21,7 +24,6 @@ fixtures*/
 *.dmp
 crash.log
 /Data/
-/docs/design/simple-view/
 
 # Local environment and deployment settings
 .wrangler/
@@ -35,18 +37,6 @@ crash.log
 *.p12
 *.pem
 *.key
+SpaceTide.install
 *.snk
 *.pvk
-
-# Private website checkout and distribution files, including copies outside the checkout
-/website
-/spacetide.app
-build-site.ps1
-build-demo.ps1
-demo.patch
-publish.ps1
-shop-test.mjs
-worker.js
-wrangler.json
-wrangler.jsonc
-wrangler.toml

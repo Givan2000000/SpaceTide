@@ -2,34 +2,154 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <UserControl.Resources>
+        <!-- an item's own Pause and Remove: there for the row that is pointed at, or that the keyboard is in, so that a long
+             list is not two columns of buttons; one that is held always offers to go on -->
+        <Style x:Key="ItemPause" TargetType="Button" BasedOn="{StaticResource PeekStop}">
+            <Setter Property="Content" Value="{Binding PauseLabel}" />
+            <Setter Property="Visibility" Value="{Binding ButtonsShown}" />
+            <Setter Property="Tag" Value="{StaticResource IcTaskPause}" />
+            <Setter Property="Opacity" Value="0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Held}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                    <Setter Property="Tag" Value="{StaticResource IcTaskPlay}" />
+                    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ItemRemove" TargetType="Button" BasedOn="{StaticResource PeekStop}">
+            <Setter Property="Content" Value="{Binding RemoveLabel}" />
+            <Setter Property="Visibility" Value="{Binding ButtonsShown}" />
+            <Setter Property="Tag" Value="{StaticResource IcTaskRemove}" />
+            <Setter Property="Opacity" Value="0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="True">
+                    <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
     <!-- one width throughout: the file named below changes many times a second and must not resize the card -->
-    <Border Style="{StaticResource Card}" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28,20" Width="500">
-        <StackPanel>
-            <DockPanel>
-                <Grid Width="28" Height="28">
-                    <Control x:Name="BusySpinner" Style="{StaticResource TaskIndicator}" />
-                    <Path x:Name="BusyPausedMark" Style="{StaticResource TaskPausedMark}" Visibility="Collapsed" />
+    <c:Plate x:Name="BusyBox" Style="{StaticResource PopCard}" Background="{DynamicResource CardBg}" VerticalAlignment="Center" Padding="0" MaxWidth="560" Margin="16">
+        <!-- (in a low window the list of items gives way, never the buttons) -->
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <StackPanel x:Name="Body">
+                <DockPanel Margin="20,12,10,0">
+                    <Grid Width="16" Height="16" Margin="0,1,10,0">
+                        <Control x:Name="BusySpinner" Style="{StaticResource TaskIndicator}" Width="15" Height="15" />
+                        <Path x:Name="BusyPausedMark" Style="{StaticResource TaskPausedMark}" Visibility="Collapsed" />
+                        <Path x:Name="BusyWaitsMark" Style="{x:Static ui:Reading.Shapes}" Data="{StaticResource IcClock}" Fill="{DynamicResource Text2}" Width="15" Height="15" Stretch="Uniform" Visibility="Collapsed" />
+                    </Grid>
+                    <!-- the card goes down into the status line, where the task goes on; a click on it there brings it back -->
+                    <Button x:Name="BusyMinimize" Style="{StaticResource MinimizeButton}" DockPanel.Dock="Right" Margin="10,0,0,0" Visibility="Collapsed"
+                            Click="BusyMinimize_Click" ToolTip="{ui:Tr 'Put away into the bar at the bottom of the window. The task goes on, and a click on it there brings this back.'}" />
+                    <TextBlock x:Name="BusyText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <!-- what the task does, in a sentence: the card is the long view of it, its row in the status line the short one -->
+                <TextBlock x:Name="BusyAbout" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="20,6,20,0" Visibility="Collapsed" />
+                <!-- how far, how long still, how fast; while nobody can know how far, the time it has taken -->
+                <DockPanel x:Name="BusyFigures" Margin="20,8,20,0" Height="34">
+                    <TextBlock x:Name="BusySpeed" DockPanel.Dock="Right" FontSize="14.5" VerticalAlignment="Bottom" Margin="14,0,0,4" />
+                    <TextBlock x:Name="BusyPercent" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Bottom" />
+                    <TextBlock x:Name="BusySpentLarge" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Bottom" ToolTip="{ui:Tr 'Time spent so far'}" />
+                    <!-- paused, the card says so where the time left was -->
+                    <ContentControl x:Name="BusyPausedBadge" Style="{StaticResource PausedBadge}" VerticalAlignment="Bottom" Margin="14,0,0,4" Visibility="Collapsed" />
+                    <TextBlock x:Name="BusyTime" FontSize="14.5" VerticalAlignment="Bottom" Margin="14,0,0,4" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <Grid x:Name="BusyBar" Margin="0,8,0,0">
+                    <ProgressBar x:Name="BusyProgress" VerticalAlignment="Center" Margin="20,2" Maximum="1" IsIndeterminate="True" />
+                    <c:SpeedStrip x:Name="BusySpeeds" Height="60" Visibility="Collapsed" />
                 </Grid>
-                <Button x:Name="BusyCancel" DockPanel.Dock="Right" Content="{ui:Tr 'Cancel'}" Margin="8,0,0,0" MinWidth="90" Visibility="Collapsed" Click="BusyCancel_Click" />
-                <!-- the same round Pause as the task's row in the footer (Play while paused); greyed, saying why, for a task
-                     that cannot pause.  (The card is as much wider as the button is: the line keeps its room.) -->
-                <ToggleButton x:Name="BusyPause" Style="{StaticResource TaskPauseToggle}" DockPanel.Dock="Right" Content="{ui:Tr 'Pause'}" Margin="12,0,0,0" Visibility="Collapsed"
-                              Checked="BusyPause_Toggled" Unchecked="BusyPause_Toggled" />
-                <TextBlock x:Name="BusyText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="14,0,0,0" VerticalAlignment="Center" FontSize="14" TextTrimming="CharacterEllipsis" />
+                <DockPanel Margin="20,8,20,0">
+                    <c:Took x:Name="BusySpent" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="14,0,0,0" ToolTip="{ui:Tr 'Time spent so far'}" />
+                    <!-- Cleanup and moves report the current path on a second line. -->
+                    <TextBlock x:Name="BusyNames" DockPanel.Dock="Left" MinHeight="36" LineHeight="19" Foreground="{DynamicResource Text2}" Visibility="Collapsed" />
+                    <TextBlock x:Name="BusyValues" MinHeight="36" LineHeight="19" Margin="14,0,0,0" Visibility="Collapsed" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="BusyDetail" MinHeight="36" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <!-- the thing that is worked on right now, as a bar: a file by the pieces it lies in, or a drive with a mark where something was found -->
+                <c:PartsBar x:Name="BusyParts" Height="10" Margin="20,10,20,0" Visibility="Collapsed" />
+                <TextBlock x:Name="BusyPartsText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{DynamicResource Text2}" Margin="20,6,20,0"
+                           Visibility="{Binding Visibility, ElementName=BusyParts}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <!-- the picked items, when a task works through more than one: each can be held back or removed while the
+                 others go on, and the bar above follows -->
+            <DockPanel x:Name="BusyItemsBox" Grid.Row="1" Visibility="Collapsed" Margin="0,12,0,0">
+                <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,2" Padding="20,5,20,6">
+                    <TextBlock x:Name="BusyItemsText" Foreground="{DynamicResource Text2}" />
+                </Border>
+                <ItemsControl x:Name="BusyItems" Focusable="False" MaxHeight="252" VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+                    <ItemsControl.Template>
+                        <ControlTemplate TargetType="ItemsControl">
+                            <ScrollViewer Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <ItemsPresenter />
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid x:Name="Row" Height="28" Background="Transparent">
+                                <!-- how far this one is, behind its row -->
+                                <Border x:Name="Far" Background="{DynamicResource AccentSoft}" Visibility="{Binding BarShown}" Margin="0,0,0,1" IsHitTestVisible="False">
+                                    <Border.RenderTransform><ScaleTransform ScaleX="{Binding Fraction, Mode=OneWay}" /></Border.RenderTransform>
+                                </Border>
+                                <Border x:Name="Veil" Background="{DynamicResource HoverOverlay}" Visibility="Collapsed" IsHitTestVisible="False" />
+                                <Grid Margin="20,0,14,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" MinWidth="210" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="Name" Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="State" Grid.Column="2" Text="{Binding State}" Foreground="{DynamicResource Text2}" Margin="16,0,0,0" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="10,0,0,0">
+                                        <Button Style="{StaticResource ItemPause}" Click="ItemPause_Click" />
+                                        <Button Style="{StaticResource ItemRemove}" Margin="6,0,0,0" Click="ItemRemove_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Mark}" Value="Held"><Setter TargetName="State" Property="Foreground" Value="{DynamicResource Text}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding Mark}" Value="Done"><Setter TargetName="State" Property="Foreground" Value="{DynamicResource Success}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding Mark}" Value="Failed"><Setter TargetName="State" Property="Foreground" Value="{DynamicResource DangerText}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding Mark}" Value="Off"><Setter TargetName="Name" Property="Foreground" Value="{DynamicResource Muted}" /></DataTrigger>
+                                <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Veil" Property="Visibility" Value="Visible" /></Trigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </DockPanel>
-            <DockPanel Margin="0,12,0,0">
-                <!-- paused, the bar says so where it stopped -->
-                <ContentControl x:Name="BusyPausedBadge" Style="{StaticResource PausedBadge}" Margin="0,0,8,0" Visibility="Collapsed" />
-                <TextBlock x:Name="BusyTime" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                <TextBlock x:Name="BusyPercent" DockPanel.Dock="Right" MinWidth="34" TextAlignment="Right" Style="{StaticResource Caption}" Margin="8,0,0,0" />
-                <ProgressBar x:Name="BusyProgress" VerticalAlignment="Center" Maximum="1" IsIndeterminate="True" />
-            </DockPanel>
-            <!-- Cleanup and moves report the current path on a second line. -->
-            <TextBlock x:Name="BusyDetail" MinHeight="32" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Style="{StaticResource Caption}" Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
-            <!-- the thing that is worked on right now, as a bar: a file by the pieces it lies in, or a drive with a mark where something was found -->
-            <c:PartsBar x:Name="BusyParts" Height="10" Margin="0,14,0,0" Visibility="Collapsed" />
-            <TextBlock x:Name="BusyPartsText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Style="{StaticResource Caption}" Margin="0,6,0,0"
-                       Visibility="{Binding Visibility, ElementName=BusyParts}" TextTrimming="CharacterEllipsis" />
-        </StackPanel>
-    </Border>
+            <Border x:Name="BusyFoot" Grid.Row="2" Style="{StaticResource PopFoot}" Margin="0,12,0,0">
+                <DockPanel LastChildFill="False">
+                    <Button x:Name="BusyCancel" Style="{StaticResource TaskStopWord}" DockPanel.Dock="Right" Content="{ui:Tr 'Cancel'}" Margin="8,0,0,0" Visibility="Collapsed" Click="BusyCancel_Click" />
+                    <Button x:Name="BusyStart" Style="{StaticResource TaskStopWord}" Tag="{StaticResource IcTaskPlay}" DockPanel.Dock="Right" Content="{ui:Tr 'Start now'}" Margin="14,0,0,0" Visibility="Collapsed" Click="BusyStart_Click" />
+                    <ToggleButton x:Name="BusyPause" Style="{StaticResource TaskPauseWord}" DockPanel.Dock="Right" Content="{ui:Tr 'Pause'}" Margin="14,0,0,0" Visibility="Collapsed"
+                                  Checked="BusyPause_Toggled" Unchecked="BusyPause_Toggled" />
+                    <c:VerifyAfterBox x:Name="VerifyAfter" Style="{StaticResource {x:Type CheckBox}}" Visibility="Collapsed" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
+        </Grid>
+    </c:Plate>
 </UserControl>

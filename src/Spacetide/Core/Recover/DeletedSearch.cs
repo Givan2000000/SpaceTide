@@ -43,6 +43,14 @@ namespace Spacetide.Core.Recover
 
         internal static DeletedSearch Open(VolumeInfo vol, CancellationToken ct, out string why, DeletedSearchProgress progress)
         {
+            string reason = null;
+            var found = StuckCalls.Guard(ct, _ => Search(vol, ct, out reason, progress));
+            why = reason;
+            return found;
+        }
+
+        static DeletedSearch Search(VolumeInfo vol, CancellationToken ct, out string why, DeletedSearchProgress progress)
+        {
             why = null;
             var sw = Stopwatch.StartNew();
             var s = new DeletedSearch { Bridge = vol.SeekPenalty == true ? 0 : 64 << 10, AtOnce = vol.SeekPenalty == false ? ReadsAtOnceSsd : ReadsAtOnce };
@@ -92,6 +100,7 @@ namespace Spacetide.Core.Recover
             catch (Exception ex) when (ex is ScanException || ex is IOException)
             {
                 s.Dispose();
+                ct.ThrowIfCancellationRequested();
                 why = ex.Message;
                 return null;
             }
@@ -213,7 +222,7 @@ namespace Spacetide.Core.Recover
         /// through the runs in use between holes was to save those waits; timed on that disk, it does not: one stretch
         /// after another, 394 s for the 10 GB reading along up to a megabyte against 241 s reading along nothing (each
         /// read 10.7 ms instead of 5.5 - a hard disk reads ahead of its own accord); four at once 222 s either way, and
-        /// 235 and 319 s reading along up to 64 and 256 KB (docs/how-it-works.md).  So a hard disk reads along nothing
+        /// 235 and 319 s reading along up to 64 and 256 KB.  So a hard disk reads along nothing
         /// (one cluster).  A drive without moving parts loses nothing by a new read either; there short runs are read
         /// along, as they cost it nothing.  Made-up drives (the tests) read along 256 KB, so that the reading along is
         /// tried.

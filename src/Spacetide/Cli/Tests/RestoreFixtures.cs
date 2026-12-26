@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Spacetide.Core.Duplicates;
+using Spacetide.Core.Organize;
 using Spacetide.Core.Recover;
 using Spacetide.Core.Scanning;
 using NtfsLab = Spacetide.Cli.RecoverFixtures.NtfsLab;
@@ -255,8 +256,19 @@ namespace Spacetide.Cli
             check(Judge("passes.jpg", passes.ToArray()) == Proof.Structure && Judge("passes.jpg", passes.Take(firstPass).ToArray()) == Proof.Partly && Judge("passes.jpg", passes.Take(firstPass - 5).ToArray()) == Proof.Partly,
                   "a JPEG stored in several passes is whole only with its end mark: cut after the first pass it is not called complete, but there in part");
 
+            // text as programs end it and mark it up; and text whose last few bytes were erased
+            byte[] Rtf(params byte[] tail) => Encoding.ASCII.GetBytes(@"{\rtf1\ansi ").Concat(SampleFiles.Text(73, 9000)).Concat(new[] { (byte)'}' }).Concat(tail).ToArray();
+            var erasedEnd = Encoding.ASCII.GetBytes(@"{\rtf1\ansi ").Concat(SampleFiles.Text(74, 3 * 4096)).Take(2 * 4096 + 2).ToArray();
+            erasedEnd[8192] = erasedEnd[8193] = 0;
+            check(Judge("letter.rtf", Rtf()) == Proof.Structure && Judge("letter.rtf", Rtf(0)) == Proof.Structure && Judge("old.txt", SampleFiles.Text(73, 9000).Concat(new byte[] { 0x1A }).ToArray()) == Proof.Structure &&
+                  Judge("build.log", Encoding.ASCII.GetBytes("\u001b[32mok\u001b[0m 12 tests\r\n\u001b[31mfailed\u001b[0m none\r\n")) == Proof.Structure,
+                  "text is whole with the zero Windows' own text boxes put at its end, with the end mark of old programs, and with the colours of a build's log in it");
+            check(new[] { Rtf(0, 0, 0), Rtf(1), erasedEnd }.All(b => Judge("letter.rtf", b) == Proof.Partly),
+                  "text with several zeros at its end, or whose last cluster is blank, is still not called whole");
+
             check(Recovery.Safe("a<b>:c?.txt") == "a_b__c_.txt" && Recovery.Safe("CON.txt") == "_CON.txt" && Recovery.Safe("lpt1") == "_lpt1" && Recovery.Safe("trailing. ") == "trailing" &&
-                  Recovery.Safe("") == "_" && Recovery.Safe(new string('x', 300) + ".jpg").Length == 200 && Recovery.Safe(new string('x', 300) + ".jpg").EndsWith(".jpg"),
+                  Recovery.Safe("") == "_" && Recovery.Safe(new string('x', 300) + ".jpg").Length == 200 && Recovery.Safe(new string('x', 300) + ".jpg").EndsWith(".jpg") &&
+                  Recovery.Safe(new string('x', 199) + " and more") == new string('x', 199) && Recovery.Safe(new string('x', 195) + "\U0001F600 more.jpg") == new string('x', 195) + ".jpg",
                   "a name out of a deleted record is made one Windows takes before a file is written under it");
         }
 
@@ -407,15 +419,20 @@ namespace Spacetide.Cli
                 var restored = want.Keys.ToDictionary(k => k, k => Recovery.Restore(d, at[k], cs, scan.Read, dir));
                 var bad = whole.Where(k => !SameFile(restored[k].Path, original[k])).ToList();
                 bool places = restored["picture.png"].Path == Path.Combine(dir, "Docs", "picture.png") &&
-                              restored["lost and found.txt"].Path == Path.Combine(dir, "(folder not known)", "lost and found.txt") &&
+                              restored["lost and found.txt"].Path == Path.Combine(dir, "Original folder unknown", "lost and found.txt") &&
                               restored["padded.bin"].Path == Path.Combine(dir, Recovery.NotCheckedFolder, "Docs", "padded.bin");
                 bool times = File.GetLastWriteTimeUtc(restored["picture.png"].Path).ToFileTimeUtc() == d.Modified[at["picture.png"]];
-                check(bad.Count == 0 && places && times, $"NTFS: restored, the {whole.Count} files hold the bytes they had, lie under the folders they were in (or under \"folder not known\"; the one that cannot be checked under \"{Recovery.NotCheckedFolder}\", apart from the complete ones), and have their dates back" +
+                check(bad.Count == 0 && places && times, $"NTFS: restored, the {whole.Count} files hold the bytes they had, lie under the folders they were in (or under \"Original folder unknown\"; the one that cannot be checked under \"{Recovery.NotCheckedFolder}\", apart from the complete ones), and have their dates back" +
                                                          (bad.Count == 0 ? "" : " - not the same: " + string.Join(", ", bad)) + (places ? "" : " - not where expected: " + restored["picture.png"].Path));
                 var gone = want.Where(kv => kv.Value > Proof.NoCheck).Select(kv => kv.Key).ToList();
                 var left = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
                 check(gone.All(k => restored[k].Path == null) && left.Length == whole.Count && !left.Any(f => f.EndsWith(".part")),
                       $"NTFS: of the {gone.Count} that are erased, written over, there only in part or not readable nothing is written unless asked for - no empty or half file is left behind ({left.Length} files in the folder)");
+
+                string nothing = Path.Combine(dir, "nothing given back");
+                foreach (string k in gone) Recovery.Restore(d, at[k], cs, scan.Read, nothing);
+                check(!Directory.Exists(nothing) || Directory.GetFileSystemEntries(nothing).Length == 0,
+                      "NTFS: nor are the folders they were in made for nothing: restored into a folder of their own, they leave it empty");
 
                 // A file that lost a cluster to another file is read around it, when the map of clusters in use is given.
                 var around = Recovery.Examine(d, at["shared.txt"], cs, scan.Read, scan.Bits);
@@ -441,6 +458,24 @@ namespace Spacetide.Cli
                       $"NTFS: asked for, what is left of the two is written into \"{Recovery.NotCompleteFolder}\", apart from the complete files, with a note that says what is missing of each: the archive anew from " +
                       "its entries that are whole (it unpacks to its check sums), the text with a line where a cluster is gone - and nothing of the file that took that cluster. Of the one written over, nothing is written" +
                       (apartOk ? "" : $" - not where expected: {part1.Path}, {part2.Path}, {none.Path} ({part1.What}; {part2.What})") + (archiveOk ? "" : " - the archive is not right") + (textOk ? "" : " - the text is not right"));
+                // ... as it is first read: known not to be whole, it is not read once to be weighed and once more to be written
+                long clustersRead = 0;
+                ClusterRead counted = (c, n, into) => { clustersRead += n; return scan.Read(c, n, into); };
+                int Clusters(string k) => (original[k].Length + cs - 1) / cs;
+                string once = Path.Combine(dir, "read once");
+                var half1 = Recovery.Restore(d, at["torn.docx"], cs, counted, once, true, scan.Bits, null, null, seen["torn.docx"]);
+                long tornRead = clustersRead;
+                clustersRead = 0;
+                var half2 = Recovery.Restore(d, at["shared.txt"], cs, counted, once, true, scan.Bits, null, null, around);
+                check(half1.Proof == Proof.Partly && SameFile(half1.Path, archive) && half2.Proof == Proof.Partly && SameFile(half2.Path, text) &&
+                      tornRead == Clusters("torn.docx") && clustersRead == Clusters("shared.txt") - 1,
+                      $"NTFS: the same two written the way the page does are the same files, each read from the drive once ({tornRead} and {clustersRead} clusters)");
+                if (Directory.Exists(once)) Directory.Delete(once, true);
+                // (a PC with Windows' own setting for long paths takes them only in the form without a limit)
+                string far = Path.Combine(dir, string.Join("\\", Enumerable.Repeat("a folder of a long name, and more in it", 7)));
+                var deep = new[] { 1, 2 }.Select(n => Recovery.Restore(d, at["picture.png"], cs, scan.Read, far).Path).ToArray();
+                check(deep.All(path => path?.Length > 260 && File.ReadAllBytes(Organizer.Long(path)).SequenceEqual(original["picture.png"])) && deep[0] != deep[1] &&
+                      !Directory.EnumerateFiles(Organizer.Long(far), "*.part").Any(), "a file whose path becomes longer than Windows' usual limit is restored, and a second one beside it");
                 var again = Recovery.Restore(d, at["picture.png"], cs, scan.Read, dir);
                 check(again.Path == Path.Combine(dir, "Docs", "picture (2).png") && SameFile(again.Path, original["picture.png"]) && SameFile(restored["picture.png"].Path, original["picture.png"]),
                       "NTFS: restoring never overwrites - a second copy gets \" (2)\"");
@@ -448,7 +483,9 @@ namespace Spacetide.Cli
                 string race = Path.Combine(dir, "simultaneous"), other = Path.Combine(race, "Docs", "picture.png");
                 var second = Recovery.Restore(d, at["picture.png"], cs, scan.Read, race, wrote: n =>
                 {
-                    if (n == -1) File.WriteAllText(other, "first copy");
+                    if (n != -1) return;
+                    Directory.CreateDirectory(Path.GetDirectoryName(other));
+                    File.WriteAllText(other, "first copy");
                 });
                 check(second.Path == Path.Combine(race, "Docs", "picture (2).png") && SameFile(second.Path, original["picture.png"]) &&
                       File.ReadAllText(other) == "first copy", "a name taken during restore keeps both completed files");
@@ -1426,6 +1463,46 @@ namespace Spacetide.Cli
                   ranges[0].Start == 2 * cs && ranges[0].End == 5 * cs && ranges[1].Start == 11 * cs && ranges[1].End == d.Written[i] &&
                   got.Path != null && SameFile(got.Path, bytes) && File.ReadAllText(note).Contains(ranges[1].ToString()),
                   "named-file salvage: three unreadable clusters in the middle and one at the end leave all other original bytes intact. The file map and saved note stop at its last initialized byte");
+            var noMap = Recovery.Examine(d, i, cs, read, (first, into) => 0);
+            check(noMap.Proof == Proof.NotRead && noMap.What.Contains("could not be read"),
+                  "a file is not called another file's because the map of clusters in use could not be read: that is what is said (" + noMap.What + ")");
+
+            // A failing drive can take seconds over each read that fails: one bad cluster in four megabytes costs three.
+            const int many = 1024, bad = 700;
+            int failed = 0, reads = 0;
+            ClusterRead worn = (c, n, into) =>
+            {
+                reads++;
+                if (c <= bad && bad < c + n) { failed++; return false; }
+                for (int k = 0; k < n; k++) SampleFiles.Random((int)c + k, 16).CopyTo(into, k * cs);
+                return true;
+            };
+            var large = new DeletedFiles { Root = "X:", Folders = new List<string> { "X:" }, FolderDeleted = new List<bool> { false } };
+            int whole = large.Add(43, 0, 0, large.StoreName(name), name.Length, many * cs, many * cs, 0, 0, 1, 0, DeletedFiles.Clusters);
+            large.BeginRuns(whole);
+            large.AddRun(whole, 0, many);
+            bool rest = true;
+            using (var s = new DeletedStream(large, whole, cs, worn, null, allowGaps: true))
+            {
+                var one = new byte[cs];
+                for (int k = 0; k < many; k++)
+                {
+                    int filled = 0;
+                    for (int n; filled < cs && (n = s.Read(one, filled, cs - filled)) > 0;) filled += n;
+                    rest &= filled == cs && one.Take(16).SequenceEqual(k == bad ? new byte[16] : SampleFiles.Random(k, 16));
+                }
+                check(rest && s.Unreadable == 1 && failed == 3, $"a file of 1,024 clusters with one bad cluster is read around it with three reads that fail ({failed} of {reads})");
+            }
+            failed = reads = 0;
+            var search = FreeSpace.Search(cs, 0, many, (c, into) => Math.Min(into.Length * 8L, many - c), (c, n, into) =>
+            {
+                reads++;
+                if (c <= bad && bad < c + n) { failed++; return false; }
+                Array.Clear(into, 0, n * cs);
+                return true;
+            }, null, System.Threading.CancellationToken.None);
+            check(search.UnreadableClusters == 1 && !search.Stopped && search.ClustersRead == many - 1 + 1 && failed == 3,
+                  $"free space: ... and so is free space of the same size ({failed} of {reads}; {search.ClustersRead:N0} clusters gone through)");
         }
 
         static void OverlappingRuns(Action<bool, string> check)
@@ -1482,6 +1559,17 @@ namespace Spacetide.Cli
             d.Classify(Map);
             check(d.NotItsOwn(target, Map).SequenceEqual(new long[] { 10, 11 }),
                 "crowded extents still exclude later-owned bytes when a file is examined");
+
+            d = new DeletedFiles();
+            target = File(1, 0, 100);
+            for (int k = 0; k < 20; k++) File(2 + k, 40, 10);
+            d.Classify(Map);
+            check(d.TakenLater[target] == 10 && Recovery.WhyNot(d, target, true) == null,
+                $"ten clusters that twenty later files had one after another are ten clusters: the other ninety of the file are still looked for ({d.TakenLater[target]} lost)");
+            bool said = false;
+            try { d.NotItsOwn(target, (first, into) => 0); }
+            catch (IOException) { said = true; }
+            check(said, "a map of clusters in use that ends too early is an error, not a file whose clusters are all another's");
         }
 
         static void DamageRanges(Action<bool, string> check)
@@ -1724,7 +1812,11 @@ namespace Spacetide.Cli
             File.WriteAllBytes(takenWas, new byte[3]);                                        // a file of that name is there now
             Note("DDDDDD.txt", 10, Path.Combine(home, "gone.txt"));                          // its contents are no longer in the bin
 
-            var items = RecycleBinList.ReadFolder(bin).Items.ToDictionary(i => i.Original, StringComparer.OrdinalIgnoreCase);
+            Note("EEEEEE.txt", 10, home + "\\da\"mag|ed.txt");                       // no path Windows takes: a damaged note
+
+            var read = RecycleBinList.ReadFolder(bin);
+            check(read.Items.Count == 4 && read.Unreadable == 1, "Recycle Bin: a damaged note, whose path Windows cannot have written, is counted as one that cannot be read, and the others are listed");
+            var items = read.Items.ToDictionary(i => i.Original, StringComparer.OrdinalIgnoreCase);
             bool a = RecycleBinList.PutBack(items[letterWas], out string whyA);
             bool b = RecycleBinList.PutBack(items[albumWas], out string whyB);
             bool c = RecycleBinList.PutBack(items[takenWas], out string whyC);
@@ -1735,6 +1827,10 @@ namespace Spacetide.Cli
                   "Recycle Bin: a folder is put back with everything in it" + (b ? "" : " - " + whyB));
             check(!c && File.ReadAllBytes(takenWas).Length == 3 && File.Exists(Path.Combine(bin, "$RCCCCCC.txt")) && File.Exists(Path.Combine(bin, "$ICCCCCC.txt")),
                   "Recycle Bin: nothing is overwritten - where a file of that name is there now, the item stays in the bin (" + whyC + ")");
+            bool k = RecycleBinList.PutBack(items[takenWas], true, out string takenAt, out string whyK);
+            check(k && whyK == null && takenAt == Path.Combine(home, "taken (2).txt") && File.ReadAllBytes(takenAt).Length == 10 &&
+                  File.ReadAllBytes(takenWas).Length == 3 && !File.Exists(Path.Combine(bin, "$RCCCCCC.txt")) && !File.Exists(Path.Combine(bin, "$ICCCCCC.txt")),
+                  "Recycle Bin: Keep both puts an item whose name is taken back beside that one as \"taken (2).txt\", the file there untouched" + (k ? "" : " - " + whyK));
             check(!e && !File.Exists(Path.Combine(home, "gone.txt")), "Recycle Bin: an item whose contents are gone is not put back as an empty file (" + whyE + ")");
         }
     }

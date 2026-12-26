@@ -1,7 +1,11 @@
 This file makes SpaceTide portable.
 
-While portable.txt sits beside SpaceTide.exe, SpaceTide keeps its settings and data (saved scans, history) in a
-Data folder beside it, made the first time it starts. If that folder cannot be made there, such as on a read-only
-drive, SpaceTide uses the normal location instead: %LOCALAPPDATA%\SpaceTide.
+SpaceTide saves language, appearance, chart and layout choices and reusable Rename presets in
+SpaceTide.preferences.ini beside the program. Review custom rule text before sharing it.
+Keep that file with the app when you update or change computers. If the folder is read-only, use Export under
+Settings > History and data to save preferences elsewhere.
 
-Delete this file to use the normal location.
+Saved scans, history, schedules and PC settings stay in %LOCALAPPDATA%\SpaceTide for this Windows user.
+Explorer Paste is optional on each PC. See README.txt to import older data.
+
+To use only local settings, close SpaceTide and move both this file and SpaceTide.preferences.ini elsewhere.

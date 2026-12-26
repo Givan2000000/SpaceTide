@@ -1,0 +1,107 @@
+<UserControl x:Class="Spacetide.UI.Views.FolderCompare"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <UserControl.Resources>
+        <Style x:Key="Quiet" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <DockPanel>
+                <Button x:Name="CopyBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" VerticalAlignment="Center" Click="Copy_Click" />
+                <Button x:Name="DeleteBtn" DockPanel.Dock="Right" Style="{StaticResource Danger}" ContentTemplate="{StaticResource MainMenu}" VerticalAlignment="Center" Margin="0,0,10,0" Click="Delete_Click"
+                        ToolTip="{ui:Tr 'They are compared byte for byte first. Nothing is deleted before you confirm it on the Delete page.'}" />
+                <Button x:Name="CheckBtn" DockPanel.Dock="Right" Style="{StaticResource StripButton}" Content="{ui:Tr 'Check contents'}" Click="Check_Click" Margin="0,0,10,0" ToolTip="{ui:Tr 'Read the files that were compared only by name, size and last change'}" />
+                <c:ChosenCard x:Name="Same" Margin="0,0,12,0" />
+            </DockPanel>
+        </Border>
+        <c:Pane>
+            <DockPanel>
+            <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                <c:OneLine>
+                    <ContentControl x:Name="States" Focusable="False" VerticalAlignment="Center" />
+                    <Button x:Name="ColumnsButton" c:OneLine.Drop="2" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                            ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                    <Button c:OneLine.Drop="1" Style="{StaticResource Chip}" HorizontalAlignment="Right" Content="{ui:Tr 'Open both'}" ToolTip="{ui:Tr 'Open both in File Explorer'}" Click="Open_Click" />
+                </c:OneLine>
+            </c:ListTop>
+            <c:ListFoot>
+                <c:OneLine>
+                    <TextBlock x:Name="AlikeText" Style="{StaticResource ListFact}"
+                               ToolTip="{ui:Tr 'Alike is how much of the two folders is the same, by size. A file that is in both counts once.'}" />
+                    <c:Took x:Name="Spent" c:OneLine.Drop="1" VerticalAlignment="Center" />
+                </c:OneLine>
+            </c:ListFoot>
+            <DockPanel x:Name="Parts" DockPanel.Dock="Top" Height="26" />
+            <Grid x:Name="Heads" DockPanel.Dock="Top" Height="38" Margin="21,0,0,0" HorizontalAlignment="Left">
+                <Grid.ColumnDefinitions><ColumnDefinition x:Name="LeftHead" /><ColumnDefinition x:Name="SwapHead" /><ColumnDefinition x:Name="RightHead" /></Grid.ColumnDefinitions>
+                <DockPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <c:ItemIcon x:Name="LeftIcon" Margin="0,0,8,0" />
+                    <TextBlock x:Name="LeftAbout" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="12,0,0,0" />
+                    <c:PathText x:Name="LeftPath" NameWeight="SemiBold" />
+                </DockPanel>
+                <Button Grid.Column="1" Style="{StaticResource Chip}" HorizontalAlignment="Left" Content="{ui:Tr 'Swap'}" ToolTip="{ui:Tr 'Show the left folder at the right and the right one at the left'}" Click="Swap_Click" />
+                <DockPanel Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <c:ItemIcon x:Name="RightIcon" Margin="0,0,8,0" />
+                    <TextBlock x:Name="RightAbout" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="12,0,0,0" />
+                    <c:PathText x:Name="RightPath" NameWeight="SemiBold" />
+                </DockPanel>
+            </Grid>
+            <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+            <Grid>
+                <ListView x:Name="List" SelectionMode="Extended" MouseDoubleClick="List_MouseDoubleClick" ContextMenuOpening="List_ContextMenuOpening" AutomationProperties.Name="{ui:Tr 'Files of both folders'}">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource BarRow}">
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn x:Name="LeftName" Header="{ui:Tr 'Name'}" Width="300">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DockPanel><c:ItemIcon Symbol="{Binding LeftIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Left, Mode=OneWay}" /></DockPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="LeftSize" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                                <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding LeftSize, Mode=OneWay}" HorizontalAlignment="Right" /></DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="LeftDate" Header="{ui:Tr 'Last change'}" Width="150">
+                                <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding LeftDate, Mode=OneWay}" Style="{StaticResource Quiet}" /></DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="StateColumn" Header="{ui:Tr 'Left and right'}" Width="130">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" ToolTip="{Binding StateTip, Mode=OneWay}">
+                                            <TextBlock Text="{Binding Sign, Mode=OneWay}" ui:Visuals.Ink="{Binding SignInk, Mode=OneWay}" Width="20" />
+                                            <TextBlock Text="{Binding State, Mode=OneWay}" ui:Visuals.Ink="{Binding StateInk, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="RightName" Header="{ui:Tr 'Name'}" Width="300">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DockPanel><c:ItemIcon Symbol="{Binding RightIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Right, Mode=OneWay}" /></DockPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="RightSize" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                                <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding RightSize, Mode=OneWay}" HorizontalAlignment="Right" /></DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="RightDate" Header="{ui:Tr 'Last change'}" Width="150">
+                                <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding RightDate, Mode=OneWay}" Style="{StaticResource Quiet}" /></DataTemplate></GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+                <c:NoMatches x:Name="NoneListed" />
+            </Grid>
+            </DockPanel>
+        </c:Pane>
+    </DockPanel>
+</UserControl>

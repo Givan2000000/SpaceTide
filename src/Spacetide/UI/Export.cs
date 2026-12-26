@@ -51,12 +51,12 @@ namespace Spacetide.UI
             => WriteChecked(view, version, file, stop,
                 temp => WriteReport(view, folder, temp, CsvScope.FilesAndFolders, includeEmpty, stop));
 
-        internal static int WriteMatches(FileTree tree, int version, Func<CancellationToken, List<int>> readAll,
+        internal static int WriteMatches(FileTree tree, int version, Func<CancellationToken, IList<int>> readAll,
             int expected, string file, CancellationToken stop)
             => WriteChecked(tree, version, file, stop, temp =>
             {
                 var matches = readAll(stop);
-                if (matches.Count != expected) throw new IOException("The results changed. Export the updated results again.");
+                if (matches.Count != expected) throw new IOException(Words.Get("The results changed. Export the updated results again."));
                 return WriteFileRows(tree, matches, temp, stop);
             });
 
@@ -67,9 +67,9 @@ namespace Spacetide.UI
             void Check()
             {
                 stop.ThrowIfCancellationRequested();
-                if (source.LiveSession != null) throw new IOException("Wait for the scan to finish.");
+                if (source.LiveSession != null) throw new IOException(Words.Get("Wait for the scan to finish."));
                 if (view.Version != version || source.Version != sourceVersion)
-                    throw new IOException("The scan or filters changed. Export the updated results again.");
+                    throw new IOException(Words.Get("The scan or filters changed. Export the updated results again."));
             }
             int rows = 0;
             Views.ExploreView.WriteExport(file, temp =>

@@ -27,16 +27,51 @@ namespace Spacetide.UI.Views
         {
             if (StillRunning()) return;
             var protect = Protect();
-            Change((list, ct) => Added(list, files, Array.Empty<string>(), false, protect.Files, ct, protectDirectory: protect.Folders));
-            FocusRules();
+            Change((list, ct) => Joined(list, all => Added(all, files, Array.Empty<string>(), false, protect.Files, ct, protectDirectory: protect.Folders), ct),
+                read: new PreviewRead());
+            FocusAdded();
         }
 
         internal void Take(FileTree tree, IList<int> nodes)
         {
             if (StillRunning()) return;
             var protect = Protect();
-            Change((list, ct) => list.AddScanned(tree, nodes, protect.Files, protect.Folders, ct));
-            FocusRules();
+#if TESTS
+            if (BeforeFolderForTest is Action wait)
+            {
+                var check = protect.Files;
+                protect.Files = path => { wait(); return check(path); };
+            }
+#endif
+            int version = tree.Version;
+            // A drive stands for the files on it.
+            var drives = nodes.Where(node => (node == tree.Root || tree.IsSet && tree.Parent[node] == tree.Root) && ScanSet.IsDriveRoot(tree.GetPath(node))).ToArray();
+            if (drives.Length > 0) nodes = nodes.Except(drives).ToArray();
+            var whole = Array.ConvertAll(drives, node => new AddedFolder(tree.GetPath(node), FolderUse.Files | FolderUse.Deep));
+            var read = new PreviewRead(drives.Length == 0 ? nodes.Count : 0);
+            Change((list, ct) =>
+            {
+                if (tree.Version != version) throw new IOException(Words.Get("The scan changed. Select those items again."));
+                return Joined(list, all =>
+                {
+                    if (nodes.Count > 0) all = all.AddScanned(tree, nodes, protect.Files, protect.Folders, ct, read.Progress);
+                    for (int i = 0; i < drives.Length; i++) all = InScan(all, tree, drives[i], version, whole[i].Takes, protect, ct, read.Progress);
+                    return all;
+                }, ct, whole);
+            }, read: read);
+            FocusAdded();
+        }
+
+        /// <summary>
+        /// The list with more names in it, and with the folders they came with. What comes stands in the order things are added
+        /// in, so a list sorted by a column is put back into that order first.
+        /// </summary>
+        static RenameList Joined(RenameList list, Func<RenameList, RenameList> add, CancellationToken ct, params AddedFolder[] folders)
+        {
+            list = list.AsAdded();
+            int start = list.Count;
+            list = add(list);
+            return list.Count == start && folders.Length == 0 ? list : list.AddedWithFolders(start, folders, ct);
         }
 
         /// <summary>From a folder's menu: its files, added to the existing preview.</summary>
@@ -45,8 +80,56 @@ namespace Spacetide.UI.Views
             if (StillRunning()) return;
             bool deep = _deep;
             var protect = Protect();
-            Change((list, ct) => Added(list, Array.Empty<string>(), new[] { folder }, deep, protect.Files, ct, protectDirectory: protect.Folders));
-            FocusRules();
+            var added = new AddedFolder(folder, FolderUse.Files | (deep ? FolderUse.Deep : FolderUse.None));
+            var (scan, node) = HeldScan(folder);
+            int version = scan?.Version ?? 0;
+            var read = new PreviewRead();
+            Change((list, ct) => Joined(list, all => scan != null ? InScan(all, scan, node, version, added.Takes, protect, ct, read.Progress)
+                : Added(all, Array.Empty<string>(), new[] { folder }, deep, protect.Files, ct, protectDirectory: protect.Folders), ct, added), read: read);
+            FocusAdded();
+        }
+
+        /// <summary>
+        /// The scan that has this folder, where it is a large one: a hard disk takes minutes to open its folders one by one,
+        /// and the scan has them at once. A small one is read, as that takes a moment and is what is there now.
+        /// </summary>
+        static (FileTree Tree, int Node) HeldScan(string folder)
+        {
+            var state = AppState.I;
+            var scans = new[] { state.Tree }.Concat(state.Trees.Values.OrderByDescending(t => t.ScannedAt));
+            foreach (var tree in scans)
+            {
+                if (tree == null || tree.LiveSession != null) continue;
+                int node = tree.FindByPath(folder);
+                if (node < 0 || !tree.IsAlive(node) || !tree.IsDir(node)) continue;
+                return tree.Dirs[node] >= FindFilesDialog.ScanCountFolders || tree.Files[node] >= FindFilesDialog.ScanCountEntries ? (tree, node) : default;
+            }
+            return default;
+        }
+
+        /// <summary>What comes of a folder, from the scan that has it. (Whether it still is so is looked at behind the list.)</summary>
+        static RenameList InScan(RenameList list, FileTree tree, int folder, int version, Func<bool, int, bool> takes,
+            (Func<string, string> Files, Func<string, string> Folders) protect, CancellationToken ct, RenameList.ImportProgress progress)
+        {
+            var nodes = new List<int>();
+            var pending = new Stack<(int Node, int Depth)>();
+            if (!tree.Has(folder, NodeFlags.Junction)) pending.Push((folder, 1));
+            int looked = 0;
+            while (pending.Count > 0)
+            {
+                var (at, depth) = pending.Pop();
+                bool files = takes(false, depth), folders = takes(true, depth), deeper = takes(false, depth + 1) || takes(true, depth + 1);
+                foreach (int node in tree.Children(at))
+                {
+                    if ((++looked & 4095) == 0) { WorkPause.Point(ct); ct.ThrowIfCancellationRequested(); }
+                    if (!tree.IsAlive(node) || tree.Has(node, NodeFlags.Virtual | NodeFlags.Metadata)) continue;
+                    bool directory = tree.IsDir(node);
+                    if (directory ? folders : files) nodes.Add(node);
+                    if (deeper && directory && !tree.Has(node, NodeFlags.Junction)) pending.Push((node, depth + 1));
+                }
+            }
+            if (tree.Version != version) throw new IOException(Words.Get("The scan changed. Select those items again."));
+            return list.AddScanned(tree, nodes, protect.Files, protect.Folders, ct, progress);
         }
 
         /// <summary>Files sent over while a run is at work are not taken: the list in use is the run's.</summary>
@@ -59,11 +142,33 @@ namespace Spacetide.UI.Views
         /// <summary>Focus the selected rule's first visible field.</summary>
         void FocusRules() => Dispatcher.BeginInvoke(new Action(() =>
         {
-            var box = FirstBox(RuleRows);
+            var box = FirstBox(EditorFields);
             if (box == null) return;
             box.Focus();
             box.SelectAll();
         }), DispatcherPriority.Input);
+
+        /// <summary>Once what was added is listed, the keyboard is where Enter does what the button says: in the box of the rule that is open, or else on the first new name.</summary>
+        async void FocusAdded()
+        {
+            int before = _list.Count;
+            FocusRules();
+            await _lastChange;
+            _ = Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_changing > 0 || !IsVisible || Keyboard.FocusedElement is TextBox || RulesPane.IsKeyboardFocusWithin) return;
+                FocusRow(before >= _list.Count ? 0 : _view == null ? before : Math.Max(0, Array.FindIndex(_view, i => i >= before)));
+            }), DispatcherPriority.Input);
+        }
+
+        /// <summary>Gives the row at this place the keyboard, without picking it.</summary>
+        void FocusRow(int place)
+        {
+            if (place >= List.Items.Count) return;
+            List.ScrollIntoView(_rows[place]);
+            List.UpdateLayout();
+            ((List.ItemContainerGenerator.ContainerFromIndex(place) as UIElement) ?? List).Focus();
+        }
 
         static TextBox FirstBox(DependencyObject parent)
         {
@@ -78,12 +183,13 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>Add the paths themselves, as file or folder rows.</summary>
-        internal void AddPaths(IList<string> paths)
+        internal void AddPaths(IList<string> paths, IList<FolderRead> known = null)
         {
             if (_running || paths.Count == 0) return;
             var protect = Protect();
-            Change((list, ct) => Added(list, paths, Array.Empty<string>(), false, protect.Files, ct,
-                allowDirectories: true, protectDirectory: protect.Folders));
+            Change((list, ct) => Joined(list, all => Added(all, paths, Array.Empty<FolderPicks>(), known,
+                protect.Files, ct, protect.Folders), ct), read: new PreviewRead());
+            FocusAdded();
         }
 
         /// <summary>Add files or folder contents, reading each affected folder from disk.</summary>
@@ -93,24 +199,26 @@ namespace Spacetide.UI.Views
             if (files.Count > 0)
             {
                 int before = list.Count;
-                list = list.Plus(files, int.MaxValue, out _, allowDirectories);
+                list = list.Plus(files, int.MaxValue, out _, allowDirectories, ct);
                 if (list.Count > before) list.ReadAdded(before, protect, protectDirectory, ct);
             }
             foreach (string folder in folders)
             {
                 var reads = RenameList.ReadWhole(folder, deep, protect, ct);
-                list = list.With(reads, true, protect, protectDirectory: protectDirectory);
+                list = list.AddFiles(reads, protect, protectDirectory, ct);
             }
             return list;
         }
 
         internal string SearchLocation { get; private set; }
 
-        void Add_Click(object sender, RoutedEventArgs e)
+        void Add_Click(object sender, RoutedEventArgs e) => AddItems();
+
+        internal void AddItems(string folder = null)
         {
-            if (_running) return;
-            var choice = ScanSetDialog.AddItems(_main, SearchLocation, Enumerable.Range(0, _list.Count).Select(_list.PathOf),
-                deleting: false, includeSubfolders: _deep);
+            if (StillRunning()) return;
+            var choice = ScanSetDialog.AddItems(_main, folder ?? SearchLocation, null, deleting: false, includeSubfolders: _deep, names: _list);
+            if (folder != null) choice.Search.IncludeFolder(folder);
             if (!choice.Show() || _running) return;
             if (choice.Search.Source.Length > 0) SearchLocation = choice.Search.Source;
             Take(choice.Search.Result);
@@ -121,34 +229,42 @@ namespace Spacetide.UI.Views
         {
             if (added.UsesContents) _deep = added.Deep;
             var protect = Protect();
+            var read = new PreviewRead(added.Scanned.Count == 1 && added.Parts.Count == 0 && added.Items.Length == 0
+                ? added.Scanned[0].Nodes.Count : 0);
             Change((list, ct) =>
             {
                 try
                 {
-                    // Items of a scan are added from it. A folder no scan holds was read from the disk when its
-                    // items were counted: they are added from that read, and the disk is not read for them again.
-                    foreach (var part in added.Scanned)
+                    return Joined(list, all =>
                     {
-                        if (part.Tree.Version != part.Version) throw new IOException(Words.Get("The scan changed. Select those items again."));
-                        list = list.AddScanned(part.Tree, part.Nodes, protect.Files, protect.Folders, ct);
-                    }
-                    return Added(list, added.Items, added.Parts, added.Known, protect.Files, ct, protect.Folders);
+                        // Items of a scan are added from it. A folder no scan holds was read from the disk when its
+                        // items were counted: they are added from that read, and the disk is not read for them again.
+                        for (int k = 0; k < added.Scanned.Count; k++)
+                        {
+                            var part = added.Scanned[k];
+                            if (part.Tree.Version != part.Version) throw new IOException(Words.Get("The scan changed. Select those items again."));
+                            all = all.AddScanned(part.Tree, part.Nodes, protect.Files, protect.Folders, ct, read.Progress);
+                            // (each part counts from the start; after the last one the counts stay, as nothing is left to count)
+                            if (k < added.Scanned.Count - 1 || added.Parts.Count + added.Items.Length > 0) read.Progress = new RenameList.ImportProgress();
+                        }
+                        return Added(all, added.Items, added.Parts, added.Known, protect.Files, ct, protect.Folders, read.Progress);
+                    }, ct, added.Chosen.ToArray());
                 }
                 finally { added.Release(); }
-            });
-            FocusRules();
+            }, read: read);
+            FocusAdded();
         }
 
         /// <summary>Paths, and folders already read from the disk: the paths as rows of their own, then what each
         /// read folder gives - entries of its own, all its files. <paramref name="known"/> holds what was read, so
         /// nothing in it is read again.</summary>
         internal static RenameList Added(RenameList list, IList<string> items, IList<FolderPicks> folders, IList<FolderRead> known,
-            Func<string, string> protect, CancellationToken ct, Func<string, string> protectDirectory)
+            Func<string, string> protect, CancellationToken ct, Func<string, string> protectDirectory, RenameList.ImportProgress progress = null)
         {
             int fresh = list.Count;
             if (items.Count > 0)
             {
-                list = list.Plus(items, int.MaxValue, out _, allowDirectories: true);
+                list = list.Plus(items, int.MaxValue, out _, allowDirectories: true, ct);
                 // A row whose folder is one of those read waits: it is checked with what that folder gives.
                 if (list.Count > fresh)
                 {
@@ -157,54 +273,71 @@ namespace Spacetide.UI.Views
                     list.ReadAdded(fresh, protect, protectDirectory, ct, known, later);
                 }
             }
-            return list.With(folders, fresh, known, protect, protectDirectory, ct);
+            return list.With(folders, fresh, known, protect, protectDirectory, ct, progress);
         }
+
+        /// <summary>Names are being changed: the list takes nothing until that is done.</summary>
+        internal bool Running => _running;
 
         /// <summary>Dropped or pasted on the page. Files go straight in. With a folder among them, renaming it
         /// could mean its own name or what is inside it, so that is asked first.</summary>
         internal async void TakeDropped(IList<string> paths)
         {
-            if (_running || paths.Count == 0) return;
+            if (paths.Count == 0 || StillRunning()) return;
             using var reading = Loading.Begin(this, Words.Get("Checking items to rename"), delayBar: true);
-            var found = await Task.Run(() => paths.Select(path =>
+            List<FolderRead> known;
+            (string Path, bool Folder)[] found;
+            try
             {
-                try
-                {
-                    string full = Core.Scanning.ScanEngine.NormalizePath(path);
-                    return (Path: full, Folder: Directory.Exists(full));
-                }
-                catch { return (Path: path, Folder: false); }
-            }).ToArray());
-            reading.Dispose();
-            if (_running) return;
-            if (!found.Any(item => item.Folder))
+                (known, found) = await Task.Run(() => FindFilesDialog.CheckPaths(paths, default, dropped: true));
+            }
+            catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                AddPaths(paths);
+                if (!_main.IsClosed) _main.Toast(string.Format(Words.Get("That could not be read: {0}"), ex.Message), kind: NoteKind.Problem);
                 return;
             }
-            var choice = ScanSetDialog.AddDropped(_main, found, Enumerable.Range(0, _list.Count).Select(_list.PathOf), _dropUse);
+            reading.Dispose();
+            if (_running || _main.IsClosed) return;
+            if (known != null || !found.Any(item => item.Folder))
+            {
+                AddPaths(paths, known);
+                return;
+            }
+            var choice = ScanSetDialog.AddDropped(_main, found, _list, _dropUse);
             if (!choice.Show() || _running) return;
             _dropUse = choice.Search.Rule;   // the same answer is offered for the next folders dropped
             Take(choice.Search.Result);
         }
 
-        static FindFilesDialog.FolderUse _dropUse = FindFilesDialog.FolderUse.Self;
+        static FolderUse _dropUse = FolderUse.Self;
 
         void Clear_Click(object sender, RoutedEventArgs e)
         {
-            if (_running) return;
-            Change((list, ct) => RenameList.Empty);
+            if (_running || _build != null) return;
+            ShowOnly(Only.All);
+            bool large = _list.Count >= 100000;
+            RenameList was = null;
+            Change((list, ct) => { was = list; return RenameList.Empty; });
+            var protect = Protect();
+            _main.Toast(Words.Get("List cleared. No files were deleted."), Words.Get("Undo"), () =>
+            {
+                // (what was added since stays, after it)
+                if (!_running) Change((list, ct) => list.Count == 0 ? was : Added(was, Enumerable.Range(0, list.Count).Select(list.PathOf).ToArray(), Array.Empty<string>(), false, protect.Files, ct, true, protect.Folders));
+            }, gone: () =>
+            {
+                was = null;   // (it holds the names, and nothing after it frees the memory of a drive's)
+                if (large) _main.TidyUpLater();
+            });
         }
 
         void Page_DragOver(object sender, DragEventArgs e)
         {
-            e.Effects = !_running && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-            e.Handled = true;
+            DropPointer.Say(e, !_running && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None, Words.Get("Add to the list"));
         }
 
         void Page_Drop(object sender, DragEventArgs e)
         {
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) TakeDropped(paths);
+            if (FileDrop.Read(e.Data) is string[] paths) TakeDropped(paths);
             e.Handled = true;
         }
 
@@ -216,87 +349,145 @@ namespace Spacetide.UI.Views
         /// </summary>
         /// <param name="work">Gives the new list.</param>
         /// <param name="sameFiles">The same files in the same order (only what is known of them changed): the rows stay.</param>
-        /// <param name="sorted">The order is the one a column header asked for: its arrow stays.</param>
-        /// <param name="firstPage">Start on the first page after changing the order.</param>
-        async void Change(Func<RenameList, CancellationToken, RenameList> work, bool sameFiles = false, bool sorted = false, bool firstPage = false)
+        /// <param name="sorted">The order is the one a column header asked for, or that of before: its arrow stays.</param>
+        /// <param name="read">Counters for a stoppable scan import or refresh, shared with the workers.</param>
+        /// <param name="orderResult">After a run, only the displayed order changes. Keep the result and its retry list intact.</param>
+        async void Change(Func<RenameList, CancellationToken, RenameList> work, bool sameFiles = false, bool sorted = false, PreviewRead read = null,
+            (string Name, string Folder) next = default, Func<int[], int[]> orderResult = null)
         {
-            using var loading = Loading.Begin(this, Words.Get("Listing names, sizes and Windows dates"), delayBar: true);
+            using var loading = read == null ? Loading.Begin(this, Words.Get("Updating the list"), delayBar: true) : null;
+            _addingStopped = false;
+            var result = orderResult == null ? default : (Outcome: _done, View: _view);
+            if (orderResult == null && LeftOthers)
+            {
+                // whatever leaves the result of a run that was stopped leaves its finished names out
+                var (at, state, stopped, then) = (_list, _shown.State, _done, work);
+                work = (list, ct) =>
+                {
+                    if (!ReferenceEquals(list, at)) return then(list, ct);
+                    list = list.LeaveOut(Finished(state), ct);
+                    stopped.FinishedGone = true;
+                    return then(list, ct);
+                };
+                sameFiles = false;
+            }
+            if (read != null) Build(read);
+            // While names are being added, all that changes the list goes into what is built, and ends with it.
+            var build = _build;
+            StopCheck();
             var before = _lastChange;
             var done = new TaskCompletionSource<bool>();
             _lastChange = done.Task;
             _changing++;
-            ShowFooter();
+            if (orderResult == null) ShowState();
+            else ShowStrip();   // the result is unchanged, only Retry and Undo have to wait
             await before;
+            await _lastCheck;   // (it changes the list in place)
             try
             {
-                var from = _list;
-                var next = await Task.Run(() => FilterIgnored(work(from, CancellationToken.None)));
-                if (!_running && !ReferenceEquals(next, from))
+                if (build?.Stop.IsCancellationRequested == true) return;
+                if (orderResult != null)
+                {
+                    // Keep Retry and Undo out of a sort. A later click, another
+                    // result or a change of status filter supersedes this one.
+                    bool CurrentOrder() => _lastChange == done.Task && _done == result.Outcome && _view == result.View && !_main.IsClosed;
+                    // Take a burst of queued clicks together.
+                    await Dispatcher.Yield(DispatcherPriority.Input);
+                    if (!CurrentOrder()) return;
+                    var order = await Task.Run(() => orderResult(result.View));
+                    if (!CurrentOrder()) return;
+                    _view = order;
+                    NewRows(default);
+                    return;
+                }
+                var from = build?.List ?? _list;
+                var made = build == null ? await Task.Run(() => FilterIgnored(work(from, CancellationToken.None))) : await Work(build, from, work);
+                if (_running || ReferenceEquals(made, from)) return;
+                if (build == null)
                 {
                     if (!sameFiles && !sorted) _sort.Set(null, false);
-                    if (firstPage) _pageOffset = 0;
-                    SetList(next, sameFiles);
+                    SetList(made, sameFiles, next);
+                    return;
                 }
+                build.List = made;
+                build.Reordered |= !sameFiles && !sorted;
+                build.Sorted |= sorted;
             }
-            catch (Exception ex) { _main.Toast("That could not be read: " + ex.Message); }
+            catch (OperationCanceledException) when (build?.Stop.IsCancellationRequested == true) { }
+            catch (Exception ex) { _main.Toast(string.Format(Words.Get("That could not be read: {0}"), ex.Message), kind: NoteKind.Problem); }
             finally
             {
                 _changing--;
+                if (read != null) build?.Parts.Remove(read);
+                // Only a header click already in the queue can still refer to the unsorted list.
+                if (_changing == 0)
+                {
+                    _sorted = default;
+                    Built();
+                    CheckBehind();
+                }
                 done.SetResult(true);
-                ShowFooter();
+                if (orderResult != null && _done == result.Outcome) ShowStrip();
+                else ShowState();
             }
         }
 
         internal void ExclusionsChanged()
         {
+            _protection = default;
             if (!_running && _list.Count > 0 && IgnoredPaths.Current.Active)
                 Change((list, ct) => list, sorted: true);
         }
 
-        static RenameList FilterIgnored(RenameList list)
+        static RenameList FilterIgnored(RenameList list, CancellationToken ct = default)
         {
             var rules = IgnoredPaths.Current;
             if (!rules.Active || list.Count == 0) return list;
             var excluded = new List<int>();
-            var folders = list.Folders.Select(f => (All: rules.Hides(f.Path), Some: rules.Below(f.Path))).ToArray();
-            if (!folders.Any(folder => folder.All || folder.Some)) return list;
+            var folders = new (bool All, bool Some)[list.Folders.Length];
+            bool any = false;
+            for (int f = 0; f < folders.Length; f++)
+            {
+                if ((f & 255) == 0) { WorkPause.Point(ct); ct.ThrowIfCancellationRequested(); }
+                string path = list.Folders[f].Path;
+                folders[f] = (rules.Hides(path), rules.Below(path));
+                any |= folders[f].All || folders[f].Some;
+            }
+            if (!any) return list;
             for (int i = 0; i < list.Count; i++)
             {
+                if ((i & 1023) == 0) { WorkPause.Point(ct); ct.ThrowIfCancellationRequested(); }
                 var folder = folders[list.Folder[i]];
                 if (folder.All || folder.Some && rules.Block(list.PathOf(i), list.IsDirectory(i)) != null) excluded.Add(i);
             }
-            return list.Without(excluded);
+            return list.Without(excluded, ct);
         }
 
-        void SetList(RenameList list, bool sameFiles)
+        /// <param name="lead">The name to pick in it, where that is not the one picked now.</param>
+        void SetList(RenameList list, bool sameFiles, (string Name, string Folder) lead = default)
         {
             int oldCount = _list.Count;
+            _protection = default;
             // A drive-sized list can leave gigabytes on the heap with no more allocations to trigger a
             // collection. A preview still in flight holds the old arrays until it has finished.
             if (oldCount >= 100000 && list.Count == 0) _tidyAfterPreview = true;
+            if (lead.Name == null) lead = Lead;
             _list = list;
-            if (oldCount == 0 || list.Count == 0)
-            {
-                // Leave space for the tag explanation and preview rows when the list has files.
-                Sections.SetListMinimum(list.Count > 0 ? 206 : 145);
-                SizeRules();
-            }
-            _result = false;
-            List.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            EmptyPreview.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (NameFilter.Text.Trim().Length > 0 || _filtering || _included != null) FilterFiles(firstPage: false);
+            if (_done != null && !_done.FinishedGone) RulesOff();
+            _done = null;
+            if (NameFilter.Text.Trim().Length > 0 || _filtering || _included != null) FilterFiles(lead, changedList: true);
             else
             {
-                // other files, or another order: the rows are made anew (and the choice of rows goes)
-                if (!sameFiles || _rows == null || oldCount != list.Count)
-                {
-                    _shown = null;
-                    ShowPage();
-                    _columns.ContentChanged();
-                }
+                if (!sameFiles || oldCount != list.Count) _shown = null;
+                ShowRows(sameFiles && oldCount == list.Count, lead);
                 Replan();
             }
+            _usesChanged?.Invoke();
+            CheckBehind();
         }
+
+        /// <summary>The name the keyboard is on, and the folder it is in: found again after the list changed.</summary>
+        (string Name, string Folder) Lead => List.SelectedItem is Row { Index: int i } && i >= 0 && i < _list.Count ? (_list.Name[i], _list.Folders[_list.Folder[i]].Path) : default;
 
         int[] _included;
         bool _filtering;
@@ -304,58 +495,71 @@ namespace Spacetide.UI.Views
         CancellationTokenSource _filterEdit;
         readonly TypingPace _filterPace = new TypingPace(140);
 
-        async void FilterFiles(bool firstPage = true)
+        /// <param name="lead">The name to pick in the list, where that is not the one picked now.</param>
+        /// <param name="changedList">Apply the existing filter to new rows without waiting for typing to stop.</param>
+        async void FilterFiles((string Name, string Folder) lead = default, bool changedList = false)
         {
             if (_running) return;
-            _tagsCts?.Cancel();
-            if (firstPage) _pageOffset = 0;
+            if (_done != null) { LeaveResult(); return; }   // (which comes here again with the list)
+            _exampleVersion++;
+            _planAgain = false;
+            _planStop?.Cancel();
             _filterEdit?.Cancel();
             using var edit = _filterEdit = new CancellationTokenSource();
             var list = _list;
             var text = NameFilter.Text.Trim();
-            var filter = NameFilter.ReadFilter(allWords: true, wildcards: true);
-            _result = false;
+            var filter = NameFilter.ReadQuery();
+            if (lead.Name == null) lead = Lead;
             _shown = null;
             _filtering = true;
-            ShowFooter();
+            ShowState();
             try
             {
                 int[] matches = null;
-                if (filter.Problem != null) matches = Array.Empty<int>();
+                if (filter.Problem != null || (text.Length > 0 && list.Count == 0)) matches = Array.Empty<int>();
                 else if (text.Length > 0)
                 {
-                    await _filterPace.Pause(edit.Token);
+                    // Debounce keystrokes. A new list needs its rows straight away.
+                    if (!changedList) await _filterPace.Pause(edit.Token);
                     using var filtering = Loading.Begin(this, Words.Get("Filtering renamed items"), delayBar: true);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    matches = await Task.Run(() =>
-                    {
-                        var ids = new List<int>();
-                        for (int i = 0; i < list.Count && filter.Problem == null; i++)
-                        {
-                            if ((i & 255) == 0) edit.Token.ThrowIfCancellationRequested();
-                            if (filter.Matches(list.Name[i])) ids.Add(i);
-                        }
-                        return filter.Problem == null ? ids.ToArray() : Array.Empty<int>();
-                    }, edit.Token);
+                    matches = await Task.Run(() => Matching(list, filter, edit.Token), edit.Token);
                     _filterPace.Took(clock.ElapsedMilliseconds, finished: !edit.IsCancellationRequested);
                 }
                 if (edit.IsCancellationRequested || list != _list) return;
                 _included = matches;
                 _filterProblem = filter.Problem;
-                ShowPage();
                 _filtering = false;
+                ShowRows(sameFiles: false, lead);
                 Replan();
             }
             catch (OperationCanceledException) { }
             finally { if (_filterEdit == edit) _filterEdit = null; }
         }
 
-        /// <summary>The folders read again: sizes, what else is in them, files that went - and a run undone elsewhere.</summary>
+        static int[] Matching(RenameList list, NameSearch.Query filter, CancellationToken stop)
+        {
+            bool known = filter.HasFilters;
+            return NameSearch.Matching(filter, list.Count, (int i, ref NameSearch.Row row) =>
+            {
+                row.Name = list.Name[i];
+                if (known) (row.Size, row.Modified, row.IsFolder, row.Folder) = (list.IsDirectory(i) ? -1 : list.Size[i], list.Modified[i], list.IsDirectory(i), list.Folders[list.Folder[i]].Path);
+            }, stop);
+        }
+
+        /// <summary>Every folder read again. Needed only when a listed folder has its earlier name back: what is inside is found under it again.</summary>
         void ReadAgain()
         {
             var protect = Protect();
-            Change((list, ct) => list.Count == 0 ? list : list.With(list.ReadCurrent(protect.Files, ct),
-                false, protect.Files, protectDirectory: protect.Folders), sameFiles: true);
+            Change((list, ct) => list.Count == 0 ? list : list.Refresh(protect.Files, protect.Folders, ct, null), sameFiles: true);
+        }
+
+        /// <summary>From what a run or an undo did to what is there now: the rules on the names as they are, and the disk asked about them.</summary>
+        void ShowNow()
+        {
+            if (_list.Count == 0) { _done = null; ShowState(); return; }
+            SetList(_list, sameFiles: true);
+            CheckList(again: true);
         }
 
         /// <summary>The last order a header click made, and the list it was made from (set by the sort itself).</summary>
@@ -364,8 +568,22 @@ namespace Spacetide.UI.Views
         /// <summary>A click on a column header puts the list in that order (numbers follow the list).</summary>
         void SortBy(string key, bool descending)
         {
-            if (_running || _list.Count < 2) return;
+            if (_running || _build != null || _list.Count < 2) return;
             var plan = _shown;
+            if (_done != null)
+            {
+                // what a run did keeps the order the names were numbered in: only the rows change places
+                int[] Ordered(int[] view) => Order(plan.List, plan, key, descending,
+                    (int[])view?.Clone() ?? ParallelSort.Positions(plan.List.Count));
+                if ((_view?.Length ?? plan.List.Count) >= ParallelSort.Min)
+                    Change(work: null, orderResult: Ordered);
+                else
+                {
+                    _view = Ordered(_view);
+                    NewRows(default);
+                }
+                return;
+            }
             var at = _list;
             Change((list, ct) =>
             {
@@ -378,67 +596,121 @@ namespace Spacetide.UI.Views
                     if (!ReferenceEquals(list, last.Result) || !ReferenceEquals(last.From, at)) return list;
                     list = at;
                 }
-                var logical = Organizer.LogicalComparer.Instance;
-                bool planned = plan != null && ReferenceEquals(plan.List, list);
-                Comparison<int> by;
-                switch (key)
-                {
-                    case "changed": by = (a, b) => list.Modified[a].CompareTo(list.Modified[b]); break;
-                    case "folder": by = (a, b) => string.Compare(list.Folders[list.Folder[a]].Path, list.Folders[list.Folder[b]].Path, StringComparison.OrdinalIgnoreCase); break;
-                    case "new" when planned: by = (a, b) => logical.Compare(plan.NewName[a] ?? list.Name[a], plan.NewName[b] ?? list.Name[b]); break;
-                    case "state" when planned: by = (a, b) => Rank(plan.State[a]).CompareTo(Rank(plan.State[b])); break;   // what needs a look first
-                    default: by = (a, b) => logical.Compare(list.Name[a], list.Name[b]); break;
-                }
-                var order = Enumerable.Range(0, list.Count).ToArray();
-                // files that compare the same keep the order they were in; a long list is sorted on all cores
-                Core.ParallelSort.Sort(order, (a, b) =>
-                {
-                    int c = by(a, b);
-                    return c != 0 ? (descending ? -c : c) : a.CompareTo(b);
-                });
-                var result = list.InOrder(order);
+                var order = new int[list.Count];
+                for (int i = 0; i < order.Length; i++) order[i] = i;
+                var result = list.Sorted(Order(list, plan != null && ReferenceEquals(plan.List, list) ? plan : null, key, descending, order, ct));
                 _sorted = (result, list);
                 return result;
-            }, sorted: true, firstPage: true);
+            }, sorted: true);
         }
 
-        static int Rank(FileState s) => s == FileState.Unchanged ? 3 : RenamePlan.WillRename(s) || s == FileState.Renamed ? (s == FileState.Numbered ? 1 : 2) : 0;
-
-        /// <summary>Takes the rows picked off the list.  Nothing on the disk changes.</summary>
-        void RemoveSelected()
+        // Names that compare the same keep the order they were in; a long list is sorted on all cores.
+        static int[] Order(RenameList list, RenamePlan plan, string key, bool descending, int[] order, CancellationToken ct = default)
         {
-            // while a filter catches up the rows are still those of the list before, and their numbers mean other files now
-            if (_running || _filtering || List.SelectedItems.Count == 0) return;
-            var picked = List.SelectedItems.Cast<Row>().Select(r => r.Index).ToList();
+            var logical = Organizer.LogicalComparer.Instance;
+            Comparison<int> by = key switch
+            {
+                "changed" => (a, b) => list.Modified[a].CompareTo(list.Modified[b]),
+                "folder" => (a, b) => string.Compare(list.Folders[list.Folder[a]].Path, list.Folders[list.Folder[b]].Path, StringComparison.OrdinalIgnoreCase),
+                "kind" => (a, b) => list.IsDirectory(b).CompareTo(list.IsDirectory(a)),
+                "new" when plan != null => (a, b) => logical.Compare(plan.NewName[a] ?? list.Name[a], plan.NewName[b] ?? list.Name[b]),
+                "state" when plan != null => (a, b) => Rank(plan.State[a]).CompareTo(Rank(plan.State[b])),
+                _ => (a, b) => logical.Compare(list.Name[a], list.Name[b]),
+            };
+            int Compare(int a, int b)
+            {
+                int c = by(a, b);
+                return c != 0 ? (descending ? -c : c) : a.CompareTo(b);
+            }
+            // A second click often reverses the displayed order. Remember ties
+            // while checking, so equal names need no second comparison with Windows.
+            if (order.Length < 2) return order;
+            bool reverse = Compare(order[0], order[order.Length - 1]) > 0;
+            bool down = reverse != descending;
+            var ties = new Lazy<bool[]>(() => new bool[order.Length]);
+            bool Follows(int i)
+            {
+                int a = order[i - 1], b = order[i];
+                int c = by(a, b);
+                if (c != 0) return (c > 0) == down;
+                if (reverse) ties.Value[i] = true;
+                return a < b;
+            }
+            if (!ParallelSort.Ordered(0, order.Length, Follows, ct)) ParallelSort.Sort(order, Compare);
+            else if (reverse)
+            {
+                var tied = ties.IsValueCreated ? ties.Value : Array.Empty<bool>();
+                for (int i = 1; i < tied.Length; i++)
+                {
+                    if (!tied[i]) continue;
+                    int first = i - 1;
+                    while (i + 1 < tied.Length && tied[i + 1]) i++;
+                    Array.Reverse(order, first, i - first + 1);
+                }
+                Array.Reverse(order);
+            }
+            return order;
+        }
+
+        // what needs a look first, then what stays, then what changes
+        static int Rank(FileState s) => NeedsLook(s) ? 0 : s == FileState.Protected ? 1 : s == FileState.Numbered ? 2 : RenamePlan.WillRename(s) || s == FileState.Renamed ? 4 : 3;
+
+        /// <summary>The order the names were added in again, with their folders over them.</summary>
+        void SortAsAdded() => Change((list, ct) => list.AsAdded());
+
+        // An empty folder can have a heading row without a name. During a filter
+        // the visible rows can still belong to the previous list.
+        bool CanPickNames => !_filtering && _list.Count > 0 && _rows?.Count > 0;
+
+        IEnumerable<int> Picked() => !CanPickNames ? Enumerable.Empty<int>() : _view == null ? List.PickedPlaces() : List.PickedPlaces().Select(place => _view[place]);
+
+        /// <summary>The name that is picked once others are gone from the list: the one below them, or above them at the end.</summary>
+        (string Name, string Folder) After((int From, int To) last)
+        {
+            int place = last.To + 1 < _rows.Count ? last.To + 1 : last.From - 1;
+            if (place < 0) return default;
+            int i = _view?[place] ?? place;
+            return i < _list.Count ? (_list.Name[i], _list.Folders[_list.Folder[i]].Path) : default;
+        }
+
+        /// <summary>Takes the names picked off the list, or all the others.  Nothing on the disk changes.</summary>
+        void RemovePicked(bool others = false)
+        {
+            if (_running || !CanPickNames || _build != null) return;
+            int picked = List.PickedCount;
+            if (picked == 0 || (others && picked == _list.Count && !LeftOthers)) return;
+            // Ctrl+A is one range even on a drive-sized list. Expand it off the window thread.
+            var ranges = List.PickedRanges();
+            var next = others ? default : After(ranges[ranges.Length - 1]);
+            var view = _view;
             var at = _list;
-            Change((list, ct) => ReferenceEquals(list, at) ? list.Without(picked) : list, sorted: true);
-        }
-
-        void List_ContextMenuOpening(object sender, ContextMenuEventArgs e)
-        {
-            if (_running || !ToolList.PickRowAt(List, e))
+            var state = LeftOthers ? _shown.State : null;
+            if (state != null) _done = null;   // (the names it finished leave with these)
+            Change((list, ct) =>
             {
-                e.Handled = true;
-                return;
-            }
-            var rows = List.SelectedItems.Cast<Row>().ToList();
-            var m = new ContextMenu();
-            void Item(string header, string icon, Action a, string gesture = null)
-            {
-                var mi = new MenuItem { Header = header, InputGestureText = gesture ?? "" };
-                mi.Icon = new System.Windows.Shapes.Path { Data = Visuals.Icon(icon), Width = 14, Height = 14, Stretch = Stretch.Uniform, Fill = Theme.Live("Text2") };
-                mi.Click += (s2, e2) => a();
-                m.Items.Add(mi);
-            }
-            m.Items.Add(ToolList.RemoveItem(RemoveSelected));
-            if (rows.Count == 1 && rows[0].Index < _list.Count)
-            {
-                string path = _list.PathOf(rows[0].Index);
-                Item(Words.Get("Open folder"), "IcOpenExternal", () => ShellOps.ShowInExplorer(path));
-            }
-            PathCopy.Add(m, List, () => rows.Where(r => r.Index < _list.Count).Select(r => _list.PathOf(r.Index)),
-                rows.Count == 1 ? "Copy current path" : $"Copy {rows.Count:N0} current paths");
-            List.ContextMenu = m;
+                if (!ReferenceEquals(list, at)) return list;
+                var had = list.NamesByFolder();
+                // No folder left to refresh means no need to remember the discarded names.
+                // A folder added empty must keep its heading.
+                if (!others && picked == list.Count && Array.IndexOf(had, 0, 1) < 0) return RenameList.Empty;
+                var gone = new int[others ? list.Count - picked : picked];
+                var keep = others ? new bool[list.Count] : null;
+                int written = 0;
+                foreach (var (from, to) in ranges)
+                    for (int i = from; i <= to; i++)
+                    {
+                        int row = view?[i] ?? i;
+                        if (others) keep[row] = true;
+                        else gone[written++] = row;
+                    }
+                if (others)
+                    for (int i = 0; i < keep.Length; i++)
+                        if (!keep[i]) gone[written++] = i;
+                list = list.LeaveOut(state == null ? gone : gone.Union(Finished(state)).ToArray(), ct);
+                var has = list.NamesByFolder();
+                // a folder leaves with the last of its names
+                return list.Added.Length == 0 ? list : list.WithoutFolders(n => had[n] > 0 && has[n] == 0, ct);
+            }, sorted: true, next: next);
         }
     }
 }

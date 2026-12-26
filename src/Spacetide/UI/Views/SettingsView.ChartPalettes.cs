@@ -12,34 +12,13 @@ namespace Spacetide.UI.Views
 {
     public sealed partial class SettingsView
     {
-        void AddPaletteRows(ChartKind kind, List<FrameworkElement> rows, ChartPreview preview)
+        void AddPaletteRows(ChartKind kind, List<FrameworkElement> rows)
         {
             var appearance = S.Appearance(kind);
             var info = Charts.Of(kind);
             string name = info.Name;
             bool map = kind == ChartKind.Treemap;
             var swatches = new WrapPanel { MaxWidth = 410 };
-            var presetLabel = new TextBlock { MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var presetArrow = V.Icon("IcChevronDown", 9, V.Res("Text2"));
-            presetArrow.Margin = V.Space(left: 8, top: 1);
-            var presets = new Button
-            {
-                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { presetLabel, presetArrow } },
-            };
-            presets.SetResourceReference(Button.BackgroundProperty, "SegmentHostBg");
-            AutomationProperties.SetAutomationId(presets, kind + "Presets");
-            var deletePreset = new Button { Content = Words.Get("Delete preset…") };
-            AutomationProperties.SetAutomationId(deletePreset, kind + "DeletePreset");
-
-            void ShowPreset()
-            {
-                string selected = appearance.SelectedPreset;
-                presets.IsEnabled = appearance.PresetNames.Any();
-                presetLabel.Text = selected ?? (presets.IsEnabled ? "Choose preset" : "No saved presets");
-                presets.ToolTip = selected;
-                AutomationProperties.SetName(presets, selected == null ? presetLabel.Text : "Choose preset, selected " + selected);
-                deletePreset.IsEnabled = presets.IsEnabled;
-            }
             void PaintSwatches()
             {
                 var colours = appearance.EditorColours;
@@ -53,93 +32,80 @@ namespace Spacetide.UI.Views
                         var ink = new SolidColorBrush(Visuals.FromArgb(colours[i]));
                         image.Source = new DrawingImage(new GeometryDrawing(ink, null, new RectangleGeometry(new Rect(0, 0, 23, 18), 2, 2)));
                     }
-                    string slot = kind == ChartKind.FolderMap ? "Level " + i :
-                        appearance.Mode == ColorMode.Type ? ChartAppearance.SlotName(i) :
-                        appearance.Mode == ColorMode.Age && i < Core.FileTypes.AgeBucketNames.Length ? Core.FileTypes.AgeBucketNames[i] : "Palette color " + (i + 1);
+                    string slot = kind == ChartKind.FolderMap ? string.Format(Words.Get("Level {0}"), i) :
+                        appearance.Mode == ColorMode.Type ? ChartAppearance.SlotName(i, Words.Get) :
+                        appearance.Mode == ColorMode.Age && i < Core.FileTypes.AgeBucketNames.Length ? Words.Get(Core.FileTypes.AgeBucketNames[i])
+                        : string.Format(Words.Get("Palette color {0}"), i + 1);
                     string label = $"{slot}  #{colours[i] & 0xFFFFFF:X6}";
                     button.ToolTip = label;
                     AutomationProperties.SetName(button, label);
                 }
             }
 
-            void RefreshPreview()
+            Action showTheme = null;
+            void Repaint()
             {
+                showTheme?.Invoke();
                 PaintSwatches();
-                preview.Update();
+                RefreshPreview();
             }
 
             void RefreshChart()
             {
-                RefreshPreview();
+                Repaint();
                 _main.GetView<ExploreView>("explore").ChartAppearanceChanged(kind);
             }
 
-            _refreshChartEditor = RefreshPreview;
-            var options = new List<(string, ChartTheme)>();
-            if (!map) options.Add(("Original", ChartTheme.Original));
-            options.AddRange(new[] { ("Prism", ChartTheme.Prism), ("Lagoon", ChartTheme.Lagoon), ("Ember", ChartTheme.Ember),
-                ("Classic", ChartTheme.Classic), ("Custom", ChartTheme.Custom) });
-            var themes = V.Segments("settings-treemap-theme", appearance.Theme, value =>
+            _refreshChartEditor = Repaint;
+            // The colors a chart comes with are the first ones, under the same name for every chart.
+            var options = new List<(string, ChartTheme)> { (Words.Get("Default"), map ? ChartTheme.Tide : ChartTheme.Original) };
+            if (!map) options.Add((Words.Get("Tide"), ChartTheme.Tide));
+            options.AddRange(new[] { (Words.Get("Prism"), ChartTheme.Prism), (Words.Get("Lagoon"), ChartTheme.Lagoon), (Words.Get("Ember"), ChartTheme.Ember),
+                (Words.Get("Rainbow"), ChartTheme.Rainbow), (Words.Get("Vivid"), ChartTheme.Vivid), (Words.Get("Aurora"), ChartTheme.Aurora), (Words.Get("Meadow"), ChartTheme.Meadow),
+                (Words.Get("Autumn"), ChartTheme.Autumn), (Words.Get("Sandstone"), ChartTheme.Sandstone), (Words.Get("Pastel"), ChartTheme.Pastel), (Words.Get("Slate"), ChartTheme.Slate),
+                (Words.Get("High contrast"), ChartTheme.Contrast), (Words.Get("Classic"), ChartTheme.Classic), (Words.Get("Custom"), ChartTheme.Custom) });
+            var themes = Tiles("treemap-theme", 74, appearance.Theme, value =>
             {
                 if (value == appearance.Theme && appearance.SelectedPreset == null) return;
                 appearance.SelectTheme(value);
-                ShowPreset();
                 RefreshChart();
-                S.Save();
-            }, options.ToArray());
-            themes.HorizontalAlignment = HorizontalAlignment.Stretch;
-            var themeButtons = (StackPanel)themes.Child;
-            var defaultTheme = (RadioButton)themeButtons.Children[0];
-            var custom = (RadioButton)themeButtons.Children[themeButtons.Children.Count - 1];
+            }, options.Select(o => (o.Item1, o.Item2, PaletteSample(o.Item2 == ChartTheme.Custom ? appearance.EditorColours : appearance.ColoursOf(o.Item2)))), even: true);
+            var defaultTheme = (RadioButton)themes.Children[0];
+            var custom = (RadioButton)themes.Children[themes.Children.Count - 1];
+
+            var presetActions = PresetButtons(kind.ToString(), appearance.PresetNames, () => appearance.SelectedPreset,
+                name => { appearance.SelectPreset(name); ShowNamedPalette(); }, name =>
+                {
+                    string error = appearance.SavePreset(name);
+                    if (error == null) ShowNamedPalette();
+                    return error;
+                }, DeletePalette, out var showPreset, chart: true);
+
+            // A color mode with colors of its own shows Custom, the others the theme of the chart; the first and the last sample follow the mode.
+            showTheme = () =>
+            {
+                defaultTheme.Content = PaletteSample(appearance.ColoursOf(options[0].Item2));
+                custom.Content = PaletteSample(appearance.EditorColours);
+                for (int i = 0; i < options.Count; i++)
+                    ((RadioButton)themes.Children[i]).IsChecked = appearance.SelectedPreset == null && options[i].Item2 == appearance.Theme;
+                showPreset();
+            };
 
             void ShowNamedPalette()
             {
-                foreach (RadioButton button in themeButtons.Children) button.IsChecked = false;
-                ShowPreset();
                 RefreshChart();
                 S.Save();
             }
 
-            deletePreset.Click += (s, e) =>
+            void DeletePalette(string presetName)
             {
-                string presetName = ConfirmPaletteDeletion(appearance);
-                if (presetName == null) return;
-
                 var changed = S.DeleteChartPreset(presetName);
                 S.Save();
-                ShowPreset();
-                if (changed.Contains(kind))
-                {
-                    defaultTheme.IsChecked = true;
-                    RefreshPreview();
-                }
+                Repaint();
                 if (changed.Count == 0) return;
                 var explore = _main.GetView<ExploreView>("explore");
                 foreach (var affected in changed) explore.ChartAppearanceChanged(affected);
-            };
-            presets.Click += (sender, args) =>
-            {
-                var menu = new ContextMenu { PlacementTarget = presets, Placement = PlacementMode.Bottom, MaxHeight = 320 };
-                foreach (string name in appearance.PresetNames)
-                {
-                    var item = new MenuItem { Header = name, IsCheckable = true, IsChecked = name == appearance.SelectedPreset };
-                    item.Click += (s, e) =>
-                    {
-                        appearance.SelectPreset(name);
-                        ShowNamedPalette();
-                    };
-                    menu.Items.Add(item);
-                }
-                menu.Closed += (s, e) => presets.ContextMenu = null;
-                presets.ContextMenu = menu;
-                ButtonMenu.Open(menu);
-            };
-            var savePreset = V.Button(Words.Get("Save preset…"), (s, e) =>
-            {
-                if (NamePalettePreset(appearance)) ShowNamedPalette();
-            });
-            ShowPreset();
-
+            }
             for (int i = 0; i < (kind == ChartKind.FolderMap ? FolderMapChart.LevelCount : 12); i++)
             {
                 int index = i;
@@ -150,8 +116,6 @@ namespace Spacetide.UI.Views
                     var dialog = new ColourDialog { Colour = appearance.EditorColours[index] };
                     if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
                     appearance.SetColour(index, dialog.Colour);
-                    ShowPreset();
-                    custom.IsChecked = true;
                     RefreshChart();
                     S.Save();
                 };
@@ -161,39 +125,25 @@ namespace Spacetide.UI.Views
             PaintSwatches();
             if (kind != ChartKind.FolderMap)
             {
-                var colorings = new List<(string, ChartColoring)>();
-                if (map) colorings.Add(("Extensions", ChartColoring.Extensions));
-                colorings.Add(("Items", ChartColoring.Items));
-                if (kind == ChartKind.Sunburst)
-                {
-                    colorings.Add(("Folders", ChartColoring.Folders));
-                    colorings.Add(("Files", ChartColoring.Files));
-                }
-                colorings.Add(("File types", ChartColoring.FileTypes));
-                colorings.Add(("Activity", ChartColoring.Activity));
-                rows.Add(Row(name + " color mode", "Choose the default color mode. A chart’s Explore menu can override it for that pane.",
+                rows.Add(Row(string.Format(Words.Get("{0} color mode"), name), "What the colors stand for in this chart.",
                     Choice("chart-coloring", S.ChartColoringFor(kind), value =>
                     {
                         _main.GetView<ExploreView>("explore").ChangeChartColoring(kind, value);
-                        RefreshPreview();
-                    }, colorings.ToArray())));
+                        Repaint();
+                    }, Settings.ColoringsOf(kind).ToArray())));
             }
-            rows.Add(Row(name + " preview", info.About, preview));
-            rows.Add(Row(name + " theme", "Choose a palette. Custom starts with the current colors.", themes));
-            rows.Add(Row(name + " colors", kind == ChartKind.FolderMap
-                ? "Each swatch colors one folder level. Select it to change its color."
-                : "Select a swatch to edit its color.", swatches));
-            presets.Margin = V.Space(right: 8);
-            deletePreset.Margin = V.Space(right: 14);
-            var presetActions = new StackPanel { Orientation = Orientation.Horizontal, Children = { presets, deletePreset, savePreset } };
-            rows.Add(Row("Shared color presets", $"Presets work on any chart in any color mode. Apply one to {name} or save its current colors.",
+            rows.Add(Wide(string.Format(Words.Get("{0} theme"), name), themes, "Only for this chart."));
+            rows.Add(Row(string.Format(Words.Get("{0} colors"), name), kind == ChartKind.FolderMap
+                ? "One color for each folder level. Click one to change it."
+                : "Click a color to change it.", swatches));
+            rows.Add(Row("Shared color presets", string.Format(Words.Get("Save the colors you like and use them on {0} or any other chart."), name),
                 presetActions));
             if (!map) return;
             var strength = Choice("treemap-strength", appearance.Strength, value =>
             {
                 appearance.Strength = value;
                 RefreshChart();
-            }, (Words.Get("Soft"), GradientStrength.Soft), (Words.Get("Medium"), GradientStrength.Medium), (Words.Get("Strong"), GradientStrength.Strong));
+            }, (Words.Get("Strong"), GradientStrength.Strong), (Words.Get("Medium"), GradientStrength.Medium), (Words.Get("Soft"), GradientStrength.Soft));
 
             Action<TileGradient> lighting = null;
             var gradients = Choice("treemap-gradient", appearance.Gradient, value =>
@@ -202,29 +152,92 @@ namespace Spacetide.UI.Views
                 strength.IsEnabled = value != TileGradient.Flat;
                 lighting?.Invoke(value);
                 RefreshChart();
-            }, (Words.Get("Glow"), TileGradient.Glow), (Words.Get("Cushion"), TileGradient.Cushion), (Words.Get("Flat"), TileGradient.Flat));
+            }, (Words.Get("Fade"), TileGradient.Fade), (Words.Get("Glow"), TileGradient.Glow), (Words.Get("Cushion"), TileGradient.Cushion), (Words.Get("Flat"), TileGradient.Flat));
 
             strength.IsEnabled = appearance.Gradient != TileGradient.Flat;
-            rows.Add(Row("Treemap free space", "Show free space when viewing a whole drive by size on disk.",
+            rows.Add(Row("Treemap folder names", "Gives folder names a line of their own above their files.",
+                Toggle(S.TreemapHeadings, v => { S.TreemapHeadings = v; RefreshChart(); })));
+            rows.Add(Row("Treemap free space", "Shows how much room is left when you look at a whole drive.",
                 Toggle(S.TreemapFreeSpace, v => { S.TreemapFreeSpace = v; RefreshChart(); })));
-            rows.Add(Row("Treemap unaccounted space", "Show used space the scan could not match to files.",
+            rows.Add(Row("Treemap unaccounted space", "Space Windows uses outside your files, such as restore points.",
                 Toggle(S.TreemapOtherSpace, v => { S.TreemapOtherSpace = v; RefreshChart(); })));
-            rows.Add(Row("Treemap legend", "Show the color key under the chart.",
+            rows.Add(Row("Treemap legend", "Shows what each color means.",
                 Toggle(S.TreemapLegend, v => { S.TreemapLegend = v; RefreshChart(); })));
-            rows.Add(Row("Treemap gradient", "Choose how light falls across file tiles.", gradients));
-            rows.Add(Row("Treemap gradient strength", "Adjust the highlights and shadows across the tiles.", strength));
+            rows.Add(Row("Treemap gradient", "How the boxes are shaded.", gradients));
+            rows.Add(Row("Treemap gradient strength", null, strength));
             lighting = AddLightingRows(appearance, rows, RefreshChart);
         }
 
-        string ConfirmPaletteDeletion(ChartAppearance appearance)
+        static FrameworkElement PaletteSample(uint[] colors)
         {
-            const string title = "Delete color preset?";
+            var strip = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(top: 7, bottom: 7) };
+            for (int i = 1; i <= 5; i++) strip.Children.Add(new Border { Width = 12, Height = 20, Background = new SolidColorBrush(Visuals.FromArgb(colors[i])) });
+            return strip;
+        }
+
+        // Themes and chart palettes have separate libraries with the same picker, naming and deletion controls.
+        FrameworkElement PresetButtons(string id, IEnumerable<string> names, Func<string> selectedName, Action<string> choose,
+            Func<string, string> save, Action<string> delete, out Action repaint, bool chart = false)
+        {
+            var presetLabel = new TextBlock { Style = V.StyleOf("OwnInk"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var presets = new Button();
+            var presetArrow = V.SignOn(presets, "IcChevronDown", 9);
+            presetArrow.Margin = V.Space(left: 8, top: 1, bottom: -1);
+            presets.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { presetLabel, presetArrow } };
+            presets.SetResourceReference(Button.BackgroundProperty, "SegmentHostBg");
+            AutomationProperties.SetAutomationId(presets, id + "Presets");
+            var deletePreset = new Button { Content = Words.Get("Delete preset…") };
+            AutomationProperties.SetAutomationId(deletePreset, id + "DeletePreset");
+
+            void ShowPreset()
+            {
+                string selected = selectedName();
+                presets.IsEnabled = names.Any();
+                presetLabel.Text = selected ?? Words.Get(presets.IsEnabled ? "Choose preset" : "No saved presets");
+                presetLabel.MaxWidth = selected == null ? double.PositiveInfinity : 160;   // (a name can have any length)
+                presets.ToolTip = selected;
+                AutomationProperties.SetName(presets, selected == null ? presetLabel.Text : string.Format(Words.Get("Choose preset, selected {0}"), selected));
+                deletePreset.IsEnabled = presets.IsEnabled;
+            }
+
+            deletePreset.Click += (s, e) =>
+            {
+                string name = ConfirmPresetDeletion(names, selectedName(), chart);
+                if (name != null) delete(name);
+            };
+            presets.Click += (sender, args) => ButtonMenu.Toggle(presets, () =>
+            {
+                var menu = new ContextMenu { MaxHeight = 320 };
+                foreach (string name in names)
+                {
+                    var item = new MenuItem { Header = name.Replace("_", "__"), IsCheckable = true, IsChecked = name == selectedName() };
+                    item.Click += (s, e) => choose(name);
+                    menu.Items.Add(item);
+                }
+                return menu;
+            });
+            var savePreset = V.Button(Words.Get("Save preset…"), (s, e) =>
+            {
+                NamePreset(save, chart);
+            });
+            AutomationProperties.SetAutomationId(savePreset, id + "SavePreset");
+            repaint = ShowPreset;
+            ShowPreset();
+
+            presets.Margin = V.Space(right: 8);
+            deletePreset.Margin = V.Space(right: 14);
+            return new WrapPanel { Children = { presets, deletePreset, savePreset } };
+        }
+
+        string ConfirmPresetDeletion(IEnumerable<string> names, string selected, bool chart)
+        {
+            string title = chart ? Words.Get("Delete color preset?") : Words.Get("Delete preset?");
             var window = Dialogs.NewWindow(Window.GetWindow(this), title);
             var message = new TextBlock { Text = Words.Get("Delete a preset from all chart types. Any chart using it will return to its original colors."),
                 Foreground = V.Res("Text2"), TextWrapping = TextWrapping.Wrap };
-            var choices = new ListBox { ItemsSource = appearance.PresetNames, MaxHeight = 200, Margin = V.Space(top: 10) };
+            var choices = new ListBox { ItemsSource = names, MaxHeight = 200, Margin = V.Space(top: 10) };
             ScrollViewer.SetHorizontalScrollBarVisibility(choices, ScrollBarVisibility.Auto);
-            choices.SelectedItem = appearance.SelectedPreset ?? (choices.Items.Count == 1 ? choices.Items[0] as string : null);
+            choices.SelectedItem = selected ?? (choices.Items.Count == 1 ? choices.Items[0] as string : null);
             AutomationProperties.SetName(choices, Words.Get("Preset to delete"));
             var delete = V.Button(Words.Get("Delete preset"), (s, e) => window.DialogResult = choices.SelectedItem is string, "Danger");
             delete.IsEnabled = choices.SelectedItem != null;
@@ -232,13 +245,7 @@ namespace Spacetide.UI.Views
             var cancel = V.Button(Words.Get("Cancel"), (s, e) => window.DialogResult = false);
             cancel.IsCancel = true;
             cancel.IsDefault = true;
-            var buttons = Pair(cancel, delete);
-            buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            buttons.Margin = V.Space(top: 16);
-            var card = new Border { Style = V.StyleOf("Card"), Width = 390, Margin = new Thickness(18),
-                Padding = new Thickness(20), LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale),
-                Child = new StackPanel { Children = { Dialogs.Header(title, window.Close), message, choices, buttons } } };
-            window.Content = Dialogs.Shadowed(card);
+            Dialogs.Fill(window, 350, chart ? new UIElement[] { message, choices } : new UIElement[] { choices }, new[] { cancel, delete });
             window.Loaded += (s, e) =>
             {
                 if (choices.SelectedItem != null) choices.ScrollIntoView(choices.SelectedItem);
@@ -247,12 +254,11 @@ namespace Spacetide.UI.Views
             return Dialogs.ShowModal(window) == true ? choices.SelectedItem as string : null;
         }
 
-        bool NamePalettePreset(ChartAppearance appearance)
+        void NamePreset(Func<string, string> savePreset, bool chart)
         {
-            const string title = "Save color preset";
+            string title = chart ? Words.Get("Save color preset") : Words.Get("Save preset");
             var window = Dialogs.NewWindow(Window.GetWindow(this), title);
-            var name = new TextBox { MaxLength = ChartAppearance.PresetNameLimit, MinHeight = 35,
-                Padding = V.Space(left: 8, right: 8), VerticalContentAlignment = VerticalAlignment.Center };
+            var name = new TextBox { MaxLength = ChartAppearance.PresetNameLimit };
             var label = V.Text(Words.Get("Preset name"));
             label.Margin = V.Space(bottom: 5);
             AutomationProperties.SetLabeledBy(name, label);
@@ -262,7 +268,7 @@ namespace Spacetide.UI.Views
             cancel.IsCancel = true;
             var save = V.Button(Words.Get("Save preset"), (s, e) =>
             {
-                string problem = appearance.SavePreset(name.Text);
+                string problem = S.PortablePresetProblem(name.Text) ?? savePreset(name.Text);
                 if (problem == null) window.DialogResult = true;
                 else
                 {
@@ -272,15 +278,9 @@ namespace Spacetide.UI.Views
                 }
             }, "Primary");
             save.IsDefault = true;
-            var buttons = Pair(cancel, save);
-            buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            buttons.Margin = V.Space(top: 16);
-            var card = new Border { Style = V.StyleOf("Card"), Width = 360, Margin = new Thickness(18),
-                Padding = new Thickness(20), LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale),
-                Child = new StackPanel { Children = { Dialogs.Header(title, window.Close), label, name, error, buttons } } };
-            window.Content = Dialogs.Shadowed(card);
+            Dialogs.Fill(window, 340, new UIElement[] { label, name, error }, new[] { cancel, save });
             window.Loaded += (s, e) => name.Focus();
-            return Dialogs.ShowModal(window) == true;
+            Dialogs.ShowModal(window);
         }
     }
 }

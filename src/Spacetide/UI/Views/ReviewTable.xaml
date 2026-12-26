@@ -1,0 +1,72 @@
+<UserControl x:Class="Spacetide.UI.Views.ReviewTable"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <DockPanel>
+        <DockPanel x:Name="Head" DockPanel.Dock="Top" Margin="20,0,20,8">
+            <c:Took x:Name="Spent" DockPanel.Dock="Right" Margin="14,0,0,0" />
+            <Border x:Name="Parts" Style="{StaticResource SegmentHost}" HorizontalAlignment="Left">
+                <StackPanel Style="{StaticResource SegmentRow}" x:Name="Tabs" Orientation="Horizontal" />
+            </Border>
+        </DockPanel>
+        <ListView x:Name="List" SelectionMode="Extended">
+            <ListView.ItemContainerStyle>
+                <!-- (its icons stand under the words of the question) -->
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
+                    <Setter Property="Padding" Value="34,-4,20,6" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.View>
+                <GridView AllowsColumnReorder="False">
+                    <GridViewColumn x:Name="NameColumn" Width="254">
+                        <TextBlock Text="{ui:Tr 'Name'}" Style="{x:Null}" />
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon, Mode=OneTime}" />
+                                    <c:NameText NameOfItem="{Binding Name, Mode=OneTime}" ToolTip="{Binding Path, Mode=OneTime}" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Size, Mode=OneTime}" FontWeight="SemiBold" TextAlignment="Right" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="76">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Files, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextAlignment="Right" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="110">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Changed, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="DetailColumn" Width="220">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock FlowDirection="LeftToRight" Text="{Binding Detail, Mode=OneTime}" ui:Visuals.Ink="{Binding DetailInk, Mode=OneTime}"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail, Mode=OneTime}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="FolderColumn" Header="{ui:Tr 'Folder'}" Width="180">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <c:PathText Ink="Text2" Path="{Binding Location, Mode=OneTime}" ToolTip="{Binding Path, Mode=OneTime}" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</UserControl>

@@ -250,8 +250,10 @@ namespace Spacetide.Core.Scanning
                 spans.Add((page, 1));
             }
             var read = new byte[spans.Count][];
+            var calls = StuckCalls.Mine;
             void ReadSpan(int k)
             {
+                using var working = calls?.Enter();
                 long start = spans[k].Page * FatPage;
                 int n = (int)Math.Min((long)spans[k].Pages * FatPage, _fatBytes - start);
                 n = (n + BytesPerSector - 1) / BytesPerSector * BytesPerSector;
@@ -463,8 +465,10 @@ namespace Spacetide.Core.Scanning
             // A read that is the whole of one folder's buffer goes straight into it; any other into a buffer the thread
             // keeps from read to read, and its pieces are copied out (a buffer made for every read was most of the
             // memory a scan went through: 1 GB for 20,000 folders read as from a spinning disk).
+            var calls = StuckCalls.Mine;
             byte[] ReadSpan(int k, byte[] scratch)
             {
+                using var working = calls?.Enter();
                 var s = spans[k];
                 var only = pieces[s.First];
                 if (s.Count == 1 && only.At == 0 && only.Length == data[only.Folder].Length)

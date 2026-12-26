@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
+using Microsoft.Win32.SafeHandles;
 using Spacetide.Core;
 
 namespace Spacetide.UI
@@ -20,81 +22,103 @@ namespace Spacetide.UI
         internal const string Switch = "--windows-menu";
         const string Prefix = "SpaceTide-menu-";
 
-        internal static async void Show(MainWindow main, string[] paths)
+        // The pipe of the menu opened last. Closing it closes that menu (see Open), so menus never pile up.
+        static NamedPipeServerStream _last;
+
+        /// <summary>Where a menu opened on the screen: the pointer when the mouse opened it, else its corner.</summary>
+        internal static (int X, int Y)? Where(System.Windows.Controls.ContextMenu menu)
+        {
+            if (System.Windows.Input.InputManager.Current.MostRecentInputDevice is System.Windows.Input.MouseDevice && GetCursorPos(out var at))
+                return (at.X, at.Y);
+            if (PresentationSource.FromVisual(menu) == null) return null;
+            var corner = menu.PointToScreen(new System.Windows.Point(Reading.FromRight ? menu.ActualWidth : 0, 0));   // the left one
+            return ((int)Math.Round(corner.X), (int)Math.Round(corner.Y));
+        }
+
+        /// <summary>Opens the Windows menu for the paths at <paramref name="where"/>, the place SpaceTide's own menu opened
+        /// (the pointer when not given), in place of any Windows menu still open.</summary>
+        internal static void Show(MainWindow main, string[] paths, (int X, int Y)? where = null)
         {
             if (App.Unattended || paths.Length == 0) return;
+            _ = Start(main, paths, where);
+        }
+
+        /// <summary>Show, also in a check (which runs unattended). Reports a failure in the window, never throws.</summary>
+        internal static async Task Start(MainWindow main, string[] paths, (int X, int Y)? where)
+        {
+            _last?.Dispose();
+            _last = null;
+            NamedPipeServerStream pipe = null;
             try
             {
-                if (!GetCursorPos(out var at)) throw new Win32Exception();
+                Point at;
+                if (where is (int x, int y)) at = new Point { X = x, Y = y };
+                else if (!GetCursorPos(out at)) throw new Win32Exception();
                 string id = Guid.NewGuid().ToString("N");
-                using var pipe = new NamedPipeServerStream(Prefix + id, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                pipe = new NamedPipeServerStream(Prefix + id, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                 var connected = pipe.WaitForConnectionAsync();
-                string exe = typeof(App).Assembly.Location;
+                string exe = ShellIntegration.ExePath;
                 string args = Switch + " " + id;
-                if (Elevation.IsAdministrator) StartFromDesktop(exe, args);
+                if (Elevation.IsAdministrator) ShellOps.StartFromDesktop(exe, args);
                 else Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false })?.Dispose();
                 if (await Task.WhenAny(connected, Task.Delay(8000)) != connected)
                     throw new IOException(Words.Get("The desktop did not open the menu. Try starting SpaceTide without administrator rights."));
                 await connected;
+                // Started by the desktop (as administrator), the menu may not come to the front on its own, and a menu
+                // that is not in front stays open when the pointer goes elsewhere.
+                if (GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint host)) AllowSetForegroundWindow(host);
+                var sent = pipe;
                 await Task.Run(() =>
                 {
-                    using var writer = new BinaryWriter(pipe, System.Text.Encoding.Unicode, true);
+                    using var writer = new BinaryWriter(sent, System.Text.Encoding.Unicode, true);
                     writer.Write(at.X);
                     writer.Write(at.Y);
                     writer.Write(paths.Length);
                     foreach (var path in paths) writer.Write(path);
                 });
+                _last?.Dispose();
+                _last = pipe;
+                pipe = null;
             }
             catch (Exception ex)
             {
-                if (!main.IsClosed) main.Toast("Could not open the Windows Explorer menu. " + ex.GetBaseException().Message);
+                if (!main.IsClosed) main.Toast(Words.Get("Could not open the Windows Explorer menu.") + " " + CopyStatus.Reason(ex.GetBaseException().Message), kind: NoteKind.Problem);
             }
-        }
-
-        static void StartFromDesktop(string exe, string args)
-        {
-            // The desktop's automation object runs as the signed-in Explorer user.
-            object Get(object o, string name) => o.GetType().InvokeMember(name, BindingFlags.GetProperty, null, o, null);
-            var shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true));
-            var windows = shell.GetType().InvokeMember("Windows", BindingFlags.InvokeMethod, null, shell, null);
-            var refs = new ParameterModifier(5);
-            refs[0] = refs[1] = refs[3] = true;
-            var desktop = windows.GetType().InvokeMember("FindWindowSW", BindingFlags.InvokeMethod, null, windows,
-                new object[] { 0, 0, 8, 0, 1 }, new[] { refs }, null, null);
-            var app = Get(Get(desktop, "Document"), "Application");
-            app.GetType().InvokeMember("ShellExecute", BindingFlags.InvokeMethod, null, app, new object[] { exe, args, "", "open", 1 });
+            finally { pipe?.Dispose(); }
         }
 
         internal static int Host(string[] args)
         {
             if (args.Length != 2 || !Guid.TryParseExact(args[1], "N", out _) || Elevation.IsAdministrator) return 1;
+            NamedPipeClientStream pipe = null;
             try
             {
                 Point at;
                 string[] paths;
-                using (var pipe = new NamedPipeClientStream(".", Prefix + args[1], PipeDirection.In, PipeOptions.None,
-                    System.Security.Principal.TokenImpersonationLevel.Anonymous))
+                pipe = new NamedPipeClientStream(".", Prefix + args[1], PipeDirection.In, PipeOptions.None,
+                    System.Security.Principal.TokenImpersonationLevel.Anonymous);
+                pipe.Connect(3000);
+                using (var reader = new BinaryReader(pipe, System.Text.Encoding.Unicode, true))
                 {
-                    pipe.Connect(3000);
-                    using var reader = new BinaryReader(pipe, System.Text.Encoding.Unicode);
                     at = new Point { X = reader.ReadInt32(), Y = reader.ReadInt32() };
                     int count = reader.ReadInt32();
                     if (count < 1 || count > 65535) throw new IOException(Words.Get("Select up to 65,535 items at a time."));
                     paths = new string[count];
                     for (int i = 0; i < paths.Length; i++) paths[i] = reader.ReadString();
                 }
-                Open(paths, at);
+                Open(paths, at, pipe);
                 return 0;
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Windows couldn't show commands for this selection. Try files in one folder.\n\n" + ex.Message,
+                MessageBox.Show(TextRuns.Boxed(Words.Get("Windows couldn't show commands for this selection. Try files in one folder.") + "\n\n" + CopyStatus.Reason(ex.Message)),
                     "SpaceTide", MessageBoxButton.OK, MessageBoxImage.Information);
                 return 1;
             }
+            finally { pipe?.Dispose(); }
         }
 
-        static void Open(string[] paths, Point at)
+        static void Open(string[] paths, Point at, Stream asked)
         {
             var ids = new IntPtr[paths.Length];
             IShellItemArray items = null;
@@ -130,6 +154,15 @@ namespace Spacetide.UI
                     return IntPtr.Zero;
                 }
                 window.AddHook(Forward);
+                // SpaceTide closes its end when it opens another menu or closes: this menu closes then too.
+                var owner = window.Handle;
+                new System.Threading.Thread(() =>
+                {
+                    try { while (asked.Read(new byte[1], 0, 1) > 0) { } }
+                    catch (IOException) { }
+                    catch (ObjectDisposedException) { }
+                    PostMessage(owner, 0x1F, IntPtr.Zero, IntPtr.Zero); // WM_CANCELMODE ends the menu
+                }) { IsBackground = true }.Start();
                 ShowWindow(window.Handle, 5);
                 SetForegroundWindow(window.Handle);
                 int command = TrackPopupMenuEx(menu, 0x102, at.X, at.Y, window.Handle, IntPtr.Zero);
@@ -139,6 +172,7 @@ namespace Spacetide.UI
                     var invoke = new InvokeInfo { Size = Marshal.SizeOf<InvokeInfo>(), Mask = 0x100,
                         Owner = window.Handle, Verb = new IntPtr(command - 1), Show = 1 };
                     commands.InvokeCommand(ref invoke);
+                    Linger(window.Handle);
                 }
             }
             finally
@@ -149,6 +183,41 @@ namespace Spacetide.UI
                 foreach (var id in ids) if (id != IntPtr.Zero) Marshal.FreeCoTaskMem(id);
             }
         }
+
+        /// <summary>
+        /// Properties and other commands open their windows on threads of this process, and Copy and Cut leave the files
+        /// on the clipboard with it: stay while such a window is open (or one may still come), then hand the clipboard to
+        /// Windows, so that nothing they started ends with this process.
+        /// </summary>
+        static void Linger(IntPtr own)
+        {
+            uint me = GetCurrentProcessId();
+            bool Shown()
+            {
+                bool found = false;
+                EnumWindows((hwnd, _) =>
+                {
+                    if (hwnd == own || !IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid != me) return true;
+                    found = true;
+                    return false;
+                }, IntPtr.Zero);
+                return found;
+            }
+            var frame = new DispatcherFrame();
+            var clock = Stopwatch.StartNew();
+            bool seen = false;
+            var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (s, e) =>
+            {
+                if (Shown()) seen = true;
+                else if (seen || clock.ElapsedMilliseconds > 5000) frame.Continue = false;
+            }, Dispatcher.CurrentDispatcher);
+            Dispatcher.PushFrame(frame);
+            timer.Stop();
+            var clipboard = GetClipboardOwner();
+            if (clipboard != IntPtr.Zero && GetWindowThreadProcessId(clipboard, out uint holder) != 0 && holder == me) OleFlushClipboard();
+        }
+
+        delegate bool WindowProc(IntPtr hwnd, IntPtr data);
 
         [StructLayout(LayoutKind.Sequential)]
         struct Point { internal int X, Y; }
@@ -199,5 +268,14 @@ namespace Spacetide.UI
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] static extern int TrackPopupMenuEx(IntPtr menu, int flags, int x, int y, IntPtr hwnd, IntPtr rect);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint process);
+        [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc each, IntPtr data);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+        [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+        [DllImport("ole32.dll")] static extern int OleFlushClipboard();
+        [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+        [DllImport("kernel32.dll")] static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint process);
     }
 }

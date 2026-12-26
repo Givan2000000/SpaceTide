@@ -128,7 +128,7 @@ namespace Spacetide.UI.Controls
             }
             long bytes = Tree.MetricOf(node);
             uint color = Visuals.NodeColor(Tree, node, Mode, branch, depth, now, Palette);
-            bool open = Tree.IsDir(node) && Tree.ChildCount[node] > 0 && pr >= MinOpen && depth + 1 < (Detail == 0 ? 1 : Detail == 2 ? 4 : MaxDepth);
+            bool open = Tree.IsDir(node) && Tree.ChildCount[node] > 0 && pr >= Math.Min(MinOpen, Math.Min(ActualWidth, ActualHeight) / 8) && depth + 1 < (Detail == 0 ? 1 : Detail == 2 ? 4 : MaxDepth);
             List<int> inner = null;
             long innerRest = 0;
             int innerRestCount = 0;
@@ -276,24 +276,24 @@ namespace Spacetide.UI.Controls
             {
                 var c = Cells[l.Cell];
                 double r = c.Box.Width / 2, cx = c.Box.X + r, cy = c.Box.Y + r;
-                bool light = IsLight(c.Color);
+                var ink = Theme.LettersOn(c.Color);
                 if (l.Title)
                 {
                     // above the circles inside: as wide as the disc is, that far from its top
                     double room = 2 * Math.Sqrt(Math.Max(0, r * r - (r - 13) * (r - 13))) - 10;
-                    var title = Line(ChainName(c.Node, l.End), 11, light ? OnLight : OnDark, room, semibold: true);
-                    if (title.Width >= 14) dc.DrawText(title, new Point(cx - title.Width / 2, c.Box.Y + 5));
+                    var title = Line(ChainName(c.Node, l.End), 12, ink, room, semibold: true);
+                    if (title.Width >= 14) dc.Write(title, new Point(cx - title.Width / 2, c.Box.Y + 5));
                     continue;
                 }
-                string name = c.Node >= 0 ? NameOf(c.Node) : $"{c.Count:N0} smaller";
-                var nameFt = Line(name, r < 24 ? 10.5 : 12, c.Node < 0 ? (light ? OnLightSoft : OnDarkSoft) : light ? OnLight : OnDark, 2 * r - 8, semibold: c.Node >= 0);
+                string name = c.Node >= 0 ? NameOf(c.Node) : string.Format(Words.Get("{0} smaller"), c.Count.ToString("N0"));
+                var nameFt = Line(name, r < 24 ? 11 : 12, ink, 2 * r - 8, semibold: c.Node >= 0);
                 if (nameFt.Width < 14) continue;
                 bool two = r >= 30;
-                double textH = nameFt.Height + (two ? 14 : 0), ty = cy - textH / 2;
-                dc.DrawText(nameFt, new Point(cx - nameFt.Width / 2, ty));
+                double textH = nameFt.Height + (two ? 15 : 0), ty = cy - textH / 2;
+                dc.Write(nameFt, new Point(cx - nameFt.Width / 2, ty));
                 if (!two) continue;
-                var sizeFt = Line(Format.Bytes(c.Bytes), 11, light ? OnLightSoft : OnDarkSoft, 2 * r - 12);
-                dc.DrawText(sizeFt, new Point(cx - sizeFt.Width / 2, ty + nameFt.Height - 1));
+                var sizeFt = Line(Format.Bytes(c.Bytes), 12, ink, 2 * r - 12);
+                dc.Write(sizeFt, new Point(cx - sizeFt.Width / 2, ty + nameFt.Height - 1));
             }
         }
     }

@@ -1,0 +1,35 @@
+<ListView x:Class="Spacetide.UI.Views.RuleList" x:ClassModifier="internal"
+          xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+          xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+          Style="{StaticResource {x:Type ListView}}" SelectionMode="Single">
+    <ListView.View>
+        <GridView>
+            <GridViewColumn x:Name="AccountColumn" Header="{ui:Tr 'Account'}" Width="190">
+                <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Account}" ToolTip="{Binding Whose}" TextTrimming="CharacterEllipsis" FlowDirection="LeftToRight" HorizontalAlignment="Left" /></DataTemplate>
+                </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn x:Name="AccessColumn" Header="{ui:Tr 'Access'}" Width="80">
+                <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                        <TextBlock x:Name="Access" Text="{Binding Type}" TextTrimming="CharacterEllipsis" />
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsGrant}" Value="True"><Setter TargetName="Access" Property="Foreground" Value="{DynamicResource Success}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding IsDenial}" Value="True"><Setter TargetName="Access" Property="Foreground" Value="{DynamicResource DangerText}" /></DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn x:Name="RightColumn" Header="{ui:Tr 'Permission'}" Width="180">
+                <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Rights}" ToolTip="{Binding Meant}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+            <GridViewColumn x:Name="SourceColumn" Header="{ui:Tr 'Source'}" Width="230">
+                <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Scope}" ToolTip="{Binding Scope}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                </GridViewColumn.CellTemplate>
+            </GridViewColumn>
+        </GridView>
+    </ListView.View>
+</ListView>

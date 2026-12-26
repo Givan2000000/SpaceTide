@@ -15,12 +15,51 @@ namespace Spacetide.UI
     /// <summary>Theme-matching message boxes.</summary>
     public static class Dialogs
     {
+        const double CardMargin = 18, CardSide = 20, CardEnd = 16;
+
+        /// <summary>
+        /// Puts what a dialog holds on the card every dialog of the app shares, as its window's content: one look, at
+        /// the size of the main window's interface.
+        /// </summary>
+        /// <param name="panes">What it holds goes from edge to edge, or has sections of its own: they stand on the same ground as on a page.</param>
+        internal static Border Card(Window window, FrameworkElement content, bool panes = false)
+        {
+            var card = new LayoutBorder(10)
+            {
+                Background = (Brush)Application.Current.FindResource("CardBg"),
+                BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
+                BorderThickness = new Thickness(1),
+                Padding = panes ? new Thickness() : new Thickness(CardSide, CardEnd, CardSide, CardEnd),
+                Margin = new Thickness(CardMargin),
+                LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale),
+                Child = content,
+            };
+            window.Content = Shadowed(card);
+            return card;
+        }
+
+        /// <summary>The most room there is for what a dialog's card holds, in the interface's own units: the screen's,
+        /// or that of <paramref name="within"/> where a dialog keeps to its owner's window.</summary>
+        /// <param name="padded">The card keeps its usual distance around what it holds.</param>
+        internal static Size Room(Window within = null, bool padded = true)
+        {
+            var screen = MainWindow.RoomOnScreen(within);
+            double width = screen.Width, height = screen.Height;
+            if (within != null && within.IsVisible)
+            {
+                width = Math.Min(width, within.ActualWidth);
+                height = Math.Min(height, within.ActualHeight);
+            }
+            return new Size(Math.Max(240, width / MainWindow.UiScale - 2 * (CardMargin + (padded ? CardSide : 0) + 1)),
+                Math.Max(200, height / MainWindow.UiScale - 2 * (CardMargin + (padded ? CardEnd : 0) + 1)));
+        }
+
         /// <summary>
         /// A dialog card with its shadow, for a window of its own.  The shadow is drawn by a plain border behind the
         /// card, never by the card: WPF draws everything under an effect into a bitmap first, and the text in it came
         /// out blurred.  The card's margin (room for the shadow) and interface size move to the pair.
         /// </summary>
-        internal static FrameworkElement Shadowed(Border card)
+        static FrameworkElement Shadowed(Border card)
         {
             var shadow = new Border
             {
@@ -32,7 +71,7 @@ namespace Spacetide.UI
             // a see-through window draws text in grey shades only, unless what is under the text is known to be opaque
             // (the card is): then Windows' sharper ClearType text comes back
             RenderOptions.SetClearTypeHint(card, ClearTypeHint.Enabled);
-            var pair = new Grid { Margin = card.Margin, LayoutTransform = card.LayoutTransform };
+            var pair = new Grid { Margin = card.Margin, LayoutTransform = card.LayoutTransform, FlowDirection = Reading.Flow };
             card.Margin = new Thickness(0);
             card.LayoutTransform = null;
             pair.Children.Add(shadow);
@@ -56,17 +95,41 @@ namespace Spacetide.UI
                 UseLayoutRounding = true,
                 WindowStartupLocation = owner != null && owner.IsVisible ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
             };
-            TextOptions.SetTextFormattingMode(w, TextFormattingMode.Display);
+            w.SetResourceReference(TextOptions.TextFormattingModeProperty, "Letters");
+            w.SetResourceReference(TextOptions.TextRenderingModeProperty, "Edges");
             if (owner != null && owner.IsVisible) w.Owner = owner;
             return w;
         }
 
-        internal static bool? ShowModal(Window window)
+#if TESTS
+        /// <summary>Set for a picture: questions are drawn over this page, as they open, in place of being asked.</summary>
+        internal static Grid PictureIn;
+
+        static bool Pictured(Window window)
         {
+            if (PictureIn == null || window.Content is not FrameworkElement card) return false;
+            window.Content = null;
+            card.LayoutTransform = null;
+            card.HorizontalAlignment = HorizontalAlignment.Center;
+            card.VerticalAlignment = VerticalAlignment.Center;
+            var over = new Grid { Background = Views.V.Res("Scrim"), Children = { card } };
+            Grid.SetRowSpan(over, PictureIn.RowDefinitions.Count);
+            Grid.SetColumnSpan(over, 2);
+            PictureIn.Children.Add(over);
+            return true;
+        }
+#endif
+
+        /// <param name="leave">What a click beside the card does, where that is more than closing it.</param>
+        internal static bool? ShowModal(Window window, Action leave = null)
+        {
+#if TESTS
+            if (Pictured(window)) return null;
+#endif
             if (window.Owner is Window owner && window.Content is FrameworkElement card)
             {
                 window.Content = null;
-                window.Content = new ModalBackdrop(window, owner, card);
+                window.Content = new ModalBackdrop(window, owner, card, leave ?? window.Close);
             }
             return window.ShowDialog();
         }
@@ -79,7 +142,7 @@ namespace Spacetide.UI
             Point _dragStart;
             Vector _startOffset;
 
-            internal ModalBackdrop(Window window, Window owner, FrameworkElement card)
+            internal ModalBackdrop(Window window, Window owner, FrameworkElement card, Action leave)
             {
                 var fill = new FrameworkElementFactory(typeof(Border));
                 fill.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -93,7 +156,7 @@ namespace Spacetide.UI
                 AutomationProperties.SetName(shade, Words.Get("Dismiss dialog"));
                 shade.SetBinding(WidthProperty, new Binding(nameof(ActualWidth)) { Source = owner });
                 shade.SetBinding(HeightProperty, new Binding(nameof(ActualHeight)) { Source = owner });
-                shade.Click += (s, e) => window.Close();
+                shade.Click += (s, e) => leave();
                 Children.Add(shade);
                 _card = new Border
                 {
@@ -171,7 +234,8 @@ namespace Spacetide.UI
         /// bottom are then only answers (Recycle / Cancel) or what the dialog does (Scan, Rename 12 files), never a
         /// second way to close.  The title row also moves the window when dragged.
         /// </summary>
-        internal static FrameworkElement Header(string title, Action close, bool error = false)
+        /// <param name="beside">What the title is followed by in its line.</param>
+        internal static FrameworkElement Header(string title, Action close, bool error = false, FrameworkElement beside = null)
         {
             var g = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 10) };
             g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -183,24 +247,17 @@ namespace Spacetide.UI
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0),
+                Margin = new Thickness(0, 0, 12, beside == null ? 0 : 2),   // (written on one line with what is beside it)
             };
             t.SetResourceReference(TextBlock.ForegroundProperty, error ? "DangerBrush" : "Text");
-            g.Children.Add(t);
-            var icon = new System.Windows.Shapes.Path { Data = Visuals.Icon("IcClose"), Width = 11, Height = 11, Stretch = Stretch.Uniform };
-            icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Text2");
-            var x = new Button
+            if (beside == null) g.Children.Add(t);
+            else
             {
-                Content = icon,
-                Width = 30,
-                Height = 30,
-                Padding = new Thickness(9),
-                ToolTip = Words.Get("Close (Esc)"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, -10, 0),
-                Focusable = false,
-            };
-            x.SetResourceReference(FrameworkElement.StyleProperty, "IconButton");
+                beside.VerticalAlignment = VerticalAlignment.Center;
+                g.Children.Add(new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { t, beside } });   // (under the title where a line has no room for both)
+            }
+            var x = new Button { ToolTip = Words.Get("Close (Esc)"), Margin = new Thickness(0, 0, -8, 0), Focusable = false };
+            x.SetResourceReference(FrameworkElement.StyleProperty, "CloseButton");
             x.Click += (s, e) => close();
             Grid.SetColumn(x, 1);
             g.Children.Add(x);
@@ -211,8 +268,17 @@ namespace Spacetide.UI
             return g;
         }
 
-        public static bool Confirm(Window owner, string title, string message, string okText, bool danger = false, string cancelText = "Cancel", bool review = false, string[] paths = null, Func<int, string> pathAt = null)
-            => Show(owner, title, message, okText, cancelText, danger, review: review, paths: paths, pathAt: pathAt) == true;
+        public static bool Confirm(Window owner, string title, string message, string okText, bool danger = false, string cancelText = "Cancel", bool review = false, string[] paths = null,
+            Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
+            => Show(owner, title, message, okText, cancelText, danger, review: review, paths: paths, items: items, choice: choice, other: other) == true;
+
+        internal static void ConfirmBackgroundWrites(object sender, RoutedEventArgs e)
+        {
+            var box = (CheckBox)sender;
+            if (!Confirm(Window.GetWindow(box), Words.Get("Allow background writes?"), Words.Get(Settings.BackgroundWriteWarning),
+                Words.Get("Turn on"), danger: true, cancelText: "Leave off", review: true))
+                box.IsChecked = false;
+        }
 
         public static void Info(Window owner, string title, string message, bool review = false) => Show(owner, title, message, "OK", null, false, review: review);
 
@@ -225,57 +291,25 @@ namespace Spacetide.UI
 
         static Window TrackingWindow(Window owner, char letter, bool driveNeedsSetup, bool appNeedsSetup, Action<bool?> answer)
         {
-            string title = driveNeedsSetup ? $"Faster rescans for {letter}:" : Words.Get("Enable faster rescans in SpaceTide?");
+            string title = driveNeedsSetup ? string.Format(Words.Get("Faster rescans for {0}"), letter + ":") : Words.Get("Enable faster rescans in SpaceTide?");
             string message = driveNeedsSetup
-                ? "Let Windows track file changes on this drive. After one full scan, SpaceTide can check just the changes.\n\n" +
-                  $"The record uses about {Core.Scanning.UsnJournal.TargetMiB} MB. It can use less on small drives or temporarily grow larger.\n\n" +
-                  "In a five-drive test, a repeat check took 3 seconds instead of 30. Times vary by drive and by how much changed."
-                : Words.Get("Windows already tracks file changes on this drive. Let SpaceTide use that record when you scan again? This applies to every drive that supports it.");
-            if (driveNeedsSetup && appNeedsSetup) message += "\n\nThis also turns on faster rescans in SpaceTide for all supported drives.";
-            if (driveNeedsSetup && !Core.Elevation.IsAdministrator) message += "\n\nWindows will ask for administrator approval.";
-            return MessageWindow(owner, title, message, driveNeedsSetup ? $"Turn on for {letter}:" : "Enable faster rescans", "Cancel", false, false, answer);
+                ? Words.Get("Windows can keep track of what changes on this drive. After one full scan, SpaceTide then only looks at those changes.") + "\n\n" +
+                  string.Format(Words.Get("This takes about {0} MB on the drive."), Core.Scanning.UsnJournal.TargetMiB) + "\n\n" +
+                  Words.Get("In our test with five drives, scanning again took 3 seconds instead of 30.")
+                : Words.Get("Windows already keeps track of what changes on this drive. Let SpaceTide use that to scan faster? This applies to every drive that supports it.");
+            if (driveNeedsSetup && appNeedsSetup) message += "\n\n" + Words.Get("This also turns on faster rescans in SpaceTide for all supported drives.");
+            if (driveNeedsSetup && !Core.Elevation.IsAdministrator) message += "\n\n" + Words.Get("Windows will ask for administrator approval.");
+            return MessageWindow(owner, title, message, driveNeedsSetup ? string.Format(Words.Get("Turn on for {0}"), letter + ":") : Words.Get("Enable faster rescans"), "Cancel", false, false, answer);
         }
 
         /// <summary>Several choices; returns the chosen index, or -1 when closed / cancelled.  The last button is
         /// treated as "Cancel"; <paramref name="dangerIndex"/> gets the warning style.</summary>
         public static int Choose(Window owner, string title, string message, string[] buttons, int dangerIndex = -1, int primaryIndex = 0,
-            Task dismissWhen = null)
+            Task dismissWhen = null, FrameworkElement table = null, string warning = null)
         {
             owner = owner ?? Application.Current?.MainWindow;
-            var w = NewWindow(owner, title);
-            var card = new LayoutBorder(14)
-            {
-                Background = (Brush)Application.Current.FindResource("CardBg"),
-                BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(24, 20, 24, 20),
-                Margin = new Thickness(18),
-                MaxWidth = 600,
-                LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale), // same interface size as the main window
-            };
-            var stack = new StackPanel();
             int result = -1;
-            stack.Children.Add(Header(title, () => { result = -1; w.Close(); }));
-            stack.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.FindResource("Text2"), FontSize = 13, LineHeight = 19 });
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                int index = i;
-                var b = new Button { Content = buttons[i], MinWidth = 90, Margin = new Thickness(i == 0 ? 0 : 10, 0, 0, 0) };
-                if (i == dangerIndex) b.Style = (Style)Application.Current.FindResource("Danger");
-                else if (i == primaryIndex) b.Style = (Style)Application.Current.FindResource("Primary");
-                if (i == buttons.Length - 1)
-                {
-                    b.IsCancel = true;
-                    if (i == primaryIndex) { b.IsDefault = true; w.Loaded += (s, e) => b.Focus(); }
-                }
-                b.Click += (s, e) => { result = index == buttons.Length - 1 ? -1 : index; w.Close(); };
-                row.Children.Add(b);
-            }
-            stack.Children.Add(row);
-            card.Child = stack;
-            w.Content = Shadowed(card);
-            w.MouseLeftButtonDown += (s, e) => MoveCard(w, e);
+            var w = ChoiceWindow(owner, title, message, buttons, dangerIndex, primaryIndex, r => result = r, table, warning);
             if (dismissWhen?.IsCompleted == true) return -1;
             if (dismissWhen != null)
             {
@@ -291,64 +325,212 @@ namespace Spacetide.UI
             return dismissWhen?.IsCompleted == true ? -1 : result;
         }
 
+        static Window ChoiceWindow(Window owner, string title, string message, string[] buttons, int dangerIndex, int primaryIndex, Action<int> answer, FrameworkElement table = null, string warning = null)
+        {
+            var w = NewWindow(owner, title);
+            var stack = new StackPanel();
+            stack.Children.Add(Header(title, () => { answer(-1); w.Close(); }));
+            stack.Children.Add(Message(message));
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            // Cancel first and the main answer last, at the end of the band, as in every question
+            for (int i = buttons.Length - 1; i >= 0; i--)
+            {
+                int index = i;
+                var b = new Button { Content = buttons[i], MinWidth = 90, Margin = new Thickness(row.Children.Count == 0 ? 0 : 8, 0, 0, 0) };
+                if (i == dangerIndex) b.Style = (Style)Application.Current.FindResource("Danger");
+                else if (i == primaryIndex) b.Style = (Style)Application.Current.FindResource("Primary");
+                if (i == buttons.Length - 1)
+                {
+                    b.IsCancel = true;
+                    if (i == primaryIndex) { b.IsDefault = true; w.Loaded += (s, e) => b.Focus(); }
+                }
+                b.Click += (s, e) => { answer(index == buttons.Length - 1 ? -1 : index); w.Close(); };
+                row.Children.Add(b);
+            }
+            var card = Card(w, stack);
+            card.MaxWidth = table == null ? 600 : 720;   // (a table is as wide as its columns)
+            Foot(card, row, table, warning);
+            w.MouseLeftButtonDown += (s, e) => MoveCard(w, e);
+            return w;
+        }
+
         public static void Error(Window owner, string title, string message) => Show(owner, title, message, "OK", null, true, isError: true);
 
-        static bool? Show(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError = false, bool review = false, string[] paths = null, Func<int, string> pathAt = null)
+        /// <summary>An error nobody foresaw, over whatever is open.  Says whether it could be shown: it may be the drawing itself
+        /// that fails.</summary>
+        internal static bool Unforeseen(string title, string message)
+        {
+            bool drawn = false;
+            var w = MessageWindow(Application.Current?.MainWindow, title, message, "OK", null, true, true, _ => { });
+            w.ShowInTaskbar = w.Owner == null;   // (the window may be away in the notification area)
+            w.ContentRendered += (s, e) => drawn = true;
+            var wait = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(3) };
+            wait.Tick += (s, e) =>
+            {
+                wait.Stop();
+                if (!drawn) w.Close();
+            };
+            wait.Start();
+            try { ShowModal(w); }
+            finally { wait.Stop(); }
+            return drawn;
+        }
+
+        static bool? Show(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError = false, bool review = false, string[] paths = null,
+            Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
         {
             owner = owner ?? Application.Current?.MainWindow;
             bool? result = null;
-            var w = MessageWindow(owner, title, message, okText, cancelText, danger, isError, r => result = r, review, paths, pathAt);
+            var w = MessageWindow(owner, title, message, okText, cancelText, danger, isError, r => result = r, review, paths, items, choice, other);
             ShowModal(w);
             return result;
         }
 
+        internal static void UndoProblems(Window owner, int restored, int alreadyBack, System.Collections.Generic.List<string> problems)
+        {
+            string summary = string.Format(Words.Get("Restored {0}."), restored.ToString("N0")) + " " +
+                (alreadyBack > 0 ? string.Format(Words.Get("{0} already in place."), alreadyBack.ToString("N0")) + " " : "") +
+                (problems.Count == 1 ? Words.Get("1 problem needs attention.") :
+                    string.Format(Words.Get("{0} problems need attention."), problems.Count.ToString("N0")));
+            Problems(owner, Words.Get("Undo needs attention"), summary, problems);
+        }
+
+        /// <summary>What was not done, all of it, with the reason for each.</summary>
+        /// <param name="problems">"D:\Photos\a.jpg: no longer there" (no name holds a colon); what is no path is said as it is.</param>
+        internal static void Problems(Window owner, string title, string summary, System.Collections.Generic.List<string> problems)
+        {
+            owner = owner ?? Application.Current?.MainWindow;
+            var items = new Views.ReviewTable.Items(problems.Count, i =>
+            {
+                string problem = problems[i];
+                int colon = problem.IndexOf(": ", StringComparison.Ordinal);
+                bool path = colon > 3 && (problem[1] == ':' || problem[0] == '\\');
+                return new Views.ReviewTable.Row(path ? problem.Substring(0, colon) : "", false, null, why: path ? problem.Substring(colon + 2) : problem);
+            }, null, detailIsSize: false);
+            ShowModal(MessageWindow(owner, title, summary, "OK", null, false, false, _ => { }, review: true, items: items));
+        }
+
+        /// <summary>Fills a small window: its title with the cross, what it asks for, and its answers on their band.</summary>
+        /// <param name="beside">What stands before the answers.</param>
+        internal static void Fill(Window window, double width, UIElement[] body, Button[] answers, FrameworkElement beside = null)
+        {
+            var asks = new StackPanel { Width = width };
+            asks.Children.Add(Header(window.Title, window.Close));
+            foreach (var part in body) asks.Children.Add(part);
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var answer in answers)
+            {
+                if (row.Children.Count > 0) answer.Margin = new Thickness(8, 0, 0, 0);
+                row.Children.Add(answer);
+            }
+            Foot(Card(window, asks), row, choice: beside);
+            // (long answers make the window wider: what is asked goes along to its edges, not a block in the middle)
+            var band = (FrameworkElement)((FrameworkElement)row.Parent).Parent;
+            band.SizeChanged += (s, e) => asks.Width = Math.Max(width, band.DesiredSize.Width - 2 * CardSide);
+        }
+
+        /// <summary>The answers of a question on a band of their own at the end of its card.</summary>
+        /// <param name="table">What is asked about, from edge to edge between the words and the answers.</param>
+        /// <param name="warning">What to mind, over the band.</param>
+        /// <param name="aside">A few words beside the answers.</param>
+        /// <param name="choice">What goes with the answers, before them.</param>
+        static void Foot(Border card, StackPanel answers, FrameworkElement table = null, string warning = null, string aside = null, FrameworkElement choice = null)
+        {
+            var said = (FrameworkElement)card.Child;
+            var whole = new DockPanel();
+            card.Child = whole;
+            card.Padding = new Thickness(0);
+            said.Margin = new Thickness(CardSide, CardEnd, CardSide, table == null ? CardEnd : 12);
+            var inside = new DockPanel();
+            answers.HorizontalAlignment = HorizontalAlignment.Right;
+            DockPanel.SetDock(answers, Dock.Right);
+            inside.Children.Add(answers);
+            if (choice != null) inside.Children.Add(choice);
+            if (aside != null) inside.Children.Add(Words(aside, 0));
+            var band = new Border { Style = Views.V.StyleOf("PopFoot"), Child = inside };
+            DockPanel.SetDock(band, Dock.Bottom);
+            whole.Children.Add(band);
+            if (warning != null)
+            {
+                var sign = Views.V.Icon("IcAlert", 14, Views.V.Res("Warning"));
+                sign.VerticalAlignment = VerticalAlignment.Top;
+                var line = new DockPanel { Margin = new Thickness(CardSide, 12, CardSide, 12), Children = { sign, Words(warning, 10) } };
+                DockPanel.SetDock(line, Dock.Bottom);
+                whole.Children.Add(line);
+            }
+            DockPanel.SetDock(said, Dock.Top);
+            whole.Children.Add(said);
+            if (table != null) whole.Children.Add(table);
+
+            static TextBlock Words(string text, double left) => new TextBlock
+            {
+                Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(left, 0, 14, 0),
+                Foreground = Views.V.Res("Text"), FontSize = 12.5,
+            };
+        }
+
+        /// <summary>What a message says. On a small screen, or with a large interface, a long one scrolls: its buttons stay in reach.</summary>
+        static ScrollViewer Message(string text)
+        {
+            var message = new ScrollViewer
+            {
+                Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.FindResource("Text2"), FontSize = 13, LineHeight = 19 },
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = Math.Max(80, Room().Height - 105),   // the title and the buttons
+                Focusable = false,
+            };
+            // (one that fits is no stop for the Tab key)
+            message.ScrollChanged += (s, e) => message.Focusable = message.ScrollableHeight > 0;
+            return message;
+        }
+
         /// <summary>The message box, ready to show: <paramref name="answer"/> gets true (OK), false (Cancel, the x or Esc).</summary>
-        static Window MessageWindow(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError, Action<bool?> answer, bool review = false, string[] paths = null, Func<int, string> pathAt = null)
+        static Window MessageWindow(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError, Action<bool?> answer, bool review = false, string[] paths = null, Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
         {
             var w = NewWindow(owner, title);
-            var card = new LayoutBorder(14)
-            {
-                Background = (Brush)Application.Current.FindResource("CardBg"),
-                BorderBrush = (Brush)Application.Current.FindResource("BorderBrush"),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(24, 20, 24, 20),
-                Margin = new Thickness(18),
-                MaxWidth = 560,
-                LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale),
-            };
             var stack = new StackPanel();
+            var card = Card(w, stack);
+            card.MaxWidth = 560;
             stack.Children.Add(Header(title, () => { answer(false); w.Close(); }, isError));
-            var body = new TextBlock
+            if (items?.Summary != null) stack.Children.Add(new TextBlock { Text = items.Summary, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+            if (!string.IsNullOrEmpty(message))
             {
-                Text = message,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.FindResource("Text2"),
-                FontSize = 13,
-                LineHeight = 19,
-            };
-            stack.Children.Add(review ? new ScrollViewer
-            {
-                Content = body,
-                MaxHeight = Math.Min(400, Math.Max(120, SystemParameters.WorkArea.Height / MainWindow.UiScale - 180)),
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            } : (FrameworkElement)body);
+                var body = Message(message);
+                if (review) body.MaxHeight = Math.Min(400, body.MaxHeight);
+                stack.Children.Add(body);
+            }
             if (paths != null)
             {
-                var list = new ListBox { ItemsSource = paths, MaxHeight = Math.Min(200, SystemParameters.WorkArea.Height / MainWindow.UiScale / 4),
+                var list = new ListBox { ItemsSource = paths, MaxHeight = Math.Min(200, MainWindow.RoomOnScreen(owner).Height / MainWindow.UiScale / 4),
                     Margin = new Thickness(0, 10, 0, 0) };
                 ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
                 // An exclusion invalidates the batch being reviewed. Return to the updated list.
-                Views.PathCopy.Attach<string>(list, path => pathAt == null ? path : pathAt(list.SelectedIndex),
-                    ignored: () => { answer(false); w.Close(); });
+                Views.PathCopy.Attach<string>(list, path => path, ignored: () => { answer(false); w.Close(); });
                 stack.Children.Add(list);
             }
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
+            Views.ReviewTable table = null;
+            if (items != null)
+            {
+                // the items, as the app's lists show them; wider than a plain question, so the names have room
+                var room = Room(owner);
+                card.MaxWidth = double.PositiveInfinity;
+                card.Width = Math.Min(items.Largest >= 0 && items.DetailTitle != null ? 940 : 780, room.Width + 2 * CardSide);
+                table = new Views.ReviewTable(items) { MaxHeight = Math.Min(470, Math.Max(140, room.Height - 240)), Margin = new Thickness(0, 0, 0, 10) };
+                Views.PathCopy.Attach<Views.ReviewTable.Row>(table.List, row => row.Path, ignored: () => { answer(false); w.Close(); });
+            }
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
             if (cancelText != null)
             {
-                var cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 10, 0), IsCancel = true, IsDefault = review };
+                var cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = review };
                 cancel.Click += (s, e) => { answer(false); w.Close(); };
                 buttons.Children.Add(cancel);
                 if (review) w.Loaded += (s, e) => cancel.Focus();
+            }
+            if (other != null)   // (another answer, between the two: whoever asks listens to its click)
+            {
+                other.Margin = new Thickness(0, 0, 8, 0);
+                other.Click += (s, e) => { answer(false); w.Close(); };
+                buttons.Children.Add(other);
             }
             var ok = new Button
             {
@@ -359,9 +541,12 @@ namespace Spacetide.UI
             };
             ok.Click += (s, e) => { answer(true); w.Close(); };
             buttons.Children.Add(ok);
-            stack.Children.Add(buttons);
-            card.Child = stack;
-            w.Content = Shadowed(card);
+            if (choice != null)   // (over the answers: beside them it has no room in every language)
+            {
+                choice.Margin = new Thickness(0, 14, 0, 0);
+                stack.Children.Add(choice);
+            }
+            Foot(card, buttons, table, items?.Warning, items?.Aside);
             w.MouseLeftButtonDown += (s, e) => MoveCard(w, e);
             w.KeyDown += (s, e) => { if (e.Key == Key.Escape) { answer(false); w.Close(); } };
             return w;
@@ -370,16 +555,43 @@ namespace Spacetide.UI
 #if TESTS   // the developer copy only: screenshots use it
         /// <summary>Screenshots: the message boxes as they open - "confirm" (a red answer and Cancel; with
         /// "--dialog-target delete" the one for deleting for good on an SSD that erases what is deleted), "info",
-        /// "error" - without a window.</summary>
+        /// "error", "unforeseen" - without a window.</summary>
         internal static FrameworkElement ForRender(string kind)
         {
             Window w;
             string[] args = Environment.GetCommandLineArgs();
             int target = Array.IndexOf(args, "--dialog-target");
             if (kind == "confirm" && target >= 0 && target + 1 < args.Length && args[target + 1] == "delete")
-                w = MessageWindow(null, "Delete permanently?", "\"D:\\Videos\\2023\\VID_20231106_212632.mp4\" (4.05 GB) will be deleted permanently. This cannot be undone.\n\n" + Core.Recover.TrimStatus.ErasedSentence, "Delete permanently", "Cancel", true, false, r => { });
+                w = MessageWindow(null, "Delete 1 file permanently?", "Skip the Recycle Bin. This cannot be undone.\n\n" + Core.Recover.TrimStatus.ErasedSentence, "Delete 1 file permanently", "Cancel", true, false, r => { });
+            else if (kind == "confirm" && target >= 0 && target + 1 < args.Length && args[target + 1] is "delete-list" or "rename-list")
+            {
+                // the questions of Delete and Rename, with their items in the review table
+                string[] names = { "Family", "VID_20231106_212632.mp4", "IMG_4471.JPG", "IMG_4472.JPG", "notes from the trip.docx",
+                    "Screen Recording 2026-11-02.mp4", "backup.zip", "IMG_4473.JPG", "IMG_4474.JPG", "IMG_4475.JPG" };
+                long[] sizes = { 41_500_000_000, 4_350_000_000, 3_400_000, 3_100_000, 48_000, 912_000_000, 2_150_000_000, 2_900_000, 3_300_000, 3_000_000 };
+                string Path(int i) => (i == 0 ? @"C:\Users\Alex\Videos\" : i < 4 || i > 6 ? @"C:\Users\Alex\Pictures\2023\" : @"C:\Users\Alex\Documents\") + names[i];
+                w = args[target + 1] == "delete-list"
+                    ? MessageWindow(null, "Move 10 items to Recycle Bin?", "You can restore these items until the bin is emptied.",
+                        "Move 10 items to Recycle Bin", "Cancel", true, false, r => { }, review: true,
+                        items: new Views.ReviewTable.Items(names.Length, i => new Views.ReviewTable.Row(Path(i), i == 0, null, bytes: sizes[i],
+                            modified: new DateTime(2026, 11 - i, 5).ToFileTimeUtc()), null, detailIsSize: true) { Largest = sizes[0] })
+                    : MessageWindow(null, "Rename 1,000 files?", Words.Get("Each item gets the new name shown beside it. Undo puts the old names back."),
+                        "Rename 1,000 files", "Cancel", false, false, r => { }, review: true,
+                        items: new Views.ReviewTable.Items(1000, i => new Views.ReviewTable.Row(Before(i), false,
+                            "2023-11-" + (i % 28 + 1).ToString("00") + " " + System.IO.Path.GetFileName(Before(i))), Words.Get("New name"), detailIsSize: false));
+                // (1,000 files, as many as the review pages through: the first nine of them those above)
+                string Before(int i) => i < names.Length - 1 ? Path(i + 1) : @"C:\Users\Alex\Pictures\2023\IMG_" + (4467 + i) + ".JPG";
+            }
             else if (kind == "tracking")
                 w = TrackingWindow(null, 'D', true, false, r => { });
+            else if (kind == "paste-copy")
+                w = ChoiceWindow(null, Words.Get("Which SpaceTide should File Explorer use?"),
+                    Views.SettingsView.PasteCopyQuestion(@"C:\Program Files\SpaceTide\SpaceTide.exe", new Version(1, 6, 0),
+                        @"D:\Tools\SpaceTide 1.5\SpaceTide.exe", new Version(1, 5, 0)),
+                    new[] { Words.Get("Use this copy"), Words.Get("Keep the other copy") }, -1, 1, r => { });
+            else if (kind == "unforeseen")
+                w = MessageWindow(null, Words.Get("Something went wrong"), App.Trouble("Object reference not set to an instance of an object.") +
+                    "\n\n" + string.Format(Words.Get("Details were written to {0}"), @"C:\Users\Alex\AppData\Local\SpaceTide\crash.log"), "OK", null, true, true, r => { });
             else if (kind == "error")
                 w = MessageWindow(null, "Some items were not moved", "The process cannot access the file because it is being used by another process.\n\nRescan to refresh the sizes.", "OK", null, true, true, r => { });
             else if (kind == "info")

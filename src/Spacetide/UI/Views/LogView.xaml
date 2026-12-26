@@ -1,0 +1,265 @@
+<UserControl x:Class="Spacetide.UI.Views.LogView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <UserControl.Resources>
+        <!-- a row, or the heading of a day over its rows: no columns, and nothing to pick -->
+        <Style x:Key="LogRow" TargetType="ListViewItem" BasedOn="{StaticResource BarRow}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="Bd" Background="Transparent" SnapsToDevicePixels="True">
+                            <Grid>
+                                <c:RowBar x:Name="Bar" Share="{Binding BarShare}" Within="{Binding BarWithin}" Ink="{Binding BarInk}" />
+                                <Border x:Name="Veil" Padding="{DynamicResource RowPadding}">
+                                    <GridViewRowPresenter x:Name="Cells" Content="{TemplateBinding Content}" Columns="{TemplateBinding GridView.ColumnCollection}"
+                                                          VerticalAlignment="Center" />
+                                </Border>
+                                <DockPanel x:Name="Heading" Visibility="Collapsed" Margin="10,0,12,0">
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Total}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Day}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Veil" Property="Background" Value="{DynamicResource HoverOverlay}" />
+                            </Trigger>
+                            <Trigger Property="c:RangeItem.IsPicked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBg}" />
+                                <Setter TargetName="Bd" Property="Style" Value="{DynamicResource PickedRow}" />
+                                <Setter TargetName="Bar" Property="PickedInk" Value="{DynamicResource PickBar}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsDay}" Value="True">
+                                <Setter TargetName="Cells" Property="Visibility" Value="Hidden" />
+                                <Setter TargetName="Heading" Property="Visibility" Value="Visible" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BarBg}" />
+                                <Setter TargetName="Bd" Property="Style" Value="{x:Null}" />
+                                <Setter Property="Focusable" Value="False" />
+                                <Setter Property="IsHitTestVisible" Value="False" />
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <!-- in the row under the title (Bar) -->
+        <Grid Visibility="Collapsed">
+            <ContentControl x:Name="Logs" Focusable="False" />
+        </Grid>
+        <DockPanel>
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+                <DockPanel>
+                    <Button x:Name="MoreActions" DockPanel.Dock="Right" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcMore}" Content="{ui:Tr 'More'}" Click="MoreActions_Click"
+                            ToolTip="{ui:Tr 'More that can be done with what is chosen'}" Margin="6,0,0,0" />
+                    <c:OverflowGroup DockPanel.Dock="Right" Strip="True" ReserveWidth="260" Label="{ui:Tr 'Actions'}" MenuTip="{ui:Tr 'What can be done with what is chosen'}">
+                        <Button x:Name="OpenFolder" Style="{StaticResource StripButton}" Tag="{StaticResource IcFolderOpen}" Content="{ui:Tr 'Open folder'}"
+                                Click="OpenFolder_Click" ToolTip="{ui:Tr 'Open this folder in File Explorer'}" />
+                        <Button x:Name="CopyPaths" Style="{StaticResource StripButton}" Tag="{StaticResource IcCopy}" Content="{ui:Tr 'Copy paths'}"
+                                Click="CopyPaths_Click" ToolTip="{ui:Tr 'Copy the paths of its files, one in each line'}" />
+                        <Button x:Name="UndoChosen" Style="{StaticResource StripButton}" Tag="{StaticResource IcUndo}" Content="{ui:Tr 'Undo…'}" Click="Undo_Click" />
+                    </c:OverflowGroup>
+                    <c:ChosenCard x:Name="Chosen" Margin="0,0,12,0" />
+                </DockPanel>
+            </Border>
+            <c:TwoPanes x:Name="Panes" SideName="Details" Usual="0.5" WholeList="1060">
+                <c:TwoPanes.List>
+                    <DockPanel>
+                        <!-- what is listed; what each color is, where there is room for it -->
+                        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                            <c:ListTop.Box>
+                                <c:SearchBox x:Name="Search" Tag="{x:Static c:SearchBox.OfPaths}" FilterChanged="Search_Changed" />
+                            </c:ListTop.Box>
+                            <c:OneLine>
+                                <c:FilterMenu x:Name="Filters">
+                                    <c:Picker x:Name="KindPicker">
+                                        <RadioButton x:Name="AllKinds" Content="{ui:Tr 'All'}" IsChecked="True" Click="AllKinds_Click" />
+                                    </c:Picker>
+                                    <c:Picker x:Name="Times" Caption="{ui:Tr 'When'}" ToolTip="{ui:Tr 'Click a bar of the chart for one day, or drag over several'}">
+                                        <RadioButton x:Name="AnyTime" GroupName="when" IsChecked="True" Content="{ui:Tr 'Any time'}" Checked="Time_Checked" />
+                                        <RadioButton GroupName="when" Content="{ui:Tr 'Today'}" Tag="1" Checked="Time_Checked" />
+                                        <RadioButton GroupName="when" Content="{ui:Tr 'Last 7 days'}" Tag="7" Checked="Time_Checked" />
+                                        <RadioButton GroupName="when" Content="{ui:Tr 'Last 30 days'}" Tag="30" Checked="Time_Checked" />
+                                        <RadioButton GroupName="when" Content="{ui:Tr 'Last 12 months'}" Tag="365" Checked="Time_Checked" />
+                                    </c:Picker>
+                                    <c:Picker x:Name="Sizes" Caption="{ui:Tr 'Size'}">
+                                        <RadioButton x:Name="AnySize" GroupName="size" IsChecked="True" Content="{ui:Tr 'Any size'}" Checked="Filter_Changed" />
+                                    </c:Picker>
+                                    <c:Picker x:Name="StatePicker">
+                                        <RadioButton x:Name="AnyState" GroupName="state" IsChecked="True" Content="{ui:Tr 'Any'}" Checked="Filter_Changed" />
+                                    </c:Picker>
+                                </c:FilterMenu>
+                                <Button x:Name="ColumnsButton" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                                        ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                                <StackPanel x:Name="Legend" c:OneLine.Drop="2" Orientation="Horizontal" HorizontalAlignment="Right" />
+                            </c:OneLine>
+                        </c:ListTop>
+                        <c:ListFoot>
+                            <c:OneLine><TextBlock x:Name="Summary" Style="{StaticResource ListFact}" /></c:OneLine>
+                        </c:ListFoot>
+                        <c:DayChart x:Name="Days" DockPanel.Dock="Top" Margin="14,2,14,4" />
+                        <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+                    <Grid>
+                        <c:EmptyState x:Name="Nothing" Visibility="Collapsed">
+                            <ContentControl Style="{StaticResource EmptySign}" Tag="{DynamicResource IcHistory}" />
+                            <TextBlock x:Name="NothingTitle" Style="{StaticResource EmptyTitle}" />
+                            <TextBlock x:Name="NothingText" Style="{StaticResource EmptyText}" />
+                        </c:EmptyState>
+                        <c:RangeList x:Name="List" ItemContainerStyle="{StaticResource LogRow}" MouseDoubleClick="List_MouseDoubleClick">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn x:Name="ActionColumn" Width="250">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Background="Transparent" ToolTip="{Binding}">
+                                                    <c:ItemIcon Symbol="{Binding Entry.Icon}" Margin="0,0,8,0" />
+                                                    <TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Entry.Title, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="{Binding Entry.WhatBeside, Mode=OneWay}" /><Run Text="{Binding Entry.NoteBeside, Mode=OneWay}" ui:Visuals.Ink="{Binding Entry.NoteInk, Mode=OneWay}" /></TextBlock>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="WhenColumn" Header="{ui:Tr 'When'}" Width="96">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding WhenText}" Foreground="{DynamicResource Text2}" ToolTip="{Binding WhenTip}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="TookColumn" Header="{ui:Tr 'Took'}" ui:GridColumns.Right="True" Width="84">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding TookText}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="WhereColumn" Header="{ui:Tr 'Where'}" Width="260">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock FlowDirection="LeftToRight" Text="{Binding Entry.Where}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding Entry.Where}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ResultColumn" Header="{ui:Tr 'Result'}" Width="260">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Entry.Result}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Entry.Result}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="StatusColumn" Header="{ui:Tr 'Status'}" Width="96">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Entry.Status}" ui:Visuals.Ink="{Binding Entry.NoteInk}" TextTrimming="CharacterEllipsis" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="UndoColumn" Header="{ui:Tr 'Undo'}" Width="84">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button x:Name="Undo" Style="{StaticResource RowChip}" Content="{Binding Entry.Undo}" Click="RowUndo_Click" />
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Entry.Undo}" Value="{x:Null}">
+                                                        <Setter TargetName="Undo" Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                </GridView>
+                            </ListView.View>
+                        </c:RangeList>
+                        <c:NoMatches x:Name="Hint" />
+                    </Grid>
+                    </DockPanel>
+                </c:TwoPanes.List>
+                <c:TwoPanes.Side>
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                            <DockPanel>
+                                <Button x:Name="CloseDetails" DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseDetails_Click" />
+                                <c:ItemIcon x:Name="DetailIcon" Margin="0,0,8,0" />
+                                <TextBlock x:Name="DetailTitle" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Border>
+                        <Grid x:Name="KindsOfFiles" DockPanel.Dock="Top" Height="10" Margin="14,10,14,0" Visibility="Collapsed" />
+                        <Grid x:Name="Facts" DockPanel.Dock="Top" Margin="14,8,14,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition />
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                        <ScrollViewer x:Name="SaidArea" DockPanel.Dock="Top" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
+                            <TextBlock x:Name="Said" Margin="14,4,14,12" TextWrapping="Wrap" Foreground="{DynamicResource Text2}" />
+                        </ScrollViewer>
+                        <Grid x:Name="ItemArea">
+                            <c:RangeList x:Name="Items" ItemContainerStyle="{StaticResource BarRow}" MouseDoubleClick="Items_MouseDoubleClick" ContextMenuOpening="Items_ContextMenuOpening">
+                                <c:RangeList.ContextMenu>
+                                    <ContextMenu />
+                                </c:RangeList.ContextMenu>
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn x:Name="ItemName" Header="{ui:Tr 'Name'}" Width="200">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Background="Transparent" ToolTip="{Binding Path}">
+                                                        <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                                                        <TextBlock FlowDirection="LeftToRight" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ItemNewName" Header="{ui:Tr 'New name'}" Width="180">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock FlowDirection="LeftToRight" Text="{Binding NewName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Other}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ItemSize" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ItemBecame" Header="{ui:Tr 'Result'}" Width="120">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Became}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ItemFolder" Header="{ui:Tr 'Original folder'}" Width="200">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <c:PathText Ink="Text2" Path="{Binding Folder, Mode=OneWay}" ToolTip="{Binding Path}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ItemNewFolder" Header="{ui:Tr 'New folder'}" Width="200">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock FlowDirection="LeftToRight" Text="{Binding NewFolder}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Other}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                            </c:RangeList>
+                        </Grid>
+                    </DockPanel>
+                </c:TwoPanes.Side>
+            </c:TwoPanes>
+        </DockPanel>
+    </Grid>
+</UserControl>

@@ -21,6 +21,8 @@ namespace Spacetide.UI.Controls
         public Brush Brush { get => (Brush)GetValue(BrushProperty); set => SetValue(BrushProperty, value); }
         public Brush Track { get => (Brush)GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
 
+        public RingGauge() => FlowDirection = FlowDirection.LeftToRight;
+
         static Brush DefaultTrack => Theme.Track;
         static Brush DefaultBrush => (Brush)Application.Current.FindResource("AccentGradient");
 
@@ -40,25 +42,26 @@ namespace Spacetide.UI.Controls
             var track = new Pen(Track ?? DefaultTrack, t);
             dc.DrawEllipse(null, track, c, r, r);
             double v = Math.Max(0, Math.Min(1, Value));
-            if (v <= 0) return;
-            var pen = new Pen(Brush ?? DefaultBrush, t) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-            if (v >= 0.9999)
+            if (v > 0) Arc(dc, new Pen(Brush ?? DefaultBrush, t) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, c, r, v);
+        }
+
+        /// <summary>A share of a circle, from the top clockwise.</summary>
+        internal static void Arc(DrawingContext dc, Pen pen, Point middle, double r, double share)
+        {
+            if (share >= 0.9999)
             {
-                dc.DrawEllipse(null, pen, c, r, r);
+                dc.DrawEllipse(null, pen, middle, r, r);
                 return;
             }
-            double a = v * 360;
-            var start = new Point(c.X, c.Y - r);
-            double rad = a * Math.PI / 180;
-            var end = new Point(c.X + r * Math.Sin(rad), c.Y - r * Math.Cos(rad));
-            var g = new StreamGeometry();
-            using (var ctx = g.Open())
+            double angle = share * 2 * Math.PI;
+            var arc = new StreamGeometry();
+            using (var to = arc.Open())
             {
-                ctx.BeginFigure(start, false, false);
-                ctx.ArcTo(end, new Size(r, r), 0, a > 180, SweepDirection.Clockwise, true, false);
+                to.BeginFigure(new Point(middle.X, middle.Y - r), false, false);
+                to.ArcTo(new Point(middle.X + r * Math.Sin(angle), middle.Y - r * Math.Cos(angle)), new Size(r, r), 0, share > 0.5, SweepDirection.Clockwise, true, false);
             }
-            g.Freeze();
-            dc.DrawGeometry(null, pen, g);
+            arc.Freeze();
+            dc.DrawGeometry(null, pen, arc);
         }
     }
 }

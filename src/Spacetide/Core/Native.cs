@@ -22,7 +22,7 @@ namespace Spacetide.Core
         public const uint SYNCHRONIZE = 0x00100000;
         public const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, FILE_SHARE_DELETE = 4;
         public const uint FILE_SHARE_ALL = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-        public const uint CREATE_ALWAYS = 2;
+        public const uint CREATE_NEW = 1;
         public const uint OPEN_EXISTING = 3;
         public const uint FILE_ATTRIBUTE_TEMPORARY = 0x00000100;
         public const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
@@ -67,9 +67,24 @@ namespace Spacetide.Core
         public const int STATUS_BUFFER_OVERFLOW = unchecked((int)0x80000005);
         public const int STATUS_INVALID_INFO_CLASS = unchecked((int)0xC0000003);
         public const int STATUS_INVALID_PARAMETER = unchecked((int)0xC000000D);
+        public const int STATUS_NAME_TOO_LONG = unchecked((int)0xC0000106);
         public const int STATUS_NO_SUCH_FILE = unchecked((int)0xC000000F);
         public const int STATUS_NOT_SUPPORTED = unchecked((int)0xC00000BB);
         public const int STATUS_ACCESS_DENIED = unchecked((int)0xC0000022);
+
+        /// <summary>The answer of a drive that is gone: every other call to it gets the same.</summary>
+        internal static bool DeviceGone(int status) => (uint)status is
+            0x8000001C or 0xC0000012 or 0xC0000013 or // media changed, wrong volume, no media
+            0xC000000E or 0xC00000C0 or               // device missing or no longer present
+            0xC000009D or 0xC00000A3 or               // device disconnected or not ready
+            0xC000026E or 0xC00002B6;                 // volume dismounted or device removed
+
+        /// <summary>The same for a server, or the way to it.</summary>
+        internal static bool ServerGone(int status) => (uint)status is
+            0xC00000BE or 0xC00000CC or 0xC00000C9 or // no such path or name in the network, name deleted
+            0xC000020C or 0xC000020D or 0xC0000241 or // disconnected, reset, aborted
+            0xC0000236 or 0xC000023C or 0xC000023D or // refused, network or host unreachable
+            0xC00000C4 or 0xC00000B5;                 // unexpected network error, timed out
 
         // ---- directory information classes ----
         public const int FileDirectoryInformation = 1;
@@ -101,6 +116,9 @@ namespace Spacetide.Core
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool VirtualProtect(IntPtr lpAddress, UIntPtr dwSize, uint flNewProtect, out uint oldProtect);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool VirtualUnlock(IntPtr lpAddress, UIntPtr dwSize);
@@ -135,6 +153,9 @@ namespace Spacetide.Core
             IntPtr ApcContext, out IO_STATUS_BLOCK IoStatusBlock, void* FileInformation, uint Length,
             int FileInformationClass, byte ReturnSingleEntry, IntPtr FileName, byte RestartScan);
 
+        // The byte count must fit in a USHORT. Reserve one UTF-16 unit for a terminator.
+        internal const int MaxNameChars = ushort.MaxValue / sizeof(char) - 1;
+
         [StructLayout(LayoutKind.Sequential)]
         public struct UNICODE_STRING
         {
@@ -168,6 +189,7 @@ namespace Spacetide.Core
         /// open folder, so Windows does not walk the full path from the drive root again.</summary>
         public static int OpenDirectory(IntPtr parent, char* name, int nameChars, out IntPtr handle)
         {
+            if ((uint)nameChars > MaxNameChars) { handle = IntPtr.Zero; return STATUS_NAME_TOO_LONG; }
             var us = new UNICODE_STRING { Length = (ushort)(nameChars * 2), MaximumLength = (ushort)(nameChars * 2), Buffer = (IntPtr)name };
             var oa = new OBJECT_ATTRIBUTES
             {
@@ -211,11 +233,31 @@ namespace Spacetide.Core
             return NtQueryInformationFile(handle, out _, &id, 8, FileInternalInformation) == 0 ? id : 0;
         }
 
-        /// <summary>Size and size on disk of a file, asked from the file itself (links are not followed, cloud files are not downloaded).</summary>
-        public static bool QueryFileSize(string path, out long size, out long alloc)
+        // Read a V2 change record for this exact open file or directory.
+        // Zero means the volume could not establish its change sequence.
+        internal static long FileUsn(SafeFileHandle file, ulong id)
         {
-            size = alloc = 0;
+            const uint ReadFileUsnData = 0x900eb;
+            byte* record = stackalloc byte[1024];
+            if (id == 0 || !DeviceIoControl(file, ReadFileUsnData, null, 0, record, 1024, out uint got, IntPtr.Zero) ||
+                got < 60 || *(ushort*)(record + 4) != 2 || *(ulong*)(record + 8) != id) return 0;
+            long usn = *(long*)(record + 24);
+            return usn > 0 ? usn : 0;
+        }
+
+        /// <summary>Size and size on disk of a file, asked from the file itself (links are not followed, cloud files are not downloaded).</summary>
+        public static bool QueryFileSize(string path, out long size, out long alloc) => QueryFile(path, out size, out alloc, out _);
+
+        /// <summary>The same, and when it was last changed.</summary>
+        public static bool QueryFile(string path, out long size, out long alloc, out long modified) =>
+            QueryFile(path, out size, out alloc, out modified, out _);
+
+        internal static bool QueryFile(string path, out long size, out long alloc, out long modified, out uint links)
+        {
+            links = 0;
+            size = alloc = modified = 0;
             string nt = path.StartsWith(@"\\?\") ? @"\??\" + path.Substring(4) : path.StartsWith(@"\\") ? @"\??\UNC\" + path.Substring(2) : @"\??\" + path;
+            if (nt.Length > MaxNameChars) return false;
             fixed (char* p = nt)
             {
                 var us = new UNICODE_STRING { Length = (ushort)(nt.Length * 2), MaximumLength = (ushort)(nt.Length * 2), Buffer = (IntPtr)p };
@@ -224,10 +266,13 @@ namespace Spacetide.Core
                         FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT) != 0) return false;
                 try
                 {
-                    long* info = stackalloc long[3];
-                    if (NtQueryInformationFile(h, out _, info, 24, 5 /* FileStandardInformation */) != 0) return false;
+                    long* info = stackalloc long[3], times = stackalloc long[5];
+                    if (NtQueryInformationFile(h, out _, info, 24, 5 /* FileStandardInformation */) != 0 ||
+                        NtQueryInformationFile(h, out _, times, 40, 4 /* FileBasicInformation */) != 0) return false;
                     alloc = info[0];
                     size = info[1];
+                    modified = times[2];
+                    links = (uint)info[2];
                     return true;
                 }
                 finally { NtClose(h); }
@@ -242,6 +287,11 @@ namespace Spacetide.Core
             int nVolumeNameSize, out uint lpVolumeSerialNumber, out uint lpMaximumComponentLength,
             out uint lpFileSystemFlags, StringBuilder lpFileSystemNameBuffer, int nFileSystemNameSize);
 
+        // The same into the caller's own buffers. A StringBuilder is handed over in COM's memory, which loads COM.
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetVolumeInformationW", ExactSpelling = true)]
+        internal static extern bool GetVolumeText(string root, char* label, int labelChars, out uint serial,
+            out uint longestName, out uint flags, char* fileSystem, int fileSystemChars);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool GetDiskFreeSpaceExW(string lpDirectoryName, out ulong lpFreeBytesAvailable,
             out ulong lpTotalNumberOfBytes, out ulong lpTotalNumberOfFreeBytes);
@@ -253,8 +303,25 @@ namespace Spacetide.Core
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         public static extern uint GetDriveTypeW(string lpRootPathName);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern uint GetFinalPathNameByHandleW(SafeFileHandle hFile, StringBuilder lpszFilePath, uint cchFilePath, uint dwFlags);
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        internal static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, char* path, uint capacity, uint flags);
+
+        // A short link can resolve to a very long path. On a short buffer Windows returns
+        // the required size including the terminator. Never use a partial or changing name.
+        internal static string FinalPath(SafeFileHandle file, uint flags = 0)
+        {
+            const int local = 512;
+            char* path = stackalloc char[local];
+            uint length = GetFinalPathNameByHandleW(file, path, local, flags);
+            if (length == 0 || length > 32768) return null;
+            if (length < local) return new string(path, 0, (int)length);
+            uint capacity = length;
+            fixed (char* full = new char[capacity])
+            {
+                length = GetFinalPathNameByHandleW(file, full, capacity, flags);
+                return length == 0 || length >= capacity ? null : new string(full, 0, (int)length);
+            }
+        }
 
         [DllImport("kernel32.dll")]
         public static extern uint GetLogicalDrives();
@@ -267,6 +334,10 @@ namespace Spacetide.Core
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern bool GetVolumePathNameW(string lpszFileName, StringBuilder lpszVolumePathName, int cchBufferLength);
+
+        // (into the caller's own buffer, as GetVolumeText)
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetVolumePathNameW", ExactSpelling = true)]
+        internal static extern bool GetVolumePathText(string file, char* root, int chars);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool AttachConsole(int dwProcessId);
@@ -319,6 +390,17 @@ namespace Spacetide.Core
 
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetUserDefaultLocaleName([Out] char[] name, int length);
+
+#if NATIVE_PASTE
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetLocaleInfoEx(string name, uint type, [Out] char[] text, int length);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetCalendarInfoEx(string name, int calendar, string reserved, uint type, [Out] char[] text, int length, IntPtr value);
+#endif
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr handle);

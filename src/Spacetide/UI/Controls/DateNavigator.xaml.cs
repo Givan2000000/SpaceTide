@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using Spacetide.Core;
 using Calendar = System.Windows.Controls.Calendar;
 
 namespace Spacetide.UI.Controls
@@ -17,7 +18,8 @@ namespace Spacetide.UI.Controls
         enum Level { Days, Months, Years }
 
         readonly Button[] _tiles = new Button[42];
-        readonly DateTimeFormatInfo _format = CultureInfo.CurrentCulture.DateTimeFormat;
+        DateTimeFormatInfo _format;
+        int _formats = -1;
         DatePicker _picker;
         Dictionary<DateTime, List<int>> _scans;
         DateTime[] _scanDays;
@@ -27,19 +29,23 @@ namespace Spacetide.UI.Controls
         Level _level;
 
         internal event Action<DateTime> DayPicked;
+        /// <summary>Other days are in sight: the calendar beside this one follows.</summary>
+        internal event Action DaysShown;
+
+        public static readonly DependencyProperty DotProperty =
+            DependencyProperty.RegisterAttached("Dot", typeof(Visibility), typeof(DateNavigator), new PropertyMetadata(Visibility.Collapsed));
+        public static Visibility GetDot(DependencyObject tile) => (Visibility)tile.GetValue(DotProperty);
+        public static void SetDot(DependencyObject tile, Visibility value) => tile.SetValue(DotProperty, value);
 
         public DateNavigator()
         {
             InitializeComponent();
             for (int i = 0; i < 7; i++)
-            {
-                var day = (DayOfWeek)(((int)_format.FirstDayOfWeek + i) % 7);
                 Week.Children.Add(new TextBlock
                 {
-                    Text = _format.GetAbbreviatedDayName(day), Style = (Style)FindResource("Caption"),
+                    Style = (Style)FindResource("Caption"),
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
                 });
-            }
             var style = (Style)FindResource("Tile");
             for (int i = 0; i < _tiles.Length; i++)
             {
@@ -48,6 +54,23 @@ namespace Spacetide.UI.Controls
                 Tiles.Children.Add(tile);
                 _tiles[i] = tile;
             }
+        }
+
+        /// <summary>The region's way of writing the days this calendar draws.</summary>
+        void ReadFormat()
+        {
+            if (_formats == Region.Changes) return;
+            _formats = Region.Changes;
+            _format = Region.Western;
+            for (int i = 0; i < 7; i++)
+                ((TextBlock)Week.Children[i]).Text = _format.GetAbbreviatedDayName((DayOfWeek)(((int)_format.FirstDayOfWeek + i) % 7));
+        }
+
+        /// <summary>The date of a field written the region's way after that changed.  Read again as it stands, it could
+        /// be taken for another day.</summary>
+        internal static void Rewrite(DatePicker field)
+        {
+            if (field.SelectedDate is DateTime date) field.Text = date.ToString("d", Region.Western);
         }
 
         void OnLoaded(object sender, RoutedEventArgs e)
@@ -60,7 +83,6 @@ namespace Spacetide.UI.Controls
             Actions.Visibility = Visibility.Visible;
             Clear.IsEnabled = _selected.HasValue;
             Today.IsEnabled = Allowed(DateTime.Today);
-            TodayLabel.Text = DateTime.Today.ToString("MMM d, yyyy");
             Show(_selected ?? picker.DisplayDate, Level.Days);
             // Let the popup finish opening before giving its date the keyboard.
             Dispatcher.InvokeAsync(() =>
@@ -81,6 +103,9 @@ namespace Spacetide.UI.Controls
             _to = to;
             Show(reset ? selected ?? DateTime.Today : _month, Level.Days);
         }
+
+        /// <summary>Shows the month next to that of another calendar: the nearest one with scans, else simply the next.</summary>
+        internal void ShowBeside(DateNavigator other, int direction) => Show(other.Adjacent(direction) ?? other._month.AddMonths(direction), Level.Days);
 
         bool Allowed(DateTime date) => _scans != null ? _scans.ContainsKey(date) :
             !(_picker.DisplayDateStart > date || _picker.DisplayDateEnd < date || _picker.BlackoutDates.Contains(date));
@@ -124,16 +149,16 @@ namespace Spacetide.UI.Controls
 
         void Show(DateTime date, Level level, bool focus = false)
         {
+            ReadFormat();
             _month = new DateTime(date.Year, date.Month, 1);
             _level = level;
             bool days = level == Level.Days, years = level == Level.Years;
             Month.Content = _format.GetMonthName(date.Month);
             Year.Content = date.Year.ToString("0000");
-            Month.Tag = level == Level.Months ? "Open" : null;
-            Year.Tag = years ? "Open" : null;
-            string period = days ? "month" : years ? "12 years" : "year";
-            Previous.ToolTip = "Previous " + period;
-            Next.ToolTip = "Next " + period;
+            ButtonMenu.SetIsOpen(Month, level == Level.Months);
+            ButtonMenu.SetIsOpen(Year, years);
+            Previous.ToolTip = Words.Get(days ? "Previous month" : years ? "Previous 12 years" : "Previous year");
+            Next.ToolTip = Words.Get(days ? "Next month" : years ? "Next 12 years" : "Next year");
             AutomationProperties.SetName(Previous, (string)Previous.ToolTip);
             AutomationProperties.SetName(Next, (string)Next.ToolTip);
             Previous.IsEnabled = Adjacent(-1).HasValue;
@@ -149,6 +174,7 @@ namespace Spacetide.UI.Controls
             Tiles.Rows = days ? 6 : 4;
             int lead = ((int)_month.DayOfWeek - (int)_format.FirstDayOfWeek + 7) % 7;
             var today = DateTime.Today;
+            TodayLabel.Text = Format.ShortDay(today, format: _format);
             _focusTile = null;
             for (int i = 0; i < _tiles.Length; i++)
             {
@@ -171,16 +197,16 @@ namespace Spacetide.UI.Controls
                 bool enabled = days ? Allowed(value) : HasDates(value, years);
                 bool saved = days && enabled && _scans != null;
                 string label = days ? value.Day.ToString() : years ? value.Year.ToString("0000") : _format.GetAbbreviatedMonthName(i + 1);
-                string name = days ? value.ToLongDateString() : years ? label : _format.GetMonthName(i + 1) + " " + date.Year;
+                string name = days ? value.ToString("D", _format) : years ? label : _format.GetMonthName(i + 1) + " " + date.Year;
                 if (saved)
                 {
                     int count = _scans[value].Count;
-                    name += count == 1 ? ", 1 scan" : $", {count:N0} scans";
-                    if (value == _from) name += ", From";
-                    if (value == _to) name += ", To";
+                    name += ", " + (count == 1 ? Words.Get("1 scan") : string.Format(Words.Get("{0} scans"), count.ToString("N0")));
+                    if (value == _from) name += ", " + Words.Get("From");
+                    if (value == _to) name += ", " + Words.Get("To");
                 }
-                if (days && value == today) name += ", today";
-                if (selected && enabled) name += ", selected";
+                if (days && value == today) name += ", " + Words.Get("today");
+                if (selected && enabled) name += ", " + Words.Get("selected");
                 tile.Visibility = Visibility.Visible;
                 tile.IsEnabled = enabled;
                 tile.Tag = value;
@@ -189,13 +215,14 @@ namespace Spacetide.UI.Controls
                 AutomationProperties.SetName(tile, name);
                 tile.FontWeight = selected || saved || !days ? FontWeights.SemiBold : FontWeights.Normal;
                 tile.Opacity = !enabled ? 0.52 : days && !current && !selected && !saved ? 0.65 : 1;
-                tile.Background = selected && enabled ? Theme.Live("ButtonFill") : saved ? Theme.Live("AccentSoft")
+                SetDot(tile, saved ? Visibility.Visible : Visibility.Collapsed);
+                tile.Background = selected && enabled ? Theme.Live("SelectionBg") : days && value >= _from && value <= _to ? Theme.Live("PickTint")
                     : !days && enabled ? Theme.Live("HoverOverlay") : Brushes.Transparent;
-                tile.Foreground = Theme.Live(selected && enabled ? "ButtonInk" : !days || current || saved ? "Text" : "Muted");
-                tile.BorderBrush = marked ? Theme.Live("Accent") : days && value == today
-                    ? Theme.Live(_picker != null ? "Accent" : "FieldLine") : Brushes.Transparent;
+                tile.Foreground = Theme.Live(selected && enabled ? "OnPick" : saved || !days || current && _scans == null ? "Text" : "Muted");
+                tile.BorderBrush = marked ? Theme.Live("PickEdge") : days && value == today ? Theme.Live("FieldLine") : Brushes.Transparent;
                 if (enabled && (_focusTile == null || current && (selected || value == date))) _focusTile = tile;
             }
+            if (days) DaysShown?.Invoke();
             if (focus)
             {
                 if (years) YearNumber.Focus();
@@ -264,7 +291,7 @@ namespace Spacetide.UI.Controls
             }
             else if (e.OriginalSource is Button cell && cell.Tag is DateTime date)
             {
-                int offset = e.Key switch { Key.Left => -1, Key.Right => 1, Key.Up => -Tiles.Columns, Key.Down => Tiles.Columns, _ => 0 };
+                int offset = Reading.Along(e.Key) switch { Key.Left => -1, Key.Right => 1, Key.Up => -Tiles.Columns, Key.Down => Tiles.Columns, _ => 0 };
                 if (offset == 0) return;
                 FocusOffset(cell, date, offset);
             }

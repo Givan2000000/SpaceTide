@@ -70,7 +70,9 @@ namespace Spacetide.Core
 
         /// <summary>The distros installed for this user, by name.  Read from the registry and the drive: nothing is
         /// started by asking.</summary>
-        public static List<WslDistro> Distros()
+        public static List<WslDistro> Distros() => Distros(withSizes: true);
+
+        static List<WslDistro> Distros(bool withSizes)
         {
             var list = new List<WslDistro>();
             try
@@ -78,7 +80,7 @@ namespace Spacetide.Core
                 using (var lxss = Registry.CurrentUser.OpenSubKey(Key))
                 {
                     if (lxss == null) return list;
-                    string def = lxss.GetValue("DefaultDistribution") as string ?? "";
+                    string def = withSizes ? lxss.GetValue("DefaultDistribution") as string ?? "" : "";
                     foreach (string id in lxss.GetSubKeyNames())
                         using (var k = lxss.OpenSubKey(id))
                         {
@@ -86,15 +88,19 @@ namespace Spacetide.Core
                             var d = FromRecord(k.GetValue("DistributionName") as string, k.GetValue("BasePath") as string, k.GetValue("VhdFileName") as string,
                                                k.GetValue("Version") as int? ?? 2, k.GetValue("State") as int? ?? 1);
                             if (d == null) continue;
-                            d.IsDefault = string.Equals(id, def, StringComparison.OrdinalIgnoreCase);
-                            if (d.DiskFile.Length > 0) d.DiskFileBytes = SizeOf(d.DiskFile);
+                            if (withSizes)
+                            {
+                                d.IsDefault = string.Equals(id, def, StringComparison.OrdinalIgnoreCase);
+                                if (d.DiskFile.Length > 0) d.DiskFileBytes = SizeOf(d.DiskFile);
+                            }
                             Resolve(d);
                             list.Add(d);
                         }
                 }
             }
             catch { }
-            return list.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            if (withSizes) list.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+            return list;
         }
 
         /// <summary>
@@ -123,7 +129,7 @@ namespace Spacetide.Core
         {
             string Other(string path)
             {
-                string real = path.Length > 0 ? Safety.RealPath(path) : null;
+                string real = path.Length > 0 ? SafetyFast.RealPath(path) : null;
                 return real == null || string.Equals(real, path, StringComparison.OrdinalIgnoreCase) ? "" : real;
             }
             d.RealDiskFile = Other(d.DiskFile);
@@ -198,8 +204,15 @@ namespace Spacetide.Core
 
         // ------------------------------------------------------------------ what belongs to a distro
 
-        static List<WslDistro> _known;
-        static DateTime _knownAt;
+        sealed class KnownCache
+        {
+            internal readonly List<WslDistro> List;
+            internal readonly DateTime At;
+            internal KnownCache(List<WslDistro> list, DateTime at) { List = list; At = at; }
+        }
+
+        static readonly object _knownGate = new object();
+        static KnownCache _known;
 #if TESTS   // the developer copy only: its tests name distros that are not this PC's
         internal static List<WslDistro> Pretend;
 #endif
@@ -210,14 +223,22 @@ namespace Spacetide.Core
 #if TESTS
             if (Pretend != null) return Pretend;
 #endif
-            var known = _known;
-            if (known == null || (DateTime.UtcNow - _knownAt).Duration().TotalSeconds > 60)
+            var cached = System.Threading.Volatile.Read(ref _known);
+            if (cached != null && (DateTime.UtcNow - cached.At).Duration().TotalSeconds <= 60) return cached.List;
+            lock (_knownGate)
             {
-                _known = known = Distros();
-                _knownAt = DateTime.UtcNow;
+                cached = _known;
+                if (cached == null || (DateTime.UtcNow - cached.At).Duration().TotalSeconds > 60)
+                {
+                    cached = new KnownCache(Distros(withSizes: false), DateTime.UtcNow);
+                    System.Threading.Volatile.Write(ref _known, cached);
+                }
+                return cached.List;
             }
-            return known;
         }
+
+        // Preload distro paths on a move without opening virtual disk files for their byte size.
+        internal static void WarmKnown() => Known();
 
         /// <summary>
         /// Why a file or folder must be left alone because of WSL, as a sentence; null when WSL has nothing to do
@@ -230,9 +251,9 @@ namespace Spacetide.Core
         {
             switch (Belongs(path, distros, out string name))
             {
-                case 1: return "This is inside the Linux distro " + name + " (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.";
-                case 2: return "This file is the whole Linux distro " + name + " (WSL): every file in it is inside this one. To remove the distro, use \"wsl --unregister " + name + "\"; to see what is in it, use its card on Overview.";
-                case 3: return "This is inside the Linux distro " + name + " (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.";
+                case 1: return string.Format(SafetyReasons.InWslDistro, name);
+                case 2: return string.Format(SafetyReasons.WholeWslDistro, name, name);
+                case 3: return string.Format(SafetyReasons.InWsl1Distro, name);
                 case 4: return "This file is the disk Docker Desktop keeps its images, containers and volumes on: all of them are inside this one file. To free space, remove what you no longer need in Docker Desktop.";
                 default: return null;
             }
@@ -250,9 +271,9 @@ namespace Spacetide.Core
             if (string.IsNullOrEmpty(folder) || folder.Length < 2 || folder[1] != ':') return null;
             foreach (var d in distros ?? Known())
             {
-                if (Safety.Holds(folder, d.DiskFile) || Safety.Holds(folder, d.Folder) || Safety.Holds(folder, d.RealDiskFile) || Safety.Holds(folder, d.RealFolder))
-                    return "This folder holds the Linux distro " + d.Name + " (WSL), which would go with it. To remove the distro, use \"wsl --unregister " + d.Name + "\". Look inside the folder for what else is large.";
-                if (Safety.Holds(folder, d.DataDisk) || Safety.Holds(folder, d.RealDataDisk))
+                if (SafetyFast.Holds(folder, d.DiskFile) || SafetyFast.Holds(folder, d.Folder) || SafetyFast.Holds(folder, d.RealDiskFile) || SafetyFast.Holds(folder, d.RealFolder))
+                    return string.Format(SafetyReasons.HoldsWslDistro, d.Name, d.Name);
+                if (SafetyFast.Holds(folder, d.DataDisk) || SafetyFast.Holds(folder, d.RealDataDisk))
                     return "This folder holds the disk Docker Desktop keeps its images, containers and volumes on, which would go with it. Look inside the folder for what else is large.";
             }
             return null;
@@ -295,7 +316,7 @@ namespace Spacetide.Core
         // disk, the disk itself needs checking by name even when its siblings are ordinary files.
         internal static bool ContainsDisk(string folder)
         {
-            bool Here(string file) => file.Length > 0 && file.LastIndexOf('\\') == folder.Length && Safety.Holds(folder, file);
+            bool Here(string file) => file.Length > 0 && file.LastIndexOf('\\') == folder.Length && SafetyFast.Holds(folder, file);
             foreach (var d in Known())
                 if (Here(d.DiskFile) || Here(d.RealDiskFile) || Here(d.DataDisk) || Here(d.RealDataDisk)) return true;
             return false;
@@ -304,6 +325,6 @@ namespace Spacetide.Core
         static bool Is(string path, string file) =>
             file.Length > 0 && path.Length >= file.Length && string.Equals(path.TrimEnd('\\'), file, StringComparison.OrdinalIgnoreCase);
 
-        static bool In(string path, string folder) => folder.Length > 0 && path.Length >= folder.Length && Safety.IsUnder(path, folder);
+        static bool In(string path, string folder) => folder.Length > 0 && path.Length >= folder.Length && PathScope.IsUnder(path, folder);
     }
 }

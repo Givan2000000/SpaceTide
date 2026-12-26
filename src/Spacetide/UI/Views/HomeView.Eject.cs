@@ -12,41 +12,45 @@ namespace Spacetide.UI.Views
     {
         async Task EjectDrive(VolumeInfo drive)
         {
-            if (_ejecting || drive.Eject == null) return;
-            var affected = _drives.Where(v => drive.Eject.SameDevice(v.Eject)).ToList();
-            string volumes = string.Join(", ", affected.Select(v => v.DisplayName));
+            var target = drive.Eject;
+            if (_ejecting || target == null) return;
+            var affected = _drives.Where(v => target.SameDevice(v.Eject)).ToList();
+            string volumes = string.Join(", ", affected.Select(v => v.DisplayNameIn(Words.Get)));
+            string name = drive.DisplayNameIn(Words.Get);
             if (_main.ScanningDrives(affected))
             {
-                Dialogs.Info(_main, Words.Get("Scan in progress"), "Finish or stop the scan on " + volumes + " before ejecting.");
+                Dialogs.Info(_main, Words.Get("Scan in progress"), string.Format(Words.Get("Finish or stop the scan on {0} before ejecting."), volumes));
                 return;
             }
-            bool media = drive.Eject.DeviceId == null;
+            bool media = target.DeviceId == null;
             string effect = media ? "Windows will eject the media from its reader." : "Windows will disconnect the device and its volumes.";
-            if (!Dialogs.Confirm(_main, "Eject " + drive.DisplayName + "?",
-                "Finish any transfers and close open files. " + effect + "\n\n" + volumes, Words.Get("Eject"))) return;
+            if (!Dialogs.Confirm(_main, string.Format(Words.Get("Eject {0}?"), name),
+                Words.Get("Finish any transfers and close open files.") + " " + Words.Get(effect) + "\n\n" + volumes, Words.Get("Eject"))) return;
 
             _ejecting = true;
             RefreshDriveCards();
-            using var loading = Loading.Begin(this, "Ejecting " + drive.DisplayName);
+            using var loading = Loading.Begin(this, string.Format(Words.Get("Ejecting {0}"), name));
             try
             {
                 // A letter can belong to a different disk by the time the confirmation closes.
                 string error = await Task.Run(() =>
                 {
-                    var current = VolumeInfo.GetAll().Find(v => v.Letter == drive.Letter);
-                    if (current != null) DriveReader.FindEjectTargets(new List<VolumeInfo> { current });
-                    if (!drive.Eject.Matches(current?.Eject)) return "The drive was disconnected or replaced.";
-                    return current.Eject.DeviceId == null ? null : DriveReader.RequestDeviceEject(current.Eject.DeviceId);
+                    // Bound only the identity checks. A late reply cannot trigger an eject.
+                    var current = DriveQuestion<VolumeInfo>.Ask(null, _ => VolumeInfo.Query(drive.Root)).InTime();
+                    if (current == null || current.IsReady && DriveReader.FindEjectTargets(new List<VolumeInfo> { current }, fresh: true) != null)
+                        return Words.Get("The drive did not answer");
+                    if (!current.IsReady || !target.Matches(current.Eject)) return Words.Get("The drive was disconnected or replaced.");
+                    return current.Eject.DeviceId == null ? null : DriveReader.RequestDeviceEject(current.Eject.DeviceId, Words.Get);
                 });
                 if (error == null && media)
                     error = ShellOps.RequestMediaEject(drive, new WindowInteropHelper(_main).Handle);
-                if (error != null) Dialogs.Error(_main, "Could not eject " + drive.DisplayName, error);
+                if (error != null) Dialogs.Error(_main, string.Format(Words.Get("Could not eject {0}"), name), Words.Get(error));
                 else _main.Toast(media ? Words.Get("Eject requested. Wait for Windows to confirm you can remove the media.")
-                    : "Safe to remove " + drive.DisplayName);
+                    : string.Format(Words.Get("Safe to remove {0}"), name));
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                Dialogs.Error(_main, "Could not eject " + drive.DisplayName, ex.Message);
+                Dialogs.Error(_main, string.Format(Words.Get("Could not eject {0}"), name), ex.Message);
             }
             finally
             {

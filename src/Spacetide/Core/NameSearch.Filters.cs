@@ -11,7 +11,8 @@ namespace Spacetide.Core
     /// <para><c>size:&gt;1gb</c>, <c>size:10mb..50mb</c>, <c>size:empty</c> - by size;
     /// <c>date:today</c>, <c>date:7days</c>, <c>date:2024</c>, <c>date:&gt;2024-06-01</c>, <c>date:2023..2024</c> - by
     /// last change (<c>dm:</c> is the same); <c>ext:mp4;mkv</c> - by extension; <c>video:</c>, <c>audio:</c>,
-    /// <c>pic:</c>, <c>doc:</c>, <c>zip:</c>, <c>exe:</c>, <c>code:</c> - by kind; <c>file:</c> and <c>folder:</c>;
+    /// <c>pic:</c>, <c>doc:</c>, <c>zip:</c>, <c>exe:</c>, <c>code:</c> - by kind (<c>kind:video</c> and <c>type:pdf</c> too); <c>file:</c> and <c>folder:</c>;
+    /// <c>is:hidden</c>, <c>is:compressed</c> - by attribute; <c>is:noext</c> - files without an extension;
     /// <c>path:word</c>, or any word with a backslash in it (<c>downloads\</c>, <c>projects\*.zip</c>) - by the folders
     /// above; <c>!word</c> - not; <c>a|b</c> - either; <c>"two words"</c> - with the space, and as written.</para>
     /// <para>None of ! | " : \ can be in a file's name, except the !: a name that starts with one is found by
@@ -25,7 +26,7 @@ namespace Spacetide.Core
     public static partial class NameSearch
     {
         /// <summary>The kinds of part, in the order they are asked: what costs least first.</summary>
-        internal enum TermKind : byte { Size, Date, Files, Folders, Ext, Category, Word, Pattern, Path }
+        internal enum TermKind : byte { Size, Date, Files, Folders, Attribute, NoExtension, Ext, Category, Word, Pattern, Path }
 
         internal sealed class Term
         {
@@ -33,18 +34,24 @@ namespace Spacetide.Core
             public bool Not;
             /// <summary>Word, Pattern, Path: the text, upper case.  Files, Folders, Category: a word the name must hold as well, or null.</summary>
             public string Text;
+            /// <summary>Files, Folders, Category, and Path without a backslash: the text has wildcards, so it is asked of a whole name.</summary>
+            public bool IsPattern;
             /// <summary>Path with a backslash: what the folder's path must end with (with the backslash), and what the name must start with or match.</summary>
             public string Before, After;
             public bool AfterIsPattern;
+            /// <summary>Path with wildcards before its last backslash (projects\*\bin\): what a folder's path must match to
+            /// hold the text, and to end with <see cref="Before"/>.</summary>
+            public string InsidePattern, BeforePattern;
             /// <summary>Size (bytes) and Date (file times): from Min to Max, both included.</summary>
             public long Min, Max;
             /// <summary>Ext: the extensions, upper case, without their dots.</summary>
             public string[] Exts;
+            public NodeFlags Attribute;
             public FileCategory Category;
             /// <summary>Path: which of the memo's lists is this part's.</summary>
             public int Memo;
             /// <summary>The name alone cannot say whether this holds.</summary>
-            public bool NeedsEntry => Kind <= TermKind.Folders || Kind == TermKind.Path;
+            public bool NeedsEntry => Kind <= TermKind.NoExtension || Kind == TermKind.Path;
         }
 
         /// <summary>
@@ -86,6 +93,7 @@ namespace Spacetide.Core
             public PathMemo Memo;
             /// <summary>Without a scan: a file, and what its listing said of it is given here.</summary>
             public bool Known, IsFolder;
+            public uint Attributes;
             public long Size, Modified;
             public string In;
         }
@@ -95,9 +103,10 @@ namespace Spacetide.Core
         /// <summary>
         /// Takes a query apart.  <paramref name="words"/> and <paramref name="patterns"/>: what stands alone, upper
         /// case; <paramref name="extra"/>: the groups, or null when there are none; <paramref name="problem"/>: a filter
-        /// that cannot be read, in words.
+        /// that cannot be read, in words; <paramref name="everyForm"/>: each part also with its letters stored another way.
         /// </summary>
-        internal static void Read(string text, out string[] words, out string[] patterns, out string whole, out Term[][] extra, out int pathTerms, out string problem)
+        internal static void Read(string text, out string[] words, out string[] patterns, out string whole, out Term[][] extra, out int pathTerms, out string problem,
+            Func<string, string> say = null, RowFacts known = RowFacts.All, bool everyForm = false)
         {
             problem = null;
             pathTerms = 0;
@@ -109,21 +118,26 @@ namespace Spacetide.Core
             {
                 var terms = new List<Term>();
                 foreach (var a in alternatives)
-                {
-                    var term = ReadTerm(a.Text, a.QuoteAt, ref problem);
-                    if (term != null) terms.Add(term);
-                }
+                    foreach (var (form, quoteAt) in everyForm ? Forms(a.Text, a.QuoteAt) : new List<(string, int)> { (a.Text, a.QuoteAt) })
+                    {
+                        var term = ReadTerm(form, quoteAt, ref problem, say, known);
+                        if (term == null) continue;
+                        // left out is what has it in any form: each form is a part of its own
+                        if (term.Not && form != a.Text && alternatives.Count == 1) groups.Add(new[] { term });
+                        else if (!term.Not || form == a.Text) terms.Add(term);
+                    }
                 if (terms.Count == 0) continue;
                 if (terms.Count == 1 && !terms[0].Not && terms[0].Kind == TermKind.Word) plainWords.Add(terms[0].Text);
                 else if (terms.Count == 1 && !terms[0].Not && terms[0].Kind == TermKind.Pattern) plainPatterns.Add(terms[0].Text);
                 else
                 {
                     onlyPlain = false;
-                    foreach (var term in terms)
-                        if (term.Kind == TermKind.Path) term.Memo = pathTerms++;
                     groups.Add(terms.ToArray());
                 }
             }
+            foreach (var group in groups)
+                foreach (var term in group)
+                    if (term.Kind == TermKind.Path) term.Memo = pathTerms++;
             words = plainWords.ToArray();
             patterns = plainPatterns.ToArray();
             // a name that is the query itself comes first: only words and patterns can be a name
@@ -132,11 +146,65 @@ namespace Spacetide.Core
             extra = groups.Count == 0 ? null : groups.OrderBy(g => g.Max(x => (int)x.Kind)).ToArray();
         }
 
+        /// <summary>A text as it is, and as its letters can be stored too: é as one character, or as an e and an accent.
+        /// <paramref name="at"/>: a place in it, moved along.</summary>
+        static List<(string Text, int At)> Forms(string text, int at = -1)
+        {
+            var forms = new List<(string Text, int At)> { (text, at) };
+            if (text.All(c => c < 0x80)) return forms;
+            try
+            {
+                foreach (var form in new[] { NormalizationForm.FormC, NormalizationForm.FormD })
+                {
+                    string other = text.Normalize(form);
+                    if (!forms.Exists(f => f.Text == other)) forms.Add((other, at <= 0 ? at : text.Substring(0, at).Normalize(form).Length));
+                }
+            }
+            catch (ArgumentException) { }   // half an emoji
+            return forms;
+        }
+
         struct Piece
         {
             public string Text;
             /// <summary>Where the first quote stood (what comes after it is taken as written); -1 when there is none.</summary>
             public int QuoteAt;
+            /// <summary>Its place in the query, quotes included.</summary>
+            public int Start, End;
+        }
+
+        /// <summary>A filter as it stands in a query: where, as typed, and what it asks, any one of several.</summary>
+        internal sealed class Written
+        {
+            public int Start, Length;
+            public string Text;
+            public Term[] Any;
+        }
+
+        /// <summary>The filters in a query, in its order: everything but the plain words and patterns a name must hold.</summary>
+        internal static List<Written> Filters(string text)
+        {
+            var filters = new List<Written>();
+            string problem = null;
+            foreach (var pieces in Split(text))
+            {
+                var terms = pieces.Select(piece => ReadTerm(piece.Text, piece.QuoteAt, ref problem, null)).Where(term => term != null).ToArray();
+                if (terms.Length == 0 || terms.Length == 1 && !terms[0].Not && terms[0].Kind is TermKind.Word or TermKind.Pattern) continue;
+                int start = pieces[0].Start, end = pieces[pieces.Count - 1].End;
+                filters.Add(new Written { Start = start, Length = end - start, Text = text.Substring(start, end - start), Any = terms });
+            }
+            return filters;
+        }
+
+        /// <summary>Where an expression between slashes starts that has filters before it, and nothing else; 0 where there is none.</summary>
+        internal static int ExpressionAt(string text)
+        {
+            text = text.TrimEnd();
+            int at = text.EndsWith("/", StringComparison.Ordinal) ? text.IndexOf(" /", StringComparison.Ordinal) + 1 : 0;
+            if (at == 0 || text.Length - at <= 2) return 0;
+            string before = text.Substring(0, at);
+            int filters = Filters(before).Count;
+            return filters > 0 && filters == Split(before).Count ? at : 0;
         }
 
         /// <summary>The query in groups: split at spaces, and a | joins what stands on either side of it into one
@@ -145,36 +213,38 @@ namespace Spacetide.Core
         {
             var groups = new List<List<Piece>>();
             var now = new StringBuilder();
-            int quoteAt = -1;
+            int quoteAt = -1, start = -1;
             bool quoted = false, either = false;
-            void End()
+            void End(int at)
             {
                 if (now.Length > 0)
                 {
-                    var piece = new Piece { Text = now.ToString(), QuoteAt = quoteAt };
+                    var piece = new Piece { Text = now.ToString(), QuoteAt = quoteAt, Start = start, End = at };
                     if (either && groups.Count > 0) groups[groups.Count - 1].Add(piece);
                     else groups.Add(new List<Piece> { piece });
                     either = false;
                 }
                 now.Clear();
-                quoteAt = -1;
+                quoteAt = start = -1;
             }
-            foreach (char c in text)
+            for (int i = 0; i < text.Length; i++)
             {
+                char c = text[i];
+                bool ends = !quoted && (c == ' ' || c == '|');
+                if (!ends && start < 0) start = i;
                 if (c == '"')
                 {
                     quoted = !quoted;
                     if (quoteAt < 0) quoteAt = now.Length;
                 }
-                else if (!quoted && c == ' ') End();
-                else if (!quoted && c == '|')
+                else if (ends)
                 {
-                    End();
-                    either = true;
+                    End(i);
+                    either |= c == '|';
                 }
                 else now.Append(c);
             }
-            End();
+            End(text.Length);
             return groups;
         }
 
@@ -190,11 +260,9 @@ namespace Spacetide.Core
             ["code"] = FileCategory.Code,
         };
 
-        /// <summary>The filters by name, for a message about one that is not known.</summary>
-        internal const string Known = "size:, date:, ext:, path:, file:, folder:, video:, audio:, pic:, doc:, zip:, exe: and code:";
-
-        static Term ReadTerm(string x, int quoteAt, ref string problem)
+        static Term ReadTerm(string x, int quoteAt, ref string problem, Func<string, string> say, RowFacts known = RowFacts.All)
         {
+            string Say(string english) => say == null ? english : say(english);
             bool not = false;
             if (x.Length > 0 && x[0] == '!' && quoteAt != 0)
             {
@@ -203,52 +271,90 @@ namespace Spacetide.Core
                 x = x.Substring(1);
                 if (quoteAt > 0) quoteAt--;
             }
-            int colon = x.IndexOf(':');
+            int colon = known == RowFacts.Text ? -1 : x.IndexOf(':');
             // (a letter and a colon is a drive, C: or C:\Users - part of a path, not a filter)
             bool drive = colon == 1 && char.IsLetter(x[0]) && (x.Length == 2 || x[2] == '\\');
             if (colon > 0 && !drive && (quoteAt < 0 || colon < quoteAt))
             {
-                string name = x.Substring(0, colon).ToLowerInvariant(), value = x.Substring(colon + 1);
+                string name = x.Substring(0, colon).ToLowerInvariant(), typed = name, value = x.Substring(colon + 1);
                 Term term = null;
+                // (that there is none here goes before how it is written)
+                if ((KnownFilters.FirstOrDefault(filter => filter.Filter == name + ":").Asks & ~known) != 0) problem = problem ?? NoFilter(typed, known, say);
+                if ((name == "kind" || name == "type") && value.Length > 0)
+                    (name, value) = KindWords.ContainsKey(value) || value.ToLowerInvariant() is "file" or "files" or "folder" or "folders" or "dir" ? (value.ToLowerInvariant(), "") : ("ext", value);
                 switch (name)
                 {
                     case "size":
                         if (SizeRange(value, out long least, out long most)) term = new Term { Kind = TermKind.Size, Min = least, Max = most };
-                        else problem = problem ?? "size: needs a size, such as size:>1gb, size:<500kb or size:10mb..50mb.";
+                        else problem = problem ?? Say("size: needs a size, such as size:>1gb, size:<500kb or size:10mb..50mb.");
                         break;
                     case "date": case "dm": case "modified": case "datemodified":
                         if (DateRange(value, DateTime.Now, out long from, out long to)) term = new Term { Kind = TermKind.Date, Min = from, Max = to };
-                        else problem = problem ?? name + ": needs a day or a time, such as " + name + ":today, " + name + ":7days, " + name + ":2024, " + name + ":>2024-06-01 or " + name + ":2023..2024.";
+                        else problem = problem ?? string.Format(Say("{0}: needs a day or a time, such as {0}:today, {0}:7days, {0}:2024, {0}:>2024-06-01 or {0}:2023..2024."), name);
+                        break;
+                    case "is":
+                        if (value.Equals("noext", StringComparison.OrdinalIgnoreCase))
+                        {
+                            term = new Term { Kind = TermKind.NoExtension };
+                            break;
+                        }
+                        var attribute = value.ToLowerInvariant() switch
+                        {
+                            "hidden" => NodeFlags.Hidden,
+                            "system" => NodeFlags.System,
+                            "readonly" => NodeFlags.ReadOnly,
+                            "compressed" => NodeFlags.Compressed,
+                            "encrypted" => NodeFlags.Encrypted,
+                            "sparse" => NodeFlags.Sparse,
+                            "offline" => NodeFlags.Offline,
+                            _ => NodeFlags.None
+                        };
+                        if (attribute != NodeFlags.None) term = new Term { Kind = TermKind.Attribute, Attribute = attribute };
+                        else problem = problem ?? Say("Use is:hidden, is:system, is:readonly, is:compressed, is:encrypted, is:sparse, is:offline or is:noext.");
                         break;
                     case "ext":
                         var exts = value.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim().TrimStart('*').TrimStart('.').ToUpperInvariant()).Where(e => e.Length > 0).ToArray();
                         if (exts.Length > 0) term = new Term { Kind = TermKind.Ext, Exts = exts };
-                        else problem = problem ?? "ext: needs one or more extensions, such as ext:mp4 or ext:jpg;png.";
+                        else problem = problem ?? Say("ext: needs one or more extensions, such as ext:mp4 or ext:jpg;png.");
                         break;
                     case "path":
                         if (value.Length > 0) term = PathTerm(value);
-                        else problem = problem ?? "path: needs part of a folder's name or path, such as path:downloads.";
+                        else problem = problem ?? Say("path: needs part of a folder's name or path, such as path:downloads.");
                         break;
                     case "file": case "files":
-                        term = new Term { Kind = TermKind.Files, Text = value.Length > 0 ? value.ToUpperInvariant() : null };
+                        term = Named(TermKind.Files, value);
                         break;
                     case "folder": case "folders": case "dir":
-                        term = new Term { Kind = TermKind.Folders, Text = value.Length > 0 ? value.ToUpperInvariant() : null };
+                        term = Named(TermKind.Folders, value);
                         break;
                     default:
-                        if (KindWords.TryGetValue(name, out var category)) term = new Term { Kind = TermKind.Category, Category = category, Text = value.Length > 0 ? value.ToUpperInvariant() : null };
-                        else problem = problem ?? "\"" + name + ":\" is not a filter Search knows. It knows " + Known + ".";
+                        if (KindWords.TryGetValue(name, out var category))
+                        {
+                            term = Named(TermKind.Category, value);
+                            term.Category = category;
+                        }
+                        else problem = problem ?? NoFilter(typed, known, say);
                         break;
                 }
-                if (term != null) term.Not = not;
+                if (term == null) return null;
+                if ((Asks(term.Kind) & ~known) != 0) problem = problem ?? NoFilter(typed, known, say);
+                term.Not = not;
                 return term;
             }
             if (x.Length == 0) return null;
-            Term plain = x.IndexOf('\\') >= 0 ? PathTerm(x)
-                       : new Term { Kind = x.IndexOfAny(new[] { '*', '?' }) >= 0 ? TermKind.Pattern : TermKind.Word, Text = x.ToUpperInvariant() };
+            bool path = known != RowFacts.Text && x.IndexOf('\\') >= 0;
+            if (path && (known & RowFacts.Path) == 0) problem = problem ?? NoFilter("path", known, say);
+            Term plain = path ? PathTerm(x)
+                       : new Term { Kind = IsPattern(x) ? TermKind.Pattern : TermKind.Word, Text = x.ToUpperInvariant() };
             plain.Not = not;
             return plain;
         }
+
+        static bool IsPattern(string text) => text.IndexOfAny(new[] { '*', '?' }) >= 0;
+
+        /// <summary>file:, folder: or a kind, with the word or pattern that may follow it.</summary>
+        static Term Named(TermKind kind, string value) =>
+            new Term { Kind = kind, Text = value.Length > 0 ? value.ToUpperInvariant() : null, IsPattern = IsPattern(value) };
 
         static Term PathTerm(string value)
         {
@@ -259,8 +365,14 @@ namespace Spacetide.Core
             {
                 term.Before = upper.Substring(0, slash + 1);
                 term.After = upper.Substring(slash + 1);
-                term.AfterIsPattern = term.After.IndexOfAny(new[] { '*', '?' }) >= 0;
+                term.AfterIsPattern = IsPattern(term.After);
+                if (IsPattern(term.Before))
+                {
+                    term.BeforePattern = "*" + term.Before;
+                    term.InsidePattern = "*" + upper + "*";
+                }
             }
+            else term.IsPattern = IsPattern(upper);
             return term;
         }
 
@@ -333,26 +445,35 @@ namespace Spacetide.Core
         /// <summary>
         /// A stretch of time as written, by this PC's clock: today, yesterday, thisweek, lastmonth, thisyear...; 7days,
         /// 2weeks, 6months, 1year (that long back from now, "last7days" too); a year, a month or a day (2024, 2024-06,
-        /// 2024-06-01).  From <paramref name="from"/> up to, not including, <paramref name="to"/>.
+        /// 2024-06-01, or as the region writes it: 6/1/2024).  Months and years are those of the region's calendar.
+        /// From <paramref name="from"/> up to, not including, <paramref name="to"/>.
         /// </summary>
         static bool Period(string v, DateTime now, out DateTime from, out DateTime to)
         {
             from = to = DateTime.MaxValue;
             v = v.Trim().ToLowerInvariant();
             var today = now.Date;
+            var region = DateTimeFormatInfo.CurrentInfo;
+            var calendar = region.Calendar;
             switch (v)
             {
                 case "today": from = today; to = today.AddDays(1); return true;
                 case "yesterday": from = today.AddDays(-1); to = today; return true;
                 case "thisweek": case "lastweek":
-                    int back = ((int)today.DayOfWeek - (int)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek + 7) % 7;
+                    int back = ((int)today.DayOfWeek - (int)region.FirstDayOfWeek + 7) % 7;
                     from = today.AddDays(-back - (v == "lastweek" ? 7 : 0));
                     to = from.AddDays(7);
                     return true;
-                case "thismonth": from = new DateTime(today.Year, today.Month, 1); to = from.AddMonths(1); return true;
-                case "lastmonth": to = new DateTime(today.Year, today.Month, 1); from = to.AddMonths(-1); return true;
-                case "thisyear": from = new DateTime(today.Year, 1, 1); to = from.AddYears(1); return true;
-                case "lastyear": to = new DateTime(today.Year, 1, 1); from = to.AddYears(-1); return true;
+                case "thismonth": case "lastmonth":
+                    from = calendar.ToDateTime(calendar.GetYear(today), calendar.GetMonth(today), 1, 0, 0, 0, 0);
+                    if (v == "lastmonth") from = calendar.AddMonths(from, -1);
+                    to = calendar.AddMonths(from, 1);
+                    return true;
+                case "thisyear": case "lastyear":
+                    from = calendar.ToDateTime(calendar.GetYear(today), 1, 1, 0, 0, 0, 0);
+                    if (v == "lastyear") from = calendar.AddYears(from, -1);
+                    to = calendar.AddYears(from, 1);
+                    return true;
             }
             string back2 = v.StartsWith("last") ? v.Substring(4) : v;
             int digits = 0;
@@ -363,7 +484,8 @@ namespace Spacetide.Core
                 {
                     switch (back2.Substring(digits))
                     {
-                        case "hour": case "hours": from = now.AddHours(-n); return true;
+                        // (hours that went by, also over the night the clocks change)
+                        case "hour": case "hours": from = now.ToUniversalTime().AddHours(-n).ToLocalTime(); return true;
                         case "day": case "days": from = now.AddDays(-n); return true;
                         case "week": case "weeks": from = now.AddDays(-7.0 * n); return true;
                         case "month": case "months": from = now.AddMonths(-n); return true;
@@ -372,15 +494,47 @@ namespace Spacetide.Core
                 }
                 catch (ArgumentOutOfRangeException) { return false; }    // (more years back than there are)
             }
-            var parts = v.Split('-', '/', '.');
-            if (parts.Length < 1 || parts.Length > 3 || parts[0].Length != 4) return false;
+            // in figures: the year first, which every region reads, or in the region's own order
+            var parts = v.Replace('\u00A0', ' ').Replace(". ", ".").TrimEnd('.').Split('-', '/', '.', ' ');
             var numbers = new int[parts.Length];
-            for (int i = 0; i < parts.Length; i++)
-                if (parts[i].Length == 0 || parts[i].Length > 4 || !parts[i].All(char.IsDigit) || !int.TryParse(parts[i], out numbers[i])) return false;
+            bool figures = parts.Length <= 3;
+            for (int i = 0; figures && i < parts.Length; i++)
+                figures = parts[i].Length <= 4 && int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i]);
+            string pattern = region.ShortDatePattern;
+            if (!figures)
+            {
+                // the region's date can have more in it: 21-Dec-2026
+                if (!DateTime.TryParseExact(v, pattern, region, DateTimeStyles.None, out from)) return false;
+                from = from.Date;
+                to = from.AddDays(1);
+                return true;
+            }
             try
             {
-                from = new DateTime(numbers[0], parts.Length > 1 ? numbers[1] : 1, parts.Length > 2 ? numbers[2] : 1);
-                to = parts.Length == 1 ? from.AddYears(1) : parts.Length == 2 ? from.AddMonths(1) : from.AddDays(1);
+                bool yearFirst = pattern.IndexOf('y') < pattern.IndexOf('M');
+                int year = Array.FindIndex(parts, part => part.Length == 4);
+                if (year < 0)
+                {
+                    // 21.12.26: only a whole date tells which of its parts is the year
+                    if (parts.Length < 3) return false;
+                    year = yearFirst ? 0 : 2;
+                    numbers[year] = calendar.ToFourDigitYear(numbers[year]);
+                }
+                // 1405, 1448 or 2569 beside 2026: the calendar is the one in which the year is nearer to today's
+                else if (Math.Abs(numbers[year] - now.Year) <= Math.Abs(numbers[year] - calendar.GetYear(now))) calendar = new GregorianCalendar();
+                int month = 1, day = 1;
+                if (parts.Length == 2) month = numbers[1 - year];
+                else if (parts.Length == 3)
+                {
+                    if (year == 1) return false;
+                    string order = yearFirst ? region.MonthDayPattern : pattern;
+                    bool monthFirst = year == 0 || order.IndexOf('M') < order.LastIndexOf('d');
+                    int first = year == 0 ? 1 : 0;
+                    month = numbers[monthFirst ? first : first + 1];
+                    day = numbers[monthFirst ? first + 1 : first];
+                }
+                from = calendar.ToDateTime(numbers[year], month, day, 0, 0, 0, 0);
+                to = parts.Length == 1 ? calendar.AddYears(from, 1) : parts.Length == 2 ? calendar.AddMonths(from, 1) : from.AddDays(1);
                 return true;
             }
             catch (ArgumentOutOfRangeException) { return false; }
@@ -391,7 +545,7 @@ namespace Spacetide.Core
         {
             min = 1;    // (0 is "not known", which is in no stretch of time)
             max = long.MaxValue;
-            v = v.Trim();
+            v = Region.Unmarked(v).Trim();
             // Parsed calendar boundaries have no Kind. Like the dates shown in results, they are local.
             long Time(DateTime d) => d == DateTime.MaxValue ? long.MaxValue : d.ToFileTime();
             try
@@ -457,10 +611,16 @@ namespace Spacetide.Core
                 case TermKind.Files:
                 case TermKind.Folders:
                     bool folder = t != null ? t.IsDir(e.Node) : e.IsFolder;
-                    return folder == (term.Kind == TermKind.Folders) && (term.Text == null || IndexOf(s, start, len, term.Text) >= 0);
+                    return folder == (term.Kind == TermKind.Folders) && (term.Text == null || NameHolds(term, s, start, len));
+                case TermKind.Attribute:
+                    return t != null ? t.Has(e.Node, term.Attribute)
+                        : (Scanning.DirectoryScanner.MapAttributes(e.Attributes, 0) & term.Attribute) != 0;
+                case TermKind.NoExtension:
                 case TermKind.Ext:
                     int dot = len - 1;
                     while (dot > 0 && s[start + dot] != '.') dot--;
+                    if (term.Kind == TermKind.NoExtension)
+                        return (dot <= 0 || dot == len - 1) && !(t != null ? t.IsDir(e.Node) : e.IsFolder);
                     if (dot <= 0) return false;
                     int extLen = len - dot - 1;
                     foreach (string ext in term.Exts)
@@ -468,7 +628,7 @@ namespace Spacetide.Core
                     return false;
                 case TermKind.Category:
                     var category = t != null ? FileTypes.Of(t, e.Node) : e.IsFolder ? FileCategory.Folder : FileTypes.OfName(s.Text(start, len));
-                    return category == term.Category && (term.Text == null || IndexOf(s, start, len, term.Text) >= 0);
+                    return category == term.Category && (term.Text == null || NameHolds(term, s, start, len));
                 case TermKind.Word:
                     return IndexOf(s, start, len, term.Text) >= 0;
                 case TermKind.Pattern:
@@ -476,6 +636,26 @@ namespace Spacetide.Core
                 default:
                     return InPath(term, ref e, s, start, len);
             }
+        }
+
+        /// <summary>What follows file:, folder: or a kind: a word in the name, or a pattern for all of it.  (A call of its own:
+        /// made part of <see cref="Holds"/> by the compiler, it slows the filters that never look at a name.)</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static bool NameHolds<T>(Term term, T s, int start, int len) where T : struct, ILetters =>
+            term.IsPattern ? Glob(s, start, len, term.Text) : IndexOf(s, start, len, term.Text) >= 0;
+
+        /// <summary>One name of a path (or the name it is, when it has no backslash) holds the text of a path: without a
+        /// backslash of its own.</summary>
+        static bool AnyNameHolds<T>(Term term, T s, int start, int len) where T : struct, ILetters
+        {
+            if (!term.IsPattern) return IndexOf(s, start, len, term.Text) >= 0;
+            for (int from = 0, i = 0; i <= len; i++)
+            {
+                if (i < len && s[start + i] != '\\') continue;
+                if (i > from && Glob(s, start + from, i - from, term.Text)) return true;
+                from = i + 1;
+            }
+            return false;
         }
 
         /// <summary>The entry's path holds the text: its folder's does (so the entry is somewhere below what was asked
@@ -502,7 +682,7 @@ namespace Spacetide.Core
             }
             else folder = OfFolder(term, e.In ?? "");
             if ((folder & PathMemo.Inside) != 0) return true;
-            if (term.Before == null) return IndexOf(s, start, len, term.Text) >= 0;
+            if (term.Before == null) return AnyNameHolds(term, s, start, len);
             if ((folder & PathMemo.Ends) == 0) return false;
             if (term.AfterIsPattern) return Glob(s, start, len, term.After);
             return term.After.Length <= len && IndexOf(s, start, term.After.Length, term.After) == 0;
@@ -556,12 +736,12 @@ namespace Spacetide.Core
                         if (node == t.Root)
                         {
                             string rp = t.RootPath;
-                            if (rp.Length > 0 && rp.ToUpperInvariant().IndexOf(term.Text, StringComparison.Ordinal) >= 0) inside = true;
+                            if (rp.Length > 0 && AnyNameHolds(term, new StringLetters(rp), 0, rp.Length)) inside = true;
                         }
                         else
                         {
                             int ns = t.NameStart[node], nl = t.NameLen[node];
-                            bool hit = ns >= 0 ? IndexOf(bytePool, ns, nl, term.Text) >= 0 : IndexOf(widePool, ~ns, nl, term.Text) >= 0;
+                            bool hit = ns >= 0 ? AnyNameHolds(term, bytePool, ns, nl) : AnyNameHolds(term, widePool, ~ns, nl);
                             if (hit) inside = true;
                         }
                     }
@@ -605,22 +785,29 @@ namespace Spacetide.Core
                 }
             }
             var chars = new ManagedCharLetters(buf);
+            return known[folderSlot] = OfPath(term, chars, at, len);
+        }
+
+        /// <summary>The answer for a folder by its path, which ends in a backslash: does it hold the text, and does it end
+        /// with what stands before the text's last backslash?</summary>
+        static byte OfPath<T>(Term term, T path, int at, int len) where T : struct, ILetters
+        {
             byte res = PathMemo.Known;
-            if (!term.AfterIsPattern && IndexOf(chars, at, len, term.Text) >= 0) res |= PathMemo.Inside;
+            // (a pattern after the last backslash is for the name alone: nothing below is found by the folder's path)
+            if (!term.AfterIsPattern && (term.InsidePattern != null ? Glob(path, at, len, term.InsidePattern) : IndexOf(path, at, len, term.Text) >= 0)) res |= PathMemo.Inside;
             string before = term.Before;
-            if (before.Length <= len && IndexOf(chars, at + len - before.Length, before.Length, before) == 0) res |= PathMemo.Ends;
-            return known[folderSlot] = res;
+            if (term.BeforePattern != null ? Glob(path, at, len, term.BeforePattern)
+                : before.Length <= len && IndexOf(path, at + len - before.Length, before.Length, before) == 0) res |= PathMemo.Ends;
+            return res;
         }
 
         static byte OfFolder(Term term, string path)
         {
             if (path.Length == 0) return PathMemo.Known;
-            string full = (path[path.Length - 1] == '\\' ? path : path + "\\").ToUpperInvariant();
-            byte known = PathMemo.Known;
-            // (a pattern after the last backslash is for the name alone: nothing below is found by the folder's path)
-            if (!term.AfterIsPattern && full.IndexOf(term.Text, StringComparison.Ordinal) >= 0) known |= PathMemo.Inside;
-            if (term.Before != null && full.EndsWith(term.Before, StringComparison.Ordinal)) known |= PathMemo.Ends;
-            return known;
+            if (term.Before == null)
+                return AnyNameHolds(term, new StringLetters(path), 0, path.Length) ? (byte)(PathMemo.Known | PathMemo.Inside) : PathMemo.Known;
+            string full = path[path.Length - 1] == '\\' ? path : path + "\\";
+            return OfPath(term, new StringLetters(full), 0, full.Length);
         }
 
         /// <summary>Where the parts beyond the plain words are found in a name, for the list to mark: the words and
@@ -631,7 +818,7 @@ namespace Spacetide.Core
                 foreach (var term in group)
                 {
                     if (term.Not || term.Text == null || term.Kind == TermKind.Path) continue;
-                    if (term.Kind == TermKind.Pattern) GlobMarks(s, term.Text, mark);
+                    if (term.Kind == TermKind.Pattern || term.IsPattern) GlobMarks(s, term.Text, mark);
                     else WordMarks(s, term.Text, mark);
                 }
         }

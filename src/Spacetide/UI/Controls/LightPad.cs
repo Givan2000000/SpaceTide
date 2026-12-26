@@ -20,6 +20,7 @@ namespace Spacetide.UI.Controls
         {
             Width = Height = 76;
             Focusable = true;
+            FlowDirection = FlowDirection.LeftToRight;
             Cursor = Cursors.Cross;
             FocusVisualStyle = (Style)Application.Current.TryFindResource("KeyboardFocusMark");
         }
@@ -37,8 +38,9 @@ namespace Spacetide.UI.Controls
         {
             string across = x < -0.15 ? "left" : x > 0.15 ? "right" : "";
             string down = y < -0.15 ? "top" : y > 0.15 ? "bottom" : "";
-            if (across.Length == 0 && down.Length == 0) return "Light from straight above";
-            return "Light from the " + (down.Length > 0 && across.Length > 0 ? down + " " + across : down + across);
+            if (across.Length == 0 && down.Length == 0) return Words.Get("Light from straight above");
+            // one of eight whole sentences: "Light from the top left" ... "Light from the right"
+            return Words.Get("Light from the " + (down.Length > 0 && across.Length > 0 ? down + " " + across : down + across));
         }
 
         protected override void OnRender(DrawingContext dc)

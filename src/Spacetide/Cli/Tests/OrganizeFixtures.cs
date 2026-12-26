@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -47,6 +49,7 @@ namespace Spacetide.Cli
             Directory.CreateDirectory(dir);
             OnDisk(Path.Combine(dir, "disk"), check);
             MoveFailures(Path.Combine(dir, "safety"), check);
+            RecordFull(Path.Combine(dir, "record full"), check);
             UndoHistory(Path.Combine(dir, "history-data"), check);
         }
 
@@ -66,6 +69,9 @@ namespace Spacetide.Cli
             check(Organizer.BadName("CON.txt") != null && Organizer.BadName("lpt1") != null && Organizer.BadName("console.txt") == null,
                 "organize: names Windows keeps for itself (CON, LPT1...) are not used, longer ones are");
             check(Organizer.BadName(new string('x', 256)) != null && Organizer.BadName("") != null, "organize: an empty or over-long name is not used");
+            check(Organizer.BadName("a\U0001F600b\U0001F601.txt") == null && Organizer.BadName("a\U0001F600") == null &&
+                  new[] { "a\uD83Db.txt", "\uDE00a.txt", "a\uD83D", "\uD83D\uD83D\uDE00", "\uD83D\uDE00\uDE00" }.All(name => Organizer.BadName(name) != null),
+                "organize: a name with emoji is allowed, and one that holds half of one is not");
         }
 
         static void Placeholders(Action<bool, string> check)
@@ -112,7 +118,7 @@ namespace Spacetide.Cli
                 "organize: sorting a folder by kind puts each file in Images, Documents, Archives... beside it");
 
             p = Organizer.Move(files, new MoveRule { Destination = @"C:\Sorted", Subfolders = "{date:yyyy}\\{date:MM}" }, ClashMode.AddNumber, w);
-            string y = DateTime.Now.AddDays(-10).ToString("yyyy"), m = DateTime.Now.AddDays(-10).ToString("MM");
+            string y = DateTime.Now.AddDays(-10).ToString("yyyy", CultureInfo.InvariantCulture), m = DateTime.Now.AddDays(-10).ToString("MM", CultureInfo.InvariantCulture);
             check(p.Steps[0].To == $@"C:\Sorted\{y}\{m}\a.jpg", "organize: {date:yyyy}\\{date:MM} makes year and month folders (" + p.Steps[0].To + ")");
 
             var tree = new[] { S(@"C:\Proj\a\1.mov", 5000), S(@"C:\Proj\b\c\2.mov", 7000) };
@@ -141,6 +147,15 @@ namespace Spacetide.Cli
             guarded.Protected = path => path.StartsWith(@"C:\Windows") ? "inside the Windows folder" : null;
             p = Organizer.Move(files, new MoveRule { Destination = @"C:\Windows\Temp" }, ClashMode.AddNumber, guarded);
             check(p.Problem != null && !p.CanApply, "organize: nothing is moved into a protected place");
+
+            // names Linux wrote: Windows cannot open them, and the other files are planned all the same
+            var linux = new[] { S("C:\\Dl\\a \"b\".jpg"), files[0], S("C:\\Dl\\what|else\\c.txt"), S("C:\\Dl\\line\nend.txt"), files[1] };
+            foreach (var rule in new[] { new MoveRule { Destination = @"D:\Archive" }, new MoveRule { Destination = @"D:\Archive", KeepStructure = true, Subfolders = "{folder}" }, new MoveRule { Subfolders = "{kind}" } })
+            {
+                p = Organizer.Move(linux, rule, ClashMode.AddNumber, Fake());
+                check(p.Problem == null && p.Ready == 2 && new[] { 0, 2, 3 }.All(i => p.Steps[i].Status == StepStatus.Invalid && p.Steps[i].Note.Contains("character")),
+                    "organize: a file whose name Windows cannot open is said to be one, and does not stop the plan for the others" + (p.Problem == null ? "" : " - " + p.Problem));
+            }
 
             p = Organizer.Move(files, new MoveRule { Destination = @"C:\Dl" }, ClashMode.AddNumber, w);
             check(p.Count(StepStatus.Unchanged) == 3 && !p.CanApply, "organize: files already in the folder chosen are left alone");
@@ -313,6 +328,65 @@ namespace Spacetide.Cli
                 !Directory.Exists(target) && File.Exists(Path.ChangeExtension(log, ".undone")),
                 "organize: undo retries only the conflicted file and preserves both files until the conflict clears");
 
+            string markers = Path.Combine(dir, "markers.log");
+            File.WriteAllText(markers, "# Moved items\r\nfolder\tarchive\r\nmove\ta\tb\r\nmove\tc\td\r\n" +
+                "undid\t0\r\nundid\t1\r\nundid\t2\r\nundid\t2\r\nundid\t4\r\nundid\t10\r\n");
+            var counts = OrganizeRun.ReadHistoryRun(markers);
+            check(counts.Files == 2 && counts.Restored == 1, "Undo counts only unique, valid item references");
+            File.Delete(markers);
+
+            // paused before its first file: that is no time it took, and Undo reads over the line that says so
+            plan = Organizer.Move(new[] { Of(a), Of(b) }, rule, ClashMode.Skip, Real());
+            var pause = new WorkPause();
+            string title = "Moved with a pause";
+            var whole = System.Diagnostics.Stopwatch.StartNew();
+            using (var resume = new Timer(_ => pause.Set(false), null, 2500, Timeout.Infinite))
+                log = WorkPause.Run(pause, () =>
+                {
+                    pause.Set(true);
+                    return OrganizeRun.Apply(plan, title, progress, CancellationToken.None);
+                });
+            whole.Stop();
+            var paused = OrganizeRun.ReadHistoryRun(log);
+            check(whole.ElapsedMilliseconds >= 2400 && paused.Files == 2 && (paused.Took ?? TimeSpan.Zero) < TimeSpan.FromSeconds(1) &&
+                    OrganizeRun.Undo(log, progress, CancellationToken.None, out problems) == 2 && problems.Count == 0,
+                "undo history: the time a run took is without the time it was paused, and it can be undone");
+
+            // A restore may have finished on disk before its journal was updated.
+            plan = Organizer.Move(new[] { Of(a), Of(b) }, rule, ClashMode.Skip, Real());
+            log = OrganizeRun.Apply(plan, "Moved two files", progress, CancellationToken.None);
+            File.Move(aMoved, a);
+            Write(b, "occupied");
+            var retry = new OrganizeRun.Progress();
+            int back = OrganizeRun.Undo(log, retry, CancellationToken.None, out problems);
+            check(back == 0 && retry.AlreadyBack == 1 && problems.Count == 1 &&
+                OrganizeRun.ReadHistoryRun(log).Restored == 1 && File.ReadAllText(a) == "ALPHA" &&
+                File.ReadAllText(b) == "occupied" && File.ReadAllText(bMoved) == "bravo",
+                "undo reconciles an already restored original and records it separately from new moves");
+            File.Delete(b);
+            Write(a, "later edit");
+            check(OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out problems) == 1 &&
+                problems.Count == 0 && File.ReadAllText(a) == "later edit" && File.ReadAllText(b) == "bravo",
+                "retry leaves an already reconciled item alone, including later edits");
+
+            plan = Organizer.Move(new[] { Of(b) }, rule, ClashMode.Skip, Real());
+            log = OrganizeRun.Apply(plan, "Moved one file", progress, CancellationToken.None);
+            string elsewhere = Path.Combine(dir, "parked.txt");
+            File.Move(bMoved, elsewhere);
+            Write(b, "other");
+            File.SetCreationTimeUtc(b, File.GetCreationTimeUtc(elsewhere));
+            File.SetLastWriteTimeUtc(b, File.GetLastWriteTimeUtc(elsewhere));
+            retry = new OrganizeRun.Progress();
+            check(OrganizeRun.Undo(log, retry, default, out problems) == 0 && problems.Count == 1 &&
+                retry.AlreadyBack == 0 && File.ReadAllText(b) == "other" && File.ReadAllText(elsewhere) == "bravo" &&
+                OrganizeRun.ReadHistoryRun(log).Restored == 0, "a different file at the old path cannot pass by matching dates and size");
+            File.Delete(b);
+            File.Move(elsewhere, b);
+            check(OrganizeRun.Undo(log, retry, default, out problems) == 0 && problems.Count == 0 &&
+                retry.AlreadyBack == 1 && File.Exists(Path.ChangeExtension(log, ".undone")),
+                "a fully reconciled move closes its journal without moving anything");
+            Write(a, "ALPHA");
+
             Directory.CreateDirectory(target);
             string existingPart = aMoved + ".spacetide-part";
             Write(existingPart, "an unrelated file");
@@ -373,11 +447,26 @@ namespace Spacetide.Cli
                     File.GetCreationTimeUtc(a) == created && File.ReadAllText(existingPart) == "an unrelated file",
                     "organize: copy and undo preserve alternate data streams, timestamps, read-only attributes and pre-existing files");
 
+                plan = Organizer.Move(new[] { Of(b) }, rule, ClashMode.Skip, Real());
+                log = OrganizeRun.Apply(plan, "copy back with a leftover", progress, default);
+                OrganizeRun.RetainCopyForTests = true;
+                int putBack = OrganizeRun.Undo(log, progress, default, out problems);
+                OrganizeRun.RetainCopyForTests = false;
+                check(putBack == 1 && problems.Count == 1 && problems[0].Contains("both are there") &&
+                    OrganizeRun.ReadHistoryRun(log).Restored == 1 && File.ReadAllText(b) == "bravo" &&
+                    File.ReadAllText(bMoved) == "bravo", "undo records a verified restore even when both copies remain");
+                Write(b, "edited after restore");
+                check(OrganizeRun.Undo(log, progress, default, out problems) == 0 && problems.Count == 0 &&
+                    File.ReadAllText(b) == "edited after restore" && File.ReadAllText(bMoved) == "bravo" &&
+                    File.Exists(Path.ChangeExtension(log, ".undone")), "retry keeps both copies and closes the restored journal");
+                File.Delete(bMoved);
+                Write(b, "bravo");
+
                 OrganizeRun.BeforeCopyRecordForTests = () => throw new IOException("simulated undo log write failure");
                 plan = Organizer.Move(new[] { Of(b) }, rule, ClashMode.Skip, Real());
                 log = OrganizeRun.Apply(plan, "failed copy journal", progress, CancellationToken.None);
                 check(log == null && plan.Steps[0].Status == StepStatus.Failed && File.ReadAllText(b) == "bravo" &&
-                    File.ReadAllText(bMoved) == "bravo", "organize: a failed undo record leaves the source and verified copy intact");
+                    File.ReadAllText(bMoved) == "bravo", "organize: an error just before the undo record leaves the source and verified copy intact");
                 OrganizeRun.BeforeCopyRecordForTests = null;
 
                 // To a drive that keeps nothing beside a file (FAT32, exFAT), as Windows copies there: the staged
@@ -415,8 +504,44 @@ namespace Spacetide.Cli
             finally
             {
                 OrganizeRun.ForceCopyForTests = false;
+                OrganizeRun.RetainCopyForTests = false;
                 OrganizeRun.AfterCopyForTests = OrganizeRun.BeforeCopyRecordForTests = null;
                 OrganizeRun.HoldsStreamsForTests = null;
+            }
+        }
+
+        // The drive with SpaceTide's data fills up while files are moved: none may move that Undo does not know of.
+        static void RecordFull(string dir, Action<bool, string> check)
+        {
+            var progress = new OrganizeRun.Progress();
+            foreach (bool copied in new[] { false, true })
+            {
+                string how = copied ? "to another drive" : "on one drive", from = Path.Combine(dir, copied ? "far" : "near"), target = Path.Combine(from, "target");
+                string At(int i) => Path.Combine(from, i + ".txt");
+                for (int i = 0; i < 6; i++) Write(At(i), "file " + i);
+                Plan plan = null;
+                string Run(int room, int first)
+                {
+                    plan = Organizer.Move(Enumerable.Range(first, 6 - first).Select(i => Of(At(i))).ToArray(), new MoveRule { Destination = target }, ClashMode.Skip, Real());
+                    OrganizeRun.ForceCopyForTests = copied;
+                    UndoLog.RoomForTests = room;
+                    try { return OrganizeRun.Apply(plan, "record full", progress = new OrganizeRun.Progress(), CancellationToken.None); }
+                    finally
+                    {
+                        UndoLog.RoomForTests = -1;
+                        OrganizeRun.ForceCopyForTests = false;
+                    }
+                }
+                check(Run(0, 0) == null && !Directory.Exists(target) && progress.Done == 0 && progress.Failed == 1 && Enumerable.Range(0, 6).All(i => File.Exists(At(i))),
+                    "organize: without room for the first record nothing moves " + how + ", and the folder just made is taken away again");
+                string log = Run(3, 0);   // the folder, and two files
+                check(log != null && progress.Done == 2 && progress.Failed == 1 && Directory.GetFiles(target).Length == 2 && !Directory.EnumerateDirectories(target).Any() &&
+                      plan.Steps.Select(step => step.Status).SequenceEqual(new[] { StepStatus.Done, StepStatus.Done, StepStatus.Failed, StepStatus.Ready, StepStatus.Ready, StepStatus.Ready }) &&
+                      plan.Steps[2].Note == string.Format(UndoLog.Ended, "There is not enough space on the disk.") &&
+                      Enumerable.Range(2, 4).All(i => File.ReadAllText(At(i)) == "file " + i) && File.ReadAllLines(log).Length == 5,
+                    "organize: when the undo record cannot be written any more, the run ends " + how + ", and the file it was at is only where it was");
+                check(log != null && OrganizeRun.Undo(log, progress, CancellationToken.None, out var problems) == 2 && problems.Count == 0 && !Directory.Exists(target) &&
+                      Enumerable.Range(0, 6).All(i => File.ReadAllText(At(i)) == "file " + i), "organize: ... and Undo puts back every file that moved " + how);
             }
         }
 
@@ -549,9 +674,88 @@ namespace Spacetide.Cli
             check(!more && Names(recursive) == @"a.jpg,sub\c.JPG", "organize: recursive selection lists an overlapping subfolder only once");
             var capped = Organizer.FilesIn(locations, false, "*.jpg", 1, out more, CancellationToken.None);
             check(capped.Count == 1 && more, "organize: one result limit applies across all picked locations");
+            ListedAhead(Path.Combine(dir, "ahead"), check);
 
             var runs = OrganizeRun.History();
             check(runs.Count >= 3 && runs.Any(r => r.Undone) && runs.Any(r => !r.Undone && r.Files > 0), $"organize: the runs are listed for undo, the undone ones marked ({runs.Count} runs)");
+        }
+
+        /// <summary>Several folders are listed at once: the files, their order and where the limit cuts them off are those of a walk
+        /// that lists each folder only when it comes to it.</summary>
+        static void ListedAhead(string top, Action<bool, string> check)
+        {
+            var random = new Random(39);
+            var folders = new List<string> { top };
+            Directory.CreateDirectory(top);
+            for (int i = 0; i < 400; i++)
+            {
+                // some folders with many sub folders, others one in the other
+                string folder = Path.Combine(folders[random.Next(4) == 0 ? folders.Count - 1 : random.Next(folders.Count)], random.Next(100000).ToString("x"));
+                if (folder.Length > 200 || Directory.Exists(folder)) continue;
+                Directory.CreateDirectory(folder);
+                folders.Add(folder);
+                for (int k = random.Next(5); k > 0; k--) File.WriteAllText(Path.Combine(folder, random.Next(100000).ToString("x") + (k % 2 == 0 ? ".jpg" : ".txt")), "x");
+            }
+            List<string> InTurn(string pattern, int max, out bool over)
+            {
+                over = false;
+                var found = new List<string>();
+                var stack = new Stack<string>();
+                stack.Push(top);
+                while (stack.Count > 0)
+                {
+                    string folder = stack.Pop();
+                    foreach (var e in Core.Rename.FolderListing.List(folder))
+                    {
+                        if (e.IsFolder) { stack.Push(folder + "\\" + e.Name); continue; }
+                        if (!e.Name.EndsWith(pattern)) continue;
+                        if (found.Count == max) { over = true; return found; }
+                        found.Add(folder + "\\" + e.Name);
+                    }
+                }
+                return found;
+            }
+            int files = InTurn("", int.MaxValue, out _).Count;
+            string Differences()
+            {
+                string wrong = "";
+                foreach (var (filter, max) in new[] { ("", int.MaxValue), ("*.jpg", int.MaxValue), ("", 1), ("", 100), ("*.jpg", 100), ("", files), ("", files - 1) })
+                {
+                    var expected = InTurn(filter.TrimStart('*'), max, out bool over);
+                    var listed = Organizer.FilesIn(top, true, filter, max, out bool more, CancellationToken.None);
+                    if (more != over || !listed.Select(x => x.Path).SequenceEqual(expected)) wrong += $" {filter}/{max}: {listed.Count}, not {expected.Count}";
+                }
+                return wrong;
+            }
+            int before = ListAhead.StartedForTests;
+            string quick = Differences();
+            check(files > 300 && quick == "", $"organize: a folder with many sub folders gives the files of a plain walk, in its order, also up to a limit ({files} files in {folders.Count} folders, {ListAhead.StartedForTests - before} times others listed ahead)" + quick);
+
+            // a drive that has to be waited for: half a millisecond and more for each folder
+            int now = 0, most = 0, read = 0;
+            Core.Rename.FolderListing.ReadingForTests = () =>
+            {
+                int together = Interlocked.Increment(ref now);
+                for (int seen = Volatile.Read(ref most); together > seen; seen = Volatile.Read(ref most)) Interlocked.CompareExchange(ref most, together, seen);
+                Interlocked.Increment(ref read);
+                for (long until = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2000; Stopwatch.GetTimestamp() < until;) Thread.SpinWait(50);
+                Interlocked.Decrement(ref now);
+            };
+            try
+            {
+                string slow = Differences();
+                check(slow == "" && most > 2 && most <= 9, $"organize: ...the same when the drive has to be waited for and folders are listed ahead of the walk, up to {most} at once" + slow);
+                read = 0;
+                Organizer.FilesIn(top, true, "", 1, out _, CancellationToken.None);
+                Thread.Sleep(50);
+                check(read < folders.Count / 2, $"organize: a list that is full does not have the rest of the folders read ({read} of {folders.Count})");
+                using var stop = new CancellationTokenSource(10);
+                bool stopped = false;
+                try { Organizer.FilesIn(top, true, "", int.MaxValue, out _, stop.Token); }
+                catch (OperationCanceledException) { stopped = true; }
+                check(stopped, "organize: listing the files of a folder can be stopped");
+            }
+            finally { Core.Rename.FolderListing.ReadingForTests = null; }
         }
 
         static void UndoHistory(string dir, Action<bool, string> check)
@@ -561,8 +765,24 @@ namespace Spacetide.Cli
             Environment.SetEnvironmentVariable("SPACETIDE_DATA", dir);
             try
             {
+                check(!Directory.Exists(OrganizeRun.LogFolder) && OrganizeRun.HistoryFiles().Count == 0, "undo history: no folder yet is no runs yet");
                 Directory.CreateDirectory(OrganizeRun.LogFolder);
                 var started = new DateTime(2026, 1, 1);
+
+                // which names are the program's own is read by hand: what is not one is never removed
+                string own = Path.GetFileNameWithoutExtension(OrganizeRun.NewLogFile(started)), id = own.Substring(24);
+                var names = new List<string> { own, own.ToUpperInvariant(), own + "0", own.Substring(1), own.Replace('-', '_'), own.Substring(0, 24) + "{" + id.Substring(1), own.Substring(0, 24) + " " + id.Substring(1),
+                    own.Substring(0, 24) + "g" + id.Substring(1), own.Substring(0, 24) + "-" + id.Substring(1), "\u0662" + own.Substring(1), "" };
+                foreach (string time in new[] { "20260228-235959-9999999", "20260229-000000-0000000", "20280229-000000-0000000", "19000229-000000-0000000", "20000229-000000-0000000",
+                    "00000101-000000-0000000", "00010101-000000-0000000", "99991231-235959-9999999", "20260001-000000-0000000", "20261301-000000-0000000", "20260100-000000-0000000",
+                    "20260431-000000-0000000", "20260101-240000-0000000", "20260101-006000-0000000", "20260101-000060-0000000", "20260101-00000--0000000", "20260101 000000 0000000",
+                    "20260101-000000-000000a", "2026-101-000000-0000000", "+0260101-000000-0000000" }) names.Add(time + "-" + id);
+                bool AsWindowsReads(string name) => name.Length == 56 && name[23] == '-' &&
+                    DateTime.TryParseExact(name.Substring(0, 23), "yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) &&
+                    Guid.TryParseExact(name.Substring(24), "N", out _);
+                string different = string.Join(", ", names.Where(name => OrganizeRun.IsManagedHistoryName(name) != AsWindowsReads(name)));
+                check(OrganizeRun.IsManagedHistoryName(own) && names.Count(OrganizeRun.IsManagedHistoryName) == 7 && different.Length == 0,
+                    "undo history: a name is the program's own exactly when it is a time and an id " + different);
                 string Add(int minute, bool undone = false)
                 {
                     string file = OrganizeRun.NewLogFile(started.AddMinutes(minute));
@@ -591,6 +811,27 @@ namespace Spacetide.Cli
                 check(OrganizeRun.Undo(unverified, new OrganizeRun.Progress(), default, out var problems) == 0 &&
                     problems.Count == 1 && !File.Exists(original) && File.ReadAllText(replacement) == "new",
                     "undo history: a size-only record cannot move an unverified file");
+
+                // what a run did is told whatever language its title is in
+                OrganizeRun.RunKind Kind(string text)
+                {
+                    string file = OrganizeRun.NewLogFile(started.AddDays(2));
+                    File.WriteAllText(file, text.Replace("\n", "\r\n"));
+                    var kind = OrganizeRun.HistoryKind(file);
+                    bool same = OrganizeRun.ReadHistoryRun(file).Kind == kind && OrganizeRun.ReadHistoryRun(file).Files == text.Split('\n').Count(line => line.StartsWith("move\t") || line.StartsWith("copy\t"));
+                    File.Delete(file);
+                    return same ? kind : (OrganizeRun.RunKind)(-1);
+                }
+                const OrganizeRun.RunKind Renamed = OrganizeRun.RunKind.Rename, Moved = OrganizeRun.RunKind.Move, Unknown = OrganizeRun.RunKind.Unknown;
+                const string Within = "move\tX:\\a\\old.txt\tX:\\A\\new.txt\t3\t1\t1\t1\n", Across = "move\tX:\\a\\old.txt\tX:\\b\\old.txt\t3\t1\t1\t1\n";
+                check(Kind("# 2 Dateien umbenannt\n#kind rename\n" + Across) == Renamed && Kind("# 2 Dateien verschoben\n#kind move\n" + Within) == Moved,
+                    "undo history: a run says what kind it is under its title, in any language");
+                check(Kind("# 2 Dateien umbenannt\n" + Within) == Renamed && Kind("# 2 Dateien verschoben\n" + Across) == Moved && Kind("# Sortiert\nfolder\tX:\\a\\Bilder\t1\t2\t3\n" + Across) == Moved &&
+                      Kind("# Verschoben\ncopy\tX:\\a\\old.txt\tY:\\a\\old.txt\t3\t1\t1\t1\n") == Moved,
+                    "undo history: a record from before that line is told by its first item");
+                check(Kind("# Renamed 2 files\n" + Across) == Renamed && Kind("# Moved 2 files\n" + Within) == Moved && Kind("# Sorted 1 file\n") == Moved &&
+                      Kind("# Lauf\nmove\told\tnew\t3\t1\t1\t1\n") == Unknown && Kind("# Lauf\n") == Unknown && Kind("") == Unknown,
+                    "undo history: English titles tell as before, and what nothing tells stays open");
             }
             finally
             {

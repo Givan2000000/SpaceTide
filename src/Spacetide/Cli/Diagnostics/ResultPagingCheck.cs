@@ -17,77 +17,49 @@ namespace Spacetide.UI
 {
     public partial class MainWindow
     {
+        internal static ContextMenu SelectionMenu(FrameworkElement list)
+        {
+            var opening = (ContextMenuEventArgs)typeof(ContextMenuEventArgs).GetConstructor(
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+                new[] { typeof(object), typeof(bool), typeof(double), typeof(double) }, null).Invoke(new object[] { list, true, -1.0, -1.0 });
+            opening.RoutedEvent = ContextMenuService.ContextMenuOpeningEvent;
+            list.RaiseEvent(opening);
+            return opening.Handled ? null : list.ContextMenu;
+        }
+
         async Task CheckResultPaging(Action<bool, string> check)
         {
-            const int count = 1031, searchSize = 333, largestSize = 257;
+            static bool KeepsPage(int[] page, params int[] matches)
+            {
+                var first = page.ToList();
+                var all = matches.ToList();
+                NameSearch.KeepFirst(first, all);
+                return first.SequenceEqual(page) && all.SequenceEqual(page.Concat(matches.Except(page)));
+            }
+            check(KeepsPage(Array.Empty<int>(), 2, 1) && KeepsPage(new[] { 2, 1 }, 2, 1, 3) &&
+                KeepsPage(new[] { 2, 1 }, 1, 2) && KeepsPage(new[] { 2, 1 }, 32769, 1, 0, 2, 3, 4),
+                "First rows scattered across tied results keep their order and the order of all other matches.");
+            check(KeepsPage(new[] { 2, 1 }, 4, 1, 3) && KeepsPage(new[] { 2, 1 }, 4, 3) && KeepsPage(new[] { 2, 1 }),
+                "A limited file picker result keeps earlier rows even if some or all fell outside its limit.");
+
+            const int count = 1031;
             var settings = Settings.Current;
             var modified = DateTime.Today.AddDays(-2).AddHours(12).ToFileTimeUtc();
-            int searchBefore = settings.PageSize(PagedList.Search), largestBefore = settings.PageSize(PagedList.LargestFiles);
             Rect Bounds(FrameworkElement element)
             {
                 UpdateLayout();
-                return new Rect(element.TranslatePoint(new Point(), this), element.RenderSize);
+                return Area(element, ViewHost);   // from the edge a line begins at
             }
             try
             {
                 ShowView("settings");
                 var view = GetView<SettingsView>("settings");
-                view.ShowCategory("sizes");   // where Entries per page is
-                UpdateLayout();
-                bool SetSize(string label, int value)
-                {
-                    var field = Find<TextBox>(view, box => AutomationProperties.GetLabeledBy(box) is TextBlock name && name.Text == label &&
-                        box.ToolTip is string tip && tip.StartsWith("Enter a whole number", StringComparison.Ordinal));
-                    if (field == null) return false;
-                    field.Text = value.ToString();
-                    field.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, field, null)
-                    {
-                        RoutedEvent = Keyboard.LostKeyboardFocusEvent
-                    });
-                    return field.Text == value.ToString();
-                }
-                string oldData = Environment.GetEnvironmentVariable("SPACETIDE_DATA");
-                string scratch = Path.Combine(Path.GetTempPath(), "spacetide-page-settings-" + Guid.NewGuid().ToString("N"));
-                bool disabled = Settings.Disabled;
-                Directory.CreateDirectory(scratch);
-                try
-                {
-                    Environment.SetEnvironmentVariable("SPACETIDE_DATA", scratch);
-                    Settings.Disabled = false;
-                    var defaults = new Settings();
-                    var sizes = PageSizes.Options;
-                    check(sizes.Length == Enum.GetValues(typeof(PagedList)).Length &&
-                        sizes.All(o => defaults.PageSize(o.List) == o.Default && o.Default >= 1 && o.Default <= o.Maximum) &&
-                        !defaults.Entries().Any(pair => pair.Key.StartsWith("PageSize.", StringComparison.Ordinal)),
-                        "All lists use valid defaults without pinning them in the settings file.");
-                    string path = Path.Combine(scratch, "settings.ini");
-                    File.WriteAllLines(path, sizes.Select(o => $"PageSize.{o.List}={o.Maximum}"));
-                    var custom = Settings.Read(path);
-                    check(sizes.All(o => custom.PageSize(o.List) == o.Maximum && !custom.SetPageSize(o.List, o.Maximum + 1) &&
-                        custom.PageSize(o.List) == o.Maximum), "All lists retain their full custom page size range.");
-                    File.Delete(path);
-                    bool saved = SetSize("Search", searchSize) && SetSize("Largest files", largestSize);
-                    bool rejected = !SetSize("Search", 0) && settings.PageSize(PagedList.Search) == searchSize;
-                    var persisted = Settings.Read(path);
-                    check(saved && rejected && persisted.PageSize(PagedList.Search) == searchSize &&
-                        persisted.PageSize(PagedList.LargestFiles) == largestSize,
-                        "Entries per page saves independent settings and rejects zero.");
-                }
-                finally
-                {
-                    Settings.Disabled = disabled;
-                    settings.Apply();
-                    Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData);
-                    File.Delete(Path.Combine(scratch, "settings.ini"));
-                    Directory.Delete(scratch);
-                }
-
                 void SetDivider(string section, string label)
                 {
                     ShowView("settings");
-                    view.ShowCategory("appearance");   // where Divider size is
+                    view.ShowCategory("layout");   // where Divider size is
                     UpdateLayout();
-                    var adjust = Find<Button>(view, b => Equals(b.Content, "Adjust dividers ▾"));
+                    var adjust = Find<Button>(view, b => Equals(b.Content, "Adjust dividers"));
                     adjust.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     var menu = adjust.ContextMenu;
                     var item = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, section));
@@ -101,31 +73,101 @@ namespace Spacetide.UI
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
                 var explore = GetView<ExploreView>("explore");
                 var grip = Find<Thumb>(explore.TreeList, t => t.Name == "PART_HeaderGripper" && t.IsHitTestVisible);
-                var live = new LiveScanView(new Core.Scanning.LiveScan(@"T:\"), System.Threading.CancellationToken.None);
-                live.Measure(new Size(1000, 400));
-                live.Arrange(new Rect(0, 0, 1000, 400));
-                var liveSplit = Find<GridSplitter>(live, _ => true);
-                check(grip?.Width == 24 && explore.Splitter.Width == 24 && explore.HeightSplitter.Height == 24 &&
-                    liveSplit?.Width == 16,
-                    "Changing divider size updates existing headers and pane handles and lets Live scan inherit the default.");
-                if (liveSplit != null)
+                TwoPanes Panes()
                 {
-                    int initial = settings.LiveScanTreeWidth;
-                    double start = live.ListPane.ActualWidth;
-                    liveSplit.RaiseEvent(new DragStartedEventArgs(0, 0));
-                    liveSplit.RaiseEvent(new DragDeltaEventArgs(48, 0));
-                    live.UpdateLayout();
-                    bool moved = Math.Abs(live.ListPane.ActualWidth - start - 48) <= 1;
-                    liveSplit.RaiseEvent(new DragCompletedEventArgs(48, 0, false));
-                    var reopened = new LiveScanView(new Core.Scanning.LiveScan(@"T:\"), System.Threading.CancellationToken.None);
-                    check(moved && settings.LiveScanTreeWidth > initial && reopened.ListPane.Width.Value == settings.LiveScanTreeWidth,
-                        "The Live scan list and map resize during a drag and reopen at the chosen split.");
-                    settings.LiveScanTreeWidth = initial;
+                    var made = new TwoPanes();
+                    made.BeginInit();
+                    (made.Key, made.LeastList, made.LeastSide) = ("files", 200, 200);
+                    made.EndInit();
+                    made.Measure(new Size(1000, 400));
+                    made.Arrange(new Rect(0, 0, 1000, 400));
+                    made.UpdateLayout();
+                    return made;
+                }
+                double Share(TwoPanes made) => made.ListColumn.ActualWidth / (made.ListColumn.ActualWidth + made.ColumnDefinitions[2].ActualWidth);
+                var pair = Panes();
+                var split = Find<GridSplitter>(pair, _ => true);
+                // Wide and Extra wide draw 8 and 16 pixels, with a grab area on either side of the line.
+                double wide = DividerSizes.Whole(8), extra = DividerSizes.Whole(16);
+                check(grip?.Width == extra && explore.Splitter.Width == extra && explore.HeightSplitter.Height == extra &&
+                    split?.Width == wide,
+                    "Changing divider size updates existing headers and pane handles and lets the other pages inherit the default " +
+                    $"(headers {grip?.Width}, Explore {explore.Splitter.Width} and {explore.HeightSplitter.Height}, Largest files {split?.Width}).");
+                if (split != null)
+                {
+                    var panes = ColumnFit.Load("panes");
+                    double start = pair.ListColumn.ActualWidth, initial = Share(pair);
+                    split.RaiseEvent(new DragStartedEventArgs(0, 0));
+                    split.RaiseEvent(new DragDeltaEventArgs(48, 0));
+                    pair.UpdateLayout();
+                    bool moved = Math.Abs(pair.ListColumn.ActualWidth - start - 48) <= 1;
+                    split.RaiseEvent(new DragCompletedEventArgs(48, 0, false));
+                    double chosen = Share(pair), reopened = Share(Panes());
+                    check(moved && chosen > initial && Math.Abs(reopened - chosen) < 0.002,
+                        "A list and the pane beside it resize during a drag and reopen at the chosen split " +
+                        $"(from {start:0} to {pair.ListColumn.ActualWidth:0}, chosen {chosen:0.000}, reopened {reopened:0.000}).");
+                    // Only a drag chooses a size: the usual one is never written down, so it can follow a better default.
+                    pair.SideOpen = false;
+                    pair.UpdateLayout();
+                    pair.SideOpen = true;
+                    pair.UpdateLayout();
+                    split.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+                    check(Math.Abs(Share(pair) - chosen) < 0.002 && Math.Abs(Share(Panes()) - chosen) < 0.002, "Closing and opening a pane, or a click on the divider, keeps the chosen split.");
+                    pair.ResetPlace();
+                    pair.SideOpen = false;
+                    bool closed = !Panes().SideOpen;
+                    pair.SideOpen = true;
+                    pair.UpdateLayout();
+                    split.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+                    check(closed && !ColumnFit.Load("panes").ContainsKey("files") && Math.Abs(Share(Panes()) - initial) < 0.002,
+                        "A pane closed at the usual split stays closed, and back open nothing of it is written down.");
+                    // a page that serves for several (the logs) gives its name after it is made
+                    ColumnFit.Save("panes", new Dictionary<string, double> { ["log"] = 1300, ["files"] = 300 });
+                    TwoPanes Late(string key, double width, double whole)
+                    {
+                        var made = new TwoPanes();
+                        made.BeginInit();
+                        (made.LeastList, made.LeastSide, made.WholeList) = (200, 200, whole);
+                        made.EndInit();
+                        made.Key = key;
+                        made.Measure(new Size(width, 400));
+                        made.Arrange(new Rect(0, 0, width, 400));
+                        made.UpdateLayout();
+                        return made;
+                    }
+                    check(!Late("log", 1000, 0).SideOpen && Math.Abs(Share(Late("files", 1000, 700)) - 0.3) < 0.002, "A page named after it is made has its own split again, and a chosen one is kept as it is.");
+                    double[] shares = new[] { 2000.0, 1250, 1000 }.Select(width => Share(Late("other", width, 700))).ToArray();
+                    check(Math.Abs(shares[0] - 0.5) < 0.002 && Math.Abs(shares[1] - 0.56) < 0.004 && Math.Abs(shares[2] - 0.625) < 0.002,
+                        $"A list of many columns has half of a wide window and up to five eighths of a small one ({string.Join(", ", shares.Select(share => share.ToString("0.000")))}).");
+                    // the same for two parts over each other
+                    ColumnFit.Save("panes", new Dictionary<string, double> { ["stack"] = 700 });
+                    var stack = new SideStack();
+                    stack.BeginInit();
+                    (stack.Key, stack.LeastUpper, stack.LeastLower) = ("stack", 100, 100);
+                    stack.EndInit();
+                    void Lay()
+                    {
+                        stack.Measure(new Size(400, 1000));
+                        stack.Arrange(new Rect(0, 0, 400, 1000));
+                        stack.UpdateLayout();
+                    }
+                    Lay();
+                    double upper = stack.RowDefinitions[0].ActualHeight;
+                    for (int i = 0; i < 3; i++)
+                    {
+                        stack.LowerOpen = false;
+                        Lay();
+                        stack.LowerOpen = true;
+                        Lay();
+                    }
+                    check(upper > 600 && Math.Abs(stack.RowDefinitions[0].ActualHeight - upper) <= 1 && ColumnFit.Load("panes")["stack"] == 700,
+                        $"Opening and closing the lower of two parts keeps their heights ({upper:0}, then {stack.RowDefinitions[0].ActualHeight:0}).");
+                    ColumnFit.Save("panes", panes);
                 }
                 SetDivider("Explore", "Use default");
                 ShowView("explore");
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-                check(explore.Splitter.Width == 16 && grip?.Width == 16, "A section returns to the current default divider size.");
+                check(explore.Splitter.Width == wide && grip?.Width == wide, $"A section returns to the current default divider size (headers {grip?.Width}, Explore {explore.Splitter.Width}).");
                 SetDivider("All sections", "Standard");
 
                 var b = new TreeBuilder(count + 1, 20 * count, false);
@@ -138,69 +180,124 @@ namespace Spacetide.UI
                     b.Size[file] = b.Alloc[file] = 4096 + i % 4; // ties cross every page boundary
                 }
                 AppState.I.SetTree(FileTree.Build(b, root, @"T:\"));
-                ShowView("search");
-                var search = GetView<SearchView>("search");
-                search.PrepareForRender("report");
-                var unselectedBounds = Bounds(search.List);
-                bool hidden = !search.ResultActions.IsVisible && search.MatchActions.IsVisible;
-                search.List.SelectedIndex = 0;
-                check(hidden && search.ResultActions.IsVisible && search.ResultActions.HasAnimatedProperties ==
-                    (settings.Animations && SystemParameters.ClientAreaAnimation) && Bounds(search.List) == unselectedBounds,
-                    "Search shows the selection actions without moving the results and offers All matches separately.");
-                search.List.SelectedItems.Add(search.List.Items[2]);
-                check(Equals(search.RenameBtn.Content, "Rename 2 selected…") && Equals(search.MoveBtn.Content, "Move 2 selected…"),
-                    "Search updates both action counts when the selection grows.");
-                search.List.UnselectAll();
-                check(!search.ResultActions.IsVisible && !search.ResultActions.HasAnimatedProperties,
-                    "Clearing selection hides the Search actions and releases the fade.");
-                bool animations = settings.Animations;
-                try
+                bool Can(params Button[] actions) => actions.All(action => action.IsVisible && action.IsEnabled);
+                bool Cannot(params Button[] actions) => actions.All(action => action.IsVisible && !action.IsEnabled);
+                bool Offers(ContextMenu menu, string show, bool single)
                 {
-                    settings.Animations = false;
-                    search.List.SelectedIndex = 0;
-                    check(search.ResultActions.IsVisible && search.ResultActions.Opacity == 1 && !search.ResultActions.HasAnimatedProperties,
-                        "Search shows selection actions immediately when animations are disabled.");
+                    if (menu == null) return false;
+                    var names = ItemMenu.All(menu).Where(i => i.IsEnabled).Select(i => i.Header as string).ToList();
+                    return names.Contains(show) == single && names.Contains("Open in File Explorer") &&
+                        names.Contains("Add to Rename…") && names.Contains("Add to Copy / Move…") && names.Contains("Add to Delete…");
                 }
-                finally { settings.Animations = animations; }
-                await CheckActions(search.MatchActions, count, "search");
-                CheckFooter("Search", search.List, search.Summary, search.Pages, search.ResultActions, searchSize);
-                await CheckPages("Search", search.List, search.Pages, searchSize, row => ((SearchView.Row)row).Node, search.Activated);
+                AppState.I.Select(-1);
+                var search = SearchFor("report");
+                // Gather yields once before ordering the rest. A selection can
+                // already include those rows, even though they have no node yet.
+                search.List.Pick(0, 0);
+                bool firstReady = search.PickedNodes().Count == 1 && Offers(search.ChosenMenu(), "Show in folders", true);
+                search.List.Pick(0, count - 1);
+                bool waits = search.PickedNodes().Count == 0 && search.ChosenMenu() == null;
+                check(firstReady && waits, "While Search orders the rest, early rows are usable but a selection is never offered in part.");
+                search.List.Pick(count - 1, count - 1);
+                check(search.ChosenMenu() == null,
+                    "A pending search row cannot act on the previously chosen file.");
+                await search.GatheringForTest;
+                int lastNode = ((SearchView.Row)search.List.Items[count - 1]).Node;
+                check(lastNode > 0 && AppState.I.Selected == lastNode && search.PickedNodes().SequenceEqual(new[] { lastNode }) &&
+                    Offers(search.ChosenMenu(), "Show in folders", true), "The pending row becomes the selected file when Search finishes.");
+                search.List.Pick(0, count - 1);
+                check(search.PickedNodes().SequenceEqual(search.List.Items.Cast<SearchView.Row>().Select(row => row.Node)) &&
+                    Offers(search.ChosenMenu(), "Show in folders", false), "Search hands off every selected result in order.");
+                search.List.SelectedIndex = -1;
+                search.List.Pick(0, -1);
+                search.List.Invert();
+                search.List.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(search.List), 0, Key.Escape)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                check(search.List.PickedCount == 0 && search.PickedNodes().Count == 0,
+                    "Escape after inverting without a current row leaves no file picked.");
+                search.List.Pick(0, -1);
+                AppState.I.Select(-1);
+                string Strip() => explore.FullInfo.Text;
                 var searchBounds = Bounds(search.List);
-                search.PrepareForRender("report-1030.txt");
-                check(search.List.Items.Count == 1 && search.Pages.Visibility == Visibility.Collapsed,
-                    "A new Search query starts on page one and hides navigation for one page.");
-                bool stable = Bounds(search.List) == searchBounds;
-                var toggle = (ToggleButton)search.Query.Template.FindName("PART_Regex", search.Query);
-                var alert = (FrameworkElement)search.Query.Template.FindName("PART_PatternAlert", search.Query);
+                check(explore.Searching && !explore.FolderPane.IsVisible && search.List.Items.Count == count && search.FoundText == $"{count:N0} found" &&
+                    Can(explore.AllMatches) && search.ChosenMenu() == null,
+                    "What a search finds takes the place of the folders, all of it in one list. All matches is separate from what is chosen.");
+                search.List.SelectedIndex = 0;
+                bool one = Offers(search.ChosenMenu(), "Show in folders", true) &&
+                    Strip().Contains(((SearchView.Row)search.List.Items[0]).Name) && AppState.I.Selected == ((SearchView.Row)search.List.Items[0]).Node;
+                search.List.Pick(0, 2);
+                check(one && Strip().StartsWith("3 selected") && Offers(search.ChosenMenu(), "Show in folders", false) &&
+                    search.PickedNodes().Count == 3 && Bounds(search.List) == searchBounds,
+                    "The strip describes one result and several, with actions on their menus and no movement of the list.");
+                explore.ShowFolders();
+                check(explore.FolderPane.IsVisible && !search.IsVisible && explore.Find.Text == "report" && explore.BackToFound.IsVisible &&
+                    Equals(explore.BackToFound.Content, search.FoundText), "Back to the folders keeps the search in its box and offers what it found.");
+                explore.BackToFound.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                check(explore.Searching && search.IsVisible && search.PickedNodes().Count == 3, "What the search found comes back as it was left.");
+                search.List.UnselectAll();
+                await CheckActions(explore.AllMatches, count, "explore");
+                // The previous list can already have its largest row first. Wait for
+                // the header click to publish a new list before awaiting its full order.
+                int beforeSort = search.ListsShown;
+                Find<GridViewColumnHeader>(search.List, header => header.Column == search.SizeColumn).RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+                check(await WaitForPage(() => search.ListsShown > beforeSort && search.ShowsResultsFor("report")),
+                    "Sorting Search by size finishes a new search for the same words.");
+                await search.GatheringForTest;
+                check(search.List.Items.Count == count && ((SearchView.Row)search.List.Items[1]).Node > 0 &&
+                    AppState.I.Tree.MetricOf(((SearchView.Row)search.List.Items[0]).Node) >= AppState.I.Tree.MetricOf(((SearchView.Row)search.List.Items[count - 1]).Node),
+                    "The ordered search has a second row and the end is no larger than the start.");
+                await CheckWholeList("Search", search.List, explore.AllMatches, row => ((SearchView.Row)row).Node, row => ((SearchView.Row)row).AgeText,
+                    () => search.Follow(AppState.I.Folder), fromSearch: true);
+                SearchFor("report-1030.txt");
+                check(search.List.Items.Count == 1 && search.FoundText == "1 found" && Bounds(search.List) == searchBounds,
+                    "A search with one result keeps the list in its place.");
+                var toggle = (ToggleButton)explore.Find.Template.FindName("PART_Regex", explore.Find);
+                var alert = (FrameworkElement)explore.Find.Template.FindName("PART_PatternAlert", explore.Find);
                 search.List.SelectedIndex = 0;
                 toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                search.Query.Text = "[";
-                check(search.Query.RegexEnabled && search.List.Items.Count == 0 && !search.MatchActions.IsVisible &&
-                    !search.ResultActions.IsVisible && alert.IsVisible && Equals(alert.ToolTip, search.HintText.Text),
-                    "An invalid expression immediately removes previous Search rows and actions and explains the error.");
-                search.Query.Text = "absent|";
-                check(await WaitForPage(() => search.List.Items.Count == searchSize && search.Summary.Text.Contains("empty text")) &&
+                explore.Find.Text = "[";
+                check(explore.Find.RegexEnabled && search.List.Items.Count == 0 && Cannot(explore.AllMatches) && alert.IsVisible && Equals(alert.ToolTip, search.HintText.Text),
+                    "An invalid expression immediately removes what was found before and explains the error.");
+                explore.Find.Text = "absent|";
+                check(await WaitForPage(() => search.List.Items.Count == count && (search.Summary.ToolTip as string)?.Contains("empty text") == true) &&
                     alert.IsVisible, "Search explains matches from an empty alternative.");
-                search.Query.Text = @"^report-1030\.txt$";
-                check(await WaitForPage(() => search.List.Items.Count == 1) && !alert.IsVisible &&
-                    ((SearchView.Row)search.List.Items[0]).Name == "report-1030.txt",
+                explore.Find.Text = @"^report-1030\.txt$";
+                check(await WaitForPage(() => search.List.Items.Count == 1) && !alert.IsVisible && ((SearchView.Row)search.List.Items[0]).Name == "report-1030.txt",
                     "A corrected expression clears the warning and shows only matching names.");
                 toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
-                search.PrepareForRender("no-such-name");
-                check(stable && Bounds(search.List) == searchBounds && search.List.Items.Count == 0 &&
-                    !search.ResultActions.IsVisible && !search.MatchActions.IsVisible,
-                    "Search keeps the same list bounds for many, one and zero results.");
-                search.KindFiles.IsChecked = true;
-                var kindChip = await WaitForPage(() => Find<Button>(search.ActiveFilters,
-                    b => AutomationProperties.GetName(b) == "Remove Files only filter") != null)
-                    ? Find<Button>(search.ActiveFilters, b => AutomationProperties.GetName(b) == "Remove Files only filter") : null;
-                kindChip?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                bool removed = kindChip != null && await WaitForPage(() => search.KindAll.IsChecked == true &&
-                    Find<Button>(search.ActiveFilters, b => AutomationProperties.GetName(b) == "Remove Files only filter") == null);
-                var clearSearch = Find<Button>(search.ActiveFilters, b => Equals(b.Content, "Clear filters"));
-                clearSearch?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                check(removed && await WaitForPage(() => search.Query.Text.Length == 0 &&
-                    search.ActiveFilters.Visibility == Visibility.Collapsed), "Search removes one filter and clears the rest from its filter bar.");
+                SearchFor("no-such-name");
+                check(Bounds(search.List) == searchBounds && search.List.Items.Count == 0 && search.Hint.IsVisible && Cannot(explore.AllMatches),
+                    "Search keeps its list in the same place for many, one and no results.");
+                SearchFor("report size:>1kb");
+                search.Choose(SearchView.FilesOnly);
+                Button Chip(string filter) => Find<Button>(search.ActiveFilters, b => AutomationProperties.GetName(b) == $"Remove {filter} filter");
+                string larger = "More than " + Format.Limit(1024);
+                bool said = await WaitForPage(() => Chip("Files only") != null && Chip(larger) != null && search.List.Items.Count == count);
+                Chip("Files only")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                bool removed = said && await WaitForPage(() => Chip("Files only") == null && Chip(larger) != null);
+                search.ActiveFilters.ShowAllForTest.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                check(removed && await WaitForPage(() => explore.Find.Text == "report" && search.ActiveFilters.Visibility == Visibility.Collapsed && search.List.Items.Count == count),
+                    "Search says its filters in words, takes one off, and with Show all keeps only the name searched for.");
+                explore.ShowChart(ChartKind.Treemap);
+                await WaitForPage(() => explore.Treemap.NodeAt(new Point(explore.Treemap.ActualWidth / 2, explore.Treemap.ActualHeight / 2)) >= 0);
+                var over = (ListBoxItem)search.List.ItemContainerGenerator.ContainerFromIndex(0);
+                int pointed = ((SearchView.Row)over.Content).Node;
+                over.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.PreviewMouseMoveEvent });
+                bool outlined = await WaitForPage(() => explore.Treemap.PointedForTest is int at && at > 0 && AppState.I.Tree.GetPath(pointed).StartsWith(AppState.I.Tree.GetPath(at)));
+                search.List.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+                check(outlined && explore.Treemap.PointedForTest < 0, "The row that the mouse rests on is outlined on the chart, until the mouse leaves the list.");
+                explore.ShowChart(ChartKind.Sunburst);
+                SearchFor("report size:>1kb video");
+                explore.Find.CaretIndex = explore.Find.Text.Length;
+                var terms = explore.Find.Terms;
+                bool offered = await WaitForPage(() => terms.PlatesForTest == 1 && terms.MeantForTest == Words.Get("Video"));
+                bool taken = offered && terms.TakeMeant() && await WaitForPage(() => explore.Find.Text == "report size:>1kb video: " && terms.PlatesForTest == 2 && terms.MeantForTest == null);
+                SearchFor("\"report video");
+                explore.Find.CaretIndex = explore.Find.Text.Length;
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                check(taken && terms.MeantForTest == null, "The box marks its filters, and Tab takes the filter that the last word stands for, but not inside quotes.");
+                explore.Find.Text = "";
+                check(explore.FolderPane.IsVisible && !search.IsVisible && !explore.BackToFound.IsVisible && !explore.AllMatches.IsVisible, "An empty box shows the folders again.");
 
                 ShowView("files");
                 var largest = GetView<LargestFilesView>("files");
@@ -208,52 +305,57 @@ namespace Spacetide.UI
                 bool ready = await WaitForPage(() => largest.IsReady && largest.List.Items.Count > 0);
                 if (ready)
                 {
-                    check(search.Subtitle.Text.StartsWith("Explore scan") && largest.Subtitle.Text.StartsWith("Explore scan") &&
-                        !largest.ResultActions.IsVisible && largest.PageActions.IsVisible, "Both lists identify the scan. Whole-page actions are separate from selected files.");
-                    largest.List.SelectedIndex = 0;
-                    largest.List.SelectedItems.Add(largest.List.Items[2]);
-                    check(largest.ResultActions.IsVisible && Equals(largest.RenameBtn.Content, "Rename 2 selected…") &&
-                        Equals(largest.MoveBtn.Content, "Move 2 selected…") && Equals(largest.CopyBtn.Content, "Copy 2 paths") &&
-                        !largest.OpenFolderBtn.IsVisible && !largest.ExploreBtn.IsVisible, "Largest files labels the same selection actions as Search.");
-                    largest.List.UnselectAll();
-                    largest.PageActions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    var menu = largest.PageActions.ContextMenu;
-                    check(!largest.ResultActions.IsVisible && menu.IsOpen && menu.Items.OfType<MenuItem>().Select(item => item.Header)
-                        .SequenceEqual(new[] { "Rename files on this page…", "Move files on this page…" }),
-                        "Clearing a selection keeps both whole-page actions and no page export.");
-                    menu.IsOpen = false;
+                    string Said() => largest.Chosen.Text;
+                    check(largest.List.Items.Count == count && Can(largest.MatchActions) &&
+                        Said() == "Ctrl or Shift and click chooses several" && SelectionMenu(largest.List) == null,
+                        "Largest files lists every file at once. What can be done with all of them is separate from selected files.");
+                    largest.List.PickOne(0);
+                    bool oneChosen = Offers(SelectionMenu(largest.List), "Show in Explore", true) && Said().StartsWith(((FileRow)largest.List.Items[0]).Name, StringComparison.Ordinal);
+                    largest.List.Pick(new[] { 0, 2 });
+                    var menu = SelectionMenu(largest.List);
+                    check(oneChosen && Said().StartsWith("2 selected") && Offers(menu, "Show in Explore", false),
+                        "Largest files describes one file or several and offers their commands on right-click.");
+                    check(menu != null && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Copy 2 paths")), "The menu acts on both files chosen.");
+                    largest.List.Pick(0, -1);
+                    check(Said() == "Ctrl or Shift and click chooses several" && SelectionMenu(largest.List) == null && Can(largest.MatchActions),
+                        "Clearing a selection keeps the actions for all matches.");
                     await CheckActions(largest.MatchActions, count, "files");
-                    await CheckActions(largest.PageActions, largestSize, "files", page: true);
-                    largest.List.SelectedIndex = 0;
-                    largest.MoveBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    largest.List.PickOne(0);
+                    ItemMenu.All(SelectionMenu(largest.List)).Single(item => Equals(item.Header, "Add to Copy / Move…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                     var mover = GetView<CopyView>("copy");
-                    check(_current == "copy" && mover.Files.Items.Count == 1 && mover.MoveMode.IsChecked == true,
-                        "Move selected opens only the selected file on Copy / Move.");
+                    check(_current == "copy" && mover.Files.Items.Count == 1, "Copy / Move opens with only the selected file.");
                     mover.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     ShowView("files");
-                    largest.List.UnselectAll();
-                    CheckFooter("Largest files", largest.List, largest.Summary, largest.Pages, largest.ResultActions, largestSize);
-                    await CheckPages("Largest files", largest.List, largest.Pages, largestSize, row => ((FileRow)row).Node, largest.Activated);
+                    largest.List.PickOne(0);
+                    menu = SelectionMenu(largest.List);
+                    ItemMenu.All(menu).Single(item => Equals(item.Header, "Move or sort…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    check(_current == "copy" && mover.Files.Items.Count == 1 && mover.MoveMode.IsChecked == true, "Move or sort opens only the selected file on Copy / Move.");
+                    mover.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    ShowView("files");
+                    largest.List.Pick(0, -1);
+                    await CheckWholeList("Largest files", largest.List, largest.MatchActions, row => ((FileRow)row).Node, row => ((FileRow)row).AgeText, largest.Activated);
                     var unfilteredBounds = Bounds(largest.List);
                     bool noFilterRow = largest.ActiveFilters.Visibility == Visibility.Collapsed;
                     largest.PrepareForRender("report-1030.txt");
-                    bool one = await WaitForPage(() => largest.IsReady && largest.List.Items.Count == 1);
+                    bool single = await WaitForPage(() => largest.IsReady && largest.List.Items.Count == 1);
                     var filteredBounds = Bounds(largest.List);
+                    check(single && largest.ActiveFilters.Summary == $"1 of {count:N0} files shown", "Largest files says how many of its files the filters show.");
                     largest.Search.RegexEnabled = true;
                     largest.Search.Text = "*.txt";
-                    check(largest.List.Items.Count == 0 && !largest.ResultActions.IsVisible &&
-                        largest.Summary.Text == largest.Search.PatternProblem && largest.Search.PatternProblem != null,
-                        "Largest files clears stale results immediately when a wildcard is invalid in regex mode.");
+                    check(largest.List.Items.Count == 0 && SelectionMenu(largest.List) == null && !largest.MatchActions.IsEnabled &&
+                        largest.Hint.IsVisible && largest.Search.PatternProblem != null && largest.Hint.Text == Words.Get(largest.Search.PatternProblem),
+                        "Largest files clears stale results immediately when a wildcard is invalid in regex mode, and says what is wrong in their place.");
                     largest.Search.RegexEnabled = false;
-                    check(noFilterRow && one && filteredBounds.Top > unfilteredBounds.Top &&
+                    check(noFilterRow && single && filteredBounds.Top > unfilteredBounds.Top &&
                         Math.Abs(filteredBounds.Bottom - unfilteredBounds.Bottom) <= 1,
-                        "Largest files reserves the filter row only when filters are active and keeps the list footer in place.");
+                        "Largest files reserves the filter row only when filters are active and keeps the end of the list in place.");
                     largest.PrepareForRender("old+" + new string('x', 400));
                     bool empty = await WaitForPage(() => largest.IsReady && largest.List.Items.Count == 0);
-                    var clear = Find<Button>(largest.ActiveFilters, b => Equals(b.Content, "Clear filters"));
-                    check(one && empty && Bounds(largest.List) == filteredBounds && clear != null &&
-                        Bounds(largest).Contains(Bounds(clear)) && largest.Summary.IsVisible && largest.Summary.ActualWidth > 0,
-                        "Largest files keeps its filtered list bounds, count and Clear filters with long filters and zero results.");
+                    var clear = largest.ActiveFilters.ShowAllForTest;
+                    check(empty && clear.IsVisible && Bounds(largest.ActiveFilters).Contains(Bounds(clear)) &&
+                        largest.ActiveFilters.ChipsForTest.Children.Cast<FrameworkElement>().All(part => Bounds(largest.ActiveFilters).Contains(Bounds(part))) &&
+                        largest.ActiveFilters.Summary == $"0 of {count:N0} files shown",
+                        "Largest files shows all of its filters, how many files pass them and Show all with long filters and zero results.");
                 }
                 else check(false, "Largest files loaded the generated results.");
 
@@ -271,32 +373,31 @@ namespace Spacetide.UI
                     filters.Modified[file] = days == 0 ? 0 : now.AddDays(days).ToFileTimeUtc();
                 }
                 AppState.I.SetTree(FileTree.Build(filters, filterRoot, @"T:\"));
-                Find<Button>(largest.ActiveFilters, b => Equals(b.Content, "Clear filters"))?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                largest.ActiveFilters.ShowAllForTest.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 bool HasFiles(params string[] names) => names.OrderBy(name => name)
                     .SequenceEqual(largest.List.Items.Cast<FileRow>().Select(row => row.Name).OrderBy(name => name));
-                string video = largest.Categories.PickForTest("Video");
-                string docs = largest.Categories.PickForTest("Documents");
-                check(video?.Contains("the list closed again: False") == true && docs?.Contains("2 selected") == true &&
+                string video = largest.Filters.PickForTest("Kind", "Video", closes: false);
+                string docs = largest.Filters.PickForTest("Kind", "Documents", closes: false);
+                check(video == "Kind (Video)" && docs == "Kind (2 selected)" &&
                     await WaitForPage(() => HasFiles("recent.mp4", "recent.pdf", "old.mp4", "old.pdf", "unknown.mp4", "future.mp4")),
-                    "Largest files keeps the Kind picker open and includes files of either checked kind.");
+                    "Largest files keeps the menu of the filters open for another kind and includes files of either checked kind.");
 
-                largest.Ages.PickForTest("Last 7 days");
+                largest.Filters.PickForTest("Last change", "Last 7 days", closes: true);
                 check(await WaitForPage(() => HasFiles("recent.mp4", "recent.pdf")),
                     "The recent age filter combines with Kind and excludes missing and future timestamps.");
                 check((await ExportPaths(largest.MatchActions)).OrderBy(s => s).SequenceEqual(new[] { @"T:\recent.mp4", @"T:\recent.pdf" }),
                     "Largest files CSV respects combined kind and date filters.");
-                largest.Categories.PickForTest("Video");
+                largest.Filters.PickForTest("Kind", "Video", closes: false);
                 check(await WaitForPage(() => HasFiles("recent.pdf")), "Unchecking a kind keeps the other kind and date filter.");
-                largest.Categories.PickForTest("All");
+                largest.Filters.PickForTest("Kind", "All", closes: true);
                 check(await WaitForPage(() => HasFiles("recent.mp4", "recent.pdf", "recent.jpg")),
                     "All clears the Kind selections and leaves the recent age filter in place.");
-                largest.Ages.PickForTest("Older than 1 year");
+                largest.Filters.PickForTest("Last change", "Older than 1 year", closes: true);
                 check(await WaitForPage(() => HasFiles("old.mp4", "old.pdf")),
                     "The older age filter uses the last-modified date and excludes missing timestamps.");
                 largest.ShowExtension("jpg");
                 check(await WaitForPage(() => HasFiles("recent.jpg")), "Opening an extension from File types clears the age and kind filters.");
 
-                // Start both exports on page one, before paging can populate the full result cache.
                 var mixed = new TreeBuilder(count + 3, 32 * count, false);
                 int group = mixed.AddNode(-1, @"T:\", NodeFlags.Directory);
                 int folder = mixed.AddNode(group, "matching", NodeFlags.Directory);
@@ -310,64 +411,32 @@ namespace Spacetide.UI
                 AppState.I.SetTree(tree);
                 largest.PrepareForRender("matching");
                 var expectedPaths = Enumerable.Range(3, count).Select(tree.GetPath).ToArray();
-                check(await WaitForPage(() => largest.ShowsResultsFor("matching") && largest.List.Items.Count == largestSize) &&
+                check(await WaitForPage(() => largest.ShowsResultsFor("matching") && largest.List.Items.Count == count) &&
                     (await ExportPaths(largest.MatchActions)).SequenceEqual(expectedPaths.Reverse()),
-                    "Largest files CSV includes every filtered page, largest first, and excludes unrelated files.");
+                    "Largest files CSV includes every filtered file, largest first, and excludes unrelated files.");
                 UpdateLayout();
                 var header = Find<GridViewColumnHeader>(largest.List, h => h.Column == largest.NameColumn);
                 header?.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
-                var byName = expectedPaths.Reverse().Select((path, index) => (path, index))
-                    .GroupBy(row => row.index / largestSize).SelectMany(grouping => grouping.Select(row => row.path).OrderBy(path => path));
-                check(header != null && (await ExportPaths(largest.MatchActions)).SequenceEqual(byName),
-                    "Largest files CSV follows the selected column within each page.");
-                ShowView("search");
-                search.PrepareForRender("matching");
-                var matches = await ExportPaths(search.MatchActions);
+                bool byName = header != null && await WaitForPage(() => largest.IsReady);
+                check(byName && (await ExportPaths(largest.MatchActions)).SequenceEqual(expectedPaths),
+                    "Largest files CSV follows the selected column over the whole list.");
+                SearchFor("matching");
+                await search.GatheringForTest;
+                var matches = await ExportPaths(explore.AllMatches);
                 check(matches.Length == count + 1 && new HashSet<string>(matches).SetEquals(expectedPaths.Concat(new[] { tree.GetPath(folder) })),
-                    "Search CSV includes matching files and folders across all pages and excludes unrelated entries.");
+                    "Search CSV includes every matching file and folder and leaves out what does not match.");
             }
             finally
             {
-                settings.SetPageSize(PagedList.Search, searchBefore);
-                settings.SetPageSize(PagedList.LargestFiles, largestBefore);
+                SearchFor("");
                 settings.Save();
             }
 
-            void CheckFooter(string name, ListView list, TextBlock summary, ResultPager pager, FrameworkElement actions, int size)
-            {
-                double savedWidth = Width;
-                try
-                {
-                    Width = MinWidth;
-                    list.SelectedIndex = 0;
-                    const int many = 21_000_010;
-                    pager.Update(many - size - 1, size, many);
-                    var listBounds = Bounds(list);
-                    var pages = Bounds(pager);
-                    var actionBounds = Bounds(actions);
-                    var summaryBounds = Bounds(summary);
-                    check(list.Parent is Grid grid && grid.Parent is Border card && pager.IsDescendantOf(card) &&
-                        summaryBounds.Top >= listBounds.Bottom && summaryBounds.Width > 0 && summaryBounds.Right <= pages.Left &&
-                        pages.Top >= listBounds.Bottom && Math.Abs(listBounds.Right - pages.Right - 12) <= 2 &&
-                        !actions.IsDescendantOf(card) && actionBounds.Top >= Bounds(card).Bottom &&
-                        actionBounds.Right <= listBounds.Right + 2 && actionBounds.Left >= listBounds.Left,
-                        name + " puts paging on the right of the list footer and keeps actions below it at the minimum width.");
-                }
-                finally
-                {
-                    Width = savedWidth;
-                    pager.Update(0, size, count);
-                    list.UnselectAll();
-                    UpdateLayout();
-                }
-            }
-
-            async Task CheckActions(Button button, int expected, string view, bool page = false)
+            async Task CheckActions(Button button, int expected, string view)
             {
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var menu = button.ContextMenu;
-                var labels = page ? new[] { "Rename files on this page…", "Move files on this page…" }
-                    : new[] { "Rename matching files…", "Move matching files…", "Export current view to CSV…" };
+                var labels = new[] { "Rename matching files…", "Move matching files…", "Export current view to CSV…" };
                 check(button.IsVisible && menu?.IsOpen == true && menu.Items.OfType<MenuItem>().Select(i => i.Header).SequenceEqual(labels),
                     view + " offers Rename and Move, with CSV only for All matches (" + button.Content + ").");
                 menu.IsOpen = false;
@@ -375,7 +444,7 @@ namespace Spacetide.UI
                 var copy = GetView<CopyView>("copy");
                 bool ready = await WaitForPage(() => _current == "copy" && copy.Files.Items.Count == expected && copy.SortInto.IsVisible);
                 check(ready && copy.MoveMode.IsChecked == true && !copy.Go.IsEnabled &&
-                    copy.Files.Items.Cast<CopyView.Item>().Select(i => i.Node).Distinct().Count() == expected,
+                    copy.Files.Items.Cast<QueueRow>().Select(row => ((CopyView.Item)row.Item).Node).Distinct().Count() == expected,
                     view + " sends exactly " + expected + " distinct files to Move without starting a transfer." +
                     $" (page {_current}, {copy.Files.Items.Count} rows, sorting visible {copy.SortInto.IsVisible})");
                 copy.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -396,82 +465,69 @@ namespace Spacetide.UI
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             }
 
-            async Task CheckPages(string name, ListView list, ResultPager pager, int size, Func<object, int> node, Action activate)
+            // One list of everything: its order, its export, its dates and its widths, over the whole of it.
+            async Task CheckWholeList(string name, ListView list, Button all, Func<object, int> node, Func<object, string> age, Action activate, bool fromSearch = false)
             {
+                var tree = AppState.I.Tree;
                 int[] Rows() => list.Items.Cast<object>().Select(node).ToArray();
-                double[] Widths() => ((GridView)list.View).Columns.Select(c => c.Width).ToArray();
-                UpdateLayout();
+                var rows = Rows();
+                check(rows.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, count)) &&
+                    (fromSearch ? rows.Zip(rows.Skip(1), (one, next) => tree.MetricOf(one) >= tree.MetricOf(next)).All(ordered => ordered)
+                        : rows.SequenceEqual(Enumerable.Range(1, count).OrderByDescending(id => tree.MetricOf(id)).ThenBy(id => id))),
+                    name + " lists every file once, the largest first" + (fromSearch ? "." : " and equal ones in the order of the scan."));
+                var columns = ((GridView)list.View).Columns;
+                double[] Widths()
+                {
+                    UpdateLayout();
+                    return columns.Select(c => c.Width).ToArray();
+                }
                 var widths = Widths();
-                var first = Rows();
+                // A row includes the theme's padding and WPF's two pixels beyond the final column.
+                double outside = ((Thickness)list.FindResource("RowPadding")).Left + 2;
                 var scroll = Find<ScrollViewer>(list, _ => true);
                 scroll?.ScrollToBottom();
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-                check(scroll != null && scroll.ScrollableHeight > 0 && Rows().SequenceEqual(first),
-                    name + " scrolls within the page without adding or replacing results.");
-
-                var buttons = pager.Children.OfType<Button>().ToArray();
-                var previous = buttons[0];
-                var next = buttons[1];
-                bool boundaries = first.Length == size && !previous.IsEnabled && next.IsEnabled &&
-                    Equals(previous.Content, "Previous") && Equals(next.Content, "Next");
-                var visited = new List<int>(first);
-                bool stableWidths = true;
-                for (int offset = size; offset < count && next.IsEnabled; offset += size)
-                {
-                    var from = list.ItemsSource;
-                    next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    if (!await WaitForPage(() => !ReferenceEquals(from, list.ItemsSource) && pager.IsEnabled)) break;
-                    var rows = Rows();
-                    stableWidths &= Widths().SequenceEqual(widths);
-                    boundaries &= rows.Length == Math.Min(size, count - offset);
-                    visited.AddRange(rows);
-                }
-                bool last = previous.IsEnabled && !next.IsEnabled;
-                var tree = AppState.I.Tree;
-                var exportButton = name == "Search" ? GetView<SearchView>("search").MatchActions : GetView<LargestFilesView>("files").MatchActions;
+                check(scroll != null && scroll.ScrollableHeight > 0 && scroll.VerticalOffset == scroll.ScrollableHeight &&
+                    Rows().SequenceEqual(rows) && Widths().SequenceEqual(widths) &&
+                    Math.Abs(widths.Sum() + outside - scroll.ViewportWidth) <= 1,
+                    name + " scrolls to its end without adding or replacing results or moving its columns.");
                 list.SelectedIndex = 0;
-                var paths = await ExportPaths(exportButton);
-                check(paths.SequenceEqual(visited.Select(tree.GetPath)) && Rows().SequenceEqual(visited.Skip(visited.Count - list.Items.Count)),
-                    name + " exports all pages in order from the last page, ignoring row selection and preserving the page.");
+                check((await ExportPaths(all)).SequenceEqual(rows.Select(tree.GetPath)) && Rows().SequenceEqual(rows),
+                    name + " exports everything listed in its order, ignoring row selection.");
                 list.UnselectAll();
-                var lastPage = list.ItemsSource;
+                var shown = list.ItemsSource;
                 var original = settings.FileDates;
-                string Changed() => list.Items[0] is SearchView.Row result ? result.AgeText : ((FileRow)list.Items[0]).AgeText;
+                string Changed() => age(list.Items[0]);
                 string oldDate = Changed();
                 try
                 {
                     settings.FileDates = original == FileDateStyle.Seconds ? FileDateStyle.Date : FileDateStyle.Seconds;
                     activate();
-                    check(ReferenceEquals(lastPage, list.ItemsSource) && previous.IsEnabled && !next.IsEnabled &&
-                        Changed() != oldDate && Changed() == settings.LastChange(modified),
-                        name + " updates Last change without replacing the last result page.");
+                    check(ReferenceEquals(shown, list.ItemsSource) && Changed() != oldDate && Changed() == settings.LastChange(modified),
+                        name + " updates Last change without replacing its list.");
                 }
                 finally
                 {
                     settings.FileDates = original;
                     activate();
                 }
-                var firstColumn = ((GridView)list.View).Columns[0];
-                firstColumn.Width -= 12;
+                columns[0].Width -= 12;
                 var resized = Widths();
-                for (int i = (count - 1) / size; i > 0 && previous.IsEnabled; i--)
-                {
-                    previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    stableWidths &= Widths().SequenceEqual(resized);
-                }
-                check(stableWidths && resized[0] < widths[0], name + " keeps automatic and manually resized columns when paging through different file names.");
-                check(boundaries && last && Rows().SequenceEqual(first) && !previous.IsEnabled && next.IsEnabled &&
-                    visited.OrderBy(id => id).SequenceEqual(Enumerable.Range(1, count)),
-                    name + " uses its saved size, visits every matching file once and returns to the same first page.");
+                scroll?.ScrollToTop();
+                check(resized[0] < widths[0] && Widths().SequenceEqual(resized) && (Math.Abs(resized.Sum() + outside - scroll.ViewportWidth) <= 1 ||
+                    fromSearch && resized   /* (only the names have room to give or take) */ .Skip(1).SequenceEqual(widths.Skip(1))),
+                    name + $" keeps a column at the width it was dragged to and fills the list with the others ({string.Join(" ", widths.Select(w => w.ToString("0")))}; {string.Join(" ", resized.Select(w => w.ToString("0")))} in {scroll.ViewportWidth:0}).");
             }
         }
 
         // Exercise the actual menu and asynchronous writer, substituting only the native Save As dialog.
-        static async Task<string[]> ExportPaths(Button button, string command = "Export current view to CSV…")
+        static async Task<string[]> ExportPaths(Button button, params string[] choice)
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var menu = button.ContextMenu;
-            var action = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, command));
+            ItemsControl within = menu;
+            foreach (string text in choice.Length > 0 ? choice : new[] { "Export current view to CSV…" }) within = within.Items.OfType<MenuItem>().Single(i => Equals(i.Header, text));
+            var action = (MenuItem)within;
             menu.IsOpen = false;
             string path = Path.Combine(Path.GetTempPath(), "spacetide-view-" + Guid.NewGuid().ToString("N") + ".csv");
             try
@@ -489,9 +545,9 @@ namespace Spacetide.UI
             }
         }
 
-        static async Task<bool> WaitForPage(Func<bool> condition)
+        static async Task<bool> WaitForPage(Func<bool> condition, int seconds = 2)
         {
-            for (int i = 0; i < 100 && !condition(); i++) await Task.Delay(20);
+            for (int i = 0; i < seconds * 50 && !condition(); i++) await Task.Delay(20);
             return condition();
         }
     }

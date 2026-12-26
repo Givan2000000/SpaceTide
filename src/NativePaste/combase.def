@@ -1,0 +1,7 @@
+; COM itself lives in combase.dll. Binding these names to ole32.dll would load the window system
+; and the shell with it before the first file is copied. What the runtime calls at every start is in QuickStart.cpp.
+LIBRARY combase.dll
+EXPORTS
+    CoTaskMemAlloc
+    CoTaskMemFree
+    CoWaitForMultipleHandles

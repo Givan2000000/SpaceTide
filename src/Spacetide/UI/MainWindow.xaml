@@ -4,126 +4,116 @@
         xmlns:c="clr-namespace:Spacetide.UI.Controls"
         xmlns:ui="clr-namespace:Spacetide.UI"
         Title="SpaceTide" Width="1100" Height="680" MinWidth="1040" MinHeight="640"
-        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" FontFamily="Segoe UI"
-        WindowStartupLocation="CenterScreen" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" FontFamily="{DynamicResource UiFont}"
+        WindowStartupLocation="CenterScreen" TextOptions.TextFormattingMode="{DynamicResource Letters}" TextOptions.TextRenderingMode="{DynamicResource Edges}" UseLayoutRounding="True">
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="46" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
+        <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
 
-    <Border x:Name="RootBorder" Background="{DynamicResource Bg}">
+    <Border x:Name="RootBorder" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource WindowEdge}" FlowDirection="{x:Static ui:Reading.Flow}">
         <Grid x:Name="RootGrid">
             <Grid.RowDefinitions>
-                <RowDefinition Height="46" />
+                <RowDefinition Height="38" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
-                <RowDefinition Height="28" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition x:Name="StatusRow" Height="26" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <!-- the list of tools: as wide as you drag it (SidebarSplitter), the page keeps the room it is laid out for -->
-                <ColumnDefinition Width="214" MinWidth="184" MaxWidth="320" />
+                <!-- the pages at the side, when they are asked for there: as wide as you drag it (SidebarSplitter), the page
+                     keeps the room it is laid out for -->
+                <ColumnDefinition Width="0" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- ========================================================== title bar -->
+            <!-- ========================================================== title row: the pages -->
             <Grid x:Name="TitleBar" Grid.ColumnSpan="2" Background="{DynamicResource TitleFill}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <Button x:Name="SidebarButton" Style="{StaticResource IconButton}" Margin="0,0,8,0"
-                            WindowChrome.IsHitTestVisibleInChrome="True" Click="Sidebar_Click"
-                            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
-                        <Path x:Name="SidebarIcon" Style="{StaticResource Icon}" Width="18" Height="18" />
-                    </Button>
-                    <Border Width="26" Height="26" CornerRadius="{DynamicResource Radius8}" Background="{DynamicResource AccentGradient}">
-                        <Path Data="{StaticResource IcLogo}" Fill="{DynamicResource PrimaryInk}" Width="17" Height="17" Stretch="Uniform" />
-                    </Border>
-                    <TextBlock Text="SpaceTide" FontWeight="SemiBold" FontSize="14.5" Margin="10,0,0,0" VerticalAlignment="Center" />
-                    <TextBlock Text="{ui:Tr 'Disk space, over time'}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="10,1,0,0" VerticalAlignment="Center" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
-                    <!-- while the scan on screen is brought up to date behind the page; a click says how far it is -->
-                    <Button x:Name="UpdatingChip" Style="{StaticResource Ghost}" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" Click="Updating_Click"
-                            ToolTip="{ui:Tr 'Show progress or stop the refresh'}">
-                        <StackPanel Orientation="Horizontal">
-                            <Control Style="{StaticResource TaskIndicator}" Width="13" Height="13" VerticalAlignment="Center" />
-                            <TextBlock Text="{ui:Tr 'Updating'}" Margin="7,0,0,0" FontSize="12" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <c:MenuPopup x:Name="UpdatingPopup" PlacementTarget="{Binding ElementName=UpdatingChip}" StaysOpen="False" AllowsTransparency="True" HorizontalOffset="-150">
-                        <!-- the gap to the chip as room inside the popup (ButtonMenu.Gap): WPF puts the popup's content
-                             at the chip by its own box, a margin on it left out -->
-                        <Border Padding="0,6,0,6">
-                            <Border Style="{StaticResource Card}" Width="340" Padding="18,16" RenderOptions.ClearTypeHint="Enabled">
-                                <StackPanel>
-                                    <TextBlock Text="{ui:Tr 'Refreshing saved results'}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="UpdatingWhat" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
-                                    <DockPanel Margin="0,12,0,0">
-                                        <TextBlock x:Name="UpdatingPercent" DockPanel.Dock="Right" Style="{StaticResource Caption}" Margin="8,0,0,0"/>
-                                        <ProgressBar x:Name="UpdatingBar" Maximum="1" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                    <TextBlock x:Name="UpdatingDetail" Style="{StaticResource Caption}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                                        <Button x:Name="NoStartupUpdate" Style="{StaticResource Quiet}" Content="{ui:Tr 'Turn off startup refresh'}" Click="NoUpdateAtStart_Click" Margin="0,0,8,0"
-                                                ToolTip="{ui:Tr 'Skip automatic refresh the next time SpaceTide opens. The current refresh continues.'}" />
-                                        <Button Content="{ui:Tr 'Stop'}" Click="StopUpdate_Click" MinWidth="72" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-                        </Border>
-                    </c:MenuPopup>
-                    <Button x:Name="ArrangePage" Style="{StaticResource Quiet}" Padding="12,6" Visibility="Collapsed" Margin="0,0,12,0"
-                            VerticalAlignment="Center" Click="ArrangePage_Click" AutomationProperties.Name="{ui:Tr 'Arrange layout'}">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="M1,1H17V13H1Z M2.5,2.5V6.5H11V2.5Z M12.5,2.5V6.5H15.5V2.5Z M2.5,8V11.5H15.5V8Z"
-                                  Width="15" Height="12" Stretch="Uniform" Fill="{Binding Foreground, ElementName=ArrangePage}" VerticalAlignment="Center" />
-                            <TextBlock Text="{ui:Tr 'Arrange layout'}" Margin="7,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <!-- how much memory SpaceTide uses, as Task Manager counts it, once a second; pointing at it shows more (Settings: Memory use) -->
-                    <c:MemoryReadout x:Name="MemoryUse" VerticalAlignment="Center" Margin="0,0,16,0" />
-                    <Button Style="{StaticResource IconButton}" Width="46" Height="Auto" Click="Min_Click" ToolTip="{ui:Tr 'Minimize'}">
+                <Grid Width="18" Height="18" Margin="12,0,2,0" VerticalAlignment="Center">
+                    <Ellipse Fill="{DynamicResource AccentGradient}" />
+                    <Path Data="{StaticResource IcLogo}" Fill="{DynamicResource PrimaryInk}" Width="13" Height="13" Stretch="Uniform" />
+                </Grid>
+                <c:PageTabs x:Name="Tabs" Grid.Column="1" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained">
+                    <TextBlock Text="SpaceTide" FontWeight="SemiBold" Padding="8,0,16,0" VerticalAlignment="Center" c:PageTabs.Fold="5" />
+                    <RadioButton x:Name="NavHome" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcHome}" Content="{ui:Tr 'Overview'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="0" ToolTip="{ui:Tr 'See how full your drives are.'}" IsChecked="True" />
+                    <RadioButton x:Name="NavExplore" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Explore'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="0" ToolTip="{ui:Tr 'See what takes up space, and search your files.'}" />
+                    <RadioButton x:Name="NavFiles" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcFile}" Content="{ui:Tr 'Largest files'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="4" ToolTip="{ui:Tr 'Find your biggest files.'}" />
+                    <RadioButton x:Name="NavTypes" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcShapes}" Content="{ui:Tr 'File types'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="4" ToolTip="{ui:Tr 'See which kinds of files take the most space.'}" />
+                    <RadioButton x:Name="NavChanges" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcHistory}" Content="{ui:Tr 'Changes'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="4" ToolTip="{ui:Tr 'See what has been filling up your drives.'}" />
+                    <RadioButton x:Name="NavRename" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcLabel}" Content="{ui:Tr 'Rename'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="0" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Rename files and folders, one or thousands at once.'}" />
+                    <RadioButton x:Name="NavCopy" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcCopy}" Content="{ui:Tr 'Copy / Move'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="3" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Copy or move files and folders to another place.'}" />
+                    <RadioButton x:Name="NavDelete" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcTrash}" Content="{ui:Tr 'Delete'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="3" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Delete files and folders you no longer want.'}" />
+                    <RadioButton x:Name="NavClean" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcBroom}" Content="{ui:Tr 'Cleanup'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Free up space by removing leftovers such as temporary files.'}" />
+                    <RadioButton x:Name="NavDupes" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcFiles}" Content="{ui:Tr 'Duplicates'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Find files you have more than once, and remove the extra copies.'}" />
+                    <RadioButton x:Name="NavApps" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcApps}" Content="{ui:Tr 'Apps &amp; games'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'See how much space apps and games take, and uninstall them.'}" />
+                    <RadioButton x:Name="NavRecover" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcUndo}" Content="{ui:Tr 'Recover'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="1" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Get deleted files back.'}" />
+                    <RadioButton x:Name="NavDrives" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcPulse}" Content="{ui:Tr 'Drive health'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="1" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Check whether your drives are healthy, and how fast they are.'}" />
+                </c:PageTabs>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <!-- what is about all of SpaceTide -->
+                    <StackPanel x:Name="OwnTabs" Orientation="Horizontal" Margin="8,0,8,0">
+                        <Button x:Name="ViewMenu" Style="{StaticResource NavMenu}" Tag="{DynamicResource IcEye}" Content="{ui:Tr 'View'}" />
+                        <RadioButton x:Name="NavSettings" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcCog}" Content="{ui:Tr 'Settings'}" Checked="Nav_Checked" />
+                        <RadioButton x:Name="NavAbout" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcInfo}" Content="{ui:Tr 'About'}" Checked="Nav_Checked" />
+                    </StackPanel>
+                    <Button Style="{StaticResource CaptionButton}" Click="Min_Click" ToolTip="{ui:Tr 'Minimize'}">
                         <Path Data="{StaticResource IcMinimize}" Width="10" Height="10" Stretch="Uniform" Style="{StaticResource Icon}" />
                     </Button>
-                    <Button Style="{StaticResource IconButton}" Width="46" Height="Auto" Click="Max_Click" ToolTip="{ui:Tr 'Maximize'}">
+                    <Button x:Name="MaxBtn" Style="{StaticResource CaptionButton}" Click="Max_Click" ToolTip="{ui:Tr 'Maximize'}">
                         <Path x:Name="MaxIcon" Data="{StaticResource IcMaximize}" Width="10" Height="10" Stretch="Uniform" Style="{StaticResource Icon}" />
                     </Button>
-                    <Button x:Name="CloseBtn" Style="{StaticResource IconButton}" ui:Visuals.SquareTopRightCorner="True"
-                            Width="46" Height="Auto" Click="Close_Click" ToolTip="{ui:Tr 'Close'}">
-                        <Path Data="{StaticResource IcClose}" Width="11" Height="11" Stretch="Uniform" Style="{StaticResource Icon}" />
+                    <Button Style="{StaticResource CaptionButton}" Click="Close_Click" ToolTip="{ui:Tr 'Close'}" Tag="Close">
+                        <Path Data="{StaticResource IcClose}" Width="10" Height="10" Stretch="Uniform" Style="{StaticResource Icon}" />
                     </Button>
                 </StackPanel>
             </Grid>
 
-            <!-- ========================================================== navigation rail -->
-            <Border x:Name="NavRail" Grid.Row="1" Grid.RowSpan="2" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
-                <DockPanel Margin="0,10,0,12">
-                    <StackPanel DockPanel.Dock="Bottom">
-                        <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcCog}" Content="{ui:Tr 'Settings'}" Checked="Nav_Checked" />
-                        <RadioButton x:Name="NavAbout" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcInfo}" Content="{ui:Tr 'About'}" Checked="Nav_Checked" />
+            <!-- ========================================================== the pages at the side (View, Ctrl+B) -->
+            <Border x:Name="NavRail" Grid.Row="1" Grid.RowSpan="2" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,0,2,0" Visibility="Collapsed">
+                <Border.Resources>
+                    <DataTemplate x:Key="NavHeading">
+                        <TextBlock Text="{Binding}" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" Margin="{DynamicResource NavLabelMargin}" />
+                    </DataTemplate>
+                </Border.Resources>
+                <DockPanel Margin="0,0,0,6">
+                    <Border DockPanel.Dock="Top">
+                        <Button x:Name="SidebarButton" Style="{StaticResource Bare}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                Padding="12,5" MinHeight="38" Click="Sidebar_Click" ToolTip="{ui:Tr 'Move the pages back to the title row (Ctrl+B)'}"
+                                AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                            <DockPanel>
+                                <Path Data="{StaticResource IcHideSidebar}" Style="{StaticResource Icon}" VerticalAlignment="Center" />
+                                <TextBlock Text="{ui:Tr 'Pages'}" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </Button>
+                    </Border>
+                    <StackPanel x:Name="RailApp" DockPanel.Dock="Bottom">
+                        <ContentPresenter Content="{ui:Tr 'App'}" ContentTemplate="{StaticResource NavHeading}" />
                     </StackPanel>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <ScrollViewer Style="{StaticResource PageScroll}" Focusable="False">
                         <StackPanel>
-                            <TextBlock Text="{ui:Tr 'Browse scans'}" Style="{StaticResource Label}" Margin="{DynamicResource NavLabelMargin}" />
-                            <RadioButton x:Name="NavHome" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcHome}" Content="{ui:Tr 'Overview'}" IsChecked="True" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavExplore" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcPie}" Content="{ui:Tr 'Explore'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavSearch" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcSearch}" Content="{ui:Tr 'Search'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Search scanned files and folders by name (Ctrl+F)'}" />
-                            <RadioButton x:Name="NavFiles" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcFile}" Content="{ui:Tr 'Largest files'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavTypes" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'File types'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavChanges" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcHistory}" Content="{ui:Tr 'Changes'}" Checked="Nav_Checked" />
-                            <TextBlock Text="{ui:Tr 'Tools'}" Style="{StaticResource Label}" Margin="{DynamicResource NavLabelMargin}" />
-                            <RadioButton x:Name="NavRename" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcLabel}" Content="{ui:Tr 'Rename'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Preview and rename multiple files'}" />
-                            <RadioButton x:Name="NavCopy" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcCopy}" Content="{ui:Tr 'Copy / Move'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Copy or move files fast, each copy read back and compared'}" />
-                            <RadioButton x:Name="NavDelete" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcTrash}" Content="{ui:Tr 'Delete'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Review, recycle or overwrite files in bulk'}" />
-                            <RadioButton x:Name="NavDupes" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcFiles}" Content="{ui:Tr 'Duplicates'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavClean" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcBroom}" Content="{ui:Tr 'Cleanup'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavRecover" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcUndo}" Content="{ui:Tr 'Recover'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Restore items from the Recycle Bin or look for deleted files'}" />
-                            <RadioButton x:Name="NavApps" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcApps}" Content="{ui:Tr 'Apps &amp; games'}" Checked="Nav_Checked" />
-                            <RadioButton x:Name="NavDrives" Style="{StaticResource NavItem}" GroupName="nav" Tag="{DynamicResource IcPulse}" Content="{ui:Tr 'Drive health'}" Checked="Nav_Checked" ToolTip="{ui:Tr 'Check drive health and test read and write speeds'}" />
+                            <ContentPresenter Content="{ui:Tr 'Browse scans'}" ContentTemplate="{StaticResource NavHeading}" />
+                            <StackPanel x:Name="RailBrowse" />
+                            <ContentPresenter Content="{ui:Tr 'Tools'}" ContentTemplate="{StaticResource NavHeading}" />
+                            <StackPanel x:Name="RailTools" />
                             <!-- not a page: the switch between the short list of a first start and every tool (ApplySimple) -->
                             <RadioButton x:Name="NavMore" Style="{StaticResource NavItem}" GroupName="more" Tag="{StaticResource IcChevronDown}" Content="{ui:Tr 'More tools'}" Checked="More_Checked" Opacity="0.75" />
                         </StackPanel>
@@ -156,32 +146,44 @@
                 <Control x:Name="AdminNotice" Visibility="Collapsed" Focusable="False">
                     <Control.Template>
                         <ControlTemplate TargetType="Control">
-                            <Border Background="{DynamicResource WarningSoft}" Padding="16,10">
+                            <!-- one line, as the messages over a list (NoteBar); its line, sign and button are what catches the eye -->
+                            <Border Background="{DynamicResource Panel}" BorderBrush="{StaticResource AlertBg}" BorderThickness="0,2,0,0" Padding="12,4,6,5">
                                 <DockPanel>
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" VerticalAlignment="Top"
-                                            ToolTip="{ui:Tr 'Close message'}" AutomationProperties.Name="{ui:Tr 'Close message'}" Click="CloseAdminNotice_Click">
-                                        <Path Data="{StaticResource IcClose}" Width="12" Height="12" Stretch="Uniform" Fill="{DynamicResource Text}" />
-                                    </Button>
-                                    <Button x:Name="NoticeAction" DockPanel.Dock="Right" Content="{ui:Tr 'Restart as administrator'}" Style="{StaticResource Primary}"
-                                            VerticalAlignment="Center" Margin="12,0,8,0" Click="AdminNoticeAction_Click" />
-                                    <StackPanel>
-                                        <TextBlock x:Name="NoticeTitle" Text="{ui:Tr 'SpaceTide is running without administrator rights'}" Foreground="{DynamicResource Warning}"
-                                                   FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock x:Name="NoticeText" Text="{ui:Tr 'Drive scans can take longer. Restart to make Fast scan available on supported drives.'}"
-                                                   TextWrapping="Wrap" />
-                                        <c:ToggleSwitch Content="{ui:Tr 'Show reminder at startup'}" IsChecked="{Binding Mode=OneWay}" HorizontalAlignment="Left" Margin="0,6,0,0"
-                                                        ToolTip="{ui:Tr 'Show this message when SpaceTide starts without Fast scan.'}"
-                                                        Checked="AdminNoticePreference_Changed" Unchecked="AdminNoticePreference_Changed" />
-                                    </StackPanel>
+                                    <Path DockPanel.Dock="Left" Data="{StaticResource IcShield}" Fill="{StaticResource AlertBg}" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource CloseButton}" Click="CloseAdminNotice_Click" />
+                                    <c:OneLine VerticalAlignment="Center" Background="Transparent" ToolTip="{Binding Text, ElementName=NoticeText}">
+                                        <TextBlock x:Name="NoticeTitle" Text="{ui:Tr 'SpaceTide is running without administrator rights.'}" FontWeight="SemiBold" Foreground="{DynamicResource Text}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,6,0" />
+                                        <TextBlock x:Name="NoticeText" c:OneLine.Drop="1" Text="{ui:Tr 'Drive scans can take longer.'}" Foreground="{DynamicResource Text2}"
+                                                   VerticalAlignment="Center" Margin="0,0,0,0" />
+                                        <Button x:Name="NoticeAction" Content="{ui:Tr 'Restart as administrator'}" VerticalAlignment="Center" Margin="16,0"
+                                                Background="{StaticResource AlertBg}" BorderBrush="{StaticResource AlertBg}" Foreground="{StaticResource AlertInk}" Click="AdminNoticeAction_Click" />
+                                        <CheckBox x:Name="NoticeAlways" AutomationProperties.Name="{ui:Tr 'Always start as administrator'}" IsChecked="{Binding Mode=OneWay}" VerticalAlignment="Center"
+                                                  ToolTip="{ui:Tr 'Windows asks for permission each time SpaceTide opens.'}" Click="AlwaysAdmin_Click">
+                                            <TextBlock Text="{ui:Tr 'Always start as administrator'}" />
+                                        </CheckBox>
+                                        <Button x:Name="NoticeAgain" Content="{ui:Tr 'Show again'}" Visibility="Collapsed" VerticalAlignment="Center" Margin="16,0,8,0" Click="ShowNoticeAgain_Click" />
+                                        <Button x:Name="NoticeNever" Content="{ui:Tr 'Don’t show again'}" Visibility="Collapsed" VerticalAlignment="Center" Click="HideNotice_Click" />
+                                    </c:OneLine>
                                 </DockPanel>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <!-- Fast scan switched off (UpdateAdminNotice): the switch turned back on is what it takes -->
                                 <Trigger Property="Tag" Value="Off">
-                                    <Setter TargetName="NoticeTitle" Property="Text" Value="{ui:Tr 'Fast scan is off'}" />
+                                    <Setter TargetName="NoticeTitle" Property="Text" Value="{ui:Tr 'Fast scan is off.'}" />
                                     <Setter TargetName="NoticeText" Property="Text"
-                                            Value="{ui:Tr 'Scans read folder by folder, which takes longer. Turn Fast scan on to read supported drives directly.'}" />
+                                            Value="{ui:Tr 'Scans read folder by folder, which takes longer.'}" />
                                     <Setter TargetName="NoticeAction" Property="Content" Value="{ui:Tr 'Turn on Fast scan'}" />
+                                    <Setter TargetName="NoticeAlways" Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                                <!-- closed with the cross: one question in its place -->
+                                <Trigger Property="Tag" Value="Closing">
+                                    <Setter TargetName="NoticeTitle" Property="Text" Value="{ui:Tr 'Show this reminder the next time SpaceTide starts?'}" />
+                                    <Setter TargetName="NoticeText" Property="Text" Value="{ui:Tr 'You can change this in Settings.'}" />
+                                    <Setter TargetName="NoticeAction" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="NoticeAlways" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="NoticeAgain" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="NoticeNever" Property="Visibility" Value="Visible" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -193,17 +195,17 @@
                         BorderBrush="{DynamicResource Accent}" BorderThickness="0,0,0,1" Padding="20,8">
                     <DockPanel>
                         <Button x:Name="FinishArrangement" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="112" Padding="18,8"
-                                Click="ArrangePage_Click" ToolTip="{ui:Tr 'Finish arranging (Esc). SpaceTide saves changes automatically.'}" AutomationProperties.Name="{ui:Tr 'Done'}">
+                                Click="FinishArrangement_Click" ToolTip="{ui:Tr 'Finish arranging (Esc). SpaceTide saves changes automatically.'}" AutomationProperties.Name="{ui:Tr 'Done'}">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="{StaticResource IcCheck}" Width="15" Height="15" Stretch="Uniform" Fill="{Binding Foreground, ElementName=FinishArrangement}" />
-                                <TextBlock Text="{ui:Tr 'Done'}" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" />
+                                <TextBlock Text="{ui:Tr 'Done'}" Style="{StaticResource OwnInk}" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" />
                             </StackPanel>
                         </Button>
                         <Button x:Name="ResetArrangement" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="0,0,12,0" Padding="14,8"
                                 Click="ResetArrangement_Click" ToolTip="{ui:Tr 'Restore this page’s original section order and sizes'}" AutomationProperties.Name="{ui:Tr 'Reset layout'}">
                             <StackPanel Orientation="Horizontal">
                                 <Path Data="{DynamicResource IcUndo}" Width="15" Height="14" Stretch="Uniform" Fill="{Binding Foreground, ElementName=ResetArrangement}" />
-                                <TextBlock Text="{ui:Tr 'Reset layout'}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{ui:Tr 'Reset layout'}" Style="{StaticResource OwnInk}" Margin="8,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <TextBlock Text="{ui:Tr 'Arrange layout'}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,18,0" />
@@ -211,53 +213,85 @@
                                    AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
                     </DockPanel>
                 </Border>
-                <Grid x:Name="NavigationBand" DockPanel.Dock="Top">
-                <DockPanel x:Name="PaneHeader" Margin="{DynamicResource LocationMargin}" Visibility="Collapsed">
-                    <ContentControl x:Name="LocationNav" DockPanel.Dock="Left" MinHeight="38" VerticalContentAlignment="Center" Focusable="False">
-                        <StackPanel x:Name="NavTools" Orientation="Horizontal" Margin="0,0,8,0" VerticalAlignment="Center">
+                <!-- the row under the title: where you are, and what the page can do there.  The search and the page's options are at the
+                     top of the list they belong to (ListTop), and the way to the folder has this whole row -->
+                <Border x:Name="NavigationBand" c:Level.Line="True" DockPanel.Dock="Top" Height="42" Background="{DynamicResource PathBg}"
+                        BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,0,0,2">
+                    <Grid x:Name="PaneHeader" Margin="0,0,0,1" SizeChanged="PlaceRow_SizeChanged">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="LocationNav" Margin="6,0,2,0">
+                        <StackPanel x:Name="NavTools" Orientation="Horizontal" Margin="0" VerticalAlignment="Center">
                             <Button x:Name="BackBtn" Style="{StaticResource IconButton}" AutomationProperties.Name="{ui:Tr 'Back'}"
                                     Click="Back_Click" ToolTipService.ShowOnDisabled="True">
                                 <Path Data="{StaticResource IcArrowLeft}" Style="{StaticResource Icon}" />
+                            </Button>
+                            <Button x:Name="ForwardBtn" Style="{StaticResource IconButton}" AutomationProperties.Name="{ui:Tr 'Forward'}" IsEnabled="False"
+                                    ToolTip="{ui:Tr 'Forward again, after Back (Alt+Right)'}" Click="Forward_Click" ToolTipService.ShowOnDisabled="True">
+                                <Path Data="{StaticResource IcArrowRight}" Style="{StaticResource Icon}" />
                             </Button>
                             <Button x:Name="UpBtn" Style="{StaticResource IconButton}" AutomationProperties.Name="{ui:Tr 'Up one folder'}"
                                     ToolTip="{ui:Tr 'Up one folder (Backspace)'}" Click="Up_Click" ToolTipService.ShowOnDisabled="True">
                                 <Path Data="{StaticResource IcArrowUp}" Style="{StaticResource Icon}" />
                             </Button>
                             <Button x:Name="RefreshBtn" Style="{StaticResource IconButton}" AutomationProperties.Name="{ui:Tr 'Refresh'}"
-                                    ToolTip="{ui:Tr 'Refresh scan results (F5). During a scan, choose whether to stop or restart. Ctrl+F5 runs a full scan.'}"
                                     Click="Refresh_Click" ToolTipService.ShowOnDisabled="True">
                                 <Path Data="{DynamicResource IcRefresh}" Style="{StaticResource Icon}" />
                             </Button>
                         </StackPanel>
-                    </ContentControl>
-                <Border x:Name="ScopeBand" Padding="12,3,4,3" MinHeight="38"
-                        CornerRadius="{DynamicResource Radius7}" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Path Data="{DynamicResource IcDrive}" Fill="{DynamicResource Accent}" Width="18" Height="18" Stretch="Uniform"
-                              VerticalAlignment="Center" Margin="0,0,9,0" />
-                        <ContentControl x:Name="PageLocation" Grid.Column="1" Focusable="False" FontWeight="SemiBold" FontSize="15"
-                                        VerticalAlignment="Center" HorizontalContentAlignment="Left" />
-                        <ContentControl x:Name="ScopeTrail" Grid.Column="2" Focusable="False" VerticalAlignment="Center" />
-                        <Button x:Name="ChangeLocation" Grid.Column="3" Style="{StaticResource Ghost}" Click="ChangeLocation_Click" Padding="9,4"
-                                VerticalAlignment="Center" IsEnabled="{Binding Content.IsEnabled, ElementName=PageLocation, FallbackValue=True}">
-                            <TextBlock Text="{ui:Tr 'Change location…'}" Foreground="{DynamicResource Text2}" />
-                        </Button>
+                        </Border>
+                        <DockPanel x:Name="ScopeBand" Grid.Column="1" Visibility="Collapsed" Margin="4,0,0,0">
+                            <Button x:Name="ThisPc" Style="{StaticResource Bare}" MinHeight="{DynamicResource FieldHeight}" Content="{ui:Tr 'This PC'}" Click="ThisPc_Click" VerticalAlignment="Center" />
+                            <Path Data="{StaticResource IcChevronRight}" Fill="{DynamicResource Muted}" Width="9" Height="9" Stretch="Uniform" VerticalAlignment="Center"
+                                  Margin="3,2,8,-1" Visibility="{Binding Visibility, ElementName=ThisPc}" />
+                            <!-- only while the page shows a part of the place: it tells so, and is the way back to all of it -->
+                            <Button x:Name="ShowAll" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinHeight="28" Padding="10,3,12,4" Margin="12,0,0,0"
+                                    VerticalAlignment="Center" Click="ShowAll_Click" Visibility="Collapsed">
+                                <DockPanel>
+                                    <Path Data="{StaticResource IcArrowUp}" Width="12" Height="12" Stretch="Uniform" Margin="0,1,8,0" VerticalAlignment="Center"
+                                          Fill="{Binding Foreground, ElementName=ShowAll}" />
+                                    <TextBlock x:Name="ShowAllText" Style="{StaticResource OwnInk}" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Button>
+                            <!-- the place itself is what changes it; the folders in it follow as a path -->
+                            <ContentControl x:Name="PageLocation" SizeChanged="PlaceRow_SizeChanged" Focusable="False" VerticalAlignment="Center" HorizontalContentAlignment="Left" />
+                            <ContentControl x:Name="ScopeTrail" SizeChanged="PlaceRow_SizeChanged" Focusable="False" VerticalAlignment="Center" Margin="4,0,0,0" />
+                        </DockPanel>
+                        <DockPanel x:Name="StartArea" Grid.Column="2" LastChildFill="False" SizeChanged="PlaceRow_SizeChanged" Margin="4,0,0,0">
+                            <ContentControl x:Name="PageStart" Focusable="False" VerticalAlignment="Center" />
+                            <!-- Copy / Move: another list beside a running one, or the choice between several -->
+                            <Button x:Name="NewTransfer" Content="{ui:Tr 'New transfer'}" Style="{StaticResource Chip}" Margin="16,0,8,0" Visibility="Collapsed"
+                                    Click="NewTransfer_Click" ToolTip="{ui:Tr 'Prepare another copy or move without stopping this one.'}" />
+                            <Button x:Name="PickTransfer" Style="{StaticResource Ghost}" ContentTemplate="{StaticResource DropdownLabel}"
+                                    Margin="8,0,0,0" Visibility="Collapsed" ClickMode="Press" Click="PickTransfer_Click" ToolTip="{ui:Tr 'Switch between transfers'}" />
+                        </DockPanel>
+                        <!-- what the page is for, in the room the path leaves; it is there whole or not at all -->
+                        <c:OneLine Grid.Column="3" HorizontalAlignment="Right" Margin="0,0,12,0">
+                            <TextBlock x:Name="PagePurpose" Margin="24,0,0,0" Style="{StaticResource ListFact}" c:OneLine.Drop="1" />
+                        </c:OneLine>
+                        <!-- on the edge between this row and the page: below the tabs, whose own sign says the same for pages that are not open -->
+                        <ProgressBar x:Name="PageLoadingBar" Grid.ColumnSpan="4" VerticalAlignment="Bottom" Style="{DynamicResource LoadingBar}"
+                                     DataContext="{Binding Content, ElementName=ViewHost}" />
+                        <!-- the same bar while drives are scanned or a task of the page runs (ShowWork) -->
+                        <ProgressBar x:Name="WorkBar" Grid.ColumnSpan="4" VerticalAlignment="Bottom" IsIndeterminate="True" IsHitTestVisible="False" Visibility="Collapsed"
+                                     AutomationProperties.Name="{Binding Content, ElementName=PeekOpen}" />
                     </Grid>
                 </Border>
-                </DockPanel>
+                <Grid x:Name="PageRoom" SizeChanged="PageRoom_SizeChanged">
+                    <!-- the page, and a guide beside it (MainWindow.Guide.cs); over it what a search can start with -->
+                    <c:TwoPanes x:Name="PageArea" ListPlain="True" Key="guide" Aside="True" Labels="Page|Guide" Usual="0.4" LeastSide="330">
+                        <c:TwoPanes.List>
+                            <ContentControl x:Name="ViewHost" Focusable="False" />
+                        </c:TwoPanes.List>
+                    </c:TwoPanes>
                 </Grid>
-                <ContentControl x:Name="ViewHost" Focusable="False" />
             </DockPanel>
-            <ProgressBar x:Name="PageLoadingBar" Grid.Row="2" Grid.Column="1" VerticalAlignment="Top" Style="{DynamicResource LoadingBar}"
-                         DataContext="{Binding Content, ElementName=ViewHost}" />
-
-            <!-- Foreground progress stays below every page, including Overview. -->
-            <Border x:Name="ScanError" Grid.Row="4" Grid.ColumnSpan="2" Visibility="Collapsed" Padding="16,7"
-                    Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+            <Border x:Name="ScanError" Grid.Row="3" Grid.ColumnSpan="2" Visibility="Collapsed" Padding="21,7,9,7"
+                    Background="{DynamicResource Panel}" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,2,0,0">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="{ui:Tr 'Dismiss'}" Click="DismissScanError_Click" Margin="12,0,0,0" />
                     <Path DockPanel.Dock="Left" Data="{StaticResource IcAlert}" Width="16" Height="16" Stretch="Uniform"
@@ -265,172 +299,299 @@
                     <TextBlock x:Name="ScanErrorText" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </DockPanel>
             </Border>
-            <Grid x:Name="ScanDetailsHost" Grid.Row="4" Grid.ColumnSpan="2">
-                <Border x:Name="ScanFooter" Visibility="Collapsed" Style="{StaticResource TaskRow}">
-                    <StackPanel>
-                        <DockPanel>
-                            <Grid DockPanel.Dock="Left" Width="30" Height="30" VerticalAlignment="Center" Margin="0,0,10,0">
-                                <c:RingGauge x:Name="ScanRing" Thickness="3" Value="0" />
-                                <Control x:Name="ScanSpinner" Style="{StaticResource TaskIndicator}" />
-                                <Path x:Name="ScanPausedMark" Style="{StaticResource TaskPausedMark}" Visibility="Collapsed" />
-                            </Grid>
-                            <!-- before the words, so that nothing the card says moves them; Stop first, in the column of
-                                 the Stop buttons of the running jobs below -->
-                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                                <Button x:Name="StopScan" Style="{StaticResource TaskStopButton}" Content="{ui:Tr 'Stop the scan'}" Click="CancelScan_Click" />
-                                <ToggleButton x:Name="PauseScan" Style="{StaticResource TaskPauseToggle}" Content="{ui:Tr 'Pause the scan'}" Margin="6,0,0,0"
-                                              Checked="PauseScan_Toggled" Unchecked="PauseScan_Toggled" />
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center">
-                                <Grid HorizontalAlignment="Left">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <Border x:Name="ScanModeBadge" Grid.Column="2" Style="{StaticResource Badge}"
-                                            CornerRadius="{DynamicResource Radius8}" Padding="7,2" Margin="8,0,0,0">
-                                        <Border.ToolTip><ToolTip><TextBlock x:Name="ScanMethodWhy" TextWrapping="Wrap" MaxWidth="330" /></ToolTip></Border.ToolTip>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path x:Name="ScanMethodIcon" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ScanMethodText" Margin="5,0,0,0" FontWeight="SemiBold" />
+            <!-- the tasks: opened from the status line, over the lower part of the page but above the strip with its buttons, until one goes to
+                 another page; docked they have a row of their own -->
+            <Grid x:Name="TasksRoom" Grid.Row="2" Grid.ColumnSpan="2" Panel.ZIndex="2" ClipToBounds="True">
+                <c:Plate x:Name="TasksPane" VerticalAlignment="Bottom" Visibility="Collapsed"
+                         Background="{DynamicResource CardBg}">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top">
+                            <Border x:Name="TasksHead" Style="{StaticResource PaneHead}" Background="{DynamicResource PathBg}" Margin="0,2,0,0" Padding="21,0,9,0">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource MinimizeButton}" Click="CloseTasks_Click" />
+                                    <Button x:Name="PauseAll" DockPanel.Dock="Right" Style="{StaticResource Ghost}" VerticalAlignment="Center" Margin="0,0,8,0" Click="PauseAll_Click" />
+                                    <CheckBox x:Name="KeepTasks" DockPanel.Dock="Right" Content="{ui:Tr 'Dock at bottom'}" Margin="0,0,14,0" VerticalAlignment="Center" Click="KeepTasks_Click"
+                                              ToolTip="{ui:Tr 'Show the tasks under the page instead of over it.'}" />
+                                    <TextBlock Text="{ui:Tr 'Tasks'}" Style="{StaticResource PaneTitle}" />
+                                    <Button x:Name="WorkMode" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcTaskPlay}" ToolTip="{ui:Tr 'How many tasks run at the same time'}" />
+                                    <TextBlock x:Name="NoTasks" Text="{ui:Tr 'Nothing is running.'}" Style="{StaticResource Caption}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                            <Thumb Style="{StaticResource PaneGrip}" DragDelta="TasksGrip_DragDelta" DragCompleted="TasksGrip_DragCompleted" MouseDoubleClick="TasksGrip_DoubleClick" />
+                        </Grid>
+                        <Grid x:Name="TaskLists">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <ScrollViewer x:Name="ToolDetailsHost" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="RunningTasks">
+                                    <!-- the running scan, in full -->
+                                    <Border x:Name="ScanFooter" Visibility="Collapsed" Style="{StaticResource ScanStrip}">
+                                        <StackPanel>
+                                            <ProgressBar x:Name="ScanMeter" Maximum="1" AutomationProperties.Name="{ui:Tr 'Scan progress'}" />
+                                            <DockPanel Margin="20,7,9,7">
+                                                <!-- at the far side: a wrapping notice, another method or a longer title must not move Stop out from under the pointer -->
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="16,0,0,0">
+                                                    <TextBlock x:Name="ScanTime" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                                                    <ToggleButton x:Name="PauseScan" Style="{StaticResource TaskPauseToggle}" Content="{ui:Tr 'Pause the scan'}"
+                                                                  Checked="PauseScan_Toggled" Unchecked="PauseScan_Toggled" />
+                                                    <Button x:Name="StopScan" Style="{StaticResource TaskStopButton}" Content="{ui:Tr 'Stop the scan'}" Click="CancelScan_Click" Margin="6,0,0,0" />
+                                                </StackPanel>
+                                                <Grid Width="16" Height="16" VerticalAlignment="Top" Margin="0,4,8,0">
+                                                    <Control x:Name="ScanSpinner" Style="{StaticResource TaskIndicator}" Width="14" Height="14" />
+                                                    <Path x:Name="ScanPausedMark" Style="{StaticResource TaskPausedMark}" Visibility="Collapsed" />
+                                                </Grid>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <Grid HorizontalAlignment="Left" MinHeight="24">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border x:Name="ScanModeBadge" Grid.Column="2" Style="{StaticResource Badge}"
+                                                                CornerRadius="{DynamicResource Radius8}" Padding="8,2" Margin="10,0,0,0">
+                                                            <Border.ToolTip><ToolTip><TextBlock x:Name="ScanMethodWhy" TextWrapping="Wrap" MaxWidth="330" /></ToolTip></Border.ToolTip>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                <Path x:Name="ScanMethodIcon" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                                                <TextBlock x:Name="ScanMethodText" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <ContentControl x:Name="ScanPausedBadge" Style="{StaticResource PausedBadge}" Visibility="Collapsed" Margin="0,0,8,0" />
+                                                            <TextBlock x:Name="ScanPct" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,12,0" Visibility="Collapsed" />
+                                                        </StackPanel>
+                                                        <TextBlock x:Name="ScanTitle" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                            <Button x:Name="SwitchToInstant" Content="{ui:Tr 'Switch to Fast scan'}" Click="EnableFastScan_Click" Margin="8,0,0,0"
+                                                                    ToolTip="{ui:Tr 'Restart as administrator to read the drive’s file index directly.'}" />
+                                                            <!-- (last: it goes once the scan is in view, and nothing may take its place under the pointer) -->
+                                                            <Button x:Name="BrowseScan" Content="{ui:Tr 'Browse scan'}" Click="BrowseScan_Click" Margin="8,0,0,0" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <TextBlock x:Name="LiveNotice" Text="{ui:Tr 'Scan in progress. Files, sizes, and charts are still updating.'}"
+                                                               Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                                                    <DockPanel>
+                                                        <TextBlock x:Name="ScanCounts" DockPanel.Dock="Left" Style="{StaticResource Caption}" Margin="0,0,14,0" />
+                                                        <TextBlock x:Name="ScanPath" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <c:LocationProgress x:Name="ScanLocationsProgress" Margin="33,0,8,6" />
                                         </StackPanel>
                                     </Border>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ContentControl x:Name="ScanPausedBadge" Style="{StaticResource PausedBadge}" Visibility="Collapsed" Margin="0,0,6,0" />
-                                        <TextBlock x:Name="ScanPct" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,5,0" Visibility="Collapsed" />
-                                    </StackPanel>
-                                    <TextBlock x:Name="ScanTitle" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
-                                        <Button x:Name="BrowseScan" Content="{ui:Tr 'Browse scan'}" Click="BrowseScan_Click" Margin="8,0,0,0" Padding="12,3" />
-                                        <Button x:Name="SwitchToInstant" Content="{ui:Tr 'Switch to Fast scan'}" Click="EnableFastScan_Click" Margin="8,0,0,0" Padding="12,3"
-                                                ToolTip="{ui:Tr 'Restart as administrator to read the drive’s file index directly.'}" />
-                                    </StackPanel>
-                                </Grid>
-                                <TextBlock x:Name="LiveNotice" Text="{ui:Tr 'Scan in progress. Files, sizes, and charts are still updating.'}"
-                                           Foreground="{DynamicResource Warning}" TextWrapping="Wrap" />
-                                <DockPanel>
-                                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Caption}" Margin="0,0,10,0"><Run x:Name="ScanFiles" /> files, <Run x:Name="ScanDirs" /> folders, <Run x:Name="ScanBytes" /> on disk</TextBlock>
-                                    <TextBlock x:Name="ScanPath" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-                                </DockPanel>
-                            </StackPanel>
-                        </DockPanel>
-                        <!-- under the words: past the ring (30 + 10) and the buttons (28 + 6 + 28 + 12) -->
-                        <DockPanel Margin="114,4,0,2">
-                            <TextBlock x:Name="ScanTime" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center" />
-                            <ProgressBar x:Name="ScanMeter" Maximum="1" VerticalAlignment="Center" AutomationProperties.Name="{ui:Tr 'Scan progress'}" />
-                        </DockPanel>
-                        <c:LocationProgress x:Name="ScanLocationsProgress" Margin="114,1,0,0" />
-                    </StackPanel>
-                </Border>
+                                    <StackPanel x:Name="ToolActivities" SizeChanged="ToolActivities_SizeChanged" />
+                                </StackPanel>
+                            </ScrollViewer>
+                            <c:WaitingTasks x:Name="WaitingRows" Grid.Row="1" VerticalAlignment="Top" Visibility="Collapsed" />
+                        </Grid>
+                    </DockPanel>
+                </c:Plate>
             </Grid>
-            <ScrollViewer x:Name="ToolDetailsHost" Grid.Row="5" Grid.ColumnSpan="2" MaxHeight="128" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ToolActivities" />
-            </ScrollViewer>
+
+            <!-- the action log and the scan history: a sheet over the page one is on (MainWindow.Sheet.cs) -->
+            <Grid x:Name="SheetRoom" Grid.Row="2" Grid.Column="1" ClipToBounds="True" Visibility="Collapsed">
+                <Border x:Name="SheetScrim" Background="{DynamicResource Scrim}" Opacity="0" MouseLeftButtonDown="SheetScrim_Down" />
+                <!-- (its foot is under the edge: only the upper corners are round) -->
+                <c:Plate x:Name="SheetFrame" Style="{StaticResource PopCard}" Background="{DynamicResource Bg}" CornerRadius="10" Margin="32,38,32,-12" Padding="0,0,0,11">
+                    <DockPanel KeyboardNavigation.TabNavigation="Cycle">
+                        <Border DockPanel.Dock="Top" Height="42" CornerRadius="9,9,0,0" Background="{DynamicResource PathBg}" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,0,0,2">
+                            <DockPanel Margin="10,0,8,0" LastChildFill="False">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource MinimizeButton}" Click="SheetClose_Click" />
+                                <ContentControl x:Name="SheetStart" Focusable="False" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            </DockPanel>
+                        </Border>
+                        <ContentControl x:Name="SheetHost" Focusable="False" />
+                    </DockPanel>
+                </c:Plate>
+            </Grid>
 
             <!-- busy overlay -->
             <ContentControl x:Name="BusyOverlay" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Focusable="False"
                             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                             Visibility="Collapsed" Background="{DynamicResource Scrim}" />
 
-            <!-- toast: a light card on the dark window with a shadow under it, so it cannot be mistaken for part of the
-                 page; it slides in from below and stays longer the more it has to say -->
-            <Grid x:Name="ToastHost" Grid.Row="2" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="24,0,24,30"
-                  Visibility="Collapsed" IsHitTestVisible="False">
+            <!-- what was just done, over the page: it slides in from below, stays longer the more it has to say, and goes by itself -->
+            <Grid x:Name="ToastHost" Grid.Row="2" Grid.Column="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="24,0,24,86" Visibility="Collapsed">
                 <Grid.RenderTransform>
                     <TranslateTransform x:Name="ToastSlide" />
                 </Grid.RenderTransform>
-                <!-- the shadow comes from a border behind the card: an effect on the card itself would blur its text -->
-                <Border Background="{DynamicResource ToastBg}" CornerRadius="{DynamicResource Radius12}">
-                    <Border.Effect>
-                        <DropShadowEffect BlurRadius="30" ShadowDepth="8" Direction="270" Opacity="0.45" Color="#000000" />
-                    </Border.Effect>
-                </Border>
-                <Border Background="{DynamicResource ToastBg}" CornerRadius="{DynamicResource Radius12}" Padding="13,11,18,11">
-                <StackPanel Orientation="Horizontal">
-                    <Border Width="22" Height="22" CornerRadius="{DynamicResource Radius11}" Background="{DynamicResource ToastIcon}" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IcCheck}" Width="12" Height="12" Stretch="Uniform" Fill="White" />
-                    </Border>
-                    <TextBlock x:Name="ToastText" Margin="11,0,0,0" Foreground="{DynamicResource ToastText}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
-                               TextWrapping="Wrap" MaxWidth="700" />
-                </StackPanel>
-                </Border>
+                <c:Plate x:Name="ToastCard" Style="{StaticResource ToastPlate}" Padding="10,9,8,9">
+                    <DockPanel Style="{DynamicResource ToastContent}">
+                        <Border x:Name="ToastTile" Width="30" Height="30" CornerRadius="{DynamicResource Radius6}" Margin="0,0,10,0" VerticalAlignment="Top">
+                            <Path x:Name="ToastSign" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                        </Border>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource CloseButton}" Margin="14,1,0,1" VerticalAlignment="Top" Click="ToastClose_Click" />
+                        <Button x:Name="ToastAction" DockPanel.Dock="Right" Style="{StaticResource Chip}" FontWeight="SemiBold" Margin="16,1,0,1" VerticalAlignment="Top" Visibility="Collapsed" Click="ToastAction_Click" />
+                        <StackPanel VerticalAlignment="Center" MaxWidth="560" Margin="0,0,0,1">
+                            <TextBlock x:Name="ToastTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="ToastMore" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </c:Plate>
             </Grid>
 
-            <!-- ========================================================== status bar -->
-            <Border x:Name="StatusBar" Grid.Row="3" Grid.ColumnSpan="2" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
-                <Grid Margin="16,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <DockPanel>
-                        <Button x:Name="ScanTimes" DockPanel.Dock="Right" Content="{ui:Tr 'Scan times'}" Style="{StaticResource Ghost}"
-                                FontSize="12" Padding="6,1" Margin="0,1,8,1" Visibility="Collapsed"
-                                ToolTip="{ui:Tr 'Show the time spent scanning each drive'}" Click="ScanTimes_Click" />
-                        <Button x:Name="ActionLog" DockPanel.Dock="Right" Content="{ui:Tr 'Action log'}" Style="{StaticResource Ghost}"
-                                FontSize="12" Padding="6,1" Margin="0,1,8,1"
-                                ToolTip="{ui:Tr 'File changes made by SpaceTide on this PC'}" Click="ActionLog_Click" />
-                        <Button DockPanel.Dock="Right" Content="{ui:Tr 'Scan history'}" Style="{StaticResource Ghost}" FontSize="12" Padding="6,1" Margin="0,1,8,1" Click="ScanHistory_Click" />
-                        <Menu DockPanel.Dock="Right" IsMainMenu="False" VerticalAlignment="Center" Background="Transparent" Padding="0" Margin="0,1,8,1">
-                            <MenuItem x:Name="WorkMode" FontSize="12" ToolTip="{ui:Tr 'Choose how tasks are scheduled'}">
-                                <MenuItem.Template>
-                                    <ControlTemplate TargetType="MenuItem">
-                                        <Border x:Name="Face" Background="Transparent" CornerRadius="{DynamicResource Radius6}" Padding="8,3">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{TemplateBinding Header}" FontSize="12" Foreground="{DynamicResource Text2}" />
-                                                <Path x:Name="Chevron" Data="{StaticResource IcChevronUp}" Width="9" Height="9" Margin="6,0,0,0"
-                                                      Fill="{DynamicResource Text2}" Stretch="Uniform" VerticalAlignment="Center" />
-                                                <!-- the gap to the button as room inside the popup, above and below, as
-                                                     ButtonMenu.Open gives a menu: the same when there is no room above -->
-                                                <c:MenuPopup x:Name="PART_Popup" PlacementTarget="{Binding ElementName=Face}"
-                                                       IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
-                                                       AllowsTransparency="True" Focusable="False">
-                                                    <Border Padding="0,6,0,6">
-                                                        <Border Style="{StaticResource Card}" Background="{DynamicResource Elevated}" CornerRadius="{DynamicResource Radius8}" Padding="4" MinWidth="162">
-                                                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
-                                                        </Border>
-                                                    </Border>
-                                                </c:MenuPopup>
-                                            </StackPanel>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsHighlighted" Value="True">
-                                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource HoverOverlay}" />
-                                            </Trigger>
-                                            <Trigger Property="IsSubmenuOpen" Value="True">
-                                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource AccentSoft}" />
-                                                <Setter TargetName="Chevron" Property="Data" Value="{StaticResource IcChevronDown}" />
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </MenuItem.Template>
-                                <MenuItem x:Name="ParallelTasks" Header="{ui:Tr 'Parallel tasks'}" IsCheckable="True" Click="WorkModeChosen"
-                                          ToolTip="{ui:Tr 'Start independent tasks as soon as they are ready.'}" />
-                                <MenuItem x:Name="QueuedTasks" Header="{ui:Tr 'Queued tasks'}" IsCheckable="True" Click="WorkModeChosen"
-                                          ToolTip="{ui:Tr 'Finish active tasks, then start waiting tasks one at a time.'}" />
-                                <MenuItem Header="{ui:Tr 'Task animation…'}" Click="TaskAnimation_Click" ToolTip="{ui:Tr 'Preview and choose an animation for running tasks.'}" />
-                            </MenuItem>
-                        </Menu>
-                        <Button x:Name="ActivityButton" DockPanel.Dock="Left" Style="{StaticResource Ghost}"
-                                Visibility="Collapsed" Click="ActivityButton_Click" Padding="5,1" Margin="0,1,8,1">
-                            <StackPanel Orientation="Horizontal">
-                                <Path x:Name="ActivityChevron" Data="{StaticResource IcChevronRight}" Width="9" Height="9"
-                                      Fill="{DynamicResource Text2}" Stretch="Uniform" VerticalAlignment="Center" />
-                                <TextBlock x:Name="ActivityTotal" Margin="6,0,0,0" FontWeight="SemiBold" FontSize="12" />
-                            </StackPanel>
-                        </Button>
-                        <TextBlock x:Name="PageActivity" DockPanel.Dock="Left" Style="{StaticResource Caption}" FontWeight="SemiBold"
-                                   MaxWidth="260" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+            <!-- the function keys and what they do, for those who want them (Settings, Keyboard) -->
+            <Border x:Name="KeyRow" Grid.Row="6" Grid.ColumnSpan="2" Panel.ZIndex="3" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,2,0,0"
+                    Padding="10,2" Visibility="Collapsed" />
+
+            <!-- ========================================================== status line; what it opens comes up from behind it -->
+            <Border x:Name="StatusBar" Grid.Row="5" Grid.ColumnSpan="2" Panel.ZIndex="3" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,2,0,0">
+                <Border.Resources>
+                    <!-- opens a log over the page: lit while that is open -->
+                    <Style x:Key="StatusPage" TargetType="ui:SheetButton">
+                        <Setter Property="Foreground" Value="{DynamicResource Text}" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusMark}" />
+                        <Setter Property="GroupName" Value="sheets" />
+                        <Setter Property="Margin" Value="0,0,0,2" />   <!-- (with the smaller facts of this line on one line, as every command in it) -->
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ui:SheetButton">
+                                    <c:Plate x:Name="Bd" Background="{DynamicResource CommandBack}" BorderBrush="{DynamicResource CommandLine}" BorderThickness="1"
+                                             CornerRadius="{DynamicResource ButtonCorners}" Padding="8,0,8,1">
+                                        <ContentPresenter VerticalAlignment="Center">
+                                            <ContentPresenter.Resources>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource OwnInk}" />
+                                            </ContentPresenter.Resources>
+                                        </ContentPresenter>
+                                    </c:Plate>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverOverlay}" />
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SegmentOn}" />
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SegmentOnLine}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OnPick}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Border.Resources>
+                <DockPanel Margin="21,0,12,0">
+                    <!-- in a small window the two facts at the end give way before a task or its buttons are cut -->
+                    <c:OneLine x:Name="StatusCommands" DockPanel.Dock="Right">
+                        <c:TaskPair>
+                            <!-- the task that runs, wherever it was started: a click opens it (short of room its words end in dots, its buttons stay) -->
+                            <Grid x:Name="TaskPeek" Visibility="Collapsed" Margin="8,0,8,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Control x:Name="PeekSpinner" Style="{StaticResource TaskIndicator}" Width="12" Height="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <ContentControl x:Name="PeekPaused" Style="{StaticResource PausedBadge}" FontSize="11.5" Visibility="Collapsed" />
+                                <c:TaskPair Grid.Column="1">
+                                    <Button x:Name="PeekOpen" Style="{StaticResource StatusCommand}" Margin="0,0,0,2" Click="PeekOpen_Click" MaxWidth="420">
+                                        <Button.ContentTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" Style="{StaticResource OwnInk}" TextTrimming="CharacterEllipsis" />
+                                            </DataTemplate>
+                                        </Button.ContentTemplate>
+                                    </Button>
+                                    <Button x:Name="PeekFast" Style="{StaticResource StatusCommand}" Margin="4,0,0,2" Content="{ui:Tr 'Switch to Fast scan'}"
+                                            Click="EnableFastScan_Click" ToolTip="{Binding ToolTip, ElementName=SwitchToInstant}">
+                                        <Button.ContentTemplate>
+                                            <DataTemplate>
+                                                <c:OneLine>
+                                                    <TextBlock c:OneLine.Drop="1" Text="{Binding}" Style="{StaticResource OwnInk}" />
+                                                    <Path c:OneLine.Instead="1" Data="{DynamicResource IcSpeed}" Style="{StaticResource Icon}" Width="14" Height="14" VerticalAlignment="Center" />
+                                                </c:OneLine>
+                                            </DataTemplate>
+                                        </Button.ContentTemplate>
+                                    </Button>
+                                </c:TaskPair>
+                                <ToggleButton x:Name="PeekPause" Grid.Column="2" Style="{StaticResource PeekPause}" Click="PeekPause_Click" Margin="4,0,0,0" />
+                                <Button x:Name="PeekStop" Grid.Column="3" Style="{StaticResource PeekStop}" Click="PeekStop_Click" Margin="4,0,0,0" />
+                            </Grid>
+                            <Button x:Name="ActivityButton" Style="{StaticResource StatusCommand}" Margin="0,0,0,2" Click="ActivityButton_Click">
+                                <c:OneLine Gap="6">
+                                    <TextBlock Text="{ui:Tr 'Tasks'}" Style="{StaticResource OwnInk}" />
+                                    <TextBlock x:Name="ActivityTotal" c:OneLine.Drop="1" Visibility="Collapsed" Style="{StaticResource OwnInk}" Margin="6,0,0,0" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ActivityCount" c:OneLine.Instead="1" Visibility="{Binding Visibility, ElementName=ActivityTotal}" Style="{StaticResource OwnInk}" Margin="6,0,0,0" FontWeight="SemiBold" />
+                                    <Path x:Name="ActivityChevron" Data="{StaticResource IcChevronUp}" Width="8" Height="8" Margin="7,1,0,0"
+                                          Fill="{Binding Foreground, ElementName=ActivityButton}" Opacity="0.7" Stretch="Uniform" VerticalAlignment="Center" />
+                                </c:OneLine>
+                            </Button>
+                        </c:TaskPair>
+                        <ui:SheetButton x:Name="NavScans" Content="{ui:Tr 'Scan history'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcHistory}"
+                                     ToolTip="{ui:Tr 'Scans, searches and drive checks, with their times and results'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
+                        <ui:SheetButton x:Name="NavLog" Content="{ui:Tr 'Action log'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcHistory}"
+                                     ToolTip="{ui:Tr 'File changes made by SpaceTide on this PC, and Undo'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
+                        <!-- how much memory SpaceTide uses, as Task Manager counts it, once a second; pointing at it shows more (Settings: Memory use) -->
+                        <c:MemoryReadout x:Name="MemoryUse" c:OneLine.Drop="1" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock x:Name="AccessStatus" c:OneLine.Drop="2" Style="{StaticResource Caption}" Margin="16,0,0,0" VerticalAlignment="Center"
+                                   AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+                    </c:OneLine>
+                    <!-- while the scan on screen is brought up to date behind the page; a click says how far it is -->
+                    <Button x:Name="UpdatingChip" DockPanel.Dock="Right" Style="{StaticResource StatusCommand}" Margin="0,0,0,2" Visibility="Collapsed" Click="Updating_Click"
+                            ToolTip="{ui:Tr 'Show progress or stop the refresh'}">
+                        <StackPanel Orientation="Horizontal">
+                            <Control Style="{StaticResource TaskIndicator}" Width="12" Height="12" VerticalAlignment="Center" />
+                            <TextBlock Text="{ui:Tr 'Updating'}" Style="{StaticResource OwnInk}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <c:MenuPopup x:Name="UpdatingPopup" PlacementTarget="{Binding ElementName=UpdatingChip}" StaysOpen="False" AllowsTransparency="True" HorizontalOffset="-150">
+                        <!-- the gap to the chip as room inside the popup (ButtonMenu.Gap): WPF puts the popup's content
+                             at the chip by its own box, a margin on it left out -->
+                        <Border Padding="12,6,12,14">
+                            <c:Plate Style="{StaticResource PopCard}" Width="340" Padding="16,14">
+                                <StackPanel>
+                                    <TextBlock Text="{ui:Tr 'Refreshing saved results'}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="UpdatingWhat" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    <DockPanel Margin="0,12,0,0">
+                                        <TextBlock x:Name="UpdatingPercent" DockPanel.Dock="Right" Style="{StaticResource Caption}" Margin="8,0,0,0"/>
+                                        <ProgressBar x:Name="UpdatingBar" Maximum="1" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="UpdatingDetail" Style="{StaticResource Caption}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                                        <Button x:Name="NoStartupUpdate" Style="{StaticResource Quiet}" Content="{ui:Tr 'Turn off startup refresh'}" Click="NoUpdateAtStart_Click" Margin="0,0,8,0"
+                                                ToolTip="{ui:Tr 'Skip automatic refresh the next time SpaceTide opens. The current refresh continues.'}" />
+                                        <Button Content="{ui:Tr 'Stop'}" Click="StopUpdate_Click" MinWidth="72" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </c:Plate>
+                        </Border>
+                    </c:MenuPopup>
+                    <!-- what the page itself reads, written as the task beside it is -->
+                    <StackPanel x:Name="PageSign" DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Control Style="{StaticResource TaskIndicator}" Width="12" Height="12" VerticalAlignment="Center" Margin="12,0,0,0"
+                                 Visibility="{Binding Visibility, ElementName=PageLoadingBar}" />
+                        <TextBlock x:Name="PageActivity" MaxWidth="260" Margin="16,0,16,2" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Text="{Binding DataContext.(ui:Loading.Activity), ElementName=PageLoadingBar}"
                                    Visibility="{Binding Visibility, ElementName=PageLoadingBar}" />
-                        <TextBlock x:Name="StatusLeft" Style="{StaticResource Caption}" Margin="0,0,16,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    </DockPanel>
-                    <TextBlock x:Name="AccessStatus" Grid.Column="1" Style="{StaticResource Caption}" VerticalAlignment="Center"
-                               AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
-                </Grid>
+                    </StackPanel>
+                    <!-- one line: what has no room left goes as a whole, what hides files last -->
+                    <c:OneLine x:Name="StatusFacts" ClipToBounds="True">
+                        <TextBlock x:Name="StatusLeft" Style="{StaticResource Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                        <TextBlock x:Name="StatusSize" c:OneLine.Drop="2" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding ToolTip, ElementName=StatusLeft}" />
+                        <TextBlock x:Name="StatusNote" c:OneLine.Drop="3" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding ToolTip, ElementName=StatusLeft}" />
+                        <!-- on every page: what the ignore list hides is hidden everywhere -->
+                        <Button x:Name="IgnoredBtn" Style="{StaticResource StatusCommand}" Margin="-6,0,6,2" Visibility="Collapsed" Click="IgnoredBtn_Click"
+                                ToolTip="{ui:Tr 'SpaceTide leaves these out everywhere. Nothing is deleted.'}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="{StaticResource IcFilter}" Style="{StaticResource Icon}" Width="10" Height="10" />
+                                <TextBlock x:Name="IgnoredText" Style="{StaticResource OwnInk}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <c:Took x:Name="StatusTook" Letters="12" c:OneLine.Drop="4" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <!-- of several drives: a click says how long each of them took -->
+                        <Button x:Name="ScanTimes" c:OneLine.Drop="4" Style="{StaticResource StatusCommand}" Margin="-6,0,6,2" Click="ScanTimes_Click"
+                                Visibility="{Binding Visibility, ElementName=DrivesTook}" ToolTip="{ui:Tr 'Show the time spent scanning each drive'}">
+                            <c:Took x:Name="DrivesTook" Letters="12" IsHitTestVisible="False" />
+                        </Button>
+                    </c:OneLine>
+                </DockPanel>
             </Border>
+            <!-- how far the task is that the status line names: along its upper edge, so that nothing moves for it -->
+            <ProgressBar x:Name="PeekMeter" Grid.Row="5" Grid.ColumnSpan="2" Panel.ZIndex="3" VerticalAlignment="Top" Maximum="1" IsHitTestVisible="False" Visibility="Collapsed"
+                         AutomationProperties.Name="{Binding Content, ElementName=PeekOpen}" />
         </Grid>
     </Border>
 </Window>

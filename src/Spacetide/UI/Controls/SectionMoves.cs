@@ -29,7 +29,7 @@ namespace Spacetide.UI.Controls
             _group = group;
             _key = key + ".Order";
             _parts = parts;
-            _names = names;
+            _names = Array.ConvertAll(names, Words.Get);
             _place = place;
             var original = Enumerable.Range(0, parts.Length).ToArray();
             var saved = Read(_key, parts.Length);
@@ -41,15 +41,15 @@ namespace Spacetide.UI.Controls
             var result = new int[count];
             if (!Settings.Current.SectionLayouts.TryGetValue(key, out string text)) return result;
             var fields = text.Split(',');
-            // Older Recover layouts predate the separate damage map. Append it without losing the three existing sections.
-            if (fields.Length == 3 && count == 4 && (key == "recover.Order" || key == "recover.Sizes"))
-                result[3] = key == "recover.Order" ? 3 : 0;
-            else if (fields.Length != count) return result;
+            if (fields.Length != count) return result;
             for (int i = 0; i < fields.Length; i++)
                 if (!int.TryParse(fields[i], out result[i]) || result[i] < 0 || result[i] > 10000)
                     return new int[count];
             return result;
         }
+
+        /// <summary>Only the last part is moved by hand: the others have parts of their own, whose handles lie there.</summary>
+        internal bool OnlyLast { get; set; }
 
         internal int Position(int id) => Array.IndexOf(_order, id);
 
@@ -97,8 +97,9 @@ namespace Spacetide.UI.Controls
             for (int i = 0; i < _handles.Length; i++)
             {
                 var neighbours = Neighbours(i);
-                _handles[i].Directions = (neighbours[2] >= 0 ? "←" : "") + (neighbours[3] >= 0 ? "↑" : "") +
-                    (neighbours[1] >= 0 ? "↓" : "") + (neighbours[0] >= 0 ? "→" : "");
+                bool At(ChartPosition side) => neighbours[(int)Reading.Side(side)] >= 0;
+                _handles[i].Directions = (At(ChartPosition.Left) ? "←" : "") + (At(ChartPosition.Top) ? "↑" : "") +
+                    (At(ChartPosition.Bottom) ? "↓" : "") + (At(ChartPosition.Right) ? "→" : "");
             }
         }
 
@@ -137,7 +138,7 @@ namespace Spacetide.UI.Controls
             _destination = -1;
         }
 
-        void Swap(int id, int next)
+        internal void Swap(int id, int next)
         {
             int from = Position(id), to = Position(next);
             _order[from] = next;
@@ -152,7 +153,7 @@ namespace Spacetide.UI.Controls
         void PreviewSwap(int id, int other, ChartPosition direction)
         {
             var reverse = (ChartPosition)(((int)direction + 2) % 4);
-            if (!(_host is SectionGrid sections))
+            if (_host is not TwoPanes)
             {
                 // Chart dimensions belong to slots, including the double-width plot in a three-chart layout.
                 var from = Box(id);
@@ -168,7 +169,7 @@ namespace Spacetide.UI.Controls
             int first = Math.Min(Position(id), Position(other)), last = Math.Max(Position(id), Position(other));
             _preview.Cover(Rect.Union(Box(id), Box(other)));
             var origin = Box(_order[first]).Location;
-            double gap = sections.Columns ? sections.ColumnDefinitions[1].ActualWidth : sections.RowDefinitions[1].ActualHeight;
+            double gap = _host.ColumnDefinitions[1].ActualWidth;
             for (int pos = first; pos <= last; pos++)
             {
                 int item = _order[pos];
@@ -177,8 +178,7 @@ namespace Spacetide.UI.Controls
                 var size = _handles[here].RenderSize;
                 _preview.Place(_parts[here], _names[here], new Rect(origin, size), here == id,
                     here == id ? direction : here == other ? reverse : (ChartPosition?)null);
-                if (sections.Columns) origin.X += size.Width + gap;
-                else origin.Y += size.Height + gap;
+                origin.X += size.Width + gap;
             }
         }
 
@@ -189,8 +189,9 @@ namespace Spacetide.UI.Controls
                 Style = (Style)_host.FindResource("SectionGrip"), Tag = _names[id],
                 ToolTip = Words.Get("Drag onto another section to swap places, or use the arrow keys.")
             };
-            AutomationProperties.SetName(grip, "Rearrange " + _names[id]);
+            AutomationProperties.SetName(grip, string.Format(Words.Get("Rearrange {0}"), _names[id]));
             Panel.SetZIndex(grip, 1);
+            if (OnlyLast && id < _parts.Length - 1) (grip.Opacity, grip.IsHitTestVisible, grip.Focusable) = (0, false, false);
             _host.Children.Add(grip);
             Point origin = default;
             int[] neighbours = null;
@@ -214,15 +215,12 @@ namespace Spacetide.UI.Controls
                     if (guide.HasValue) next = neighbours[(int)guide.Value];
                     else for (int i = 0; i < _handles.Length; i++)
                         if (i != id && _handles[i].IsVisible && Box(i).Contains(point)) { next = i; break; }
-                    if (next < 0 && _host is SectionGrid { Columns: false, FillIndex: < 0 } &&
-                        _preview.ScrollEdge(point) is ChartPosition edge)
-                        next = neighbours[(int)edge];
                 }
                 if (next == _destination && next >= 0) return;
                 _destination = next;
                 if (next < 0) { _preview.Select(-1, point); return; }
                 var direction = Direction(grip, _handles[next]);
-                if (_preview.Select(next, point, direction, $"Release to swap {_names[id]} and {_names[next]}"))
+                if (_preview.Select(next, point, direction, string.Format(Words.Get("Release to swap {0} and {1}"), _names[id], _names[next])))
                     PreviewSwap(id, next, direction);
             };
             grip.DragCompleted += (s, e) =>
@@ -233,7 +231,7 @@ namespace Spacetide.UI.Controls
             };
             grip.PreviewKeyDown += (s, e) =>
             {
-                int direction = e.Key switch { Key.Right => 0, Key.Down => 1, Key.Left => 2, Key.Up => 3, _ => -1 };
+                int direction = Reading.Along(e.Key) switch { Key.Right => 0, Key.Down => 1, Key.Left => 2, Key.Up => 3, _ => -1 };
                 if (direction < 0) return;
                 e.Handled = true;
                 int next = Neighbours(id)[direction];
@@ -252,9 +250,8 @@ namespace Spacetide.UI.Controls
                 Cursor = columns ? Cursors.SizeWE : Cursors.SizeNS,
                 ToolTip = Words.Get("Drag or use the arrow keys to resize. Double-click to restore sizes.")
             };
-            string key = columns || section == "explore" ? "Divider." : "SectionGap.";
-            split.SetResourceReference(columns ? FrameworkElement.WidthProperty : FrameworkElement.HeightProperty, key + section);
-            AutomationProperties.SetName(split, "Resize " + name);
+            split.SetResourceReference(columns ? FrameworkElement.WidthProperty : FrameworkElement.HeightProperty, "Divider." + section);
+            AutomationProperties.SetName(split, Words.Get("Resize " + name));   // "Resize sections", "Resize charts"
             split.DragCompleted += (s, e) => { if (!e.Canceled) save(); };
             split.KeyUp += (s, e) =>
             {

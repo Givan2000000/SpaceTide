@@ -13,18 +13,14 @@ namespace Spacetide.UI.Views
         {
             var order = (ChartKind[])current.Clone();
             var window = Dialogs.NewWindow(owner, Words.Get("Arrange chart shortcuts"));
-            double scale = MainWindow.UiScale;
-            var body = new StackPanel { Width = Math.Min(364, SystemParameters.WorkArea.Width / scale - 76) };
-            body.Children.Add(Dialogs.Header(window.Title, () => window.Close()));
+            var room = Dialogs.Room();
             var hint = V.Text(Words.Get("Drag charts into order. The first four appear on the toolbar."), "Sub");
             hint.TextWrapping = TextWrapping.Wrap;
-            body.Children.Add(hint);
 
-            var list = new ListBox { MaxHeight = Math.Max(96, SystemParameters.WorkArea.Height / scale - 248),
+            var list = new ListBox { MaxHeight = Math.Max(96, room.Height - 172),
                 Margin = V.Space(top: 12, bottom: 8) };
             AutomationProperties.SetName(list, Words.Get("Chart order"));
-            body.Children.Add(list);
-            var drag = new ChartOrderDrag(list, Orientation.Vertical, Move);
+            var drag = new OrderDrag(list, Orientation.Vertical, Move);
             for (int i = 0; i < order.Length; i++)
             {
                 var row = new ListBoxItem();
@@ -46,13 +42,13 @@ namespace Spacetide.UI.Views
                         DockPanel.SetDock(caption, Dock.Right);
                         line.Children.Add(caption);
                     }
-                    var icon = V.Icon(info.Icon, 15, V.Res(shortcut ? "Accent" : "Text2"));
+                    var icon = V.Icon(info.Icon, 15, V.Res(shortcut ? "Text" : "Text2"));
                     icon.Margin = V.Space(right: 10);
                     line.Children.Add(icon);
                     line.Children.Add(V.Text(info.Name));
                     row.Content = line;
                     row.Margin = new Thickness(0, i == Charts.ShortcutCount ? 6 : 0, 0, 0);
-                    AutomationProperties.SetName(row, $"{i + 1}. {info.Name}" + (shortcut ? ", toolbar shortcut" : ""));
+                    AutomationProperties.SetName(row, shortcut ? string.Format(Words.Get("{0}. {1}, toolbar shortcut"), i + 1, info.Name) : $"{i + 1}. {info.Name}");
                 }
                 list.SelectedIndex = Array.IndexOf(order, focus);
                 list.ScrollIntoView(list.SelectedItem);
@@ -76,7 +72,6 @@ namespace Spacetide.UI.Views
             DockPanel.SetDock(reset, Dock.Right);
             actions.Children.Add(reset);
             actions.Children.Add(moves);
-            body.Children.Add(actions);
             list.SelectionChanged += (s, e) =>
             {
                 up.IsEnabled = list.SelectedIndex > 0;
@@ -91,16 +86,10 @@ namespace Spacetide.UI.Views
             };
             up.ToolTip = Words.Get("Move the selected chart up (Alt+Up)");
             down.ToolTip = Words.Get("Move the selected chart down (Alt+Down)");
-            var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = V.Space(top: 18) };
-            footer.Children.Add(new Button { Content = Words.Get("Cancel"), IsCancel = true, Margin = V.Space(right: 8) });
+            var cancel = new Button { Content = Words.Get("Cancel"), IsCancel = true };
             var save = V.Button(Words.Get("Save"), (s, e) => window.DialogResult = true, "Primary");
             save.IsDefault = true;
-            footer.Children.Add(save);
-            body.Children.Add(footer);
-            window.Content = Dialogs.Shadowed(new LayoutBorder(14) { Child = body, Background = V.Res("CardBg"), BorderBrush = V.Res("BorderBrush"),
-                BorderThickness = new Thickness(1), Padding = new Thickness(20),
-                Margin = new Thickness(16), LayoutTransform = new ScaleTransform(scale, scale) });
+            Dialogs.Fill(window, Math.Min(364, room.Width), new UIElement[] { hint, list, actions }, new[] { cancel, save });
             Refresh(selected);
             window.Loaded += (s, e) => ((ListBoxItem)list.SelectedItem)?.Focus();
             return Dialogs.ShowModal(window) == true ? order : null;

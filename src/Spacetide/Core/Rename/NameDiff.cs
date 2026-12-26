@@ -33,6 +33,8 @@ namespace Spacetide.Core.Rename
             // what they share at the start and at the end needs no comparing
             int start = 0, most = Math.Min(before.Length, after.Length);
             while (start < most && before[start] == after[start]) start++;
+            // ("new_" before "no extension" is that, not the "ew_n" after its first letter)
+            if (before.EndsWith(after, StringComparison.Ordinal) || after.EndsWith(before, StringComparison.Ordinal)) start = 0;
             int end = 0;
             while (end < most - start && before[before.Length - 1 - end] == after[after.Length - 1 - end]) end++;
             int a = before.Length - start - end, b = after.Length - start - end;
@@ -77,13 +79,16 @@ namespace Spacetide.Core.Rename
             bool changed = false;
             for (int i = 0; i <= name.Length; i++)
             {
-                bool c = i < name.Length && i >= start && i < start + keepMiddle.Length && !keepMiddle[i - start];
+                // (an emoji is two places: it is the same or changed as a whole)
+                bool c = i < name.Length && (New(i) || char.IsLowSurrogate(name[i]) && New(i - 1) || char.IsHighSurrogate(name[i]) && New(i + 1));
                 if (i < name.Length && c == changed) continue;
                 if (i > from) parts.Add(new NamePart { Text = name.Substring(from, i - from), Changed = changed });
                 from = i;
                 changed = c;
             }
             return parts.ToArray();
+
+            bool New(int i) => i >= start && i < start + keepMiddle.Length && !keepMiddle[i - start];
         }
     }
 }

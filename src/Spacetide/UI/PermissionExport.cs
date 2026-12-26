@@ -55,7 +55,7 @@ namespace Spacetide.UI
                             }
                             writer.Write("</tbody></table></html>");
                             break;
-                        default: throw new NotSupportedException("Choose an Excel, CSV, HTML or text report.");
+                        default: throw new NotSupportedException(Words.Get("Choose an Excel, CSV, HTML or text report."));
                     }
                 }
                 token.ThrowIfCancellationRequested();

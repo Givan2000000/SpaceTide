@@ -16,6 +16,21 @@ namespace Spacetide.UI
         public int Depth;
         /// <summary>The depth, for the share bar's colour (a binding needs a property).</summary>
         public int Level => Depth;
+        /// <summary>What the item is, or what fills the folder.</summary>
+        public FileCategory Kind => _tree == null || Waiting ? FileCategory.Folder : _tree.IsDir(Node) ? FolderKinds.Of(_tree, Node) : FileTypes.Of(_tree, Node);
+        /// <summary>When it last changed, as far as that is known.</summary>
+        public long Changed => _tree == null || Waiting || IsDetail ? 0 : _tree.Modified[Node];
+        /// <summary>The bar behind the row (RowBar): its length, the fainter one of the share of the folder, and the colour.</summary>
+        public double BarShare => Settings.Current.CompareBars == BarComparison.Parent ? Fraction : TotalFraction;
+        public double BarWithin => Settings.Current.CompareBars == BarComparison.Both ? Fraction : 0;
+        public Brush BarInk => !ShareBars.BehindRows ? null : IsDetail ? ShareBars.Row(Depth, FileCategory.Folder) : ShareBars.Row(Depth, Kind, Changed);
+        /// <summary>What fills the folders is known now, or shown differently.</summary>
+        internal void RefreshKind()
+        {
+            Raise(nameof(Icon));
+            Raise(nameof(BarInk));
+            Raise(nameof(Kind));
+        }
         internal int Position, ExpandedChildren;
         bool _expanded;
 
@@ -34,6 +49,7 @@ namespace Spacetide.UI
         public Controls.ItemSymbol Icon => _symbol ?? Controls.ItemSymbol.For(_tree, Node, Name);
         Controls.ItemSymbol _symbol;
         internal bool IsDetail => Node < 0;
+        internal string Path => _tree.GetPath(Node);
         internal int ShortcutTarget { get; private set; } = -1;
         public Thickness Indent => new Thickness(Depth * 16, 0, 0, 0);
         public double ChevronAngle => _expanded ? 90 : 0;
@@ -41,9 +57,10 @@ namespace Spacetide.UI
         public Visibility ChevronVisibility => HasChildren ? Visibility.Visible : Visibility.Hidden;
         public string SizeText { get; private set; } = "";
         public string PercentText { get; private set; } = "";
-        public string TotalPercent => SizeText == "" || ShortcutTarget >= 0 ? "" : SizeText == "—" ? "—" : TotalFraction.ToString("0.00%");
-        public string PercentTip => SizeText == "" || SizeText == "—" || ShortcutTarget >= 0 ? null :
-            (Depth == 0 ? "" : Fraction.ToString("0.00%") + " of parent, ") + TotalPercent + " of this location";
+        public string TotalPercent => SizeText == "" || ShortcutTarget >= 0 ? "" : SizeText == Format.Unknown ? Format.Unknown : Format.Percent(TotalFraction, 2);
+        public string PercentTip => SizeText == "" || SizeText == Format.Unknown || ShortcutTarget >= 0 ? null :
+            Depth == 0 ? string.Format(Words.Get("{0} of this location"), TotalPercent)
+                : string.Format(Words.Get("{0} of parent, {1} of this location"), Format.Percent(Fraction, 2), TotalPercent);
         public double Fraction { get; private set; }
         public double TotalFraction { get; private set; }
         public string FilesText { get; private set; } = "";
@@ -54,27 +71,39 @@ namespace Spacetide.UI
         // The columns a user may add are worked out when a cell of theirs asks (a column left out asks nothing).
         FileTree _tree;
         Core.Programs.InstalledApp _app;
-        bool Waiting => SizeText == "—";
-        public string DiskText => Waiting ? "—" : IsDetail && CanOpen ? "" : Format.Bytes(_diskBytes);
+        bool Waiting => SizeText == Format.Unknown;
+        public string DiskText => Waiting ? Format.Unknown : IsDetail && CanOpen ? "" : Format.Bytes(_diskBytes);
         long _diskBytes;
-        public string LogicalText => _tree == null ? "" : Waiting ? "—" : Format.Bytes(_tree.Size[Node]);
+        public string LogicalText => _tree == null ? "" : Waiting ? Format.Unknown : Format.Bytes(_tree.Size[Node]);
         public string FoldersText => _tree != null && _tree.IsDir(Node) ? _tree.Dirs[Node].ToString("N0") : "";
-        public string TypeText => _tree == null || _tree.IsDir(Node) ? "" : FileTypes.Name(FileTypes.Of(_tree, Node)).Split(',')[0];
+        public string TypeText => _tree == null || _tree.IsDir(Node) ? "" : KindText(FileTypes.Of(_tree, Node));
+        /// <summary>A kind of file as the Type column shows it ("Archives & disk images", "Data"), in the chosen language.</summary>
+        internal static string KindText(FileCategory kind) => Words.Get(FileTypes.Name(kind).Split(',')[0]);
         public string AppTip
         {
             get
             {
                 if (_app == null) return null;
-                var bits = new List<string> { "Installed app: " + _app.Name };
+                var bits = new List<string> { string.Format(Words.Get("Installed app: {0}"), _app.Name) };
                 if (_app.Publisher.Length > 0) bits.Add(_app.Publisher);
-                if (_app.Launcher.Length > 0) bits.Add("installed with " + _app.Launcher);
+                if (_app.Launcher.Length > 0) bits.Add(string.Format(Words.Get("installed with {0}"), _app.Launcher));
                 if (_app.Version.Length > 0) bits.Add("v" + _app.Version);
-                if (_app.InstallDate.HasValue) bits.Add("installed " + _app.InstallDate.Value.ToString("yyyy-MM-dd"));
-                if (_app.MatchedBy == "folder name") bits.Add("matched by folder name");
+                if (_app.InstallDate.HasValue) bits.Add(string.Format(Words.Get("installed {0}"), Format.Day(_app.InstallDate.Value)));
+                if (_app.MatchedBy == "folder name") bits.Add(Words.Get("matched by folder name"));
                 return string.Join(", ", bits);
             }
         }
         public string ScanStatus { get; private set; }
+
+        /// <summary>A location's scan as the row shows it: Ready once the tree shown holds its results, so that its sizes
+        /// say so too (a location that finished since the tree was made is still scanning there, for a moment).</summary>
+        internal static string Shown(Core.Scanning.LiveScan.Part part, FileTree t)
+        {
+            string status = part?.Status;
+            return status == "Ready" && !Holds(t, part) ? "Scanning" : status;
+        }
+
+        static bool Holds(FileTree t, Core.Scanning.LiveScan.Part part) => t.ReadyParts?.Contains(part.Path) ?? part.Ready != null;
         internal void UpdateScanStatus(string status)
         {
             if (ScanStatus == status) return;
@@ -82,30 +111,33 @@ namespace Spacetide.UI
             Raise(nameof(ScanStatus));
             Raise(nameof(AccessibleName));
         }
-        public string AccessibleName => ScanStatus == null ? Name : Name + ", " + ScanStatus;
+        public string AccessibleName => ScanStatus == null ? Name : Name + ", " + Words.Get(ScanStatus);
         public override string ToString() => AccessibleName;
         public Visibility AppVisibility => AppName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public Brush NameBrush { get; private set; }
+        public string NameInk { get; private set; }
         public string Tip { get; private set; }
-        bool _checkedProtection;
-        string _deleteRestriction;
-        public string ProtectionReason
+        bool _tagged;
+        string _tag, _tagTip;
+        /// <summary>A word after the name for what the user has to know before anything else: that it belongs to Windows, or that
+        /// it could not be read.  Its tip says what follows from it.</summary>
+        public string Tag
         {
             get
             {
-                if (!_checkedProtection)
-                {
-                    _checkedProtection = true;
-                    if (_tree != null && !_tree.Has(Node, NodeFlags.Virtual) && !Safety.CanDelete(_tree, Node, out string reason))
-                        _deleteRestriction = "SpaceTide can't delete this item.\n" + reason;
-                }
-                return _deleteRestriction;
+                if (_tagged || _tree == null || Node < 0 || IsDetail) return _tag;
+                _tagged = true;
+                if (_tree.Has(Node, NodeFlags.Denied))
+                    (_tag, _tagTip) = (Words.Get(Elevation.IsAdministrator ? "No access" : "Needs administrator"), Unread);
+                else if (Node != _tree.Root && !_tree.Has(Node, NodeFlags.Virtual) && Safety.IsSystem(_tree.GetPath(Node)))
+                    (_tag, _tagTip) = (Words.Get("System"), Words.Get("Part of Windows. SpaceTide does not delete or rename it."));
+                return _tag;
             }
         }
+        public string TagTip => Tag == null ? null : _tagTip;
+        static string Unread => Words.Get(Elevation.IsAdministrator ? "Windows did not let SpaceTide read this folder. Its size may be incomplete."
+            : "Could not be read without administrator rights. The size may be incomplete.");
 
         // the theme's shared brushes, which change colour with it: rows made before a theme switch follow it
-        static Brush Normal => Theme.Live("Text");
-        static Brush Dim => Theme.Live("Text2");
 
         public void Refresh(FileTree t, int scope = -1) => Refresh(t, scope, null);
 
@@ -118,21 +150,21 @@ namespace Spacetide.UI
                 return;
             }
             ScanStatus = null;
-            _checkedProtection = false;
-            _deleteRestriction = null;
+            _tagged = false;
+            _tag = _tagTip = null;
             int id = Node;
             bool dir = t.IsDir(id);
             CanOpen = dir;
             var f = t.Flags[id];
-            Name = t.IsSet && id == t.Root ? Controls.LocationButton.Label(t.Target) : t.GetName(id);
+            Name = id != t.Root ? t.ShownName(id) : t.IsSet ? Controls.LocationButton.Label(t.Target) : Views.ExploreView.ShortName(t.RootPath);
             bool waiting = false;
             if (t.LiveSession != null && (t.IsSet ? t.Parent[id] == t.Root : id == t.Root))
             {
-                var part = t.LiveSession.For(t.IsSet ? Name : t.RootPath);
+                var part = t.LiveSession.For(t.IsSet ? t.GetName(id) : t.RootPath);
                 if (part != null)
                 {
-                    ScanStatus = part.Status;
-                    waiting = part.Ready == null && part.Previous == null && t.ChildCount[id] == 0;
+                    ScanStatus = Shown(part, t);
+                    waiting = !Holds(t, part) && part.Previous == null && t.ChildCount[id] == 0;
                 }
             }
             HasChildren = dir && (t.ChildCount[id] > 0 || details?.HasDetails(id) == true);
@@ -149,9 +181,9 @@ namespace Spacetide.UI
             long files = dir ? t.Files[id] : 1;
             long total = parent < 0 ? 0 : measure == TreeMeasure.Files ? t.Files[parent] : details?.Bytes(parent) ?? t.MetricOf(parent);
             double frac = parent < 0 ? 1 : total == 0 ? 0 : (measure == TreeMeasure.Files ? files : m) / (double)total;
-            SizeText = waiting ? "—" : measure == TreeMeasure.Files ? Format.Count(files) :
+            SizeText = waiting ? Format.Unknown : measure == TreeMeasure.Files ? Format.Count(files) :
                 measure == TreeMeasure.Percentage ? Format.Percent(frac) : Format.Bytes(m);
-            PercentText = waiting ? "—" : parent >= 0 ? frac.ToString("0.00%") : "";
+            PercentText = waiting ? Format.Unknown : parent >= 0 ? Format.Percent(frac, 2) : "";
             Fraction = Math.Max(0, Math.Min(1, frac));
             int root = scope >= 0 ? scope : t.Root;
             long scopeTotal = measure == TreeMeasure.Files ? t.Files[root] : details?.Bytes(root) ?? t.MetricOf(root);
@@ -162,28 +194,28 @@ namespace Spacetide.UI
             _tree = t;
             _app = AppState.I.Apps.ForNode(id);
             AppName = _app != null ? _app.Name : "";
-            NameBrush = (f & (NodeFlags.Metadata | NodeFlags.LinkDuplicate | NodeFlags.Junction)) != 0 ? Dim : Normal;
+            NameInk = (f & (NodeFlags.Metadata | NodeFlags.LinkDuplicate | NodeFlags.Junction)) != 0 ? "Text2" : "Text";
             _symbol = Settings.Current.TreeHardLinks && (f & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) != 0
                 ? (f & NodeFlags.LinkDuplicate) != 0 ? Controls.ItemSymbol.SharedName : Controls.ItemSymbol.HardLink : null;
 
             // what the item details said of it, now on the name: a line for each thing worth knowing
-            string tip = null;
+            string tip = id == t.Root ? t.IsSet || Name == t.RootPath ? null : t.RootPath : t.IsSet && Name != t.GetName(id) ? t.GetName(id) : null;
             void Note(string line) => tip = tip == null ? line : tip + Environment.NewLine + line;
             if ((f & NodeFlags.Metadata) != 0) Note(Words.Get("NTFS file-system metadata (managed by Windows)."));
-            else if ((f & NodeFlags.Junction) != 0) Note(Words.Get("Junction / symbolic link - its target is counted where it really lives."));
-            else if ((f & NodeFlags.Denied) != 0) Note(Words.Get("Could not be read without administrator rights - size may be incomplete."));
-            else if ((f & NodeFlags.LinkDuplicate) != 0) Note(Words.Get("Hard link - this file's space is counted at its other location."));
-            else if ((f & NodeFlags.Offline) != 0) Note(Words.Get("Cloud file - not stored on this PC."));
+            else if ((f & NodeFlags.Junction) != 0) Note(Words.Get("Junction / symbolic link: its target is counted where it really lives."));
+            else if ((f & NodeFlags.Denied) != 0) Note(Unread);
+            else if ((f & NodeFlags.LinkDuplicate) != 0) Note(Words.Get("Hard link: this file's space is counted at its other location."));
+            else if ((f & NodeFlags.Offline) != 0) Note(Words.Get("Cloud file, not stored on this PC."));
             else if ((f & NodeFlags.HardLink) != 0) Note(Words.Get("This file has more than one name (hard links). Its space is counted once, here."));
             if (dir && t.Size[id] > t.Alloc[id] * 2 && t.Size[id] - t.Alloc[id] > (1L << 30))
                 Note(Words.Get("Cloud-only or compressed files here use much less space on disk than their size."));
             string drive = DriveNote(t, id);
             if (drive != null) Note(drive);
             if (_diskBytes != t.Alloc[id])
-                Note("The tree includes " + Format.Bytes(t.Alloc[id]) + " of scanned files plus the drive space shown in Tree options.");
+                Note(string.Format(Words.Get("The tree includes {0} of scanned files plus the drive space shown in Tree options."), Format.Bytes(t.Alloc[id])));
             var apps = AppState.I.Apps;
             var owner = _app == null && apps.AttachedTo(t) ? apps.Containing(id) : null;
-            if (owner != null) Note("Part of the installed app " + owner.Name + ".");
+            if (owner != null) Note(string.Format(Words.Get("Part of the installed app {0}."), owner.Name));
             Tip = tip;
             Raise("");
         }
@@ -195,36 +227,37 @@ namespace Spacetide.UI
             {
                 int source = ShortcutTarget = ~Node;
                 bool shared = t.Has(source, NodeFlags.LinkDuplicate);
-                Name = t.GetName(source) + "   ·   " + t.GetPath(t.Parent[source]);
-                NameBrush = shared ? Dim : Normal;
+                Name = t.GetName(source) + "   (" + t.GetPath(t.Parent[source]) + ")";
+                NameInk = shared ? "Text2" : "Text";
                 _symbol = shared ? Controls.ItemSymbol.SharedName : Controls.ItemSymbol.HardLink;
                 _diskBytes = t.Alloc[source];
-                SizeText = Settings.Current.ExploreMeasure != TreeMeasure.Bytes ? "" : shared ? "Shared" : Format.Bytes(t.MetricOf(source));
-                Tip = t.GetPath(source) + Environment.NewLine + (shared ? "Space counted at another name." : "Space counted here.") +
-                    " Double-click to show this name in its folder.";
+                SizeText = Settings.Current.ExploreMeasure != TreeMeasure.Bytes ? "" : shared ? Words.Get("Shared") : Format.Bytes(t.MetricOf(source));
+                Tip = t.GetPath(source) + Environment.NewLine + Words.Get(shared ? "Space counted at another name." : "Space counted here.") +
+                    " " + Words.Get("Double-click to show this name in its folder.");
                 return;
             }
             Name = entry.Name;
             if (entry.Type == TreeDetails.Kind.Links)
             {
                 CanOpen = HasChildren = true;
-                NameBrush = Theme.Live("Accent");
+                NameInk = "Text";
                 _symbol = Controls.ItemSymbol.HardLink;
                 int names = details.LinkNames(Node).Length;
                 FilesText = Format.Count(names);
-                Tip = FilesText + (names == 1 ? " name" : " names") + " for hard-linked files. The folders already include their space. Expand to browse the paths.";
+                Tip = string.Format(Words.Get(names == 1 ? "{0} name for hard-linked files." : "{0} names for hard-linked files."), FilesText) + " " +
+                    Words.Get("The folders already include their space. Expand to browse the paths.");
                 return;
             }
             bool free = entry.Type == TreeDetails.Kind.Free;
-            NameBrush = Theme.Live(free ? "Success" : "Warning");
+            NameInk = free ? "Success" : "Warning";
             _symbol = free ? Controls.ItemSymbol.FreeSpace : Controls.ItemSymbol.Unaccounted;
             _diskBytes = entry.Bytes;
             Fraction = entry.Bytes / (double)details.Bytes(entry.Parent);
             TotalFraction = entry.Bytes / (double)details.Bytes(scope);
-            PercentText = Fraction.ToString("0.00%");
+            PercentText = Format.Percent(Fraction, 2);
             SizeText = Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Format.Percent(Fraction) : Format.Bytes(entry.Bytes);
             Tip = free ? Words.Get("Space available on this drive at scan time.") :
-                Words.Get("Used space outside the scanned files, such as restore points, protected files and file system reserves.");
+                Words.Get("Space Windows uses outside your files, such as restore points.");
         }
 
         /// <summary>For a drive, or the scanned folder: its share of the drive, the drive's free space, and the space in
@@ -234,16 +267,16 @@ namespace Spacetide.UI
             var capacity = t.Capacity(id);
             long total = capacity.Total > 0 ? capacity.Total : id == t.Root && !t.IsSet ? t.VolumeTotalBytes : 0;
             if (total <= 0) return null;
-            string note = Format.Percent(t.Alloc[id] / (double)total) + " of the drive.";
+            string note = string.Format(Words.Get("{0} of the drive."), Format.Percent(t.Alloc[id] / (double)total));
             if (capacity.Total <= 0) return note;
             long unknown = capacity.Total - capacity.Free - t.Alloc[id];
-            note += " " + Format.Bytes(capacity.Free) + " free.";
+            note += " " + string.Format(Words.Get("{0} free."), Format.Bytes(capacity.Free));
             if (t.LiveSession != null)
             {
-                if (unknown > 0) note += " " + Format.Bytes(unknown) + " of the used space is still being accounted for.";
+                if (unknown > 0) note += " " + string.Format(Words.Get("{0} of the used space is still being accounted for."), Format.Bytes(unknown));
             }
             else if (unknown > (256L << 20))
-                note += " " + Format.Bytes(unknown) + " is in use outside the scanned files: restore points, other users' files or the file system's reserve.";
+                note += " " + string.Format(Words.Get("{0} is in use outside the scanned files: restore points, other users' files or the file system's reserve."), Format.Bytes(unknown));
             return note;
         }
 
@@ -277,7 +310,7 @@ namespace Spacetide.UI
             var scan = _t?.LiveSession;
             if (scan == null) return;
             foreach (var row in _locationRows.Values)
-                row.UpdateScanStatus(scan.For(_t.IsSet ? row.Name : _t.RootPath)?.Status);
+                row.UpdateScanStatus(TreeRow.Shown(scan.For(_t.IsSet ? _t.GetName(row.Node) : _t.RootPath), _t));
         }
 
         /// <summary>
@@ -346,18 +379,19 @@ namespace Spacetide.UI
             CancelDepth();
             var expanded = new List<string>();
             if (!Bulk && _t?.LiveSession != null && t != null && t != _t && (t.LiveSession == _t.LiveSession || t.Target == _t.Target))
-                foreach (var entry in Rows.Entries)
+                foreach (var row in Rows.Realized)
                 {
-                    var row = entry.Row;
-                    if (row?.IsExpanded != true) continue;
+                    if (!row.IsExpanded) continue;
                     if (!row.IsDetail && row.Node != Root) expanded.Add(_t.GetPath(row.Node));
                 }
+            var folds = expanded.Count == 0 && t != null && t != _t ? FoldsFor(t, rootNode) : null;
             Bulk = false;
             bool keepRootFolded = _t?.LiveSession != null && t?.Target == _t.Target && Rows.Count > 0 &&
                 Root >= 0 && _t.ChildCount[Root] > 0 && !Rows[0].IsExpanded && rootNode >= 0 &&
                 string.Equals(_t.GetPath(Root), t.GetPath(rootNode), StringComparison.OrdinalIgnoreCase);
             _locationRows.Clear();
             _otherFolds = null;
+            if (_t != t) Kinds = 0;
             _t = t;
             _details = TreeDetails.Create(t, _details);
             _version = t?.Version ?? -1;
@@ -367,20 +401,44 @@ namespace Spacetide.UI
             if (t == null) return;
             var root = MakeRow(Root, 0);
             Rows.Add(root);
+            if (folds != null)
+            {
+                if (folds.Contains(Root)) OpenAgain(root, folds);
+                return;
+            }
             if (!keepRootFolded) Expand(root);
             foreach (var saved in expanded)
             {
-                int node = t.FindByPath(saved);
+                int node = AppState.I.Find(t, saved);
                 if (node >= 0 && Reveal(node) is TreeRow row) Expand(row);
             }
+        }
+
+        /// <summary>The folders open now, in a newer scan of the same location: a refresh closes none.  Null where that says nothing:
+        /// another location, a scan still running, or so many open folders that finding each again would take long.</summary>
+        HashSet<int> FoldsFor(FileTree newer, int rootNode)
+        {
+            const int most = 5000;
+            if (_t == null || _t.LiveSession != null || newer.LiveSession != null || newer.Target != _t.Target || Root < 0 || rootNode < 0 || Rows.Count == 0 ||
+                !string.Equals(_t.GetPath(Root), newer.GetPath(rootNode), StringComparison.OrdinalIgnoreCase)) return null;
+            var folds = new HashSet<int>();
+            foreach (var entry in Rows.Entries)
+            {
+                if (entry.Node < 0 || !Rows.IsExpanded(entry)) continue;
+                if (folds.Count == most) return null;
+                int now = entry.Node == Root ? rootNode : AppState.I.Find(newer, _t.GetPath(entry.Node));
+                if (now >= 0) folds.Add(now);
+            }
+            return folds;
         }
 
         HashSet<int> _otherFolds;   // the folders open in this scan, also in the parts not listed now
         int _otherFoldsVersion;
 
         /// <summary>
-        /// Lists another part of the same scan (Explore's list follows the drive the chart is in).  What was open stays
-        /// open: in the part listed now, and in the part left, for when it is listed again.
+        /// Lists another location in the same scan.  What was open stays
+        /// open: in the part listed now, and in the part left, for when it is listed again.  A drive listed alone is always
+        /// open: back among the others it is as it was before.
         /// </summary>
         internal void Reroot(int rootNode)
         {
@@ -388,7 +446,8 @@ namespace Spacetide.UI
             bool current = _version == _t.Version;
             var folds = _otherFolds != null && _otherFoldsVersion == _t.Version ? _otherFolds : new HashSet<int>();
             foreach (var entry in Rows.Entries)
-                if (entry.Row?.IsExpanded ?? entry.Expanded) folds.Add(entry.Node);
+                if (entry.Node == Root) continue;
+                else if (Rows.IsExpanded(entry)) folds.Add(entry.Node);
                 else if (folds.Count > 0 && (entry.Node < 0 || _t.IsDir(entry.Node))) folds.Remove(entry.Node);
             // the folders already put in order (a sorted column, empty folders hidden) need not be sorted again
             var sorted = current ? new List<KeyValuePair<int, (int, int[])>>(_sorted) : null;
@@ -433,6 +492,22 @@ namespace Spacetide.UI
             int at = Rows.IndexOf(row) + 1, depth = row.Depth + 1;
             if (sorted != null) Rows.InsertChildren(at, sorted, 0, count, depth);
             else Rows.InsertChildren(at, _t.ChildList, _t.ChildStart[row.Node], count, depth);
+            if (row.Node >= 0) NoteKinds(row.Node);
+        }
+
+        /// <summary>The kinds of the files in the folders opened so far, a bit for each <see cref="FileCategory"/>: the Type
+        /// column has room for their names.</summary>
+        internal int Kinds { get; private set; }
+        internal Action NewKind;
+
+        void NoteKinds(int folder)
+        {
+            // the largest are in front, and of a very long folder they are enough
+            int start = _t.ChildStart[folder], end = start + Math.Min(_t.ChildCount[folder], 4096), kinds = Kinds;
+            for (int i = start; i < end; i++) kinds |= 1 << (int)FileTypes.Of(_t, _t.ChildList[i]);
+            if (kinds == Kinds) return;
+            Kinds = kinds;
+            NewKind?.Invoke();
         }
 
         public void Collapse(TreeRow row)
@@ -450,6 +525,17 @@ namespace Spacetide.UI
             return i >= 0 ? Rows[i] : null;
         }
 
+        /// <summary>What finds the row again once the list may have been made anew, also from a later state of the scan, which counts its
+        /// items anew; null where it is gone.</summary>
+        internal Func<TreeRow> Follow(TreeRow row)
+        {
+            var (t, node) = (_t, row.Node);
+            string path = node < 0 ? null : t.GetPath(node);
+            return () => Rows.IndexOf(row) >= 0 && row.Node == node ? row
+                : _t == t ? Rows.IndexOfNode(node) is var at && at >= 0 ? Rows[at] : null
+                : path == null || _t == null ? null : Find(AppState.I.Find(_t, path));
+        }
+
         /// <summary>Expands the ancestors of a node so its row exists; returns the row.</summary>
         public TreeRow Reveal(int node)
         {
@@ -465,10 +551,13 @@ namespace Spacetide.UI
             if (chain[chain.Count - 1] != Root) return null;
             chain.Reverse();
             TreeRow row = null;
-            for (int i = 0; i < chain.Count; i++)
+            // each folder's row is looked for after its parent's, where its children follow it: one pass down the list,
+            // not one from the top for each level
+            for (int i = 0, at = 0; i < chain.Count; i++, at++)
             {
-                row = Find(chain[i]);
-                if (row == null) return null;
+                at = Rows.IndexOfNode(chain[i], at);
+                if (at < 0) return null;
+                row = Rows[at];
                 if (i < chain.Count - 1) Expand(row);
             }
             return row;
@@ -478,10 +567,8 @@ namespace Spacetide.UI
         {
             if (_t == null) return;
             if (_version != _t.Version) { Rebuild(); return; }
-            for (int i = 0; i < Rows.Count; i++)
+            foreach (var row in Rows.Realized)
             {
-                var row = Rows.Entries[i].Row;
-                if (row == null) continue;
                 row.Refresh(_t, Root, _details);
                 UpdateChevron(row);
             }
@@ -495,7 +582,7 @@ namespace Spacetide.UI
             _version = _t.Version;
             var expanded = new HashSet<int>();
             foreach (var entry in Rows.Entries)
-                if (entry.Row?.IsExpanded ?? entry.Expanded) expanded.Add(entry.Node);
+                if (Rows.IsExpanded(entry)) expanded.Add(entry.Node);
             _sorted.Clear();
             Rows.Clear();
             var root = MakeRow(Root, 0);
@@ -513,9 +600,9 @@ namespace Spacetide.UI
                 var row = pending.Pop();
                 Expand(row);
                 int i = Rows.IndexOf(row) + 1;
-                while (i < Rows.Count && Rows.Entries[i].Depth == row.Depth + 1)
+                while (i < Rows.Count && Rows.DepthAt(i) == row.Depth + 1)
                 {
-                    if (expanded.Contains(Rows.Entries[i].Node)) pending.Push(Rows[i]);
+                    if (expanded.Contains(Rows.NodeAt(i))) pending.Push(Rows[i]);
                     i++;
                 }
             }
@@ -542,8 +629,9 @@ namespace Spacetide.UI
             var expanded = new HashSet<int>();
             if (!levels.HasValue)
                 foreach (var entry in Rows.Entries)
-                    if (entry.Row?.IsExpanded ?? entry.Expanded) expanded.Add(entry.Node);
-            var result = new List<TreeRowCollection.Entry>();
+                    if (Rows.IsExpanded(entry)) expanded.Add(entry.Node);
+            var result = new TreeRowCollection.Entry[4];
+            int used = 0;
             // The old rows can still be realized while the replacement yields to input.
             var details = TreeDetails.Create(_t, _details);
             var parents = new Stack<(int Start, int Count, int Next, int[] Order)>();
@@ -562,10 +650,11 @@ namespace Spacetide.UI
                     if (count != 0) parents.Push((order == null ? _t.ChildStart[node] : 0, count, 0, order));
                     else open = false;
                 }
-                result.Add(new TreeRowCollection.Entry { Node = node, Depth = depth, Expanded = open });
-                if ((result.Count & 511) == 0 && (result.Count == 8192 || slice.ElapsedMilliseconds >= 8))
+                if (used == result.Length) Array.Resize(ref result, used * 2);
+                result[used++] = new TreeRowCollection.Entry(node, depth, open);
+                if ((used & 511) == 0 && (used == 8192 || slice.ElapsedMilliseconds >= 8))
                 {
-                    progress(result.Count);
+                    progress(used);
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     if (request != _revision || version != _t.Version) return false;
                     slice.Restart();
@@ -586,7 +675,7 @@ namespace Spacetide.UI
             _version = version;
             _sorted.Clear();
             _details = details;
-            Rows.Replace(result);
+            Rows.Replace(result, used);
             return true;
         }
 

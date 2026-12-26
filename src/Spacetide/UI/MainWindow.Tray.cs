@@ -25,7 +25,7 @@ namespace Spacetide.UI
         /// The window goes; the app stays in the notification area.  The scan is saved and let go of (a whole drive
         /// is hundreds of megabytes), and opened again from the saved copy when the window comes back.
         /// </summary>
-        async void HideToTray()
+        void HideToTray()
         {
             LeaveChartRoom();   // it comes back as a window, whatever the chart filled
             SavePlacement();
@@ -34,10 +34,22 @@ namespace Spacetide.UI
             {
                 Settings.Current.TrayHintShown = true;
                 Settings.Current.Save();
-                BackgroundTasks.Notify("SpaceTide is still running. Click the tray icon to reopen it, or right-click and choose Exit.");
+                BackgroundTasks.Notify(Words.Get("SpaceTide is still running. Click the tray icon to reopen it, or right-click and choose Exit."));
             }
-            _keptTrayWork = HasActiveWork;
-            if (_keptTrayWork) return;   // keep the workers, their controls and their results for the next open
+            // the workers and their controls stay until they are done; what they found stays for the next open
+            _keptTrayWork = Works;
+            _keptResults = _keptTrayWork && MakesResults;
+            if (_keptTrayWork) RestLater();
+            else _ = LetGo();
+        }
+
+        /// <summary>Something runs or waits whose results are only in its page: not a scan or a check of one.</summary>
+        bool MakesResults => _cards.Count > 0 || Tasks.Any(row => row.Page != "home") || _slots.Any(slot => slot.Waiting && slot.Page != "home");
+
+        /// <summary>The window is closed and nothing runs in it: the scan is saved and let go of, and the pages with it.</summary>
+        async Task LetGo()
+        {
+            _keptTrayWork = false;
             SaveHistoryNow();
             var t = AppState.I.Tree;
             var inFlight = _saving;
@@ -45,17 +57,16 @@ namespace Spacetide.UI
             // Let go of the scan at once; the save below holds its own reference until the file is written, and a
             // window opened again meanwhile waits for it (ShowFromTray), so it never opens an older copy.
             _savedTree = null;
+            _hiddenFolder = AppState.I.BrowseTarget;
             AppState.I.Release();
+            ForgetLoads();
             RebuildViews();
-            _hiddenSave = Task.Run(() =>
-            {
-                try { inFlight?.Wait(); } catch { }
-                if (changed) ScanCache.TrySave(t);
-            });
+            ForgetKeys();
+            var saving = _hiddenSave = SaveHidden(changed ? t : null, inFlight, _hiddenSave);
             t = null;
-            await _hiddenSave;
+            await saving;
             // finished tasks can keep what their work referred to (the scan): let go of them too
-            _hiddenSave = null;
+            if (_hiddenSave == saving) _hiddenSave = null;
             if (_saving != null && _saving.IsCompleted) _saving = null;
             if (IsVisible) return;
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -63,19 +74,30 @@ namespace Spacetide.UI
             GC.WaitForPendingFinalizers();
             GC.Collect();
             TrimWorkingSet();   // what Task Manager shows drops to what the icon really needs
+            _managedAtRest = _ownAtRest = 0;
+            RestLater();   // once more in a moment: a chart just painted and a read under way still held the scan
         }
+
+        /// <summary>(On its own: the save needs a reference that letting go of the scan does not take away.)</summary>
+        static Task SaveHidden(FileTree changed, Task inFlight, Task before) => Task.Run(() =>
+        {
+            foreach (var earlier in new[] { inFlight, before })
+                try { earlier?.Wait(); } catch { }
+            if (changed != null) ScanCache.TrySave(changed);
+        });
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll")]
         static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
 
-        static void TrimWorkingSet()
+        internal static void TrimWorkingSet()
         {
             try { SetProcessWorkingSetSize(System.Diagnostics.Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1)); } catch { }
         }
 
-        bool _keptTrayWork;
+        bool _keptTrayWork, _keptResults;
         WindowState _beforeMinimize = WindowState.Normal;
         Task _hiddenSave;   // the save made when the window was closed to the notification area
+        string _hiddenFolder;   // the folder that was open then
 
         /// <summary>The window was really closed (it cannot be shown again; a new one is made instead).</summary>
         public bool IsClosed { get; private set; }
@@ -85,17 +107,34 @@ namespace Spacetide.UI
         {
             bool hidden = !IsVisible;
             if (hidden) Show();
+            BackgroundTasks.StayOnce(false);
             if (WindowState == WindowState.Minimized) WindowState = _beforeMinimize;
             if (ShowActivated) Activate();   // test windows (off-screen) never take the focus from the person at the PC
+            if (hidden) ShowQuestions();
             if (hidden) _opening = ReopenAfterTray();
             return _opening;
+        }
+
+        /// <summary>A question that came while the window was closed has none to belong to. It comes to the front of the window
+        /// again, which takes no click until it is answered: behind it, SpaceTide would seem to be stuck.</summary>
+        void ShowQuestions()
+        {
+            if (!System.Windows.Interop.ComponentDispatcher.IsThreadModal) return;
+            foreach (Window box in Application.Current.Windows)
+                if (box != this && box.IsVisible && box.Owner == null)
+                    SetWindowPos(new System.Windows.Interop.WindowInteropHelper(box).Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | (ShowActivated ? 0u : 0x0010));   // (HWND_TOP; its size and place stay)
         }
 
         async Task ReopenAfterTray()
         {
             if (_keptTrayWork) { _keptTrayWork = false; return; }
-            if (_hiddenSave != null && !_hiddenSave.IsCompleted) await _hiddenSave;
-            if (AppState.I.Tree == null && !IsBusy && Settings.Current.ReopenLastScan) await OpenLastScan();
+            if (_hiddenSave is { IsCompleted: false } saving) await saving;
+            if (!IsVisible || AppState.I.Tree != null || IsBusy || !Settings.Current.ReopenLastScan) return;
+            if (_current != "explore") _askedPage = _current;   // back where it was left
+            await OpenLastScan();
+            if (_hiddenFolder != null && AppState.I.Tree is FileTree tree && AppState.I.Folder == tree.Root && tree.FindByPath(_hiddenFolder) is int folder && folder >= 0)
+                AppState.I.Open(folder);
+            _hiddenFolder = null;
         }
 
         Task _opening = Task.FromResult(0);   // the saved scan being opened as the window appears
@@ -108,14 +147,16 @@ namespace Spacetide.UI
             for (int i = 0; i < 300 && IsBusy; i++) await Task.Delay(100);
         }
 
-        internal void ShowBackgroundCheck(string target, ScanProgress progress, CancellationTokenSource stop)
+        internal void ShowBackgroundCheck(string target, ScanProgress progress, Action stop = null, bool stopping = false)
         {
-            if (!_views.TryGetValue("home", out var home)) return;
-            string detail = progress == null ? null : $"Checking {ScanSet.Label(target)}. {progress.Phase}" +
-                (progress.Fraction < 0 ? "" : $" ({progress.Fraction:P0})");
-            Action cancel = stop == null ? null : (Action)stop.Cancel;
-            ShowToolActivity(home, "home", detail, cancel, stop?.IsCancellationRequested == true, operation: "background-check",
-                pause: progress?.Pause);
+            if (!_views.TryGetValue("home", out var home))
+            {
+                if (progress == null || !IsVisible) return;
+                home = GetView("home");
+            }
+            string detail = progress == null ? null : string.Format(Words.Get("Checking {0}"), Words.Label(target));
+            ShowToolActivity(home, "home", detail, stop, stopping, operation: "background-check",
+                fraction: progress?.Fraction ?? -1, pause: progress?.Pause, now: progress == null ? null : ScanProgress.Said(progress.Phase, Words.Get));
         }
 
         /// <summary>The Overview page shows the scans' ages and sizes again (after a background check).</summary>
@@ -124,17 +165,30 @@ namespace Spacetide.UI
             if (_views.TryGetValue("home", out var v)) (v as HomeView)?.Refresh();
         }
 
-        /// <summary>A scheduled check while the window is open: the scan on screen is brought up to date behind the page.</summary>
-        internal async Task CheckQuietly(bool scheduled)
+        /// <summary>A check while the window is open: the scan on screen is brought up to date behind the page.</summary>
+        /// <returns>False when it gave way to something the person started: it is done later.</returns>
+        internal async Task<bool> CheckQuietly(bool scheduled)
         {
             var t = AppState.I.Tree;
-            if (t == null || IsBusy || _quietUpdate || Wsl.Touches(t.Target)) return;   // (a Linux distro is never started by a check)
-            bool viaChanges = t.FileId != null && t.JournalId != 0;
-            bool viaFastScan = !viaChanges && FastScanOn && Format.ScanName(t.ScanMethod) == "Fast scan";
-            // An explicit schedule also covers drives without a usable change journal.
-            if (!scheduled && !viaChanges && !viaFastScan && !t.IsSet) return;
-            await UpdateBehindThePage(t, Format.Age(t.ScannedAt.ToUniversalTime().ToFileTimeUtc()),
-                System.Diagnostics.Stopwatch.StartNew(), scheduled || viaFastScan || t.IsSet, scheduled: scheduled);
+            if (t == null || IsBusy) return false;
+            if (Wsl.Touches(t.Target)) return true;   // (a Linux distro is never started by a check)
+            _quietEnded = false;
+            // (a drive without a usable change journal is read again)
+            await UpdateBehindThePage(t, Words.Age(t.ScannedAt.ToUniversalTime().ToFileTimeUtc()),
+                scheduled || t.IsSet || t.FileId == null || t.JournalId == 0, scheduled: scheduled);
+            if (_quietEnded && _quietStopped) BackgroundTasks.StopChecks();
+            return _quietEnded;
+        }
+
+        bool _quietEnded;   // it was not ended by something else that began
+
+        internal ScanProgress QuietProgress => _quietUpdate ? _quietProgress : null;
+
+        internal void StopQuietUpdate(bool keep = true)
+        {
+            if (_quietUpdate && _quietProgress != null) _quietProgress.KeepFinished = keep;
+            _quietStopped = true;
+            _quietCts?.Cancel();
         }
     }
 }

@@ -20,14 +20,17 @@ namespace Spacetide.UI.Views
             internal FileTree Tree;
             internal int[] Roots;
             internal string Missing;
+            /// <summary>What a stopped read of several locations had finished.</summary>
+            internal FileTree Stopped;
             internal readonly List<(FileTree Tree, int Node, string Path, int Version)> Parts = new List<(FileTree, int, string, int)>();
 
-            internal string DateLabel => Parts.Count == 0 ? $"Using scan from {Tree.ScannedAt:g}" : $"Oldest scan from {Tree.ScannedAt:g}";
+            internal string DateLabel => string.Format(Words.Get(Parts.Count == 0 ? "Using scan from {0}" : "Oldest scan from {0}"), Format.Moment(Tree.ScannedAt));
 
             // Only the newly read locations belong in the scan cache. A combined view can span different dates.
             internal FileTree Scan(string source, ScanOptions options, ScanProgress progress, CancellationToken token)
             {
                 var fresh = ScanEngine.Scan(options, progress, token);
+                if (fresh.StoppedParts != null) Stopped = fresh;
                 token.ThrowIfCancellationRequested();
                 if (Parts.Count == 0)
                 {
@@ -164,15 +167,15 @@ namespace Spacetide.UI.Views
             return roots;
         }
 
-        // The picker displays logical bytes even when Explore sorts by size on disk.
-        // Apply those bounds before ranking so the first page never needs a full sort.
+        // The bounds are of the measure on show (size on disk, or logical).
+        // Apply them before ranking so the first page never needs a full sort.
         internal static NameSearch.FolderScope BySize(FileTree tree, NameSearch.FolderScope scope, long min, long max, CancellationToken token)
         {
             if (min == 0 && max == long.MaxValue) return scope;
             var nodes = scope?.Nodes;
             int count = nodes?.Length ?? tree.Count;
             if (count == 0) return scope;
-            var sizes = tree.Size;
+            var sizes = tree.MetricArray;
             if (nodes != null)
             {
                 token.ThrowIfCancellationRequested();
@@ -198,7 +201,7 @@ namespace Spacetide.UI.Views
         {
             var tree = MainWindow.AvailableTree("explore", source);
             if (tree != null && tree.LiveSession == null) return Task.FromResult(tree);
-            var options = new ScanOptions { Path = source, LimitToFolder = true, KeepRefreshState = false };
+            var options = new ScanOptions { Path = source, KeepRefreshState = false };
             return Task.Run(() => ScanEngine.Scan(options, new ScanProgress(), token), token);
         }
 

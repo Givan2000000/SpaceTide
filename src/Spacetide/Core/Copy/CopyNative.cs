@@ -25,8 +25,7 @@ namespace Spacetide.Core.Copy
             FileEndOfFileInformation = 20, FileStreamInformation = 22, FileNetworkOpenInformation = 34,
             FileDispositionInformationEx = 64, FileRenameInformationEx = 65;
         // ---- answers ----
-        internal const int STATUS_OBJECT_NAME_COLLISION = unchecked((int)0xC0000035),
-            STATUS_OBJECT_NAME_NOT_FOUND = unchecked((int)0xC0000034),
+        internal const int STATUS_OBJECT_NAME_COLLISION = unchecked((int)0xC0000035), STATUS_OBJECT_NAME_NOT_FOUND = unchecked((int)0xC0000034),
             STATUS_OBJECT_PATH_NOT_FOUND = unchecked((int)0xC000003A),
             STATUS_SHARING_VIOLATION = unchecked((int)0xC0000043),
             STATUS_END_OF_FILE = unchecked((int)0xC0000011),
@@ -41,6 +40,18 @@ namespace Spacetide.Core.Copy
         /// The others say how a file is stored where it is (compressed, encrypted, a link), which the place it goes
         /// to decides for itself.</summary>
         internal const uint Settable = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000;
+
+        // WIN32_FILE_ATTRIBUTE_DATA. Each FILETIME is a pair of 32-bit words.
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        internal struct EntryInfo
+        {
+            internal System.IO.FileAttributes Attributes;
+            internal long Created, Accessed, Modified;
+            internal uint SizeHigh, SizeLow;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        internal static extern bool GetFileAttributesExW(string path, int level, out EntryInfo info);
 
         /// <summary>Times, sizes and attributes of an open file in one answer (FILE_NETWORK_OPEN_INFORMATION).</summary>
         [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +103,7 @@ namespace Spacetide.Core.Copy
         internal static int Create(IntPtr parent, char* name, int chars, uint access, uint share, uint disposition, uint options,
             uint attributes, long allocation, out IntPtr handle)
         {
+            if ((uint)chars > Native.MaxNameChars) { handle = IntPtr.Zero; return Native.STATUS_NAME_TOO_LONG; }
             var text = new Native.UNICODE_STRING { Length = (ushort)(chars * 2), MaximumLength = (ushort)(chars * 2), Buffer = (IntPtr)name };
             var oa = new Native.OBJECT_ATTRIBUTES
             {
@@ -109,43 +121,61 @@ namespace Spacetide.Core.Copy
         internal static int Create(IntPtr parent, string name, uint access, uint share, uint disposition, uint options,
             uint attributes, long allocation, out IntPtr handle)
         {
-            // a name longer than Windows can be told in one piece: refused here as Windows would refuse it
-            if (name.Length > 32766) { handle = IntPtr.Zero; return STATUS_OBJECT_NAME_NOT_FOUND; }
             fixed (char* p = name)
                 return Create(parent, p, name.Length, access, share, disposition, options, attributes, allocation, out handle);
         }
 
-        /// <summary>Opens a folder at a whole path, making it when it is not there (the folder it is in must be).
+        /// <summary>Opens or creates a child of the checked destination folder.
         /// <paramref name="made"/>: it was not there before.</summary>
-        internal static int CreateFolder(string path, uint attributes, out IntPtr handle, out bool made)
+        internal static int CreateFolder(IntPtr parent, string nt, uint attributes, out IntPtr handle, out bool made)
         {
-            string nt = NtPath(path);
+            // Never let a wrapped length create a different folder or mark a move complete.
+            if (nt.Length > Native.MaxNameChars) { handle = IntPtr.Zero; made = false; return Native.STATUS_NAME_TOO_LONG; }
             fixed (char* p = nt)
             {
                 var text = new Native.UNICODE_STRING { Length = (ushort)(nt.Length * 2), MaximumLength = (ushort)(nt.Length * 2), Buffer = (IntPtr)p };
                 var oa = new Native.OBJECT_ATTRIBUTES
                 {
-                    Length = sizeof(Native.OBJECT_ATTRIBUTES), ObjectName = (IntPtr)(&text), Attributes = Native.OBJ_CASE_INSENSITIVE,
+                    Length = sizeof(Native.OBJECT_ATTRIBUTES), RootDirectory = parent, ObjectName = (IntPtr)(&text), Attributes = Native.OBJ_CASE_INSENSITIVE,
                 };
                 int status = NtCreateFile(out handle, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE, ref oa, out var io, null,
                     attributes == 0 ? Native.FILE_ATTRIBUTE_NORMAL : attributes, Native.FILE_SHARE_ALL, FILE_OPEN_IF,
-                    FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT, IntPtr.Zero, 0);
+                    FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT, IntPtr.Zero, 0);
                 made = status == 0 && (long)io.Information == 2;    // FILE_CREATED
                 if (status != 0) handle = IntPtr.Zero;
                 return status;
             }
         }
 
-        /// <summary>A path as Windows names it inside: any length, nothing in it read as a pattern.</summary>
+        /// <summary>A path as Windows names it inside, with nothing in it read as a pattern.</summary>
         internal static string NtPath(string path) =>
             path.StartsWith(@"\\?\", StringComparison.Ordinal) ? @"\??\" + path.Substring(4) :
             path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\??\UNC\" + path.Substring(2) : @"\??\" + path;
 
         /// <summary>A folder opened to list it and to open what is in it by name.</summary>
-        internal static int OpenFolder(string path, out IntPtr handle, uint extraAccess = 0) =>
+        internal static int OpenFolder(string path, out IntPtr handle, uint extraAccess = 0, bool noFollow = false) =>
             Create(IntPtr.Zero, NtPath(path), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE | extraAccess,
-                Native.FILE_SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT,
-                0, 0, out handle);
+                Native.FILE_SHARE_ALL, FILE_OPEN, FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_FOR_BACKUP_INTENT |
+                (noFollow ? FILE_OPEN_REPARSE_POINT : 0), 0, 0, out handle);
+
+        // A cloud folder can have a reparse tag without redirecting the path.
+        internal static bool Redirects(IntPtr file)
+        {
+            const int FileAttributeTagInformation = 35;
+            uint* info = stackalloc uint[2];
+            return Native.NtQueryInformationFile(file, out var io, info, 8, FileAttributeTagInformation) != 0 ||
+                io.Information.ToInt64() != 8 || info[1] == 0 || (info[1] & Native.IO_REPARSE_TAG_NAME_SURROGATE_BIT) != 0;
+        }
+
+        internal const int FolderChanged = 1;
+
+        internal static int OpenCheckedFolder(string path, (ulong, ulong, ulong)? expected, out IntPtr handle)
+        {
+            int status = OpenFolder(path, out handle);
+            if (status != 0 || !expected.HasValue || CopyRun.WindowsCopyId(handle) == expected) return status;
+            Close(ref handle);
+            return FolderChanged;
+        }
 
         internal static bool Query(IntPtr file, out OpenInfo info)
         {
@@ -158,6 +188,15 @@ namespace Spacetide.Core.Copy
         {
             var info = new BasicInfo { Created = created, Modified = modified, Attributes = attributes };
             return NtSetInformationFile(file, out _, &info, (uint)sizeof(BasicInfo), FileBasicInformation);
+        }
+
+        // Comparing the source bytes alone cannot detect a longer destination.
+        // Query the open stream after trimming any sector padding.
+        internal static bool HasLength(IntPtr target, long size)
+        {
+            long* info = stackalloc long[3];
+            return Native.NtQueryInformationFile(target, out var io, info, 24, 5 /* FileStandardInformation */) == 0 &&
+                (long)io.Information >= 16 && info[1] == size;
         }
 
         internal static int SetLength(IntPtr file, long length) =>
@@ -183,10 +222,13 @@ namespace Spacetide.Core.Copy
         /// <summary>Gives an open file another name in the folder <paramref name="parent"/> (zero: <paramref name="name"/>
         /// is a whole path as <see cref="NtPath"/> gives it).  <paramref name="replace"/>: a file of that name is
         /// replaced in the same step, so there is no moment without one.</summary>
-        internal static int MoveTo(IntPtr file, IntPtr parent, string name, bool replace)
+        internal static int MoveTo(IntPtr file, IntPtr parent, string name, bool replace, bool posix = true)
         {
             // FILE_RENAME_INFORMATION: ReplaceIfExists or flags (padded to a pointer), RootDirectory, FileNameLength, FileName
             int bytes = name.Length * 2, nameAt = 2 * IntPtr.Size + 4;
+            // Never shorter than the structure itself, which holds one character and is padded to a pointer: Windows
+            // refuses a one-letter name given in fewer bytes (STATUS_INFO_LENGTH_MISMATCH).
+            uint length = (uint)Math.Max(nameAt + bytes, (nameAt + 2 + IntPtr.Size - 1) & ~(IntPtr.Size - 1));
             byte* info = stackalloc byte[nameAt + bytes + 8];
             for (int i = 0; i < nameAt; i++) info[i] = 0;
             *(IntPtr*)(info + IntPtr.Size) = parent;
@@ -197,18 +239,55 @@ namespace Spacetide.Core.Copy
                 // Windows 10 1809 and later: a read-only file gives way too, and so does one a program has open
                 const uint ReplaceIfExists = 0x1, PosixSemantics = 0x2, IgnoreReadOnly = 0x40;
                 *(uint*)info = ReplaceIfExists | PosixSemantics | IgnoreReadOnly;
-                if (NtSetInformationFile(file, out _, info, (uint)(nameAt + bytes), FileRenameInformationEx) == 0) return 0;
+                if (posix && NtSetInformationFile(file, out _, info, length, FileRenameInformationEx) == 0) return 0;
                 *(uint*)info = 1;       // (an older Windows, or a drive that knows only the plain way)
             }
-            return NtSetInformationFile(file, out _, info, (uint)(nameAt + bytes), FileRenameInformation);
+            return NtSetInformationFile(file, out _, info, length, FileRenameInformation);
         }
 
-        internal static bool Same(byte* a, byte* b, int length) =>
-            length == 0 || memcmp(a, b, (UIntPtr)(uint)length) == 0;
+#if NATIVE_PASTE
+        [DllImport("PasteWindow", ExactSpelling = true)]
+        static extern int PasteEqual512(byte* a, byte* b, int length);
+#else
+        static class VectorCompare
+        {
+            internal delegate int Compare(byte* a, byte* b, int length);
+            internal static readonly Compare Equal = NativeAcceleration.Width >= 512
+                ? NativeAcceleration.Export<Compare>("PasteEqual512") : null;
+        }
+#endif
+
+#if TESTS
+        internal static bool UsedWideCompare;
+#endif
+        internal static bool Same(byte* a, byte* b, int length)
+        {
+#if NATIVE_PASTE
+            // Native AOT can fold managed intrinsic checks to false for a portable build.
+            // Use the same runtime hardware probe as the statically linked hash routines.
+            if (length >= 256 && Duplicates.ContentHash.Hardware.Width >= 512)
+            {
+#if TESTS
+                UsedWideCompare = true;
+#endif
+                return PasteEqual512(a, b, length) != 0;
+            }
+#else
+            if (length >= 4096 && VectorCompare.Equal != null)
+            {
+#if TESTS
+                UsedWideCompare = true;
+#endif
+                return VectorCompare.Equal(a, b, length) != 0;
+            }
+#endif
+            return length == 0 || memcmp(a, b, (UIntPtr)(uint)length) == 0;
+        }
 
         /// <summary>Windows' own words for one of its answers.</summary>
         internal static string Message(int status)
         {
+            if (status == FolderChanged) return "The folder changed after it was listed";
             int error = RtlNtStatusToDosError(status);
             // 317: Windows has no words for this answer
             return error == 317 ? "Windows answered 0x" + status.ToString("X8") : new Win32Exception(error).Message.TrimEnd('.', ' ');

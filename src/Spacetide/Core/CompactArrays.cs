@@ -61,6 +61,7 @@ namespace Spacetide.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
+                LoBuf.Writable(i);
                 uint cur = Lo[i];
                 if ((cur & OverflowTag) != OverflowTag)
                 {
@@ -256,68 +257,26 @@ namespace Spacetide.Core
             fixed (long* sp = src) return From(sp, count, dstLo);
         }
 
-        internal static CompactLongs FromPacked(uint* srcLo, long[] srcHi, int srcHiCount, int count, NativeArray<uint> dstLo)
+        // The new tree sums visible folders from zero. Copy the other slots exactly,
+        // packing their 64-bit values as we go so the source and view stay independent.
+        internal CompactLongs CopyForFilter(NativeArray<uint> dst, byte* keep)
         {
-            if (count > 0) NativeArray<uint>.CopyMemory(srcLo, dstLo.Ptr, (long)count * sizeof(uint));
+            uint* src = Lo, result = dst.Ptr;
             long[] hi = null;
-            if (srcHiCount > 0 && srcHi != null)
+            int used = 0;
+            for (int i = 0; i < Length; i++)
             {
-                hi = new long[srcHiCount];
-                Array.Copy(srcHi, hi, srcHiCount);
-            }
-            return new CompactLongs(dstLo, hi, hi?.Length ?? 0);
-        }
-
-        internal CompactLongs Clone(NativeArray<uint> dstLo = null)
-        {
-            var loBuf = dstLo ?? LoBuf.Clone();
-            if (dstLo != null && Length > 0) LoBuf.CopyTo(loBuf, Length);
-            long[] hi = null;
-            int hc = HiCount;
-            if (hc > 0)
-            {
-                hi = new long[hc];
-                Array.Copy(Hi, hi, hc);
-            }
-            return new CompactLongs(loBuf, hi, hc);
-        }
-
-        /// <summary>Resets directory slots to zero on a fresh clone prior to rebuilding filtered subtree totals.</summary>
-        internal void ZeroMasked(ushort* flagsLo, ushort mask)
-        {
-            uint* lo = Lo;
-            int n = Length;
-            bool touchedHi = false;
-            for (int i = 0; i < n; i++)
-            {
-                if ((flagsLo[i] & mask) != 0)
+                uint v = keep[i] == (byte)NodeFlags.Directory ? 0 : src[i];
+                if ((v & OverflowTag) == OverflowTag)
                 {
-                    if ((lo[i] & OverflowTag) == OverflowTag) touchedHi = true;
-                    lo[i] = 0;
+                    if (hi == null) hi = new long[Math.Max(64, HiCount)];
+                    else if (used == hi.Length) Array.Resize(ref hi, checked(used * 2));
+                    hi[used] = Hi[v & IndexMask];
+                    v = OverflowTag | (uint)used++;
                 }
+                result[i] = v;
             }
-            if (touchedHi && HiCount > 0)
-            {
-                var used = new List<(int Index, long Value)>();
-                var hi = Hi;
-                for (int i = 0; i < n; i++)
-                {
-                    uint v = lo[i];
-                    if ((v & OverflowTag) == OverflowTag) used.Add((i, hi[v & IndexMask]));
-                }
-                if (used.Count == 0) { Hi = null; HiCount = 0; }
-                else
-                {
-                    var compacted = new long[used.Count];
-                    for (int k = 0; k < used.Count; k++)
-                    {
-                        lo[used[k].Index] = OverflowTag | (uint)k;
-                        compacted[k] = used[k].Value;
-                    }
-                    Hi = compacted;
-                    HiCount = compacted.Length;
-                }
-            }
+            return new CompactLongs(dst, hi, used);
         }
 
         internal void CopyTo(long[] dst, int count)
@@ -384,6 +343,8 @@ namespace Spacetide.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
+                LoBuf.Writable(i);
+                JunctionBuf?.Writable(i >> 5);
                 uint v = (uint)value;
                 Lo[i] = (ushort)v;
                 if ((v & JunctionBit) != 0) SetJunction(i);
@@ -446,6 +407,7 @@ namespace Spacetide.Core
         internal static CompactFlags FromRaw(NativeArray<ushort> loBuf, NativeArray<uint> junctionBuf) =>
             new CompactFlags(loBuf, junctionBuf);
 
+#if TESTS
         internal static CompactFlags From(NodeFlags* src, int count, NativeArray<ushort> dstLo, NativeArray<uint> dstJunc = null)
         {
             NativeArray<uint> junc = dstJunc;
@@ -490,6 +452,7 @@ namespace Spacetide.Core
             });
             return new CompactFlags(dstLo, junc);
         }
+#endif
 
         /// <summary>Compacts flags and builds the directory rank index in a single parallel pass directly into an arena.</summary>
         internal static CompactFlags FromAndIndex(NodeFlags* src, int count, NativeArray<ushort> dstLo,
@@ -577,17 +540,23 @@ namespace Spacetide.Core
             return new CompactFlags(dstLo, junc);
         }
 
-        internal CompactFlags Clone(NativeArray<ushort> dstLo = null, NativeArray<uint> dstJunc = null)
+        internal CompactFlags CopyForFilter(NativeArray<ushort> dstLo, NativeArray<uint> dstJunc, byte* keep)
         {
-            var loBuf = dstLo ?? LoBuf.Clone();
-            if (dstLo != null && Length > 0) LoBuf.CopyTo(loBuf, Length);
-            NativeArray<uint> jBuf = null;
-            if (JunctionBuf != null)
+            ushort* dst = dstLo.Ptr;
+            for (int i = 0; i < Length; i++) dst[i] = keep[i] != 0 ? Lo[i] : (ushort)0;
+            if (dstJunc != null)
             {
-                jBuf = dstJunc ?? JunctionBuf.Clone(preferFileBacked: false);
-                if (dstJunc != null) JunctionBuf.CopyTo(jBuf, JunctionBuf.Length);
+                for (int w = 0; w < dstJunc.Length; w++)
+                {
+                    uint bits = JunctionBits[w];
+                    if (bits == 0) continue;
+                    int start = w << 5, count = Math.Min(32, Length - start);
+                    for (int k = 0; k < count; k++)
+                        if (keep[start + k] == 0) bits &= ~(1u << k);
+                    dstJunc[w] = bits;
+                }
             }
-            return new CompactFlags(loBuf, jBuf);
+            return new CompactFlags(dstLo, dstJunc);
         }
 
         internal void CopyTo(NodeFlags[] dst, int count)
@@ -645,6 +614,7 @@ namespace Spacetide.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
+                LoBuf.Writable(i);
                 if (value < 255)
                 {
                     if (Lo[i] == 255 && Overflow != null) Overflow.Remove(i);
@@ -786,6 +756,8 @@ namespace Spacetide.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             set
             {
+                LoBuf.Writable(i);
+                SeqBuf.Writable(i);
                 ulong u = (ulong)value;
                 Lo[i] = (uint)u;
                 Seq[i] = (ushort)(u >> 48);
@@ -989,7 +961,7 @@ namespace Spacetide.Core
             internal set
             {
                 int s = Index.SlotOf(id);
-                if (s >= 0) Values[s] = value;
+                if (s >= 0) ValuesBuf[s] = value;
             }
         }
 

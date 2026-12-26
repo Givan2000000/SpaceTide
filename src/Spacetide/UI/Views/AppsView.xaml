@@ -1,145 +1,184 @@
 <UserControl x:Class="Spacetide.UI.Views.AppsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:c="clr-namespace:Spacetide.UI.Controls">
-    <Grid Margin="{DynamicResource ListMargin}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-        <StackPanel>
+             xmlns:c="clr-namespace:Spacetide.UI.Controls" xmlns:v="clr-namespace:Spacetide.UI.Views"
+             Background="Transparent">
+    <UserControl.Resources>
+        <!-- the app's own icon when it has one; otherwise its initial on a colour of its own -->
+        <DataTemplate x:Key="AppSign">
+            <Grid Width="16" Height="16" FlowDirection="LeftToRight">
+                <Border CornerRadius="3" Background="{Binding AvatarBrush}" Visibility="{Binding AvatarVisibility}">
+                    <TextBlock Text="{Binding Initial}" Foreground="{Binding AvatarInk}" FontWeight="SemiBold" FontSize="10.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <Image Source="{Binding Icon}" RenderOptions.BitmapScalingMode="HighQuality" />
+            </Grid>
+        </DataTemplate>
+        <Style x:Key="Quietly" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <!-- what was measured, and what can be done with the chosen app -->
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
             <DockPanel>
-                <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="{ui:Tr 'Windows app settings'}" Margin="{DynamicResource HeadingActionMargin}" VerticalAlignment="Center" Click="OpenSettings_Click" ToolTip="{ui:Tr 'Open the list of installed apps in Windows Settings'}" />
-                <TextBlock Text="{ui:Tr 'Apps &amp; games'}" Style="{StaticResource H1}" />
+                <Button x:Name="Act" Style="{StaticResource Danger}" DockPanel.Dock="Right" MinWidth="130" VerticalAlignment="Center" Margin="10,0,0,0" Click="Act_Click" ToolTipService.ShowOnDisabled="True" />
+                <c:OverflowGroup DockPanel.Dock="Right" x:Name="Tools" Strip="True" ReserveWidth="260" Label="{ui:Tr 'Actions'}" MenuTip="{ui:Tr 'What can be done with what is chosen'}">
+                    <Button x:Name="InExplore" Style="{StaticResource StripButton}" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Show in Explore'}" Click="InExplore_Click" />
+                    <Button x:Name="InFileExplorer" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolderOpen}" Content="{ui:Tr 'Open in File Explorer'}" Click="InFileExplorer_Click" />
+                    <Button x:Name="InSettings" Style="{StaticResource StripButton}" Tag="{DynamicResource IcOpenExternal}" Content="{ui:Tr 'Windows app settings'}" Click="OpenSettings_Click"
+                            ToolTip="{ui:Tr 'Open the list of installed apps in Windows Settings'}" />
+                </c:OverflowGroup>
+                <c:ChosenCard x:Name="Card" Margin="0,0,12,0" />
             </DockPanel>
-            <DockPanel Margin="0,6,0,0">
-                <TextBlock Text="{ui:Tr 'Install location'}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                <c:LocationFilter x:Name="Locations" Changed="Locations_Changed" Margin="0,0,8,0" />
-                <Button x:Name="MeasureLocations" DockPanel.Dock="Right" Content="{ui:Tr 'Measure app sizes'}" ToolTip="{ui:Tr 'Scan the selected locations to measure installed apps on disk.'}" Click="MeasureLocations_Click" Visibility="Collapsed" Margin="8,0,0,0" />
-                <TextBlock x:Name="Subtitle" Style="{StaticResource Sub}" VerticalAlignment="Center" TextWrapping="NoWrap"
-                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
-            </DockPanel>
-        </StackPanel>
-        <c:SectionGrid Grid.Row="1" Grid.RowSpan="3" Section="apps" Labels="Filters|Apps and games" FillIndex="1" Margin="0,16,0,0"
-                       KeyboardNavigation.TabNavigation="Local">
-        <StackPanel KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="0">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <c:SearchBox x:Name="Search" Tag="{ui:Tr 'Search by name or publisher…'}" AutomationProperties.Name="{ui:Tr 'Search apps by name or publisher'}" FilterChanged="Filter_Changed" />
-            <!-- which kind: games are told apart by the store or launcher that installed them -->
-            <Border Grid.Column="1" Style="{StaticResource SegmentHost}" Margin="12,0,0,0">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton x:Name="KindAll" Style="{StaticResource Segment}" GroupName="kind" IsChecked="True" Content="{ui:Tr 'All'}" Checked="Filter_Changed" />
-                    <RadioButton x:Name="KindApps" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Apps'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Show installed programs. Games and Microsoft Store apps have separate filters.'}" />
-                    <RadioButton x:Name="KindGames" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Games'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Games from Steam, Battle.net, Epic, GOG, EA, Ubisoft Connect, Riot and the Xbox app'}" />
-                    <RadioButton x:Name="KindStore" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Store'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Apps from the Microsoft Store'}" />
-                </StackPanel>
-            </Border>
-        </Grid>
-        <c:ActiveFilterBar x:Name="ActiveFilters" Margin="0,6,0,0" />
-        </StackPanel>
-        <Border Style="{StaticResource Card}" Padding="0">
-            <ListView x:Name="List" SelectionMode="Single" MouseDoubleClick="List_MouseDoubleClick"
-                      KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
-                <!-- Tab through the sort headings, then enter the rows as a single stop. -->
-                <ListView.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <VirtualizingStackPanel KeyboardNavigation.TabNavigation="Once" />
-                    </ItemsPanelTemplate>
-                </ListView.ItemsPanel>
-                <ListView.View>
-                    <GridView>
-                        <GridView.ColumnHeaderContainerStyle>
-                            <Style TargetType="GridViewColumnHeader" BasedOn="{StaticResource {x:Type GridViewColumnHeader}}">
-                                <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusMark}" />
-                                <EventSetter Event="Loaded" Handler="SortHeader_Loaded" />
-                                <EventSetter Event="PreviewKeyDown" Handler="SortHeader_PreviewKeyDown" />
-                            </Style>
-                        </GridView.ColumnHeaderContainerStyle>
-                        <GridViewColumn x:Name="AppColumn" Header="{ui:Tr 'App'}" Width="320">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="2,4">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="36" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <!-- the app's own icon when it has one; otherwise its initial on a colour of its own -->
-                                        <Grid Width="28" Height="28" HorizontalAlignment="Left">
-                                            <Border CornerRadius="{DynamicResource Radius7}" Background="{Binding AvatarBrush}" Visibility="{Binding AvatarVisibility}">
-                                                <TextBlock Text="{Binding Initial}" Foreground="White" FontWeight="SemiBold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Border>
-                                            <Image Source="{Binding Icon}" Width="24" Height="24" RenderOptions.BitmapScalingMode="HighQuality" />
-                                        </Grid>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding Publisher}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </Grid>
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn x:Name="BarColumn" Header="{ui:Tr 'Size Proportion'}" Width="128">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <!-- compared with the largest app; grey when the size is only Windows' estimate -->
-                                    <c:FolderShareBar Height="16" TotalFraction="{Binding Proportion}" Fill="{Binding BarBrush}" />
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" Width="96">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <StackPanel HorizontalAlignment="Right" ToolTip="{Binding SizeTip}" Background="Transparent">
-                                        <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{Binding SizeBrush}" />
-                                        <TextBlock Text="{Binding SizeNote}" Visibility="{Binding NoteVisibility}" Style="{StaticResource Caption}" HorizontalAlignment="Right" FontSize="10.5" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn x:Name="VersionColumn" Header="{ui:Tr 'Version'}" Width="110">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Version}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn x:Name="InstalledColumn" Header="{ui:Tr 'Installed'}" Width="96">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Installed}" Foreground="{DynamicResource Text2}" />
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <GridViewColumn x:Name="LocationColumn" Header="{ui:Tr 'Location'}" Width="300">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Folder}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Folder}" />
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                        <!-- both buttons and the list's cell margins (6 each side): narrower cut "Open folder" off on the left -->
-                        <GridViewColumn x:Name="ActionsColumn" Header="" Width="196">
-                            <GridViewColumn.CellTemplate>
-                                <DataTemplate>
-                                    <!-- on every row, so quiet: outlines only -->
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Button Content="{ui:Tr 'Open folder'}" Style="{StaticResource Quiet}" Margin="0,0,6,0" Click="Folder_Click" IsEnabled="{Binding HasFolder}" ToolTip="{Binding FolderTip}" ToolTipService.ShowOnDisabled="True" />
-                                        <Button Content="{ui:Tr 'Uninstall'}" Style="{StaticResource RowDanger}" Click="Uninstall_Click" IsEnabled="{Binding CanUninstall}"
-                                                ToolTip="{Binding UninstallTip}" ToolTipService.ShowOnDisabled="True" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </GridViewColumn.CellTemplate>
-                        </GridViewColumn>
-                    </GridView>
-                </ListView.View>
-            </ListView>
         </Border>
-        </c:SectionGrid>
-    </Grid>
+        <c:TwoPanes x:Name="Panes" Key="apps" Labels="Apps and games|Charts" Usual="0.5" LeastList="480" SidePlain="True">
+            <c:TwoPanes.List>
+                <Grid>
+                    <DockPanel x:Name="Listing">
+                        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                            <c:OneLine>
+                                <!-- which kind: games are told apart by the store or launcher that installed them -->
+                                <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                    <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
+                                        <RadioButton x:Name="KindAll" Style="{StaticResource Segment}" GroupName="kind" IsChecked="True" Content="{ui:Tr 'All'}" Checked="Filter_Changed" />
+                                        <RadioButton x:Name="KindApps" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Apps'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Show installed programs. Games and Microsoft Store apps have separate filters.'}" />
+                                        <RadioButton x:Name="KindGames" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Games'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Games from Steam, Battle.net, Epic, GOG, EA, Ubisoft Connect, Riot and the Xbox app'}" />
+                                        <RadioButton x:Name="KindStore" Style="{StaticResource Segment}" GroupName="kind" Content="{ui:Tr 'Store'}" Checked="Filter_Changed" ToolTip="{ui:Tr 'Apps from the Microsoft Store'}" />
+                                    </StackPanel>
+                                </Border>
+                                <Button x:Name="ColumnsButton" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                                        ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                            </c:OneLine>
+                        </c:ListTop>
+                        <c:ListFoot>
+                            <c:OneLine>
+                                <TextBlock x:Name="Found" Style="{StaticResource ListFact}" />
+                                <Button x:Name="MeasureLocations" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Measure app sizes'}"
+                                        Click="MeasureLocations_Click" />
+                            </c:OneLine>
+                        </c:ListFoot>
+                        <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+                        <Grid>
+                            <c:RowList x:Name="List" SelectionMode="Single" ItemContainerStyle="{StaticResource ReasonRow}" AutomationProperties.Name="{ui:Tr 'Apps and games'}"
+                                      SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_MouseDoubleClick" PreviewKeyDown="List_KeyDown" ContextMenuOpening="List_ContextMenuOpening"
+                                      KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="1">
+                                <!-- Tab through the sort headings, then enter the rows as a single stop. -->
+                                <c:RowList.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <VirtualizingStackPanel KeyboardNavigation.TabNavigation="Once" />
+                                    </ItemsPanelTemplate>
+                                </c:RowList.ItemsPanel>
+                                <c:RowList.View>
+                                    <GridView>
+                                        <GridView.ColumnHeaderContainerStyle>
+                                            <Style TargetType="GridViewColumnHeader" BasedOn="{StaticResource {x:Type GridViewColumnHeader}}">
+                                                <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusMark}" />
+                                                <EventSetter Event="Loaded" Handler="SortHeader_Loaded" />
+                                                <EventSetter Event="PreviewKeyDown" Handler="SortHeader_PreviewKeyDown" />
+                                            </Style>
+                                        </GridView.ColumnHeaderContainerStyle>
+                                        <GridViewColumn x:Name="AppColumn" Header="{ui:Tr 'App'}" Width="230">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel>
+                                                        <ContentPresenter DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource AppSign}" Margin="0,-1,8,-3" />
+                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="BarColumn" Header="{ui:Tr 'Size proportion'}" Width="128">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <!-- compared with the largest app; grey when the size is only Windows' estimate -->
+                                                    <c:FolderShareBar Height="14" TotalFraction="{Binding Proportion}" Fill="{Binding BarBrush}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" TextAlignment="Right" ToolTip="{Binding SizeTip}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="PublisherColumn" Header="{ui:Tr 'Publisher'}" Width="130">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><TextBlock Text="{Binding Publisher}" Style="{StaticResource Quietly}" ToolTip="{Binding Publisher}" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="VersionColumn" Header="{ui:Tr 'Version'}" Width="110">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><TextBlock Text="{Binding Version}" Style="{StaticResource Quietly}" ToolTip="{Binding Version}" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="InstalledColumn" Header="{ui:Tr 'Installed'}" Width="96">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><TextBlock Text="{Binding Installed}" Style="{StaticResource Quietly}" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="104">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><TextBlock Text="{Binding Changed}" Style="{StaticResource Quietly}" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ActionsColumn" Header="{ui:Tr 'Action'}" Width="104">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{ui:Tr 'Uninstall…'}" Style="{StaticResource RowChip}" Click="Uninstall_Click"
+                                                            IsEnabled="{Binding CanUninstall}" ToolTip="{Binding UninstallTip}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="LocationColumn" Header="{ui:Tr 'Location'}" Width="220">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><c:PathText Ink="Text2" Path="{Binding Folder, Mode=OneWay}" ToolTip="{Binding Folder}" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </c:RowList.View>
+                            </c:RowList>
+                            <c:NoMatches x:Name="Empty" />
+                        </Grid>
+                    </DockPanel>
+                    <!-- without the pane at the right: what an uninstall left behind, in the list's place -->
+                    <Border x:Name="OverList" Background="{DynamicResource CardBg}" Visibility="Collapsed" />
+                </Grid>
+            </c:TwoPanes.List>
+            <c:TwoPanes.Side>
+                <DockPanel>
+                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
+                    <c:Pane x:Name="BelowPane" DockPanel.Dock="Bottom" Margin="0,2,0,0">
+                        <Grid x:Name="Below">
+                            <StackPanel x:Name="Chosen" Visibility="Collapsed" Margin="0,0,0,10">
+                                <Border Style="{StaticResource PaneHead}">
+                                    <c:OneLine>
+                                        <ContentPresenter x:Name="ChosenSign" ContentTemplate="{StaticResource AppSign}" VerticalAlignment="Center" Margin="0,1,8,0" />
+                                        <TextBlock x:Name="ChosenName" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                                        <TextBlock x:Name="ChosenSize" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                        <TextBlock x:Name="ChosenShare" c:OneLine.Drop="1" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                        <TextBlock x:Name="ChosenKind" c:OneLine.Drop="2" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                        <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close (Esc)'}" Click="CloseChosen_Click" />
+                                    </c:OneLine>
+                                </Border>
+                                <Grid x:Name="Facts" Margin="14,0,12,0" />
+                            </StackPanel>
+                            <v:AppLeftovers x:Name="Left" Visibility="Collapsed" MaxHeight="330" />
+                        </Grid>
+                    </c:Pane>
+                    <c:Pane>
+                        <Grid>
+                            <c:MapPane x:Name="Map" Page="apps" Title="{ui:Tr 'Where your apps are'}" />
+                            <c:EmptyState x:Name="NoMap" Margin="20">
+                                <ContentControl Style="{StaticResource EmptySign}" Tag="{DynamicResource IcTreemap}" />
+                                <TextBlock Style="{StaticResource EmptyTitle}" Text="{ui:Tr 'No sizes measured yet'}" />
+                                <Button x:Name="MeasureHere" Style="{StaticResource Primary}" Content="{ui:Tr 'Measure app sizes'}" Click="MeasureHere_Click" HorizontalAlignment="Center" Margin="0,18,0,0" />
+                            </c:EmptyState>
+                        </Grid>
+                    </c:Pane>
+                </DockPanel>
+            </c:TwoPanes.Side>
+        </c:TwoPanes>
+    </DockPanel>
 </UserControl>

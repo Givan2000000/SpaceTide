@@ -53,6 +53,13 @@ namespace Spacetide.UI.Controls
             _cutShare = Math.Max(1, total / 16);
             _minShare = Math.Max(1, total / 300);
             Cut(Root, 0, -1, now);
+            // Many similarly sized folders can all fall below the cutoff. In that
+            // case show the largest non-empty entries, still bounded by MaxDots.
+            if (_dots.Count == 0 && _minShare > 1)
+            {
+                _minShare = 1;
+                Cut(Root, 0, -1, now);
+            }
             if (_dots.Count == 0) return;
             _dots.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));   // the small ones drawn last, on top
 
@@ -66,12 +73,12 @@ namespace Spacetide.UI.Controls
             double logNew = Math.Log(NewestDays), logOld = Math.Log(span);
             double lo = Math.Log(Math.Max(1, least) * 0.7), hi = Math.Log(Math.Max(2, most) * 1.25);
             double rMax = Math.Max(10, Math.Min(34, Math.Min(_plot.Width, _plot.Height) / 13)) * (Detail == 0 ? 0.7 : Detail == 2 ? 1.4 : 1);
-            var inner = new Rect(_plot.X + 12, _plot.Y + 8, Math.Max(1, _plot.Width - 24), Math.Max(1, _plot.Height - 16));
+            var inner = new Rect(_plot.X + 12, _plot.Y + 8, Math.Max(1, _plot.Width - 13 - Math.Max(11, rMax)), Math.Max(1, _plot.Height - 16));   // the largest circle has room at the newest date
             double X(double days) => inner.Right - (Math.Log(Math.Max(NewestDays, Math.Min(span, days))) - logNew) / (logOld - logNew) * inner.Width;
             double Y(double bytes) => inner.Bottom - (Math.Log(bytes) - lo) / (hi - lo) * inner.Height;
 
             foreach (var a in Ages)
-                if (a.Days <= span) _across.Add(new Tick { At = X(a.Days), Text = a.Text });
+                if (a.Days <= span) _across.Add(new Tick { At = X(a.Days), Text = Words.Get(a.Text) });
             double step = Format.DecimalUnits ? 1000 : 1024;
             // round amounts of each unit (1, 2, 5, 10 ... 500 KB, MB, GB...), as many as have room for their figures
             string[] units = { "KB", "MB", "GB", "TB", "PB" };
@@ -93,12 +100,15 @@ namespace Spacetide.UI.Controls
                 double r = Math.Max(4, Math.Sqrt(d.Bytes / (double)most) * rMax);
                 double cx = X(d.Days), cy = Y(d.Bytes);
                 uint color = Visuals.NodeColor(Tree, d.Node, Mode, d.Branch, 0, now, Palette);
-                string where = Tree.Parent[d.Node] == Root ? "" : " in " + Within(Tree.Parent[d.Node]);
+                string where = Tree.Parent[d.Node] == Root ? null : Within(Tree.Parent[d.Node]);
+                string age = Tree.Modified[d.Node] > 0 ? Words.Age(Tree.Modified[d.Node]) : null;
                 Cells.Add(new Cell
                 {
                     Node = d.Node, Parent = Root, Box = new Rect(cx - r, cy - r, 2 * r, 2 * r), Round = true, Bytes = d.Bytes,
                     Color = (color & 0x00FFFFFFu) | 0xDC000000u,
-                    Note = (Tree.Modified[d.Node] > 0 ? "last changed " + Format.Age(Tree.Modified[d.Node]) : "no date") + where,
+                    Note = where == null
+                        ? age != null ? string.Format(Words.Get("last changed {0}"), age) : Words.Get("no date")
+                        : age != null ? string.Format(Words.Get("last changed {0} in {1}"), age, where) : string.Format(Words.Get("no date in {0}"), where),
                 });
                 _labelled.Add(Cells.Count - 1);
             }
@@ -153,19 +163,36 @@ namespace Spacetide.UI.Controls
             foreach (var t in _across)
             {
                 dc.DrawRectangle(LineBrush, null, new Rect(Snap(t.At), _plot.Y, Px, _plot.Height));
-                var ft = Text(t.Text, 10.5, Theme.Muted);
+                var ft = Text(t.Text, 11, Theme.Muted);
                 double x = Math.Max(_plot.X, Math.Min(_plot.Right - ft.Width, t.At - ft.Width / 2));
                 if (x + ft.Width > lastLeft - 8) continue;   // no room beside the mark before it
-                dc.DrawText(ft, new Point(x, _plot.Bottom + 5));
+                dc.Write(ft, new Point(x, _plot.Bottom + 5));
                 lastLeft = x;
             }
             foreach (var t in _up)
             {
                 dc.DrawRectangle(LineBrush, null, new Rect(_plot.X, Snap(t.At), _plot.Width, Px));
-                var ft = Text(t.Text, 10.5, Theme.Muted);
-                dc.DrawText(ft, new Point(_plot.X - ft.Width - 6, t.At - ft.Height / 2));
+                var ft = Text(t.Text, 11, Theme.Muted);
+                dc.Write(ft, new Point(_plot.X - ft.Width - 6, t.At - ft.Height / 2));
             }
             dc.DrawRectangle(LineBrush, null, new Rect(_plot.X, Snap(_plot.Bottom), _plot.Width, Px));
+        }
+
+        /// <summary>Whether a place in a dot is hidden by none drawn after it, on top of it, and by no name.</summary>
+        /// <param name="taken">the dots in the order they are drawn, then the names written so far</param>
+        internal static bool Free(Rect place, List<Rect> taken, int dot, int dots)
+        {
+            for (int i = dot + 1; i < taken.Count; i++)
+            {
+                var t = taken[i];
+                if (!t.IntersectsWith(place)) continue;
+                if (i >= dots) return false;
+                // round: as near as its radius
+                double r = t.Width / 2, x = t.X + r, y = t.Y + r;
+                double dx = Math.Max(0, Math.Max(place.X - x, x - place.Right)), dy = Math.Max(0, Math.Max(place.Y - y, y - place.Bottom));
+                if (dx * dx + dy * dy <= r * r * 1.001) return false;
+            }
+            return true;
         }
 
         protected override void DrawOver(DrawingContext dc)
@@ -175,38 +202,43 @@ namespace Spacetide.UI.Controls
             // a name inside every dot it fits in; beside the largest of the others, where it covers no dot and no name
             var taken = new List<Rect>();
             foreach (int i in _labelled) taken.Add(Cells[i].Box);
-            int beside = 12;
-            foreach (int i in _labelled)
+            int beside = 24;
+            for (int n = 0; n < _labelled.Count; n++)
             {
-                var c = Cells[i];
+                var c = Cells[_labelled[n]];
                 double r = c.Box.Width / 2, cx = c.Box.X + r, cy = c.Box.Y + r;
-                bool light = IsLight(c.Color);
-                var ft = Line(NameOf(c.Node), 11, light ? OnLight : OnDark, 2 * r - 8, semibold: true);
-                var whole = Text(NameOf(c.Node), 11, Ink);
-                if (r >= 14 && (ft.Width >= whole.Width - 0.5 || ft.Width >= 40))
+                var ft = Line(NameOf(c.Node), 12, Theme.LettersOn(c.Color), 2 * r - 8, semibold: true);
+                var whole = Text(NameOf(c.Node), 12, Ink);
+                bool wide = r >= 14 && (ft.Width >= whole.Width - 0.5 || ft.Width >= 40);
+                if (wide)
                 {
                     var at = new Rect(cx - ft.Width / 2, cy - ft.Height / 2, ft.Width, ft.Height);
-                    dc.DrawText(ft, at.Location);
-                    continue;   // (its own dot is taken already)
+                    if (Free(at, taken, n, _labelled.Count))
+                    {
+                        dc.Write(ft, at.Location);
+                        taken.Add(at);
+                        continue;
+                    }
                 }
-                if (beside <= 0) continue;
-                var name = Line(NameOf(c.Node), 11, Ink, 130);
-                foreach (var at in new[]
+                if (!wide && beside <= 0) continue;
+                var name = Line(NameOf(c.Node), 12, Ink, 130);
+                foreach (var (edge, at) in new[]
                 {
-                    new Rect(cx + r + 4, cy - name.Height / 2, name.Width, name.Height),
-                    new Rect(cx - r - 4 - name.Width, cy - name.Height / 2, name.Width, name.Height),
-                    new Rect(cx - name.Width / 2, cy - r - name.Height - 1, name.Width, name.Height),
-                    new Rect(cx - name.Width / 2, cy + r + 1, name.Width, name.Height),
+                    (new Rect(cx + r, cy, 0, 0), new Rect(cx + r + 4, cy - name.Height / 2, name.Width, name.Height)),
+                    (new Rect(cx - r, cy, 0, 0), new Rect(cx - r - 4 - name.Width, cy - name.Height / 2, name.Width, name.Height)),
+                    (new Rect(cx, cy - r, 0, 0), new Rect(cx - name.Width / 2, cy - r - name.Height - 1, name.Width, name.Height)),
+                    (new Rect(cx, cy + r, 0, 0), new Rect(cx - name.Width / 2, cy + r + 1, name.Width, name.Height)),
                 })
                 {
+                    if (!Free(edge, taken, n, _labelled.Count)) continue;   // (another dot lies over it here: the name would be read as that one's)
                     if (at.X < _plot.X || at.Right > ActualWidth - 2 || at.Y < HeadH || at.Bottom > _plot.Bottom) continue;
                     bool free = true;
                     foreach (var t in taken)
                         if (t != c.Box && t.IntersectsWith(at)) { free = false; break; }
                     if (!free) continue;
-                    dc.DrawText(name, at.Location);
+                    dc.Write(name, at.Location);
                     taken.Add(at);
-                    beside--;
+                    if (!wide) beside--;   // (one whose own place is hidden takes none from the small ones)
                     break;
                 }
             }

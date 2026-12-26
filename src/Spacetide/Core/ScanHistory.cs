@@ -135,8 +135,8 @@ namespace Spacetide.Core
         internal static string Summary(FileTree tree)
         {
             var text = new StringBuilder(Format.ScanName(tree.ScanMethod)).Append(". ")
-                .AppendFormat("{0:N0} files, {1:N0} folders, {2} on disk", tree.Files[tree.Root], tree.Dirs[tree.Root], Format.Bytes(tree.Alloc[tree.Root]));
-            if (tree.DeniedCount > 0) text.AppendFormat(", {0:N0} unreadable", tree.DeniedCount);
+                .AppendFormat("{0:N0} files in {1:N0} folders, {2} on disk", tree.Files[tree.Root], tree.Dirs[tree.Root], Format.Bytes(tree.Alloc[tree.Root]));
+            if (tree.DeniedCount > 0) text.AppendFormat(". {0:N0} folders could not be read", tree.DeniedCount);
             if (tree.MissingParts.Length > 0) text.AppendLine().Append("Unavailable: ").Append(string.Join(", ", tree.MissingParts));
             if (tree.DriveTimes != null)
                 foreach (var drive in tree.DriveTimes) text.AppendLine().Append(drive.Drive).Append("  ").Append(Format.Duration(drive.Elapsed));
@@ -152,41 +152,74 @@ namespace Spacetide.Core
             public string Kind, Target, Status, Detail;
         }
 
+        static void ReadEntry(BinaryReader reader, Entry entry, bool importing = false)
+        {
+            entry.Start = new DateTime(reader.ReadInt64(), DateTimeKind.Utc).ToLocalTime();
+            entry.Kind = reader.ReadString();
+            entry.Target = reader.ReadString();
+            if (importing && reader.BaseStream.Position == reader.BaseStream.Length) return; // stopped after the start record
+            var duration = TimeSpan.FromTicks(reader.ReadInt64());
+            string status = reader.ReadString();
+            entry.Detail = reader.ReadString();
+            entry.Duration = duration;
+            entry.Status = status;
+        }
+
+        // The name identifies one run, even when two copies scanned the same drive at the same time.
+        internal static bool ValidForImport(Stream stream, string name)
+        {
+            using var reader = new BinaryReader(stream, new UTF8Encoding(false, true), true);
+            var entry = new Entry();
+            ReadEntry(reader, entry, importing: true);
+            if (string.IsNullOrEmpty(entry.Kind) || entry.Duration < TimeSpan.Zero || stream.Position != stream.Length) return false;
+            string prefix = entry.Start.ToUniversalTime().ToString("yyyyMMddHHmmssfffffff", CultureInfo.InvariantCulture);
+            if (entry.Kind == "Earlier saved scan")
+                return new[] { ScanSet.FileKey(entry.Target), ScanSet.ShortKey(entry.Target) }
+                    .Any(key => name.Equals(prefix + "-saved-" + key + ".run", StringComparison.OrdinalIgnoreCase));
+            string suffix = entry.Kind == Scheduled ? "-scheduled.run" : ".run";
+            return name.Length == prefix.Length + 33 + suffix.Length && name.StartsWith(prefix + "-", StringComparison.Ordinal) &&
+                name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(name.Substring(prefix.Length + 1, 32), "N", out _);
+        }
+
         internal static List<Entry> Read(int skip, int take, bool scheduledOnly = false)
         {
-            var rows = new List<Entry>();
             IncludeSavedScans();
-            foreach (string path in Directory.EnumerateFiles(Folder, scheduledOnly ? "*-scheduled.run" : "*.run").OrderByDescending(s => s, StringComparer.Ordinal).Skip(skip).Take(take))
+            var files = Directory.EnumerateFiles(Folder, scheduledOnly ? "*-scheduled.run" : "*.run").OrderByDescending(s => s, StringComparer.Ordinal).Skip(skip).Take(take).ToArray();
+            var rows = new Entry[files.Length];
+            Parallel.For(0, files.Length, i => rows[i] = ReadFile(files[i]));
+            return rows.Where(row => row != null).ToList();
+        }
+
+        static Entry ReadFile(string path)
+        {
+            bool running = false;
+            FileStream Open()
             {
-                bool running = false;
-                FileStream Open()
-                {
-                    try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
-                    catch (IOException) { running = true; return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
-                }
-                using var stream = Open();
-                using var reader = new BinaryReader(stream);
-                var entry = new Entry();
-                try
-                {
-                    entry.Start = new DateTime(reader.ReadInt64(), DateTimeKind.Utc).ToLocalTime();
-                    entry.Kind = reader.ReadString();
-                    entry.Target = reader.ReadString();
-                    var duration = TimeSpan.FromTicks(reader.ReadInt64());
-                    string status = reader.ReadString();
-                    entry.Detail = reader.ReadString();
-                    entry.Duration = duration;
-                    entry.Status = status;
-                }
-                catch (EndOfStreamException)
-                {
-                    entry.Status = running ? "Running" : "Interrupted";
-                }
-                catch (Exception ex) when (ex is IOException || ex is FormatException || ex is ArgumentOutOfRangeException)
-                { entry.Status = "Unreadable"; entry.Detail = "This history record is damaged."; }
-                rows.Add(entry);
+                try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
+                catch (IOException) { running = true; return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
             }
-            return rows;
+            // One record that cannot be opened or read must not take the others with it. Its name has its time.
+            var entry = new Entry();
+            bool open = false;
+            try
+            {
+                using var stream = Open();
+                open = true;
+                using var reader = new BinaryReader(stream);
+                ReadEntry(reader, entry);
+                return entry;
+            }
+            catch (EndOfStreamException)
+            {
+                entry.Status = running ? "Running" : "Interrupted";
+            }
+            catch (FileNotFoundException) { return null; }   // deleted just now
+            catch (Exception ex) when (StorageError(ex) || ex is FormatException || ex is ArgumentOutOfRangeException)
+            { entry.Status = "Unreadable"; entry.Detail = open ? "This history record is damaged." : ex.Message; }
+            string name = Path.GetFileName(path);
+            if (name.Length > 21 && DateTime.TryParseExact(name.Substring(0, 21), "yyyyMMddHHmmssfffffff", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var start)) entry.Start = start;
+            return entry;
         }
     }
 }

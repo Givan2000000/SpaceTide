@@ -3,77 +3,164 @@
              xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:Spacetide.UI.Controls">
     <!-- the list of picked files and folders: one for every page that does something with such a list -->
-    <Border Style="{StaticResource Card}" Padding="0">
+    <DockPanel>
+        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+            <c:OneLine x:Name="ListTools">
+                <Button x:Name="BackToList" Style="{StaticResource BackToList}" Click="BackToList_Click" Visibility="Collapsed" />
+                <TextBlock x:Name="ResultsTitle" Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Results'}" c:OneLine.Drop="1" Visibility="{Binding Visibility, ElementName=DoneTitle}" />
+                <TextBlock x:Name="DoneTitle" Style="{StaticResource ListFact}" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Visibility="Collapsed" />
+                <StackPanel x:Name="HeadTools" c:OneLine.Flat="True" Orientation="Horizontal" />
+                <Button x:Name="ColumnsButton" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}" Visibility="Collapsed"
+                        ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                <!-- what was not done as asked; a click leaves only that in the results.  (Where there is no room, the first groups say it.) -->
+                <Button x:Name="Trouble" c:OneLine.Drop="3" Style="{StaticResource Chip}"
+                        ToolTip="{ui:Tr 'List only these, with the reason for each'}" Click="Trouble_Click" HorizontalAlignment="Right" Visibility="Collapsed" />
+            </c:OneLine>
+        </c:ListTop>
+        <c:ListFoot x:Name="Foot">
+            <c:OneLine>
+                <TextBlock x:Name="Status" Style="{StaticResource ListFact}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <TextBlock x:Name="SizeNow" c:OneLine.Drop="1" Style="{StaticResource ListFact}" />
+                <c:Took x:Name="Spent" c:OneLine.Drop="2" VerticalAlignment="Center" />
+                <Button x:Name="ClearList" HorizontalAlignment="Right" Style="{StaticResource ClearList}" Click="ClearList_Click" />
+                <Button x:Name="SelectNone" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Select none'}"
+                        ToolTip="{ui:Tr 'With nothing selected, every item shown is included.'}" Click="SelectNone_Click" />
+            </c:OneLine>
+        </c:ListFoot>
+        <c:ActiveFilterBar x:Name="Filtered" DockPanel.Dock="Top" />
+        <TextBlock x:Name="Said" DockPanel.Dock="Top" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" Margin="21,0,12,8" Visibility="Collapsed" />
         <Grid>
-            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-            <DockPanel x:Name="ListTools" Margin="12,10">
-                <Button Style="{StaticResource AddItems}" Click="Add_Click" />
-                <c:QueueFilters x:Name="QueueTools" Visibility="{Binding Visibility, ElementName=Files}" />
-            </DockPanel>
-            <ListView x:Name="Files" Grid.Row="1" SelectionMode="Extended" SelectionChanged="Selection_Changed"
-                      Visibility="Collapsed" Template="{StaticResource ToolListTemplate}">
+            <Grid x:Name="Listed">
+                <c:RangeList x:Name="Files" Visibility="Collapsed" ItemContainerStyle="{StaticResource BarRow}">
+                    <c:RangeList.View>
+                        <GridView>
+                            <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DockPanel>
+                                            <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                            <DockPanel HorizontalAlignment="Left">
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding Tag}" Margin="8,0,0,0" ui:Visuals.Ink="{Binding TagInk}" />
+                                                <c:NameText NameOfItem="{Binding Name}" ToolTip="{Binding Path}" />
+                                            </DockPanel>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="66">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Files}" Foreground="{DynamicResource Text2}" TextAlignment="Right" ToolTip="{Binding Contents}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="110">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Changed}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="FolderColumn" Header="{ui:Tr 'Folder'}" Width="220">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <c:PathText Ink="Text2" Path="{Binding Folder, Mode=OneWay}" ToolTip="{Binding Path}" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </c:RangeList.View>
+                </c:RangeList>
+                <c:NoMatches x:Name="Empty" />
+                <Grid x:Name="DropArea" Margin="8,2,8,8" Background="Transparent">
+                    <Rectangle Stroke="{DynamicResource BorderBrush}" StrokeDashArray="3,3" RadiusX="6" RadiusY="6" SnapsToDevicePixels="True" />
+                    <c:EmptyState x:Name="EmptyPreview" Margin="16,8">
+                        <ContentControl Style="{StaticResource EmptySign}" Tag="{Binding Tag, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                        <TextBlock x:Name="EmptyHeading" Style="{StaticResource EmptyTitle}" />
+                        <TextBlock x:Name="EmptyWords" Style="{StaticResource EmptyText}" />
+                        <TextBlock Style="{StaticResource DropHint}" Foreground="{DynamicResource Text}" Margin="0,26,0,0" />
+                        <TextBlock x:Name="EmptyMore" Style="{StaticResource EmptyText}" />
+                    </c:EmptyState>
+                </Grid>
+            </Grid>
+            <!-- what a run did with each item, in the list's place until the person goes on -->
+            <ListView x:Name="Done" Visibility="Collapsed" MouseLeftButtonUp="Done_Click" PreviewKeyDown="Done_KeyDown"
+                      IsVisibleChanged="Done_IsVisibleChanged">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Heading}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource Elevated}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ListView.ItemContainerStyle>
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="205">
+                        <GridViewColumn x:Name="ItemColumn" Header="{ui:Tr 'Name'}" Width="240">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <DockPanel Margin="4,3">
-                                        <Path DockPanel.Dock="Left" Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0"
-                                              Fill="{DynamicResource Accent2}">
-                                            <Path.Style>
-                                                <Style TargetType="Path">
-                                                    <Setter Property="Data" Value="{DynamicResource IcFile}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsFolder}" Value="True">
-                                                            <Setter Property="Data" Value="{DynamicResource IcFolder}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Path.Style>
-                                        </Path>
-                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                    <DockPanel>
+                                        <Path x:Name="Arrow" DockPanel.Dock="Left" Style="{x:Static ui:Reading.Shapes}" Data="{Binding Sign}" Width="9" Height="9" Stretch="Uniform"
+                                              Fill="{DynamicResource Text2}" Margin="3,1,10,-1" Visibility="Collapsed" />
+                                        <c:ItemIcon x:Name="Icon" DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                        <Grid>
+                                            <TextBlock x:Name="Title" Text="{Binding Name}" ToolTip="{Binding Name}" FontWeight="SemiBold" ui:Visuals.Ink="{Binding TitleInk}" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
+                                            <c:NameText x:Name="Words" NameOfItem="{Binding Name}" ToolTip="{Binding Path}" />
+                                        </Grid>
                                     </DockPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Heading}" Value="True">
+                                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="Title" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="Words" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn x:Name="PathColumn" Header="{ui:Tr 'Path'}" Width="250">
+                        <GridViewColumn x:Name="AmountColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Path}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                    <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" Width="100">
+                        <GridViewColumn x:Name="ResultColumn" Header="{ui:Tr 'Result'}" Width="150">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Size}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                    <DockPanel>
+                                        <Path x:Name="Sign" DockPanel.Dock="Left" Data="{Binding Sign}" Width="11" Height="11" Stretch="Uniform" ui:Visuals.Ink="{Binding Ink}" Margin="0,0,8,0" />
+                                        <TextBlock x:Name="Word" Text="{Binding Word}" ui:Visuals.Ink="{Binding Ink}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Heading}" Value="True">
+                                            <Setter TargetName="Sign" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="Word" Property="Foreground" Value="{DynamicResource Text2}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn x:Name="ContentsColumn" Header="{ui:Tr 'Contents'}" Width="192">
+                        <GridViewColumn x:Name="PlaceColumn" Width="220">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding Contents}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis"
-                                               ToolTip="{Binding Contents}" />
+                                    <c:PathText Ink="Text2" Path="{Binding Folder, Mode=OneWay}" ToolTip="{Binding Path}" />
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
                     </GridView>
                 </ListView.View>
             </ListView>
-            <TextBlock x:Name="Empty" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12"
-                       Style="{StaticResource Sub}" TextWrapping="Wrap" TextAlignment="Center" IsHitTestVisible="False" />
-            <StackPanel x:Name="EmptyPreview" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8">
-                <TextBlock x:Name="EmptyHeading" Style="{StaticResource H2}" TextAlignment="Center" />
-                <TextBlock Style="{StaticResource DropHint}" />
-            </StackPanel>
-            <Border Grid.Row="2" Padding="12,5" BorderBrush="{DynamicResource CardLine}" BorderThickness="0,1,0,0"
-                    Visibility="{Binding Visibility, ElementName=Status}">
-                <DockPanel>
-                    <Button x:Name="ClearList" DockPanel.Dock="Right" Style="{StaticResource ClearList}" Click="ClearList_Click" Margin="8,0,0,0" />
-                    <TextBlock x:Name="Status" Style="{StaticResource ListSummary}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                </DockPanel>
-            </Border>
+            <c:LeftOut x:Name="Missing" />
         </Grid>
-    </Border>
+    </DockPanel>
 </UserControl>

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Spacetide.Core;
 
 namespace Spacetide.UI.Controls
@@ -46,6 +47,15 @@ namespace Spacetide.UI.Controls
             return ramp;
         }
 
+        static int[] FadeRamp(uint colour, double strength, double brightness)
+        {
+            uint deep = Hues.Deep(colour);
+            var ramp = new int[256];
+            for (int i = 0; i < ramp.Length; i++)
+                ramp[i] = (int)Visuals.Shade(Theme.Mix(colour, deep, strength * Math.Pow(i / 255.0, 1.15)), brightness);
+            return ramp;
+        }
+
         // The editable colour chips in Settings use the same lighting as the full-sized tiles.
         internal static unsafe BitmapSource Swatch(uint colour, ChartAppearance appearance)
         {
@@ -56,6 +66,11 @@ namespace Spacetide.UI.Controls
             fixed (int* buf = pixels)
             {
                 if (appearance.Gradient == TileGradient.Flat) FillRect(buf, w, 0, 0, w, h, (int)Visuals.Shade(colour, light.BrightnessShade));
+                else if (appearance.Gradient == TileGradient.Fade)
+                {
+                    var ramp = FadeRamp(colour, strength, light.BrightnessShade);
+                    for (int x = 0; x < w; x += 8) FillRect(buf, w, x, 0, x + 8, h, ramp[Math.Min(255, x * 255 / w)]);
+                }
                 else
                 {
                     var tile = new Rc { Color = colour };
@@ -80,6 +95,7 @@ namespace Spacetide.UI.Controls
         {
             public int Index, X0, Y0, X1, Y1;
             public int Ramp;
+            public bool SeamRight, SeamBottom;   // a line of one pixel to the next tile
         }
 
         /// <summary>What every band of rows paints with: worked out once, then only read.</summary>
@@ -87,8 +103,9 @@ namespace Spacetide.UI.Controls
         {
             public IntPtr Buffer;
             public int Stride, Width, Height, Background;
+            public uint Seam;
             public double Sx, Sy, Strength, Brightness;
-            public bool Flat, ShowNames;
+            public bool Flat, Fade, ShowNames;
             public TreemapLighting Light;
             public NativeScratch<PaintTile> Tiles;
             public List<int[]> Ramps;
@@ -110,8 +127,8 @@ namespace Spacetide.UI.Controls
             int pw = Math.Max(1, (int)Math.Round(ActualWidth * sx)), ph = Math.Max(1, (int)Math.Round(ActualHeight * sy));
             var appearance = Settings.Current.Treemap;
             var light = Settings.Current.TreemapLight;
-            bool gaps = appearance.Gradient == TileGradient.Flat || light.Grid;
-            bool glow = appearance.Gradient == TileGradient.Glow;
+            bool gaps = appearance.Gradient is TileGradient.Flat or TileGradient.Fade || light.Grid;
+            bool glow = appearance.Gradient == TileGradient.Glow || _fade;
             double strength = Strength(appearance.Strength), brightness = light.BrightnessShade;
             var ramps = glow ? new Dictionary<uint, int>() : null;
             var palette = glow ? new List<int[]> { null } : null;
@@ -122,40 +139,43 @@ namespace Spacetide.UI.Controls
             int tileCount = 0;
             for (int i = 0; i < _rects.Count; i++)
             {
-                var rc = _rects[i];
+                var rc = Tinted(i, out int pale);
                 int x0 = Clamp((int)Math.Round(rc.X * sx), 0, pw), x1 = Clamp((int)Math.Round((rc.X + rc.W) * sx), 0, pw);
                 int y0 = Clamp((int)Math.Round(rc.Y * sy), 0, ph), y1 = Clamp((int)Math.Round((rc.Y + rc.H) * sy), 0, ph);
                 if (x1 <= x0 || y1 <= y0) continue;
                 if (!rc.Leaf)
                 {
-                    if (rc.After == i + 1)
+                    if (rc.Head > 0 || rc.After == i + 1)
                         tiles[tileCount++] = new PaintTile { Index = i, X0 = x0, Y0 = y0, X1 = x1, Y1 = y1 };
                     continue;
                 }
-                if (gaps)
-                {
-                    if (x1 - x0 >= 3) x1--;
-                    if (y1 - y0 >= 3) y1--;
-                }
+                // (by its real size: rounded to pixels, some of a thousand equal tiles had a line and others not)
+                bool right = gaps && rc.W * sx >= 4 && x1 - x0 >= 3, bottom = gaps && rc.H * sy >= 4 && y1 - y0 >= 3;
+                if (right) x1--;
+                if (bottom) y1--;
                 int ramp = 0;
-                if (ramps != null && !rc.Unshaded)
+                if (ramps != null && !rc.Unshaded && pale < 8)
                 {
-                    if (!ramps.TryGetValue(rc.Color, out ramp))
+                    uint shades = rc.Color & 0xFFFFFF | (uint)pale << 24;
+                    if (!ramps.TryGetValue(shades, out ramp))
                     {
-                        ramps[rc.Color] = ramp = palette.Count;
-                        palette.Add(GlowRamp(rc.Color, strength, brightness));
+                        ramps[shades] = ramp = palette.Count;
+                        var tones = _fade ? FadeRamp(rc.Color, strength, brightness) : GlowRamp(rc.Color, strength, brightness);
+                        if (pale > 0)
+                            for (int t = 0; t < tones.Length; t++) tones[t] = (int)Theme.Mix((uint)tones[t], Theme.TrackArgb, pale / 8.0);
+                        palette.Add(tones);
                     }
                 }
-                tiles[tileCount++] = new PaintTile { Index = i, X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, Ramp = ramp };
+                tiles[tileCount++] = new PaintTile { Index = i, X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, Ramp = ramp, SeamRight = right, SeamBottom = bottom };
             }
             var job = new PaintJob
             {
                 Width = pw, Height = ph, Sx = sx, Sy = sy, Light = light,
                 Strength = strength, Brightness = brightness,
-                Flat = appearance.Gradient == TileGradient.Flat,
+                Flat = appearance.Gradient == TileGradient.Flat, Fade = _fade,
                 ShowNames = ShowNames,
                 Background = (int)(light.Grid && light.GridColour != 0 ? light.GridColour : Background),
-                Tiles = tiles, Ramps = palette,
+                Seam = Background, Tiles = tiles, Ramps = palette,
                 TileCount = tileCount,
                 Labels = new uint[_rects.Count],
                 Labelled = new bool[_rects.Count],
@@ -172,6 +192,7 @@ namespace Spacetide.UI.Controls
                 {
                     _bmp = new WriteableBitmap(pw, ph, 96 * sx, 96 * sy, PixelFormats.Bgr32, null);
                     _bmp.Lock();
+                    if (_spare != null && (_spare.PixelWidth != pw || _spare.PixelHeight != ph)) _spare = null;
                 }
             }
             try
@@ -185,6 +206,18 @@ namespace Spacetide.UI.Controls
                 _bmp.AddDirtyRect(new Int32Rect(0, 0, pw, ph));
             }
             finally { _bmp.Unlock(); }
+            // Each of the two takes four times its pixels, with what the window's drawing keeps of it.
+            if (_spare != null || _litFolders != null)
+            {
+                _spareTime ??= new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, (s, e) =>
+                {
+                    if (_lighting != null) return;
+                    _spareTime.Stop();
+                    (_spare, _litFolders, _plan) = (null, null, null);
+                }, Dispatcher);
+                _spareTime.Stop();
+                _spareTime.Start();
+            }
             for (int i = 0; i < job.Labelled.Length; i++)
             {
                 if (!job.Labelled[i]) continue;
@@ -208,10 +241,13 @@ namespace Spacetide.UI.Controls
             {
                 var tile = tiles[t];
                 int y0 = tile.Y0, y1 = tile.Y1;
-                if (y1 <= top || y0 >= bottom) continue;
+                bool seamed = job.Fade && tile.SeamBottom;
+                int end = seamed ? y1 + 1 : y1;
+                if (end <= top || y0 >= bottom) continue;
                 int i = tile.Index, x0 = tile.X0, x1 = tile.X1;
-                var rc = _rects[i];
-                int from = y0 > top ? y0 : top, to = y1 < bottom ? y1 : bottom;
+                var rc = Tinted(i, out int pale);
+                int from = y0 > top ? y0 : top, to = end < bottom ? end : bottom;
+                if (pale > 0 && tile.Ramp == 0) rc.Color = Theme.Mix(rc.Color, Theme.TrackArgb, pale / 8.0);
                 if (!rc.Leaf)
                 {
                     FillRect(buf, stride, x0, from, x1, to, (int)rc.Color);
@@ -219,7 +255,18 @@ namespace Spacetide.UI.Controls
                 }
                 if (from < to)
                 {
-                    if (rc.Unshaded)
+                    if (job.Fade)
+                    {
+                        // its line to the next tile is its own colour, darker: between small tiles black ones would be all there is to see
+                        int color = pale == 8 ? (int)Theme.TrackArgb : tile.Ramp != 0 ? job.Ramps[tile.Ramp][rc.Tone] : (int)rc.Color;
+                        int seam = (int)(0xFF000000 | ((uint)color >> 1 & 0x7F7F7F) + (job.Seam >> 1 & 0x7F7F7F));
+                        FillRect(buf, stride, x0, from, x1, to, color);
+                        if (tile.SeamRight) FillRect(buf, stride, x1, from, x1 + 1, to, seam);
+                        if (seamed && to == y1 + 1) FillRect(buf, stride, x0, y1, x1, to, seam);
+                    }
+                    else if (pale == 8)
+                        FillRect(buf, stride, x0, from, x1, to, (int)Theme.TrackArgb);
+                    else if (rc.Unshaded)
                         FillRect(buf, stride, x0, from, x1, to, (int)rc.Color);
                     else if (job.Flat)
                         FillRect(buf, stride, x0, from, x1, to, (int)(job.Brightness == 0 ? rc.Color : Visuals.Shade(rc.Color, job.Brightness)));
@@ -229,10 +276,11 @@ namespace Spacetide.UI.Controls
                 }
                 if (job.ShowNames && rc.W > 40 && rc.H > 17)
                 {
-                    int middle = (y0 + y1) / 2;
+                    // the colour under the name: in the middle of the tile, or at its top left where that is where names stand
+                    int middle = _headings ? Math.Min(y1 - 1, y0 + (int)(14 * sy)) : (y0 + y1) / 2;
                     if (middle >= top && middle < bottom)
                     {
-                        job.Labels[i] = (uint)buf[(long)middle * stride + (x0 + x1) / 2];
+                        job.Labels[i] = (uint)buf[(long)middle * stride + (_headings ? Math.Min(x1 - 1, x0 + (int)(30 * sx)) : (x0 + x1) / 2)];
                         job.Labelled[i] = true;
                     }
                 }

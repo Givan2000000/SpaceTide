@@ -28,14 +28,40 @@ namespace Spacetide.Core.Organize
     {
         public sealed class Progress
         {
-            public int Done, Failed;
+            public int Done, Failed, AlreadyBack;
             public long Bytes;                       // copied so far (moves to another drive)
             public volatile string Current = "";
+            /// <summary>The record of a run that has begun: what it moved can be undone with it, also when it ends in an error.</summary>
+            public volatile string Journal;
+            /// <summary>After an undo: each item it put back, by the path it had, to the path it is back at (null: a
+            /// copy it removed).</summary>
+            public IReadOnlyDictionary<string, string> PutBack = new Dictionary<string, string>();
+
+            /// <summary>The folders an undo changed: those the items were in and those they are back in - all a scan
+            /// has to read again, rather than every location it holds.</summary>
+            public HashSet<string> Folders()
+            {
+                var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in PutBack)
+                {
+                    if (Path.GetDirectoryName(item.Key) is string was) folders.Add(was);
+                    if (item.Value != null && Path.GetDirectoryName(item.Value) is string now) folders.Add(now);
+                }
+                return folders;
+            }
         }
+
+        /// <summary>
+        /// Any undo, wherever it was started (the Rename page, Settings, the sort dialog): the journal it undid, and each
+        /// item put back, by the path it had to the path it is back at. Pages that list such items follow them with
+        /// this, without looking for them on the disk. Raised on the thread that undid them.
+        /// </summary>
+        public static event Action<string, IReadOnlyDictionary<string, string>> Undone;
 
         /// <summary>Tests: copy, compare and remove even on the same drive (the path a move to another drive takes).</summary>
         internal static bool ForceCopyForTests = false;
 #if TESTS
+        internal static bool RetainCopyForTests;
         internal static Action AfterCopyForTests, BeforeCopyRecordForTests;
 #endif
 
@@ -45,28 +71,27 @@ namespace Spacetide.Core.Organize
         internal static string NewLogFile(DateTime started) => Path.Combine(LogFolder,
             started.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".log");
 
+#if TESTS
         /// <summary>Carries the plan out; returns the log file written (null when nothing was done).</summary>
         public static string Apply(Plan plan, string title, Progress progress, CancellationToken ct)
         {
             if (plan.Problem != null || plan.Order.Count == 0 || ct.IsCancellationRequested) return null;
             return ApplySteps(plan.Order, title, progress, ct);
         }
+#endif
 
         // A large result set can feed the next checked group into the same undo journal.
         internal static string ApplySteps(IEnumerable<Step> steps, string title, Progress progress, CancellationToken ct)
         {
-            Directory.CreateDirectory(LogFolder);
-            string file = NewLogFile(DateTime.Now);
-            int written = 0;
             using var staging = new CopyStaging();
-            using (var log = new StreamWriter(new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.Read),
-                                              new UTF8Encoding(false)) { AutoFlush = true })
+            using (var log = new UndoLog(title, UndoLog.Moves))
             {
-                log.WriteLine("# " + title.Replace('\n', ' '));
+                progress.Journal = log.FilePath;
+                bool ended = false;   // the record cannot be written any more: nothing else is moved
                 foreach (var st in steps)
                 {
                     WorkPause.Point(ct);   // between files: the log is written up to here
-                    if (ct.IsCancellationRequested) break;
+                    if (ended || ct.IsCancellationRequested) break;
                     if (st.Status != StepStatus.Ready) continue;
                     progress.Current = st.From.Path;
                     try
@@ -82,8 +107,12 @@ namespace Spacetide.Core.Organize
                         {
                             foreach (var d in MakeFolders(Path.GetDirectoryName(st.To)))
                             {
-                                RecordFolder(log, d);
-                                written++;
+                                try { RecordFolder(log, d); }
+                                catch (UndoLog.NotWritten)
+                                {
+                                    RemoveDirectoryW(Organizer.Long(d));   // made a moment ago, and empty
+                                    throw;
+                                }
                             }
                         }
                         if (!copy)
@@ -93,8 +122,15 @@ namespace Spacetide.Core.Organize
                                 out int err, out var moved);
                             if (outcome == Rename.RenameRun.Outcome.Done)
                             {
-                                log.WriteLine(Line("move", st, moved.LastWriteTime, moved.CreationTime, ((long)moved.IndexHigh << 32) | moved.IndexLow));
-                                written++;
+                                long id = ((long)moved.IndexHigh << 32) | moved.IndexLow;
+                                try { log.Write(Line("move", st, moved.LastWriteTime, moved.CreationTime, id)); }
+                                catch (UndoLog.NotWritten ex)
+                                {
+                                    ended = true;
+                                    if (Rename.RenameRun.Plain(st.To, st.From.Path, st.From.Size, moved.LastWriteTime, moved.CreationTime, id, out _) ==
+                                        Rename.RenameRun.Outcome.Done) throw;
+                                    st.Note = string.Format(UndoLog.NoWayBack, ex.Message);
+                                }
                                 Succeed(st, progress);
                                 continue;
                             }
@@ -107,8 +143,7 @@ namespace Spacetide.Core.Organize
                         }
                         string kept = CopyAcross(st, progress, staging, ct, copy ? (Action)PrepareFolders : null, info =>
                         {
-                            log.WriteLine(Line("copy", st, info.LastWriteTime, info.CreationTime, ((long)info.IndexHigh << 32) | info.IndexLow));
-                            written++;
+                            log.Write(Line("copy", st, info.LastWriteTime, info.CreationTime, ((long)info.IndexHigh << 32) | info.IndexLow));
                         }, out string error);
                         if (error != null)
                         {
@@ -117,22 +152,20 @@ namespace Spacetide.Core.Organize
                         }
                         if (kept != null)
                         {
-                            log.WriteLine("retained");
+                            log.Write("retained");
                             st.Note = kept;
                         }
                         Succeed(st, progress);
                     }
                     catch (OperationCanceledException) { break; }
-                    catch (Exception ex) { Fail(st, ex.Message, progress); }
+                    catch (Exception ex)
+                    {
+                        ended |= ex is UndoLog.NotWritten;
+                        Fail(st, ex.Message, progress);
+                    }
                 }
+                return log.Finish(ct.IsCancellationRequested, progress.Failed);
             }
-            if (written == 0)
-            {
-                try { File.Delete(file); } catch { }
-                return null;
-            }
-            TrimHistory();
-            return file;
         }
 
         /// <summary>Why a step can no longer be done as previewed (null: it can).</summary>
@@ -171,7 +204,7 @@ namespace Spacetide.Core.Organize
         }
 
         static string Line(string kind, Step st, long modified, long created, long fileId) =>
-            kind + "\t" + st.From.Path + "\t" + st.To + "\t" + st.From.Size + "\t" + modified + "\t" + created + "\t" + fileId;
+            kind + "\t" + st.From.Path + "\t" + st.To + "\t" + st.From.Size + "\t" + modified + "\t" + created + "\t" + fileId.ToString(CultureInfo.InvariantCulture);
 
         /// <summary>Makes the folders a path needs; returns the ones made, outermost first (undo removes them if left empty).</summary>
         static IEnumerable<string> MakeFolders(string dir)
@@ -205,44 +238,72 @@ namespace Spacetide.Core.Organize
             using var journal = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
             var lines = new List<string>();
             using (var reader = new StreamReader(journal, Encoding.UTF8, true, 4096, leaveOpen: true))
-                for (string line; (line = reader.ReadLine()) != null;) lines.Add(line);
+                for (string line; (line = reader.ReadLine()) != null;) lines.Add(UndoLog.Read(line));
             var restored = new byte[lines.Count];   // 1: a prior undo, 2: restored this time
             for (int i = 1; i < lines.Count; i++)
             {
                 if (lines[i] == "retained" && lines[i - 1].StartsWith("copy\t", StringComparison.Ordinal))
                     lines[i - 1] = "kept" + lines[i - 1].Substring(4);
                 else if (lines[i].StartsWith("undid\t", StringComparison.Ordinal) &&
-                         int.TryParse(lines[i].Substring(6), out int at) && at >= 0 && at < i)
-                    restored[at] = 1;
+                         ReadNumber(lines[i], 6, lines[i].Length, out long at) && at > 0 && at < i &&
+                         IsUndoRecord(lines[(int)at]))
+                    restored[(int)at] = 1;
             }
             var folders = new List<string>();
+            var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // folders that were gone and had to be made again
             var all = new List<string>();
             int back = 0;
-            // A run of the Rename page - every line a file renamed within its folder - in more than one folder: what
-            // was done in one folder does not depend on another, so up to four folders are put back at once, each
-            // folder's lines the last first (as the run renamed them: four folders at a time).  Anything else, as
-            // ever: line by line, the last first.
+            // Undo moves and folder renames backwards. Only independent file renames can run together.
             var byFolder = RenamedByFolder(lines, restored);
-            if (byFolder != null && byFolder.Count > 1)
-                Parallel.ForEach(byFolder, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, mine =>
+            void UndoGroup(string dir, List<int> indexes, int first, int end)
+            {
+                var found = new List<string>();
+                int put = UndoLines(lines, indexes, first, end, restored, progress, ct, found, folders, made, dir);
+                lock (all)
                 {
-                    var found = new List<string>();
-                    int put = UndoLines(lines, mine.Value, restored, progress, ct, found, folders, mine.Key);
-                    lock (all)
-                    {
-                        all.AddRange(found);
-                        back += put;
-                    }
+                    all.AddRange(found);
+                    back += put;
+                }
+            }
+            void UndoRanges(string dir, List<int> indexes)
+            {
+                Rename.RenameRun.RunRanges(dir, indexes.Count, ct, (block, at) => RenameItem(block, lines[indexes[at]], dir),
+                    (first, end) => UndoGroup(dir, indexes, first, end));
+            }
+            if (byFolder != null && byFolder.Count > 1)
+            {
+                int count = byFolder.Values.Sum(group => group.Count);
+                int workers = RenameWorkers(byFolder.Keys, byFolder.Count, count, ct);
+                int split = Rename.RenameRun.SplitAt(count, byFolder.Count, workers);
+                Parallel.ForEach(byFolder, new ParallelOptions { MaxDegreeOfParallelism = workers }, mine =>
+                {
+                    if (mine.Value.Count < split) UndoGroup(mine.Key, mine.Value, 0, mine.Value.Count);
+                    else UndoRanges(mine.Key, mine.Value);
                 });
+            }
             else if (byFolder != null && byFolder.Count == 1)
             {
                 var only = byFolder.First();
-                back = UndoLines(lines, only.Value, restored, progress, ct, all, folders, only.Key);
+                UndoRanges(only.Key, only.Value);
             }
-            else back = UndoLines(lines, Enumerable.Range(0, lines.Count).Reverse(), restored, progress, ct, all, folders);
+            else back = UndoLines(lines, null, 0, lines.Count, restored, progress, ct, all, folders, made);
             problems = all;
             // Folder records are in reverse order, so children are handled before their parents.
-            foreach (var record in folders) RemoveCreatedFolder(record);
+            foreach (var record in folders)
+                try { RemoveCreatedFolder(record, made); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }   // (it stays)
+            if (made.Count > 0) foreach (var record in folders) DressFolder(record, made);
+            var putBack = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < restored.Length; i++)
+            {
+                if (restored[i] != 2) continue;
+                var fields = lines[i].Split(JournalSeparator, 4);
+                if (fields.Length < 3) continue;
+                if (fields[0] == "move" || fields[0] == "transfer") putBack[fields[2]] = fields[1];
+                else if (fields[0] == "copy" || fields[0] == "kept") putBack[fields[2]] = null;
+            }
+            progress.PutBack = putBack;
+            if (putBack.Count > 0) Undone?.Invoke(file, putBack);
             bool complete = problems.Count == 0 && !ct.IsCancellationRequested;
             if (complete && MoveFileExW(Organizer.Long(file), Organizer.Long(Path.ChangeExtension(file, ".undone")), 0))
             {
@@ -251,20 +312,55 @@ namespace Spacetide.Core.Organize
                 return back;
             }
             // Record completed rows before releasing the journal so a retry only touches the work left.
-            if (back > 0)
+            if (back > 0 || Array.IndexOf(restored, (byte)2) >= 0)
             {
-                journal.Seek(0, SeekOrigin.End);
+                journal.Seek(-1, SeekOrigin.End);
+                int last = journal.ReadByte();
                 using var writer = new StreamWriter(journal, new UTF8Encoding(false), 4096, leaveOpen: true);
+                if (last != '\n' && last != '\r') writer.WriteLine();
                 for (int i = 0; i < restored.Length; i++)
                     if (restored[i] == 2) writer.WriteLine("undid\t" + i.ToString(CultureInfo.InvariantCulture));
+                writer.Flush();
+                journal.Flush(true);
             }
             journal.Dispose();
             if (complete)
             {
-                try { System.IO.File.Move(file, Path.ChangeExtension(file, ".undone")); } catch { }
+                try { System.IO.File.Move(file, Path.ChangeExtension(file, ".undone")); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                { problems.Add("The history record could not be marked as undone. " + ex.Message); }
             }
             TrimHistory();
             return back;
+        }
+
+        // More independent directories keep an NVMe drive busy during the identity checks and renames.
+        // With only a few folders extra workers contend for the same metadata.
+        // Count only work left on a retry. Keep small batches, shares and mixed drive letters at the usual limit.
+        internal static int RenameWorkers(IEnumerable<string> folders, int folderCount, int count, CancellationToken ct)
+        {
+            int cpu = Environment.ProcessorCount, usual = Math.Min(4, cpu);
+            if (cpu <= usual || folderCount < 32 || count < 1024 || count / folderCount < 8) return usual;
+            int workers = count >= 4096 ? 16 : 12;
+            return LocalNvme(folders, ct) ? Math.Min(workers, cpu) : usual;
+        }
+
+        internal static bool LocalNvme(IEnumerable<string> folders, CancellationToken ct)
+        {
+            string first = folders.First();
+            if (first.Length < 3) return false;
+            string root = first.Substring(0, 3);
+            if (!VolumeInfo.IsLetterRoot(root) || Native.GetDriveTypeW(root) != 3) return false;
+            var drive = VolumeInfo.Query(root);
+            if (!drive.IsNtfs || drive.SeekPenalty != false || drive.BusType != "NVMe") return false;
+
+            // A drive mounted under a folder can have different storage behind the same letter.
+            var volume = new StringBuilder(260);
+            foreach (string folder in folders)
+                if (ct.IsCancellationRequested || !folder.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
+                    !Native.GetVolumePathNameW(folder, volume, volume.Capacity) ||
+                    !string.Equals(volume.ToString(), root, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
         }
 
         /// <summary>The lines of a log folder by folder, each folder's the last first - when every line is a file
@@ -272,13 +368,16 @@ namespace Spacetide.Core.Organize
         static Dictionary<string, List<int>> RenamedByFolder(List<string> lines, byte[] restored)
         {
             var groups = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            (string Folder, List<int> Rows)[] recent = null;
+            string last = null;
+            List<int> group = null;
             for (int i = lines.Count - 1; i >= 0; i--)
             {
                 string line = lines[i];
                 if (restored[i] != 0 || line.Length == 0 || line[0] == '#' || line.StartsWith("undid\t", StringComparison.Ordinal)) continue;
                 const int From = 5;    // after "move\t"
                 if (!line.StartsWith("move\t", StringComparison.Ordinal) ||
-                    line.EndsWith(Rename.RenameRun.DirectoryMarker, StringComparison.Ordinal)) return null;
+                    line.IndexOf(Rename.RenameRun.DirectoryMarker, StringComparison.Ordinal) >= 0) return null;
                 int fromEnd = line.IndexOf('\t', From);
                 if (fromEnd <= From) return null;
                 int to = fromEnd + 1, toEnd = line.IndexOf('\t', to);
@@ -288,32 +387,158 @@ namespace Spacetide.Core.Organize
                 int length = toSlash - to;
                 if (length <= 0 || fromSlash - From != length ||
                     string.Compare(line, From, line, to, length, StringComparison.OrdinalIgnoreCase) != 0) return null;
-                string dir = line.Substring(to, length == 2 && line[to + 1] == ':' ? 3 : length);
-                if (!groups.TryGetValue(dir, out var group)) groups[dir] = group = new List<int>();
+                if (length == 2 && line[to + 1] == ':') length++;
+                if (last == null || last.Length != length || string.Compare(line, to, last, 0, length, StringComparison.OrdinalIgnoreCase) != 0)
+                {
+                    // Parallel writers interleave folders. Only cache a parent once it actually
+                    // recurs. A slot is a hint: compare the whole parent before reusing its rows.
+                    int slot = (length + line[to + length - 1] + 31 * line[to + Math.Max(0, length - 2)]) & 63;
+                    var hit = recent == null ? default : recent[slot];
+                    if (hit.Folder != null && hit.Folder.Length == length &&
+                        string.Compare(line, to, hit.Folder, 0, length, StringComparison.OrdinalIgnoreCase) == 0)
+                    {
+                        last = hit.Folder;
+                        group = hit.Rows;
+                    }
+                    else
+                    {
+                        last = line.Substring(to, length);
+                        if (!groups.TryGetValue(last, out group)) groups[last] = group = new List<int>();
+                        else if (lines.Count >= 256)
+                        {
+                            recent ??= new (string, List<int>)[64];
+                            recent[slot] = (last, group);
+                        }
+                    }
+                }
                 group.Add(i);
             }
             return groups;
         }
 
+        // RenamedByFolder already checked both parent paths. Require exactly the current file
+        // record for parallel work. UndoLines still parses and checks every field before any move.
+        static bool RenameItem(Rename.RenameRun.RangeCheck block, string line, string folder)
+        {
+            int fromEnd = line.IndexOf('\t', 5), to = fromEnd + 1, toEnd = line.IndexOf('\t', to);
+            int id = toEnd;
+            for (int i = 0; i < 3; i++)
+            {
+                id = line.IndexOf('\t', id + 1);
+                if (id < 0) return false;
+            }
+            if (line.IndexOf('\t', id + 1) >= 0 || !ReadNumber(line, id + 1, line.Length, out long fileId)) return false;
+            int prefix = folder.Length + (folder[folder.Length - 1] == '\\' ? 0 : 1);
+            return block.AddId(fileId) && block.AddName(line, 5 + prefix, fromEnd) && block.AddName(line, to + prefix, toEnd);
+        }
+
+        // Up to 18 decimal digits always fit. Keep the full parser for signed
+        // file IDs, longer values and old formats.
+        static bool ReadNumber(string text, int start, int end, out long value)
+        {
+            if (end > start && end - start <= 18)
+            {
+                value = 0;
+                int pos = start;
+                for (; pos < end; pos++)
+                {
+                    int digit = text[pos] - '0';
+                    if ((uint)digit > 9) break;
+                    value = value * 10 + digit;
+                }
+                if (pos == end) return true;
+            }
+            return ReadNumber(text.Substring(start, end - start), out value);
+        }
+
+        // A file's number can be negative here. Neither its sign nor anything else in a record follows the region.
+        static bool ReadNumber(string text, out long value) => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+
         static readonly char[] JournalSeparator = { '\t' };
 
+        // A grouped rename has seven fields. Reuse the slots and avoid a split scratch array
+        // the length of the entire line. Older or extended records still use the general reader.
+        static string[] MoveFields(string line, string[] fields, long[] identity)
+        {
+            int start = 5;
+            for (int i = 1; i < fields.Length; i++)
+            {
+                int end = line.IndexOf('\t', start);
+                bool last = i == fields.Length - 1;
+                if (last != (end == -1)) return line.Split(JournalSeparator);
+                if (last) end = line.Length;
+                if (i <= 2) fields[i] = line.Substring(start, end - start);
+                else if (!ReadNumber(line, start, end, out identity[i - 3]) || !last && identity[i - 3] < 0)
+                    return line.Split(JournalSeparator);   // the general reader reports the precise error
+                start = end + 1;
+            }
+            return fields;
+        }
+
+        // A previous restore can have moved the item before recording its success.
+        // Reconcile only a move that preserved its identity. A copied-back file
+        // has a new ID, so neither matching data nor a familiar name proves it.
+        static bool AlreadyBack(string original, string destination, long size, long modified, long created, long fileId,
+            bool directory, byte[] restored, int index, Progress progress)
+        {
+            if (fileId == 0 || created <= 0 || (!directory && modified <= 0) ||
+                string.Equals(original, destination, StringComparison.OrdinalIgnoreCase)) return false;
+            using var handle = Native.CreateFileW(Organizer.Long(original), Native.FILE_READ_ATTRIBUTES,
+                Native.FILE_SHARE_READ, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_OPEN_REPARSE_POINT |
+                (directory ? Native.FILE_FLAG_BACKUP_SEMANTICS : 0), IntPtr.Zero);
+            if (handle.IsInvalid || !Organizer.GetFileInformationByHandle(handle, out var info) ||
+                (info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+                directory != ((info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0) ||
+                fileId != (((long)info.IndexHigh << 32) | info.IndexLow) || created != info.CreationTime ||
+                !directory && (size != (((long)info.SizeHigh << 32) | info.SizeLow) || modified != info.LastWriteTime))
+                return false;
+
+            // Access denied or a sharing violation cannot establish that a path is free.
+            if (GetFileAttributesW(Organizer.Long(destination)) != uint.MaxValue) return false;
+            int error = Marshal.GetLastWin32Error();
+            if (error != 2 && error != 3) return false;
+            restored[index] = 2;
+            Interlocked.Increment(ref progress.AlreadyBack);
+            Interlocked.Increment(ref progress.Done);
+            return true;
+        }
+
         /// <summary>Puts back what these lines of a log say was done, in the order given; returns how many files.</summary>
-        static int UndoLines(List<string> lines, IEnumerable<int> indexes, byte[] restored, Progress progress,
-            CancellationToken ct, List<string> problems, List<string> folders, string sameFolder = null)
+        static int UndoLines(List<string> lines, List<int> indexes, int first, int end, byte[] restored,
+            Progress progress, CancellationToken ct, List<string> problems, List<string> folders, HashSet<string> made, string sameFolder = null)
         {
             int back = 0;
             using var folder = new Rename.RenameRun.OpenFolder();   // the folder being renamed in (see below), kept open from line to line
             using var staging = new CopyStaging();
             HashSet<string> blockedFolders = null;
-            foreach (int index in indexes)
+            var fields = sameFolder == null ? null : new[] { "move", null, null, null, null, null, null };
+            var identity = fields == null ? null : new long[4];
+            // Groups already contain journal indexes in reverse order. Share the immutable list
+            // across workers. A mixed journal walks backwards directly, including folder records.
+            for (int pos = first; pos < end; pos++)
             {
                 WorkPause.Point(ct);
                 if (ct.IsCancellationRequested) break;
+                int index = indexes == null ? lines.Count - 1 - pos : indexes[pos];
                 if (restored[index] != 0) continue;
                 string line = lines[index];
                 if (line.Length == 0 || line[0] == '#') continue;
-                var parts = line.Split(JournalSeparator);
+                var parts = fields == null ? line.Split(JournalSeparator) : MoveFields(line, fields, identity);
                 if (parts[0] == "undid" || parts[0] == "retained") continue;
+                if (parts[0] == "transfer")
+                {
+                    try
+                    {
+                        string problem = UndoTransfer(parts, progress, staging, made, ct, out string retained);
+                        if (problem == null) { back++; restored[index] = 2; }
+                        else problems.Add(problem);
+                        if (retained != null) problems.Add(retained);
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex) { problems.Add(ex.Message); }
+                    Interlocked.Increment(ref progress.Done);
+                    continue;
+                }
                 if (parts[0] == "folder" && parts.Length >= 2) { folders.Add(line); continue; }
                 if (parts.Length < 4 || !(parts[0] == "move" || parts[0] == "copy" || parts[0] == "kept"))
                 {
@@ -327,15 +552,23 @@ namespace Spacetide.Core.Organize
                     problems.Add(to + ": its containing folder still needs to be restored");
                     continue;
                 }
-                if (!long.TryParse(parts[3], out long size) || size < 0)
+                bool parsed = ReferenceEquals(parts, fields);
+                long size = parsed ? identity[0] : 0;
+                if (!parsed && (!ReadNumber(parts[3], out size) || size < 0))
                 {
                     problems.Add(to + ": the undo record has an invalid file size");
                     continue;
                 }
                 long modified = 0, created = 0, fileId = 0;
-                if (parts.Length > 4 && (!long.TryParse(parts[4], out modified) || modified < 0) ||
-                    parts.Length > 5 && (!long.TryParse(parts[5], out created) || created < 0) ||
-                    parts.Length > 6 && !long.TryParse(parts[6], out fileId))
+                if (parsed)
+                {
+                    modified = identity[1];
+                    created = identity[2];
+                    fileId = identity[3];
+                }
+                else if (parts.Length > 4 && (!ReadNumber(parts[4], out modified) || modified < 0) ||
+                    parts.Length > 5 && (!ReadNumber(parts[5], out created) || created < 0) ||
+                    parts.Length > 6 && !ReadNumber(parts[6], out fileId))
                 {
                     problems.Add(to + ": invalid file identity in the undo record");
                     continue;
@@ -374,6 +607,8 @@ namespace Spacetide.Core.Organize
                         Interlocked.Increment(ref progress.Done);
                         continue;
                     }
+                    if (outcome == Rename.RenameRun.Outcome.Gone &&
+                        AlreadyBack(from, to, size, modified, created, fileId, directory, restored, index, progress)) continue;
                     problems.Add(outcome == Rename.RenameRun.Outcome.Gone ? to + ": no longer there"
                                    : outcome == Rename.RenameRun.Outcome.Changed ? to + ": changed since or was replaced"
                                    : outcome == Rename.RenameRun.Outcome.Taken ? from + ": something has its old name now"
@@ -382,7 +617,12 @@ namespace Spacetide.Core.Organize
                     continue;
                 }
                 var now = new FileInfo(Organizer.Long(to));
-                if (!now.Exists) { problems.Add(to + ": no longer there"); continue; }
+                if (!now.Exists)
+                {
+                    if (parts[0] != "move" || !AlreadyBack(from, to, size, modified, created, fileId, false, restored, index, progress))
+                        problems.Add(to + ": no longer there");
+                    continue;
+                }
                 if (now.Length != size || modified > 0 && now.LastWriteTimeUtc.ToFileTimeUtc() != modified ||
                     created > 0 && now.CreationTimeUtc.ToFileTimeUtc() != created)
                 {
@@ -445,6 +685,8 @@ namespace Spacetide.Core.Organize
                     if (error != null) problems.Add(to + ": " + error);
                     else
                     {
+                        // The verified file is back under its original name. Report the extra copy,
+                        // but never try to put another file over this one on the next retry.
                         if (kept != null) problems.Add(to + ": " + kept);
                         back++;
                         restored[index] = 2;
@@ -467,6 +709,10 @@ namespace Spacetide.Core.Organize
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool CreateDirectoryW(string path, IntPtr security);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool RemoveDirectoryW(string path);
 
 
         delegate uint CopyProgressRoutine(long totalFileSize, long totalBytesTransferred, long streamSize, long streamBytesTransferred,

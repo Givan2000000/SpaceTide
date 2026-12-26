@@ -106,9 +106,6 @@ namespace Spacetide.Core
             }
         }
 
-        /// <summary>A file of this name may say something of itself (by its extension alone).</summary>
-        public static bool MayHave(string name) => TypeOf(name) != null;
-
         [Flags]
         internal enum Sources : byte { None = 0, Photo = 1, Video = 2, Audio = 4, Document = 8, All = 15 }
 

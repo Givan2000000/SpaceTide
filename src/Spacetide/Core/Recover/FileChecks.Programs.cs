@@ -62,7 +62,7 @@ namespace Spacetide.Core.Recover
             }
             // A sum that does not agree is a maybe, not a no: of the programs that are not Windows' own, about one in
             // five carries a sum that was never right, or was not kept up when something was added to the file
-            // (measured: docs/how-it-works.md).
+            // (measured).
             what = Name + ": its sections lie inside the file, but its check sum does not agree - damaged, or a sum that was never kept up (many programs carry one)";
             return Result.Unsure;
         }

@@ -211,7 +211,9 @@ namespace Spacetide.Core.Recover
         static object Wmi() => Call(Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", true)), "ConnectServer", ".", @"root\cimv2");
         static object Call(object o, string method, params object[] with) => o.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, o, with, CultureInfo.InvariantCulture);
         static object Get(object o, string property) => o.GetType().InvokeMember(property, BindingFlags.GetProperty, null, o, null, CultureInfo.InvariantCulture);
+#if TESTS
         static void Set(object o, string property, object value) => o.GetType().InvokeMember(property, BindingFlags.SetProperty, null, o, new[] { value }, CultureInfo.InvariantCulture);
+#endif
 
         static bool Expected(Exception ex) =>
             ex is COMException || ex is TargetInvocationException || ex is UnauthorizedAccessException || ex is InvalidCastException || ex is MissingMemberException ||
@@ -227,6 +229,7 @@ namespace Spacetide.Core.Recover
             return DateTime.SpecifyKind(local.AddMinutes(-int.Parse(text.Substring(21, 4), CultureInfo.InvariantCulture)), DateTimeKind.Utc);
         }
 
+#if TESTS
         /// <summary>
         /// Has Windows make a restore point of the drive now, and gives the name it knows it by (null, with the
         /// reason, when Windows refuses).  This is the one thing here that changes anything: it takes space on the
@@ -264,5 +267,6 @@ namespace Spacetide.Core.Recover
             catch (Exception ex) when (Expected(ex)) { why = Reason(ex); }
             return false;
         }
+#endif
     }
 }

@@ -16,7 +16,10 @@ namespace Spacetide.Core.Cleanup
         public string Group = "";
         public string Title = "";
         public string Description = "";
-        public string Icon = "IcBroom";
+        /// <summary>The same in a few words, for its line in the list.</summary>
+        public string Short = "";
+        /// <summary>The tool's own command that frees the space, where SpaceTide only measures.</summary>
+        public string Command = "";
         public Risk Risk = Risk.Safe;
         public readonly List<string> Folders = new List<string>();
         public string FilePattern;
@@ -27,11 +30,10 @@ namespace Spacetide.Core.Cleanup
         public string[] BlockingProcesses = new string[0];
         public string BlockingName = "";
         public CleanupAction Action = CleanupAction.CleanFolders;
-        public string ActionLabel = "Clean";
+        public string ActionLabel = "Clean…";
         public string CommandFile = "", CommandArgs = "";
         public bool CommandElevated;
         public string OpenTarget = "";
-        public string NavigateTarget = "";            // view key / folder for Navigate actions
         public Func<FileTree, long> TreeMeasure;      // size from the scan (big system items)
         public long FixedEstimate = -1;               // shown when a size cannot be measured
 
@@ -39,13 +41,15 @@ namespace Spacetide.Core.Cleanup
         public long Bytes = -1;
         public int Files;
         public string Note = "";
+        public bool ShortOfRights;                    // the note says that it takes an administrator
+        public string SilentDrives;                   // whose Recycle Bin is not in the size, as they did not answer
         public bool Measured;
 
         public bool Blocked => BlockingProcesses.Any(p => Process.GetProcessesByName(p).Length > 0);
     }
 
     /// <summary>
-    /// Cleanup targets for Windows and common apps. "Select suggested" chooses safe folder cleanups. Review items need
+    /// Cleanup targets for Windows and common apps. "Mark suggested" marks safe folder cleanups. Review items need
     /// an explicit choice, either because the contents may still matter or because they open a separate tool.
     /// </summary>
     public static class CleanupCatalog
@@ -68,54 +72,63 @@ namespace Spacetide.Core.Cleanup
             if (Safety.WhyKept(userTemp.TrimEnd('\\'), true) != null) userTemp = null;
             Add(list, new CleanupItem
             {
-                Id = "temp-user", Group = "Windows", Title = "Temporary files (your account)", Icon = "IcClock", Risk = Risk.Review,
-                Description = "May contain exports or unfinished work. Select this location to permanently delete all eligible files, or choose individual folders.",
+                Id = "temp-user", Group = "Windows", Title = "Temporary files (your account)", Risk = Risk.Review,
+                Short = "Older than a day, may hold unfinished work",
+                Description = "The folder can still hold exports or unfinished work.",
                 PreviewTempFiles = true, ActionLabel = "Choose folders…",
                 MinAge = TimeSpan.FromDays(1),
             }, userTemp);
             Add(list, new CleanupItem
             {
-                Id = "temp-windows", Group = "Windows", Title = "Temporary files (Windows)", Icon = "IcClock", NeedsAdmin = true, Risk = Risk.Review,
-                Description = "Windows or an installer may still need these files. Select this location to permanently delete all eligible files, or choose individual folders.",
+                Id = "temp-windows", Group = "Windows", Title = "Temporary files (Windows)", NeedsAdmin = true, Risk = Risk.Review,
+                Short = "Older than a day, installers may need it",
+                Description = "Windows or an installer may still need these files.",
                 PreviewTempFiles = true, ActionLabel = "Choose folders…",
                 MinAge = TimeSpan.FromDays(1),
             }, Path.Combine(WinDir, "Temp"));
             list.Add(new CleanupItem
             {
-                Id = "recycle", Group = "Windows", Title = "Recycle Bin", Icon = "IcTrash", Action = CleanupAction.EmptyRecycleBin, ActionLabel = "Empty",
+                Id = "recycle", Group = "Windows", Title = "Recycle Bin", Action = CleanupAction.EmptyRecycleBin, ActionLabel = "Empty…",
+                Short = "Deleted files on all drives",
                 Description = "Empty the Recycle Bin on all drives to free space.",
             });
             Add(list, new CleanupItem
             {
-                Id = "wu-cache", Group = "Windows", Title = "Windows Update download cache", Icon = "IcDownload", NeedsAdmin = true,
+                Id = "wu-cache", Group = "Windows", Title = "Windows Update download cache", NeedsAdmin = true,
+                Short = "Downloaded again if still needed",
                 Description = "Update packages that were already downloaded. Windows downloads them again if they are still needed.",
                 MinAge = TimeSpan.FromDays(1),
             }, Path.Combine(WinDir, @"SoftwareDistribution\Download"));
             Add(list, new CleanupItem
             {
-                Id = "thumbs", Group = "Windows", Title = "Thumbnail cache", Icon = "IcFiles", FilePattern = "thumbcache_*.db",
+                Id = "thumbs", Group = "Windows", Title = "Thumbnail cache", FilePattern = "thumbcache_*.db",
+                Short = "File Explorer rebuilds it",
                 Description = "File Explorer rebuilds picture previews automatically. Previews in use are skipped.",
             }, Path.Combine(Local, @"Microsoft\Windows\Explorer"));
             Add(list, new CleanupItem
             {
-                Id = "error-reports", Group = "Windows", Title = "Error reports and crash dumps", Icon = "IcAlert",
-                Description = "Windows Error Reporting archives and application crash dumps that were already handled.",
+                Id = "error-reports", Group = "Windows", Title = "Error reports and crash dumps",
+                Short = "Reports of crashes already handled",
+                Description = "Reports about programs that crashed. They are no longer needed.",
             }, Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportQueue"),
                Path.Combine(Local, @"Microsoft\Windows\WER"), Path.Combine(Local, "CrashDumps"));
             Add(list, new CleanupItem
             {
-                Id = "memory-dumps", Group = "Windows", Title = "System memory dumps", Icon = "IcAlert", NeedsAdmin = true,
-                Description = "Snapshots of memory written after blue screens or driver crashes. Only useful for diagnosing those crashes.",
+                Id = "memory-dumps", Group = "Windows", Title = "System memory dumps", NeedsAdmin = true,
+                Short = "Written after blue screens and driver crashes",
+                Description = "Written when Windows itself crashed. Only useful for finding out why.",
             }, Path.Combine(WinDir, "MEMORY.DMP"), Path.Combine(WinDir, "Minidump"), Path.Combine(WinDir, "LiveKernelReports"));
             Add(list, new CleanupItem
             {
-                Id = "shader-cache", Group = "Windows", Title = "DirectX and graphics shader caches", Icon = "IcSparkle",
+                Id = "shader-cache", Group = "Windows", Title = "DirectX and graphics shader caches",
+                Short = "Rebuilt. Games may load slower once",
                 Description = "Windows and graphics drivers rebuild these files. Games may load more slowly the next time.",
             }, Path.Combine(Local, "D3DSCache"), Path.Combine(Local, @"NVIDIA\DXCache"), Path.Combine(Local, @"NVIDIA\GLCache"),
                Path.Combine(Local, @"AMD\DxCache"), Path.Combine(Local, @"AMD\DxcCache"), Path.Combine(Local, @"AMD\GLCache"));
             Add(list, new CleanupItem
             {
-                Id = "inetcache", Group = "Windows", Title = "Temporary Internet Files", Icon = "IcDownload",
+                Id = "inetcache", Group = "Windows", Title = "Temporary Internet Files",
+                Short = "Web cache of Windows and some apps",
                 Description = "The Internet Explorer / WebView cache used by Windows and some apps. Outlook's attachment folder and Office's own temporary files are excluded.",
                 // Content.Word and Content.MSO hold Office's temporary copies, which can be the only copy after a crash
                 MinAge = TimeSpan.FromDays(1), ExcludeDirs = new[] { "Content.Outlook", "Content.Word", "Content.MSO" },
@@ -128,12 +141,13 @@ namespace Spacetide.Core.Cleanup
             AddChromium(list, "brave-cache", "Brave cache", Path.Combine(Local, @"BraveSoftware\Brave-Browser\User Data"), new[] { "brave" }, "Brave", verified: false);
             AddChromium(list, "vivaldi-cache", "Vivaldi cache", Path.Combine(Local, @"Vivaldi\User Data"), new[] { "vivaldi" }, "Vivaldi", verified: false);
             string ff = Path.Combine(Local, @"Mozilla\Firefox\Profiles");
-            if (Directory.Exists(ff))
+            if (FolderExists(ff))
             {
                 var dirs = SafeDirs(ff).Select(p => Path.Combine(p, "cache2")).Where(Directory.Exists).ToArray();
                 Add(list, new CleanupItem
                 {
-                    Id = "firefox-cache", Group = "Browsers", Title = "Firefox cache", Icon = "IcDownload", BlockingProcesses = new[] { "firefox" }, BlockingName = "Firefox",
+                    Id = "firefox-cache", Group = "Browsers", Title = "Firefox cache", BlockingProcesses = new[] { "firefox" }, BlockingName = "Firefox",
+                    Short = "Pages and images, not logins or history",
                     Description = "Cached web pages and images. Your history, passwords and logins are not touched.",
                 }, dirs);
             }
@@ -144,7 +158,8 @@ namespace Spacetide.Core.Cleanup
             AddChromiumApp(list, "slack-cache", "Slack cache", Path.Combine(Roaming, "Slack"), new[] { "slack" }, "Slack", verified: false);
             Add(list, new CleanupItem
             {
-                Id = "vscode-cache", Group = "Apps", Title = "Visual Studio Code caches", Icon = "IcCode", BlockingProcesses = new[] { "Code" }, BlockingName = "VS Code",
+                Id = "vscode-cache", Group = "Apps", Title = "Visual Studio Code caches", BlockingProcesses = new[] { "Code" }, BlockingName = "VS Code",
+                Short = "Web cache, not settings or extensions",
                 Description = "Web caches and cached extension installers of VS Code. Settings and extensions are not touched.",
             }, Path.Combine(Roaming, @"Code\Cache"), Path.Combine(Roaming, @"Code\CachedData"), Path.Combine(Roaming, @"Code\Code Cache"),
                Path.Combine(Roaming, @"Code\GPUCache"), Path.Combine(Roaming, @"Code\CachedExtensionVSIXs"));
@@ -152,66 +167,77 @@ namespace Spacetide.Core.Cleanup
             // ---------------------------------------------------------------- developer caches
             Add(list, new CleanupItem
             {
-                Id = "npm-cache", Group = "Developers", Title = "npm package cache", Icon = "IcCode",
+                Id = "npm-cache", Group = "Developers", Title = "npm package cache",
+                Short = "Downloaded again when needed",
                 Description = "Downloaded npm packages (same as 'npm cache clean --force'). Packages are downloaded again when needed.",
             }, Path.Combine(Local, "npm-cache"), Path.Combine(Roaming, "npm-cache"));
             Add(list, new CleanupItem
             {
-                Id = "pip-cache", Group = "Developers", Title = "pip download cache", Icon = "IcCode",
+                Id = "pip-cache", Group = "Developers", Title = "pip download cache",
+                Short = "Downloaded again when needed",
                 Description = "Python wheels pip downloaded before (same as 'pip cache purge').",
             }, Path.Combine(Local, @"pip\Cache"));
             // The following caches are measured and opened only; clean them with the tool's own command.
             Add(list, OpenOnly(new CleanupItem
             {
-                Id = "yarn-cache", Group = "Developers", Title = "Yarn cache", Icon = "IcCode",
-                Description = "Downloaded Yarn packages. Free the space with 'yarn cache clean'.",
+                Id = "yarn-cache", Group = "Developers", Title = "Yarn cache",
+                Short = "Free it with Yarn’s own command",
+                Description = "Downloaded Yarn packages. Free the space with 'yarn cache clean'.", Command = "yarn cache clean",
             }), Path.Combine(Local, @"Yarn\Cache"));
             Add(list, OpenOnly(new CleanupItem
             {
-                Id = "nuget-cache", Group = "Developers", Title = "NuGet package caches", Icon = "IcCode",
+                Id = "nuget-cache", Group = "Developers", Title = "NuGet package caches",
+                Short = "Free it with the dotnet command",
                 Description = "Global NuGet packages and HTTP cache. Free the space with 'dotnet nuget locals all --clear'; projects restore them on the next build.",
+                Command = "dotnet nuget locals all --clear",
             }), Path.Combine(Profile, @".nuget\packages"), Path.Combine(Local, @"NuGet\v3-cache"), Path.Combine(Local, @"NuGet\plugins-cache"));
             Add(list, OpenOnly(new CleanupItem
             {
-                Id = "gradle-cache", Group = "Developers", Title = "Gradle caches", Icon = "IcCode",
+                Id = "gradle-cache", Group = "Developers", Title = "Gradle caches",
+                Short = "Delete only while no build is running",
                 Description = "Downloaded dependencies and build caches of Gradle (re-downloaded on the next build). Delete them only while no Gradle build is running.",
             }), Path.Combine(Profile, @".gradle\caches"));
             Add(list, OpenOnly(new CleanupItem
             {
-                Id = "cargo-cache", Group = "Developers", Title = "Cargo registry cache", Icon = "IcCode",
+                Id = "cargo-cache", Group = "Developers", Title = "Cargo registry cache",
+                Short = "Downloaded again when needed",
                 Description = "Downloaded crate archives of Rust's Cargo (re-downloaded when needed).",
             }), Path.Combine(Profile, @".cargo\registry\cache"));
 
             // ---------------------------------------------------------------- big system items (handed to Windows tools)
             string hiber = Path.Combine(SystemDrive, "hiberfil.sys");
-            if (FileExistsSafe(hiber))
+            if (FolderExists(hiber) || FileExistsSafe(hiber))
                 list.Add(new CleanupItem
                 {
-                    Id = "hibernation", Group = "Bigger wins", Title = "Hibernation file", Icon = "IcBolt", Risk = Risk.Review, NeedsAdmin = true,
-                    Description = "hiberfil.sys stores memory for hibernation and Fast Startup. Turning hibernation off deletes it (Fast Startup is disabled too).",
-                    Action = CleanupAction.RunCommand, ActionLabel = "Turn off", CommandFile = "cmd.exe", CommandArgs = "/k powercfg.exe /hibernate off && echo Hibernation is now off.",
+                    Id = "hibernation", Group = "Bigger wins", Title = "Hibernation file", Risk = Risk.Review, NeedsAdmin = true,
+                    Short = "Turns off Fast Startup too",
+                    Description = "Windows keeps this file for hibernation. Turning hibernation off removes it, and Fast Startup goes with it.",
+                    Action = CleanupAction.RunCommand, ActionLabel = "Turn off…", CommandFile = "cmd.exe", CommandArgs = "/k powercfg.exe /hibernate off && echo Hibernation is now off.",
                     CommandElevated = true, TreeMeasure = t => RootFileSize(t, "hiberfil.sys"), Folders = { },
                 });
             if (OsVersion.IsWindows8OrNewer)
                 list.Add(new CleanupItem
                 {
-                    Id = "component-store", Group = "Bigger wins", Title = "Windows component store (WinSxS)", Icon = "IcCompress", NeedsAdmin = true,
-                    Description = "Superseded Windows update components. Cleaned with Microsoft's own tool (DISM /StartComponentCleanup). The size shown is what is unique to WinSxS.",
-                    Action = CleanupAction.RunCommand, ActionLabel = "Run DISM", CommandFile = "cmd.exe",
+                    Id = "component-store", Group = "Bigger wins", Title = "Windows component store (WinSxS)", NeedsAdmin = true,
+                    Short = "Superseded parts of Windows updates",
+                    Description = "Old parts of Windows updates. Microsoft's own tool removes them.",
+                    Action = CleanupAction.RunCommand, ActionLabel = "Run DISM…", CommandFile = "cmd.exe",
                     CommandArgs = "/k Dism.exe /Online /Cleanup-Image /StartComponentCleanup", CommandElevated = true,
                     TreeMeasure = t => NodeSize(t, Path.Combine(WinDir, "WinSxS")),
                 });
-            if (Directory.Exists(Path.Combine(SystemDrive, "Windows.old")) || Directory.Exists(Path.Combine(SystemDrive, "$Windows.~BT")) || Directory.Exists(Path.Combine(SystemDrive, "$Windows.~WS")))
+            if (FolderExists(Path.Combine(SystemDrive, "Windows.old")) || Directory.Exists(Path.Combine(SystemDrive, "$Windows.~BT")) || Directory.Exists(Path.Combine(SystemDrive, "$Windows.~WS")))
                 list.Add(new CleanupItem
                 {
-                    Id = "windows-old", Group = "Bigger wins", Title = "Previous Windows installation", Icon = "IcHistory",
+                    Id = "windows-old", Group = "Bigger wins", Title = "Previous Windows installation",
+                    Short = "Leftovers of the last Windows upgrade",
                     Description = "Windows.old and upgrade leftovers. Remove them with Disk Cleanup > Clean up system files > Previous Windows installation(s).",
                     Action = CleanupAction.RunCommand, ActionLabel = "Disk Cleanup", CommandFile = "cleanmgr.exe", CommandArgs = "/d " + SystemDrive.TrimEnd('\\'),
                     TreeMeasure = t => NodeSize(t, Path.Combine(SystemDrive, "Windows.old")) + NodeSize(t, Path.Combine(SystemDrive, "$Windows.~BT")) + NodeSize(t, Path.Combine(SystemDrive, "$Windows.~WS")),
                 });
             list.Add(new CleanupItem
             {
-                Id = "restore-points", Group = "Bigger wins", Title = "System Restore points", Icon = "IcShield", Risk = Risk.Review,
+                Id = "restore-points", Group = "Bigger wins", Title = "System Restore points", Risk = Risk.Review,
+                Short = "Limit their space in System Protection",
                 Description = "Restore points and shadow copies live in System Volume Information (measurable when scanned as administrator). Limit their space in System Protection.",
                 Action = CleanupAction.Open, ActionLabel = "Open settings", OpenTarget = "SystemPropertiesProtection.exe",
                 TreeMeasure = t => NodeSize(t, Path.Combine(SystemDrive, "System Volume Information")),
@@ -219,7 +245,8 @@ namespace Spacetide.Core.Cleanup
             string pagefile = Path.Combine(SystemDrive, "pagefile.sys");
             list.Add(new CleanupItem
             {
-                Id = "pagefile", Group = "Bigger wins", Title = "Page file", Icon = "IcCog", Risk = Risk.Review,
+                Id = "pagefile", Group = "Bigger wins", Title = "Page file", Risk = Risk.Review,
+                Short = "Virtual memory, sized by Windows",
                 Description = "Virtual memory. Windows sizes it automatically; only change it if you know you need to (Advanced > Virtual memory).",
                 Action = CleanupAction.Open, ActionLabel = "Open settings", OpenTarget = "SystemPropertiesPerformance.exe",
                 TreeMeasure = t => RootFileSize(t, "pagefile.sys"),
@@ -228,25 +255,41 @@ namespace Spacetide.Core.Cleanup
             {
                 list.Add(new CleanupItem
                 {
-                    Id = "compactos", Group = "Bigger wins", Title = "Compress Windows (CompactOS)", Icon = "IcCompress", Risk = Risk.Review, NeedsAdmin = true,
-                    Description = "Transparently compresses Windows system files - typically saves 2-4 GB with no visible slowdown on modern PCs.",
-                    Action = CleanupAction.RunCommand, ActionLabel = "Compress", CommandFile = "cmd.exe", CommandArgs = "/k compact.exe /CompactOS:always",
+                    Id = "compactos", Group = "Bigger wins", Title = "Compress Windows (CompactOS)", Risk = Risk.Review, NeedsAdmin = true,
+                    Short = "Typically saves 2-4 GB",
+                    Description = "Makes the files of Windows smaller. This often saves 2 to 4 GB, and a modern PC feels just as fast.",
+                    Action = CleanupAction.RunCommand, ActionLabel = "Compress…", CommandFile = "cmd.exe", CommandArgs = "/k compact.exe /CompactOS:always",
                     CommandElevated = true, FixedEstimate = 3L << 30,
                 });
                 list.Add(new CleanupItem
                 {
-                    Id = "storage-sense", Group = "Bigger wins", Title = "Storage Sense", Icon = "IcCog", Risk = Risk.Review,
+                    Id = "storage-sense", Group = "Bigger wins", Title = "Storage Sense", Risk = Risk.Review,
+                    Short = "Windows cleans up on a schedule",
                     Description = "Let Windows automatically empty temp files, the Recycle Bin and old Downloads on a schedule.",
                     Action = CleanupAction.Open, ActionLabel = "Open settings", OpenTarget = "ms-settings:storagesense",
                 });
             }
             list.Add(new CleanupItem
             {
-                Id = "disk-cleanup", Group = "Bigger wins", Title = "Windows Disk Cleanup", Icon = "IcBroom", Risk = Risk.Review,
+                Id = "disk-cleanup", Group = "Bigger wins", Title = "Windows Disk Cleanup", Risk = Risk.Review,
+                Short = "Windows’ built-in cleaner",
                 Description = "Microsoft's built-in cleaner, including Windows Update clean-up and Delivery Optimization files.",
                 Action = CleanupAction.RunCommand, ActionLabel = "Open", CommandFile = "cleanmgr.exe", CommandArgs = "/d " + SystemDrive.TrimEnd('\\'),
             });
             return list;
+        }
+
+#if TESTS
+        /// <summary>For the made-up drive of the pictures: every item is there, whatever this PC has.</summary>
+        internal static bool Everything;
+#endif
+
+        static bool FolderExists(string path)
+        {
+#if TESTS
+            if (Everything) return true;
+#endif
+            return Directory.Exists(path);
         }
 
         static IEnumerable<string> SafeDirs(string path)
@@ -264,17 +307,30 @@ namespace Spacetide.Core.Cleanup
         static void Add(List<CleanupItem> list, CleanupItem item, params string[] folders)
         {
             foreach (var f in folders)
-                if (!string.IsNullOrEmpty(f) && (Directory.Exists(f) || File.Exists(f))) item.Folders.Add(f);
+                if (!string.IsNullOrEmpty(f) && (FolderExists(f) || File.Exists(f)) &&
+                    (item.Action == CleanupAction.CleanFolders ? Real(f) : f) is string place) item.Folders.Add(place);
             if (item.Folders.Count == 0) return;
             if (item.Action == CleanupAction.Open && string.IsNullOrEmpty(item.OpenTarget)) item.OpenTarget = item.Folders[0];
             list.Add(item);
+        }
+
+        /// <summary>
+        /// Where a folder to clean really is.  A Temp or cache folder moved to another place with a link is listed,
+        /// measured and cleaned there: cleaning goes through no link, so by its old path a size was shown and not one
+        /// file of it could go.  Null when the link leads to something that SpaceTide keeps.
+        /// </summary>
+        internal static string Real(string path)
+        {
+            string real = Safety.RealPath(path);
+            if (real == null || string.Equals(real.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return path;
+            return ScanSet.IsDriveRoot(real) || Safety.WhyKept(real, true) != null ? null : real;
         }
 
         /// <summary>Locations whose layout was not verified: show their size and open the folder, but never delete automatically.</summary>
         static CleanupItem OpenOnly(CleanupItem item)
         {
             item.Action = CleanupAction.Open;
-            item.ActionLabel = "Open folder";
+            item.ActionLabel = "Open in File Explorer";
             item.Risk = Risk.Review;
             return item;
         }
@@ -284,7 +340,7 @@ namespace Spacetide.Core.Cleanup
 
         static void AddChromium(List<CleanupItem> list, string id, string title, string userData, string[] procs, string procName, bool verified)
         {
-            if (!Directory.Exists(userData)) return;
+            if (!FolderExists(userData)) return;
             var folders = new List<string>();
             foreach (var profile in SafeDirs(userData))
             {
@@ -296,13 +352,15 @@ namespace Spacetide.Core.Cleanup
             folders.Add(Path.Combine(userData, "GrShaderCache"));
             var item = new CleanupItem
             {
-                Id = id, Group = "Browsers", Title = title, Icon = "IcDownload", BlockingProcesses = procs, BlockingName = procName,
+                Id = id, Group = "Browsers", Title = title, BlockingProcesses = procs, BlockingName = procName,
+                Short = "Pages and images, not logins or history",
                 Description = "Cached web pages, images and scripts for every profile. History, passwords, cookies, logins and offline site data are not touched.",
             };
             if (!verified)
             {
                 OpenOnly(item);
                 item.Description = "Cached web pages and images. Clear them from the browser's own settings (Privacy > Clear browsing data > Cached images and files).";
+                item.Short = "Clear it in the browser’s own settings";
                 item.OpenTarget = userData;
             }
             Add(list, item, folders.ToArray());
@@ -310,16 +368,18 @@ namespace Spacetide.Core.Cleanup
 
         static void AddChromiumApp(List<CleanupItem> list, string id, string title, string root, string[] procs, string procName, bool verified)
         {
-            if (!Directory.Exists(root)) return;
+            if (!FolderExists(root)) return;
             var item = new CleanupItem
             {
-                Id = id, Group = "Apps", Title = title, Icon = "IcApps", BlockingProcesses = procs, BlockingName = procName,
+                Id = id, Group = "Apps", Title = title, BlockingProcesses = procs, BlockingName = procName,
+                Short = "Web cache, not your account or messages",
                 Description = "Web caches of the app. Your account, messages and settings are not touched.",
             };
             if (!verified)
             {
                 OpenOnly(item);
                 item.Description = "Web caches of the app. Close the app, then delete the Cache, Code Cache and GPUCache folders inside.";
+                item.Short = "Close the app, then delete the caches inside";
                 item.OpenTarget = root;
             }
             Add(list, item, Path.Combine(root, "Cache"), Path.Combine(root, "Code Cache"), Path.Combine(root, "GPUCache"), Path.Combine(root, @"Service Worker\ScriptCache"));
@@ -351,26 +411,34 @@ namespace Spacetide.Core.Cleanup
             catch { return -1; }
         }
 
-        /// <summary>Measures an item (folders are walked directly, big system items come from the scan).</summary>
-        public static void Measure(CleanupItem item, FileTree tree, CancellationToken ct)
+        /// <summary>Measures an item (folders are walked directly, big system items come from the scan). Each note's
+        /// English is passed through <paramref name="say"/> to translate it.</summary>
+        public static void Measure(CleanupItem item, FileTree tree, CancellationToken ct, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             item.Note = "";
+            item.ShortOfRights = false;
             try
             {
                 if (item.Action == CleanupAction.EmptyRecycleBin)
                 {
-                    if (ShellOps.QueryRecycleBin(null, out long bytes, out long count))
+                    if (RecycleBins.Count(ct, out long bytes, out long count, out item.SilentDrives))
                     {
                         item.Bytes = bytes;
                         item.Files = (int)Math.Min(int.MaxValue, count);
                     }
+                    if (item.SilentDrives != null) item.Note = string.Format(Say("Without the Recycle Bin of {0}, which did not answer."), item.SilentDrives);
                 }
                 else if (item.TreeMeasure != null)
                 {
                     bool treeOnSystem = tree != null && string.Equals(tree.VolumeRoot, SystemDrive, StringComparison.OrdinalIgnoreCase);
                     item.Bytes = item.TreeMeasure(treeOnSystem ? tree : null);
-                    if (item.Bytes < 0) item.Note = "Scan drive " + SystemDrive.TrimEnd('\\') + " to measure.";
-                    else if (item.Id == "restore-points" && treeOnSystem && tree.ScanMethod != "NTFS MFT") item.Note = "Only measurable when scanned as administrator.";
+                    if (item.Bytes < 0) item.Note = string.Format(Say("Scan drive {0} to measure."), SystemDrive.TrimEnd('\\'));
+                    else if (item.Id == "restore-points" && treeOnSystem && tree.ScanMethod != "NTFS MFT")
+                    {
+                        item.Note = Say("Only measurable when scanned as administrator.");
+                        item.ShortOfRights = true;
+                    }
                 }
                 else if (item.Folders.Count > 0)
                 {
@@ -385,12 +453,12 @@ namespace Spacetide.Core.Cleanup
                     }
                     item.Bytes = total;
                     item.Files = files;
-                    if (failed > 0 && item.NeedsAdmin && !Elevation.IsAdministrator) item.Note = "Needs administrator rights to measure and clean fully.";
+                    if (failed > 0 && item.NeedsAdmin && !Elevation.IsAdministrator) item.Note = Say("Needs administrator rights to measure and clean fully.");
                 }
                 else if (item.FixedEstimate > 0)
                 {
                     item.Bytes = item.FixedEstimate;
-                    item.Note = "Typical saving (estimate).";
+                    item.Note = Say("Typical saving (estimate).");
                 }
             }
             catch (OperationCanceledException) { throw; }

@@ -15,7 +15,7 @@ namespace Spacetide.UI.Views
     internal partial class PermissionReportDialog
     {
         // Use the report window, list selection and ACL parser. The paths and identities are made up for the README.
-        internal static async Task PreviewForDocs(Window owner, string output, bool narrow, bool filters)
+        internal static async Task PreviewForDocs(Window owner, string output, bool narrow)
         {
             const string path = @"D:\Studio projects";
             var builder = new TreeBuilder(16, 512, false);
@@ -26,7 +26,7 @@ namespace Spacetide.UI.Views
             const string editors = "S-1-5-21-111-222-333-1000", leads = "S-1-5-21-111-222-333-1001";
             PermissionReport.Profile Profile(string rules) => new PermissionReport.Profile
             {
-                Acl = new FilePermissions(new RawSecurityDescriptor("O:" + leads + "D:" + rules))
+                Acl = new FilePermissions(new RawSecurityDescriptor("O:" + leads + "D:" + rules), Words.Get)
             };
             var common = Profile("(A;OICIID;FA;;;BA)(A;OICIID;FR;;;BU)");
             var delivery = Profile("(D;;FW;;;BG)(A;OICI;0x1301bf;;;" + editors + ")(A;OICIID;FA;;;BA)(A;OICIID;FR;;;BU)");
@@ -57,9 +57,8 @@ namespace Spacetide.UI.Views
                 view._report = data;
                 view._readAt = DateTime.Today.AddHours(10).AddMinutes(42);
                 view._matches = data.Find(new PermissionReport.Filter(), default);
-                view.ShowPage();
+                view.ShowRows();
                 view.Results.SelectedIndex = 1;
-                if (filters) view.Filters_Click(null, null);
                 await window.Dispatcher.InvokeAsync(window.UpdateLayout, DispatcherPriority.ApplicationIdle);
                 var card = (FrameworkElement)window.Content;
                 var dpi = VisualTreeHelper.GetDpi(window);

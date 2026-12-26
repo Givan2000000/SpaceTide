@@ -58,6 +58,25 @@ namespace Spacetide.Core
         internal static NativeArena OwnPrivateBuffer(byte* address, long bytes) =>
             new NativeArena(address, bytes, IntPtr.Zero, IntPtr.Zero, false, bytes >= (64L << 10) ? bytes : 0);
 
+        // Column views keep the original mapping alive, never a chain of earlier views.
+        NativeArena _backing;
+        long _offset;
+
+        internal NativeArena View(long offset, long bytes, out long start)
+        {
+            var backing = _backing ?? this;
+            long at = _offset + offset;
+            long aligned = at & ~65535L; // Windows file mapping granularity
+            start = at - aligned;
+            if (!_fileBacked || bytes > backing._size - at) return null;
+            long length = AlignUp(start + bytes, PageSize);
+            IntPtr view = Native.MapViewOfFile(backing._map, Native.FILE_MAP_WRITE, (uint)(aligned >> 32),
+                (uint)aligned, (UIntPtr)(ulong)length);
+            return view == IntPtr.Zero ? null :
+                new NativeArena((byte*)view, length, IntPtr.Zero, IntPtr.Zero, true, 0)
+                { _backing = backing, _offset = aligned };
+        }
+
         internal byte* Base => _base;
         internal long Size => _size;
         internal bool FileBacked => _fileBacked;
@@ -93,15 +112,15 @@ namespace Spacetide.Core
                 _tempDir = dir;
             }
             if (AppData.IsHeld(dir)) return false;
-            long now = Environment.TickCount & 0x7FFFFFFF;
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
             long last = Volatile.Read(ref _diskCheckTicks);
             long free = Volatile.Read(ref _diskFreeBytes);
-            if (last == 0 || unchecked(now - last) > 2000)
+            if (last == 0 || now - last > 2 * System.Diagnostics.Stopwatch.Frequency)
             {
                 if (!Native.GetDiskFreeSpaceExW(dir, out ulong avail, out _, out _)) return false;
                 free = (long)Math.Min(avail, (ulong)long.MaxValue);
                 Volatile.Write(ref _diskFreeBytes, free);
-                Volatile.Write(ref _diskCheckTicks, now == 0 ? 1 : now);
+                Volatile.Write(ref _diskCheckTicks, now);
             }
             return free > bytes * 2 + DiskHeadroomBytes;
         }
@@ -111,10 +130,18 @@ namespace Spacetide.Core
             string dir = _tempDir;
             if (string.IsNullOrEmpty(dir)) return null;
             int id = Interlocked.Increment(ref _seq);
+            if (id == 1) Task.Run(() => RemoveLeftovers(dir));
             string path = Path.Combine(dir, $"spacetide-mem-{System.Diagnostics.Process.GetCurrentProcess().Id}-{id}.tmp");
+            return MapNewFile(path, size, trackGcPressure);
+        }
+
+        // A recycled process ID can collide with an existing file. Leave it alone and let
+        // Create fall back to private memory, just as when the folder is unavailable.
+        internal static NativeArena MapNewFile(string path, long size, bool trackGcPressure)
+        {
             IntPtr hFile = Native.CreateFileRaw(path, Native.GENERIC_READ | Native.GENERIC_WRITE,
                 Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE | Native.FILE_SHARE_DELETE,
-                IntPtr.Zero, Native.CREATE_ALWAYS,
+                IntPtr.Zero, Native.CREATE_NEW,
                 Native.FILE_ATTRIBUTE_TEMPORARY | Native.FILE_FLAG_DELETE_ON_CLOSE, IntPtr.Zero);
             if (hFile == IntPtr.Zero || hFile == InvalidHandle) return null;
             IntPtr hMap = Native.CreateFileMappingW(hFile, IntPtr.Zero, Native.PAGE_READWRITE,
@@ -135,6 +162,29 @@ namespace Spacetide.Core
             long pressure = trackGcPressure ? Math.Min(size >> 3, 16L << 20) : 0;
             return new NativeArena((byte*)view, size, hFile, hMap, fileBacked: true, pressure);
         }
+
+        /// <summary>
+        /// Windows deletes these files when the program ends, however it ends - but not when the PC lost its power.  Those of
+        /// a SpaceTide that no longer runs are deleted by the next one: each can be as large as a scan.
+        /// </summary>
+        internal static void RemoveLeftovers(string dir)
+        {
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir, "spacetide-mem-*.tmp"))
+                {
+                    var parts = Path.GetFileNameWithoutExtension(file).Split('-');   // spacetide-mem-<process>-<number>
+                    if (parts.Length != 4 || !file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || !IsNumber(parts[2]) || !IsNumber(parts[3])) continue;
+                    try { using (System.Diagnostics.Process.GetProcessById(int.Parse(parts[2]))) continue; }
+                    catch (ArgumentException) { }   // no program has that number now
+                    try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        static bool IsNumber(string text) => int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _);
 
         /// <summary>
         /// Releases clean/file-backed pages from this process's working set into Windows' standby/modified cache.
@@ -222,7 +272,7 @@ namespace Spacetide.Core
     /// Bounds-free unmanaged array view backed by a <see cref="NativeArena"/>. Holding any <see cref="NativeArray{T}"/>
     /// keeps its owning arena mapped so background readers can never observe an unmapped pointer.
     /// </summary>
-    public sealed unsafe class NativeArray<T> where T : unmanaged
+    public sealed unsafe partial class NativeArray<T> where T : unmanaged
     {
         public static readonly NativeArray<T> Empty = new NativeArray<T>();
 
@@ -256,7 +306,7 @@ namespace Spacetide.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => Ptr[i];
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set => Ptr[i] = value;
+            set { Writable(i); Ptr[i] = value; }
         }
 
         public static NativeArray<T> Allocate(int length, bool preferFileBacked = true)
@@ -290,6 +340,7 @@ namespace Spacetide.Core
         {
             if (count <= 0) return;
             long bytes = (long)count * sizeof(T);
+            Writable(dstIndex, count);
             fixed (T* sp = &src[srcIndex])
                 Buffer.MemoryCopy(sp, Ptr + dstIndex, bytes, bytes);
         }
@@ -309,6 +360,7 @@ namespace Spacetide.Core
         internal void CopyTo(int srcIndex, NativeArray<T> dst, int dstIndex, int count)
         {
             if (count <= 0) return;
+            dst.Writable(dstIndex, count);
             CopyMemory(Ptr + srcIndex, dst.Ptr + dstIndex, (long)count * sizeof(T));
         }
 

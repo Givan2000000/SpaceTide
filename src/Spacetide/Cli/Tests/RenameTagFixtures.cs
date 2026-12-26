@@ -106,14 +106,19 @@ namespace Spacetide.Cli
             var taken = RenamePlan.Make(list, new[] { new Rule(RuleKind.Date) { Of = DateOf.Taken } }, ClashMode.Skip);
             string New(RenamePlan p, string name) => p.NewName[At(name)];
             check(New(taken, "IMG_0001.jpg") == "2019-04-03 IMG_0001.jpg" && New(taken, "IMG_0002.JPG") == "2022-12-24 IMG_0002.JPG" && New(taken, "VID_1.mp4") == FilmDay("yyyy-MM-dd") + " VID_1.mp4" &&
-                  taken.State[At("Screenshot.jpg")] == FileState.Invalid && taken.Note[At("Screenshot.jpg")] == "it does not say when it was taken" &&
-                  taken.State[At("notes.txt")] == FileState.Invalid && taken.Ready == 3 && taken.Invalid == 5 && taken.Unsaid == 5 && list.TagsToRead() == 0,
-                "rename: the Date rule's \"taken\" puts the day a photo was taken or a film recorded in front; a file that does not say keeps its name, and the list says why (" + taken.Note[At("Screenshot.jpg")] + ")");
+                  taken.State[At("Screenshot.jpg")] == FileState.Unchanged && taken.Note[At("Screenshot.jpg")] == "it does not say when it was taken" &&
+                  taken.State[At("notes.txt")] == FileState.Unchanged && taken.Ready == 3 && taken.Invalid == 0 && taken.Unsaid == 5 && list.TagsToRead() == 0,
+                "rename: the Date rule's \"taken\" puts the day a photo was taken or a film recorded in front; it does not match a file that does not say, which keeps its name, and the list says why (" + taken.Note[At("Screenshot.jpg")] + ")");
+            // a rule that does not match a file leaves its name to the next rule, as a Replace that finds nothing does
+            var chained = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track} {artist} - {title}" }, new Rule(RuleKind.Replace) { Text = "IMG_", With = "Trip " } }, ClashMode.Skip);
+            check(New(chained, "IMG_0001.jpg") == "Trip 0001.jpg" && chained.Note[At("IMG_0001.jpg")] == null && New(chained, "track3.mp3") == "03 AC DC - Café au lait.mp3" &&
+                  chained.State[At("notes.txt")] == FileState.Unchanged && chained.Note[At("notes.txt")] == "it does not say its track" && chained.Invalid == 0,
+                "rename: a photo without a track number goes on to the next rule (" + New(chained, "IMG_0001.jpg") + "); a file no rule changes keeps its name and says why");
 
             var named = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{taken:yyyy-MM-dd HH.mm.ss} {camera}" } }, ClashMode.Skip);
             var songs = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track} {artist} - {title} ({album})" } }, ClashMode.Skip);
             check(New(named, "IMG_0001.jpg") == Local(2019, 4, 3, 10, 20, 30, "yyyy-MM-dd HH.mm.ss") + " Canon EOS 5D.jpg" && New(named, "IMG_0002.JPG") == "2022-12-24 20.15.00 iPhone 13.JPG" &&
-                  named.State[At("VID_1.mp4")] == FileState.Invalid && named.Note[At("VID_1.mp4")] == "it does not say the camera it was taken with" &&
+                  named.State[At("VID_1.mp4")] == FileState.Unchanged && named.Note[At("VID_1.mp4")] == "it does not say the camera it was taken with" &&
                   New(songs, "track3.mp3") == "03 AC DC - Café au lait (Live at Donington).mp3" && New(songs, "old.mp3") == "03 Miles Davis - Blue in Green (Kind of Blue).mp3" &&
                   New(songs, "joga.flac") == "02 Björk - Jóga (Homogenic).flac" && songs.Note[At("IMG_0001.jpg")] == "it does not say its track" && songs.Ready == 3,
                 "rename: a new name from {taken} {camera} {track} {artist} {title} {album} - " + New(named, "IMG_0001.jpg") + ", " + New(songs, "track3.mp3"));
@@ -123,9 +128,9 @@ namespace Spacetide.Cli
             // a name Windows refuses is still that, not a file that says nothing (the page counts the two apart)
             var refused = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{title} CON" }, new Rule(RuleKind.Replace) { Text = "/^.* CON$/", With = "CON" } }, ClashMode.Skip);
             check(New(padded, "joga.flac") == "002 Jóga.flac" && bad.Problem != null && bad.Problem.Contains("{track:...}") && badDate.Problem != null &&
-                  refused.Invalid == 8 && refused.Unsaid == 5 && plan.Unsaid == 0,
+                  refused.Invalid == 3 && refused.Unsaid == 5 && plan.Unsaid == 0,
                 "rename: {track:3} pads the track to three digits; {track:0} and a date format .NET does not know are pointed out before anything is renamed; " +
-                $"files that do not say are counted apart from names Windows refuses ({refused.Unsaid} and {refused.Invalid - refused.Unsaid})");
+                $"files that do not say are counted apart from names Windows refuses ({refused.Unsaid} and {refused.Invalid})");
 
             // read once: a list made again from the disk keeps what was read of a file that did not change, not of one that did
             var tagsOfSong = list.Tags[At("track3.mp3")];
@@ -138,7 +143,7 @@ namespace Spacetide.Cli
             // a file only in the cloud is not opened at all (it would be downloaded): it is said to be so
             var cloud = RenameList.Empty.With(new[] { new FolderRead { Path = Path.Combine(dir, "nowhere"), Entries = new List<FolderEntry> { new FolderEntry { Name = "IMG_9.jpg", Size = 5, Modified = 1, Attributes = 0x20 | 0x400000 } } } }, true, null);
             var cloudPlan = RenamePlan.Make(cloud, new[] { new Rule(RuleKind.Date) { Of = DateOf.Taken } }, ClashMode.Skip);
-            check((cloud.Flags[0] & FileFlags.CloudOnly) != 0 && ReferenceEquals(cloud.Tags[0], FileTags.InCloud) && cloudPlan.State[0] == FileState.Invalid && cloudPlan.Note[0].Contains("only in the cloud"),
+            check((cloud.Flags[0] & FileFlags.CloudOnly) != 0 && ReferenceEquals(cloud.Tags[0], FileTags.InCloud) && cloudPlan.State[0] == FileState.Unchanged && cloudPlan.Note[0].Contains("only in the cloud"),
                 "rename: a file only in the cloud is not read for its tags - that would download it - and the list says so");
 
             // elsewhere (Move and sort's folders) these are no placeholders, and say where they are
@@ -238,7 +243,7 @@ namespace Spacetide.Cli
             list.Modified[song] = new DateTime(2024, 6, 7, 12, 0, 0).ToFileTime();
             var fallback = Plan("{date taken or modified:yyyyMMdd} {name}");
             check(fallback.NewName[a] == "20190403 IMG_0001.jpg" && fallback.NewName[song] == "20240607 track3.mp3" &&
-                Plan("{date taken}").State[song] == FileState.Invalid,
+                Plan("{date taken}").State[song] == FileState.Unchanged,
                 "rename: the explicit date fallback prefers the photo date and uses Windows date modified when needed");
             list.Size[a] = 5000000000;
             var names = RenamePlan.Make(list, new[] { new Rule(RuleKind.Replace) { Text = "IMG_", With = "Trip " },

@@ -28,7 +28,7 @@ namespace Spacetide.UI
             // Windows would make the record of changes in the drive's free space, where Recover is looking for deleted files
             if (driveNeedsSetup && AppData.IsHeld(drive.Root))
             {
-                Dialogs.Info(main, "Recover is searching " + drive.Letter + ":",
+                Dialogs.Info(main, string.Format(Words.Get("Recover is searching {0}"), drive.Letter + ":"),
                     Words.Get("Change tracking takes room in the drive's free space, where the deleted files are. Turn it on after you leave Recover."));
                 return false;
             }
@@ -49,9 +49,9 @@ namespace Spacetide.UI
                     Settings.Current.JournalRefresh = true;
                     Settings.Current.Save();
                 }
-                main.Toast($"Faster rescans enabled. Scan {drive.Letter}: once to start tracking changes in your results.");
+                main.Toast(string.Format(Words.Get("Faster rescans enabled. Scan {0} once to start tracking changes in your results."), drive.Letter + ":"), kind: NoteKind.Done);
             }
-            catch (Exception ex) { Dialogs.Error(main, $"Couldn’t enable faster rescans on {drive.Letter}:", ex.Message); }
+            catch (Exception ex) { Dialogs.Error(main, string.Format(Words.Get("Couldn’t enable faster rescans on {0}"), drive.Letter + ":"), ex.Message); }
             finally { Pending.Remove(drive.Letter); Revision++; }
             return true;
         }

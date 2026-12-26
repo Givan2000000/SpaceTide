@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -99,28 +98,81 @@ namespace Spacetide.Core
             catch { h.Dispose(); throw; }
         }
 
-        internal static void CheckLocation(FileTree tree, int node, string path, SafeFileHandle h, bool exactLocation = false)
+        internal static unsafe bool AtLocation(SafeFileHandle file, string expected, bool exactLocation)
+        {
+            // Most names are an exact match after the extended path prefix.
+            // Compare in place and keep the full path rules for all other cases.
+            const int local = 512;
+            int capacity = Math.Max(local, expected.Length + 16);
+            char* small = stackalloc char[local];
+            fixed (char* large = capacity > local ? new char[capacity] : null)
+            {
+                char* path = large == null ? small : large;
+                uint n = Native.GetFinalPathNameByHandleW(file, path, (uint)capacity, 0);
+                if (n == 0 || n >= capacity) return false;
+                if (expected.Length >= 3 && expected[1] == ':' && expected[2] == '\\' && n == expected.Length + 4 &&
+                    path[0] == '\\' && path[1] == '\\' && path[2] == '?' && path[3] == '\\')
+                {
+                    fixed (char* name = expected)
+                        if (Copy.CopyNative.Same((byte*)(path + 4), (byte*)name, expected.Length * 2)) return true;
+                }
+                string resolved = new string(path, 0, (int)n);
+                return string.Equals(resolved, Organizer.Long(expected), StringComparison.OrdinalIgnoreCase) ||
+                    (!exactLocation && Safety.IsOnMappedDrive(expected, resolved));
+            }
+        }
+
+        /// <param name="stays">The item is only compared with, so that it may be one that is never deleted.</param>
+        internal static void CheckLocation(FileTree tree, int node, string path, SafeFileHandle h, bool exactLocation = false, bool stays = false)
         {
             // A junction inserted above the selected name must not redirect an old scan. A scan started
             // through a junction legitimately uses the resolved scan root. Check the same open handle.
             string expected = exactLocation ? path : Safety.RealOf(tree, node, path) ?? path;
-            var final = new StringBuilder(Math.Max(512, expected.Length + 16));
-            uint n = Native.GetFinalPathNameByHandleW(h, final, (uint)final.Capacity, 0);
-            if (n == 0 || n >= final.Capacity ||
-                (!string.Equals(final.ToString(), Organizer.Long(expected), StringComparison.OrdinalIgnoreCase) &&
-                    (exactLocation || !Safety.IsOnMappedDrive(expected, final.ToString()))))
+            if (!AtLocation(h, expected, exactLocation))
                 throw new IOException("The item's location changed or could not be verified.");
+            if (stays) return;
             string reason = Safety.WhyKept(expected, tree.IsDir(node));
             if (reason != null) throw new IOException(reason);
         }
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool SetFileAttributesW(string path, uint attributes);
+
+#if TESTS
+        /// <summary>For the tests: as on a drive that knows only the plain way to delete (FAT, exFAT, many network drives).</summary>
+        [ThreadStatic] internal static bool PlainOnly;
+#endif
+
+        /// <summary>
+        /// Marks an open file or folder to go when it is closed.  Windows' newer call takes read-only files too, and
+        /// the name goes at once, even while another program still reads the file, so that the folder it was in can go
+        /// as well.  FAT, exFAT and many network drives know only the plain call, which refuses a read-only file: the
+        /// attribute is lifted for it, and put back when the file stays after all.
+        /// </summary>
         internal static bool Unlink(SafeFileHandle file, FileAttributes attributes, out string error)
         {
-            bool readOnly = (attributes & FileAttributes.ReadOnly) != 0;
-            uint disposition = readOnly ? 0x11u : 1u;
-            if (SetFileInformationByHandle(file, readOnly ? 21 : 4, ref disposition, readOnly ? 4u : 1u))
-            { error = null; return true; }
-            error = ShellRecycle.Failure(new Win32Exception());
+            const uint Delete = 0x1, PosixSemantics = 0x2, IgnoreReadOnly = 0x10, Settable = 0x3127, Normal = 0x80;
+            error = null;
+            uint disposition = Delete | PosixSemantics | IgnoreReadOnly;
+#if TESTS
+            if (!PlainOnly)
+#endif
+                if (SetFileInformationByHandle(file, 21, ref disposition, 4)) return true;
+            disposition = 1;
+            if (SetFileInformationByHandle(file, 4, ref disposition, 1)) return true;
+            var refused = new Win32Exception();
+            if ((attributes & FileAttributes.ReadOnly) != 0 && Native.FinalPath(file) is string path)
+            {
+                // the open file keeps its name to itself: nothing else can be at this path meanwhile
+                uint own = (uint)attributes & Settable, writable = own & ~Native.FILE_ATTRIBUTE_READONLY;
+                if (SetFileAttributesW(path, writable == 0 ? Normal : writable))
+                {
+                    if (SetFileInformationByHandle(file, 4, ref disposition, 1)) return true;
+                    refused = new Win32Exception();
+                    SetFileAttributesW(path, own);
+                }
+            }
+            error = ShellRecycle.Failure(refused);
             return false;
         }
 
@@ -139,22 +191,57 @@ namespace Spacetide.Core
             return new Stamp(info);
         }
 
+#if TESTS
+        internal static int CheckTogether = 16;
+#else
+        const int CheckTogether = 16;
+#endif
+
         // The Shell recycles a folder as a unit. Check its entire current membership immediately before
         // handing it over, including names that arrived in subfolders after the top folder was reviewed.
+        // Each folder is compared whole by one thread, several folders at once where the drive has no head
+        // to move. The first difference anywhere refuses all of it.
         internal static void CheckRecycleContents(FileTree tree, int node, string path, CancellationToken stop = default, bool exactLocation = false)
         {
             if (!tree.IsDir(node) || tree.Has(node, NodeFlags.Junction)) return;
             var pending = new Stack<(int Node, string Path)>();
             var children = new Dictionary<string, int>(StringComparer.Ordinal);
             pending.Push((node, path));
+            int threads = 0;
             while (pending.Count != 0)
+            {
+                if (pending.Count < CheckTogether || (threads = threads > 0 ? threads : FastDelete.DefaultThreads(path)) <= 2)
+                {
+                    CheckFolder(pending.Pop(), children, pending);
+                    continue;
+                }
+                var these = pending.ToArray();
+                pending.Clear();
+                try
+                {
+                    Parallel.ForEach(these, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = stop },
+                        () => (Children: new Dictionary<string, int>(StringComparer.Ordinal), Below: new Stack<(int, string)>()),
+                        (folder, _, own) =>
+                        {
+                            CheckFolder(folder, own.Children, own.Below);
+                            return own;
+                        },
+                        own => { lock (pending) foreach (var folder in own.Below) pending.Push(folder); });
+                }
+                catch (AggregateException ex)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions[0]).Throw();
+                }
+            }
+
+            void CheckFolder((int Node, string Path) folder, Dictionary<string, int> children, Stack<(int, string)> below)
             {
                 WorkPause.Point(stop);
                 stop.ThrowIfCancellationRequested();
-                var folder = pending.Pop();
                 using var h = Open(tree, folder.Node, folder.Path, false, null, null, out _, listDirectory: true, exactLocation: exactLocation);
                 var entries = Rename.FolderListing.List(h.DangerousGetHandle());
-                if (entries == null) throw new IOException("Could not verify the contents of " + folder.Path);
+                if (entries == null) throw new IOException(string.Format(SafetyReasons.NotVerified, folder.Path));
                 children.Clear();
                 foreach (int child in tree.Children(folder.Node))
                     if (tree.Parent[child] == folder.Node && tree.IsAlive(child) && !tree.Has(child, NodeFlags.Virtual))
@@ -170,7 +257,7 @@ namespace Spacetide.Core
                         ((tree.Modified[child] != 0 && tree.Modified[child] != entry.Modified) ||
                          (!tree.Has(child, NodeFlags.LinkDuplicate) && tree.Size[child] != entry.Size)))) throw new IOException(Changed);
                     if (entry.IsFolder && !tree.Has(child, NodeFlags.Junction))
-                        pending.Push((child, Path.Combine(folder.Path, entry.Name)));
+                        below.Push((child, FileTree.Join(folder.Path, entry.Name)));
                 }
             }
         }
@@ -179,6 +266,8 @@ namespace Spacetide.Core
         {
             internal readonly int Node, End;
             internal int Next;
+            /// <summary>Something in it could not go, so it is not tried itself: Windows would only say that it is not empty.</summary>
+            internal bool Stays;
             internal readonly string Path;
             internal readonly SafeFileHandle Handle;
             internal readonly RawFiles.BY_HANDLE_FILE_INFORMATION Info;
@@ -194,31 +283,48 @@ namespace Spacetide.Core
             }
         }
 
+        /// <param name="went">Told of every entry of the scan that is gone, by its number.</param>
         internal static FastDelete.Result Remove(FileTree tree, int node, string path, Stamp reviewed,
-            FastDelete.Progress progress, CancellationToken stop, int threads, bool exactLocation = false, Action<int, string> eraseFile = null)
+            FastDelete.Progress progress, CancellationToken stop, int threads, bool exactLocation = false, Action<int, string> eraseFile = null, bool[] went = null)
         {
             var result = new FastDelete.Result();
-            bool Finish(SafeFileHandle handle, string name, RawFiles.BY_HANDLE_FILE_INFORMATION info)
+            void Went(int gone, string name, long bytes)
             {
-                WorkPause.Point(stop);   // (paused, the folders above stay open: nothing else can move them meanwhile)
-                stop.ThrowIfCancellationRequested();
-                if (!Unlink(handle, (FileAttributes)info.Attributes, out string error))
-                { result.Error(name + ": " + error); return false; }
-                long bytes = (info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 ? -1 : ((long)info.SizeHigh << 32) | info.SizeLow;
+                if (went != null) went[gone] = true;
                 if (bytes < 0) Interlocked.Increment(ref progress.Dirs);
                 else
                 {
                     Interlocked.Increment(ref progress.Files);
                     Interlocked.Add(ref progress.Bytes, bytes);
                 }
+                progress.Now = name;
                 progress.Removed?.Invoke(name, bytes);
+            }
+            bool Finish(int gone, SafeFileHandle handle, string name, RawFiles.BY_HANDLE_FILE_INFORMATION info)
+            {
+                WorkPause.Point(stop);   // (paused, the folders above stay open: nothing else can move them meanwhile)
+                stop.ThrowIfCancellationRequested();
+                if (!Unlink(handle, (FileAttributes)info.Attributes, out string error))
+                {
+                    result.Error(name, error);
+                    if (!tree.IsDir(gone)) Interlocked.Increment(ref progress.Errors);
+                    return false;
+                }
+                Went(gone, name, (info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 ? -1 : ((long)info.SizeHigh << 32) | info.SizeLow);
                 return true;
             }
 
             // Keep each ancestor open while working below it. An explicit stack also handles deeply nested folders.
-            void Branch(int child, SafeFileHandle parent, string parentPath)
+            // False when something of it stays.
+            bool Branch(int child, SafeFileHandle parent, string parentPath)
             {
                 Stack<Folder> pending = null;
+                bool all = true;
+                void Stays()
+                {
+                    if (pending?.Count > 0) pending.Peek().Stays = true;
+                    else all = false;
+                }
                 try
                 {
                     while (true)
@@ -228,14 +334,13 @@ namespace Spacetide.Core
                         string leaf = tree.GetName(child);
                         string name = parentPath.TrimEnd('\\') + "\\" + leaf;
                         SafeFileHandle handle = null;
+                        bool stays = false;
                         try
                         {
                             if (eraseFile != null && !tree.IsDir(child))
                             {
                                 eraseFile(child, name);
-                                Interlocked.Increment(ref progress.Files);
-                                Interlocked.Add(ref progress.Bytes, tree.Size[child]);
-                                progress.Removed?.Invoke(name, tree.Size[child]);
+                                Went(child, name, tree.Size[child]);
                             }
                             else
                             {
@@ -245,17 +350,22 @@ namespace Spacetide.Core
                                     (pending ??= new Stack<Folder>()).Push(new Folder(tree, child, name, handle, info));
                                     handle = null; // the stack owns this directory until its children finish
                                 }
-                                else Finish(handle, name, info);
+                                else stays = !Finish(child, handle, name, info);
                             }
                         }
                         catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException ||
                             ex is System.Security.Cryptography.CryptographicException)
-                        { result.Error(name + ": " + ShellRecycle.Failure(ex)); }
+                        {
+                            result.Error(name, ShellRecycle.Failure(ex));
+                            if (!tree.IsDir(child)) Interlocked.Increment(ref progress.Errors);
+                            stays = true;
+                        }
                         finally { handle?.Dispose(); }
+                        if (stays) Stays();
 
                         while (true)
                         {
-                            if (pending == null || pending.Count == 0) return;
+                            if (pending == null || pending.Count == 0) return all;
                             var folder = pending.Peek();
                             if (folder.Next < folder.End)
                             {
@@ -265,8 +375,9 @@ namespace Spacetide.Core
                                 parentPath = folder.Path;
                                 break;
                             }
-                            Finish(folder.Handle, folder.Path, folder.Info);
+                            stays = folder.Stays || !Finish(folder.Node, folder.Handle, folder.Path, folder.Info);
                             pending.Pop().Handle.Dispose();
+                            if (stays) Stays();
                         }
                     }
                 }
@@ -278,22 +389,23 @@ namespace Spacetide.Core
                 stop.ThrowIfCancellationRequested();
                 using var file = Open(tree, node, path, true, null, null, out var info, exactLocation: exactLocation);
                 if (!reviewed.Matches(new Stamp(info))) throw new IOException(Changed);
+                int stay = 0;
                 if (tree.IsDir(node) && !tree.Has(node, NodeFlags.Junction))
                 {
                     int first = tree.ChildStart[node], count = tree.ChildCount[node];
                     void Child(int i)
                     {
                         int child = tree.ChildList[first + i];
-                        if (tree.Parent[child] == node) Branch(child, file, path);
+                        if (tree.Parent[child] == node && !Branch(child, file, path)) Volatile.Write(ref stay, 1);
                     }
                     if (threads > 1 && count > 1)
                         Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = stop }, Child);
                     else for (int i = 0; i < count; i++) Child(i);
                 }
-                result.RootRemoved = Finish(file, path, info);
+                result.RootRemoved = stay == 0 && Finish(node, file, path, info);
             }
             catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException)
-            { result.Error(path + ": " + ShellRecycle.Failure(ex)); }
+            { result.Error(path, ShellRecycle.Failure(ex)); }
             catch (OperationCanceledException) { result.Cancelled = true; }
             return result;
         }

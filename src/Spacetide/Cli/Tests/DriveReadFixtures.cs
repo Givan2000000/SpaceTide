@@ -114,6 +114,15 @@ namespace Spacetide.Cli
                     var all = RawFiles.Plan(runs, cs, sec, 0, size, max);
                     ok = all != null && RawFiles.Fill(all, read, scratch, null, 0, x, CancellationToken.None);
                     check(ok && x.Digest() == expected, $"drive reads: the whole file, read in parts of up to {Format.Bytes(max)}, hashes as the file does");
+                    foreach (var choice in new[] { HashChoice.Auto, HashChoice.XXH64, HashChoice.XXH3, HashChoice.ChainHash })
+                    {
+                        var content = new ContentHash(choice);
+                        content.Reset(size);
+                        ok = all != null && RawFiles.Fill(all, read, scratch, null, 0, null, CancellationToken.None, null, content);
+                        fixed (byte* bytes = file)
+                            check(ok && content.Digest() == ContentHash.Hash(bytes, file.Length, choice),
+                                $"drive reads: {choice} agrees across fragmented and contiguous reads up to {Format.Bytes(max)}");
+                    }
                 }
                 check(!outside, "drive reads: every read is whole sectors inside the file's own clusters");
             }

@@ -5,7 +5,7 @@ using System.Windows.Interop;
 
 namespace Spacetide.UI
 {
-    /// <summary>Modern folder picker (IFileOpenDialog with FOS_PICKFOLDERS, Windows Vista and later).</summary>
+    /// <summary>SpaceTide's folder picker and the Windows dialog for locations outside its tree.</summary>
     public static class FolderPicker
     {
         [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
@@ -106,7 +106,7 @@ namespace Spacetide.UI
             catch
             {
                 // the dialog that picks several could not be set up: the one that picks one folder still can
-                string one = Pick(owner, title);
+                string one = PickWindows(owner, title);
                 if (!string.IsNullOrEmpty(one)) list.Add(one);
                 return list;
             }
@@ -155,7 +155,13 @@ namespace Spacetide.UI
 #endif
         const uint SIGDN_FILESYSPATH = 0x80058000;
 
-        public static string Pick(Window owner, string title)
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int SHCreateItemFromParsingName(string path, IntPtr bind, ref Guid iid, out IShellItem item);
+
+        public static string Pick(Window owner, string title, string initialFolder = null) =>
+            Views.ScanSetDialog.PickFolder(owner, title, initialFolder);
+
+        internal static string PickWindows(Window owner, string title, string initialFolder = null)
         {
             try
             {
@@ -163,6 +169,16 @@ namespace Spacetide.UI
                 dlg.GetOptions(out uint opts);
                 dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
                 dlg.SetTitle(title);
+                if (!string.IsNullOrEmpty(initialFolder))
+                {
+                    var iid = typeof(IShellItem).GUID;
+                    if (SHCreateItemFromParsingName(initialFolder, IntPtr.Zero, ref iid, out var first) == 0)
+                    {
+                        try { dlg.SetFolder(first); }
+                        catch (COMException) { } // Still let the user choose a different folder.
+                        finally { Marshal.ReleaseComObject(first); }
+                    }
+                }
                 IntPtr hwnd = owner != null ? new WindowInteropHelper(owner).Handle : IntPtr.Zero;
                 if (dlg.Show(hwnd) != 0) return null;
                 dlg.GetResult(out IShellItem item);

@@ -1,4 +1,6 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Spacetide.Core
 {
@@ -25,6 +27,7 @@ namespace Spacetide.Core
             view._fullIndex = this;
             view.AppliedIgnores = rules;
             view.LiveSession = LiveSession;
+            view.ReadyParts = ReadyParts;
             view.SavedInOlderFormat = SavedInOlderFormat;
             view.Mft = Mft;
             view.JournalId = JournalId;
@@ -53,45 +56,56 @@ namespace Spacetide.Core
             long bytes = 0;
             var reachable = AllReachable ? null : Reachable();
             ushort* flagsLo = Flags.Lo;
-            var dirIndex = _dirIndex;
-            int* dirOrder = _dirOrder.Ptr;
-            int* dirChildStart = _dirChildStart.Ptr;
-            int* dirChildCount = _dirChildCount.Ptr;
-            int* childList = ChildList.Ptr;
-            const ushort DirBit = (ushort)NodeFlags.Directory;
-            const ushort ExistsBit = (ushort)NodeFlags.Exists;
+            int* dirOrder = DirectoryOrder.Ptr;
+            int* parents = Parent.Ptr;
+            const byte DirBit = (byte)NodeFlags.Directory;
+            const byte ExistsBit = (byte)NodeFlags.Exists;
 
-            using (var gone = new NativeScratch<byte>(n))
+            using (var kept = new NativeScratch<byte>(n))
             {
-                byte* gonePtr = gone.Ptr;
-                // Parents come before their children in _dirOrder, so a folder's verdict is known before its children's.
+                byte* keep = kept.Ptr;
+                // Only folders can hide descendants. Record visible folders in parent order first.
+                // A byte per entry then tells every column whether to drop, copy or rebuild it.
+                int survivingDirs = 0, survivingKids = 0;
                 for (int k = 0; k < _dirOrderCount; k++)
                 {
                     int v = dirOrder[k];
                     if (reachable != null && !reachable[v]) continue;
-                    bool parentGone = gonePtr[v] != 0;
-                    int vs = dirIndex.DirSlotOf(v), s = dirChildStart[vs], end = s + dirChildCount[vs];
-                    for (int j = s; j < end; j++)
-                    {
-                        int ch = childList[j];
-                        if (ch == Root || (reachable != null && !reachable[ch]) || !(parentGone || hide[ch])) continue;
-                        gonePtr[ch] = 1;
-                        if ((flagsLo[ch] & DirBit) == 0)
-                        {
-                            files++;
-                            bytes += MetricOf(ch);
-                        }
-                    }
+                    int p = parents[v];
+                    if (v != Root && (hide[v] || (uint)p >= (uint)n || keep[p] == 0)) continue;
+                    keep[v] = DirBit;
+                    survivingDirs++;
+                    if (v != Root) survivingKids++;
                 }
 
-                int survivingDirs = 0, survivingKids = 0;
-                for (int i = 0; i < n; i++)
+                var metric = MetricArray;
+                const int Stride = 32768;
+                void CountFiles(int part)
                 {
-                    if (gonePtr[i] != 0 || (reachable != null && !reachable[i])) continue;
-                    ushort f = flagsLo[i];
-                    if ((f & DirBit) != 0) survivingDirs++;
-                    if ((f & ExistsBit) != 0 && i != Root) survivingKids++;
+                    int start = part * Stride, end = start + Math.Min(n - start, Stride);
+                    int kids = 0, hidden = 0;
+                    long hiddenBytes = 0;
+                    for (int i = start; i < end; i++)
+                    {
+                        if ((flagsLo[i] & (DirBit | ExistsBit)) != ExistsBit || (reachable != null && !reachable[i])) continue;
+                        int p = parents[i];
+                        if (i != Root && (hide[i] || (uint)p >= (uint)n || keep[p] == 0))
+                        {
+                            hidden++;
+                            hiddenBytes += metric[i];
+                        }
+                        else
+                        {
+                            keep[i] = ExistsBit;
+                            if (i != Root) kids++;
+                        }
+                    }
+                    Interlocked.Add(ref survivingKids, kids);
+                    Interlocked.Add(ref files, hidden);
+                    Interlocked.Add(ref bytes, hiddenBytes);
                 }
+                if (n <= Stride) CountFiles(0);
+                else Parallel.For(0, (n - 1) / Stride + 1, CountFiles);
 
                 int numChunks = (n + 63) >> 6;
                 int juncWords = Flags.JunctionBuf != null ? ((n + 31) >> 5) : 0;
@@ -116,27 +130,29 @@ namespace Spacetide.Core
 
                 var arena = layout.Allocate(preferFileBacked: true);
                 var parent = arena.Slice<int>(offParent, n);
-                Parent.CopyTo(parent, n);
-                var flags = Flags.Clone(arena.Slice<ushort>(offFlags, n), juncWords > 0 ? arena.Slice<uint>(offJunc, juncWords) : null);
-                var size = Size.Clone(arena.Slice<uint>(offSize, n));
-                var alloc = Alloc.Clone(arena.Slice<uint>(offAlloc, n));
                 var modified = arena.Slice<long>(offMod, n);
-                Modified.CopyTo(modified, n);
-
-                ushort* newFlagsLo = flags.Lo;
-                long* modPtr = modified.Ptr;
-                for (int i = 0; i < n; i++)
+                CompactFlags flags = null;
+                CompactLongs size = null, alloc = null;
+                void CopyFlags() => flags = Flags.CopyForFilter(arena.Slice<ushort>(offFlags, n),
+                    juncWords > 0 ? arena.Slice<uint>(offJunc, juncWords) : null, keep);
+                void CopyTimes()
                 {
-                    if (gonePtr[i] != 0 || (reachable != null && !reachable[i]))
-                    {
-                        flags[i] = NodeFlags.None;
-                        continue;
-                    }
-                    if ((newFlagsLo[i] & DirBit) != 0) modPtr[i] = 0;
+                    long* src = Modified.Ptr, dst = modified.Ptr;
+                    for (int i = 0; i < n; i++)
+                        dst[i] = keep[i] == DirBit ? 0 : src[i];
                 }
-                // A folder holds nothing of its own: BuildCompact adds up what is left in it.
-                size.ZeroMasked(newFlagsLo, DirBit);
-                alloc.ZeroMasked(newFlagsLo, DirBit);
+                void CopySize() => size = Size.CopyForFilter(arena.Slice<uint>(offSize, n), keep);
+                void CopyAlloc() => alloc = Alloc.CopyForFilter(arena.Slice<uint>(offAlloc, n), keep);
+                if (n >= 65536)
+                    Parallel.Invoke(() => Parent.CopyTo(parent, n), CopyFlags, CopyTimes, CopySize, CopyAlloc);
+                else
+                {
+                    Parent.CopyTo(parent, n);
+                    CopyFlags();
+                    CopyTimes();
+                    CopySize();
+                    CopyAlloc();
+                }
 
                 string info = LastBuildInfo;
                 var view = BuildCompact(arena, n, parent, flags, size, alloc, modified,
@@ -153,11 +169,14 @@ namespace Spacetide.Core
                 LastBuildInfo = info;   // the figures of the scan's own build, which the diagnostics report
 
                 // A folder left empty keeps the time it last changed.
-                ushort* viewFlagsLo = view.Flags.Lo;
+                int* order = view._dirOrder.Ptr;
                 long* viewMod = view.Modified.Ptr;
                 long* srcMod = Modified.Ptr;
-                for (int i = 0; i < n; i++)
-                    if ((viewFlagsLo[i] & DirBit) != 0 && view.ChildCount[i] == 0) viewMod[i] = srcMod[i];
+                for (int k = 0; k < view._dirOrderCount; k++)
+                {
+                    int i = order[k];
+                    if (view.ChildCount[i] == 0) viewMod[i] = srcMod[i];
+                }
 
                 view.FilteredFrom = this;
                 view.FilteredFiles = files;
@@ -178,9 +197,12 @@ namespace Spacetide.Core
                 view.OrphanCount = OrphanCount;
                 view.Parts = Parts;
                 view.MissingParts = MissingParts;
+                view.StoppedParts = StoppedParts;
+                view.Unanswered = Unanswered;
                 view.PartUsedBytes = PartUsedBytes;
                 view.DriveSpace = DriveSpace;
                 view.DriveTimes = DriveTimes;
+                view.FactsByDrive = FactsByDrive;
                 view.Notes.AddRange(Notes);
                 return view;
             }
@@ -194,9 +216,10 @@ namespace Spacetide.Core
         {
             _arena = other._arena;
             Count = other.Count; Root = other.Root;
+            _space = other._space; _detached = other._detached;
             Parent = other.Parent; Size = other.Size; Alloc = other.Alloc; Modified = other.Modified;
             NameStart = other.NameStart; NameLen = other.NameLen; Flags = other.Flags;
-            ChildList = other.ChildList; ChildListLength = other.ChildListLength;
+            ChildList = other.ChildList; ChildListLength = other.ChildListLength; _childExtent = other._childExtent;
             Names = other.Names; WideNames = other.WideNames; FileId = other.FileId;
             AttachDirMaps(other._dirIndex, other._dirFiles, other._dirDirs, other._dirChildStart, other._dirChildCount, other._dirRecent);
             _dirOrder = other._dirOrder; _dirOrderCount = other._dirOrderCount; _hasDeleted = other._hasDeleted;
@@ -206,7 +229,7 @@ namespace Spacetide.Core
             RootPath = other.RootPath; RequestedPath = other.RequestedPath; VolumeRoot = other.VolumeRoot;
             VolumeTotalBytes = other.VolumeTotalBytes; VolumeFreeBytes = other.VolumeFreeBytes;
             ScannedAt = other.ScannedAt; FullScanAt = other.FullScanAt; RefreshCount = other.RefreshCount;
-            Parts = other.Parts; MissingParts = other.MissingParts; PartUsedBytes = other.PartUsedBytes;
+            Parts = other.Parts; MissingParts = other.MissingParts; StoppedParts = other.StoppedParts; Unanswered = other.Unanswered; PartUsedBytes = other.PartUsedBytes;
             DriveSpace = other.DriveSpace; DriveTimes = other.DriveTimes;
             Version++;
         }

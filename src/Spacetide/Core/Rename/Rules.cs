@@ -71,7 +71,7 @@ namespace Spacetide.Core.Rename
     /// <para>What limits a plan of many files is the strings it makes, so a name is worked on in a buffer the thread
     /// keeps (<see cref="Work"/>): text found, put in, taken out and numbered there, and one string made at the end -
     /// none at all for a name the rules leave as it is.  Only what .NET does in strings alone (regular expressions,
-    /// title case, date formats, the placeholders) goes through a string on the way.</para>
+    /// complex title case, date formats, the placeholders) goes through a string on the way.</para>
     /// </summary>
     public sealed class RuleSet
     {
@@ -104,6 +104,10 @@ namespace Spacetide.Core.Rename
         /// <summary>A rule asks what the files say of themselves (<see cref="FileTags"/>): when a photo was taken, a song's artist ...</summary>
         public bool NeedsTags => Sources != FileTags.Sources.None;
         internal FileTags.Sources Sources { get; private set; }
+        /// <summary>A rule uses when an item was made, when it was changed, or how large it is.</summary>
+        internal bool NeedsCreated { get; private set; }
+        internal bool NeedsModified { get; private set; }
+        internal bool NeedsSize { get; private set; }
 
         // Explain reads from the compiled rules so disabled steps and escaped braces never appear.
         internal IEnumerable<(int Rule, PartKind Field)> EmbeddedFields()
@@ -116,6 +120,14 @@ namespace Spacetide.Core.Rename
                 foreach (var part in step.Template.Parts)
                     if (part.Kind >= PartKind.Taken) yield return (step.Index + 1, part.Kind);
             }
+        }
+
+        /// <summary>Whether a rule that is switched on asks when an item was made or how large it is, which a scan may not say.</summary>
+        internal static bool WantsDates(IEnumerable<Rule> rules)
+        {
+            foreach (var r in rules)
+                if (r.On && (r.Kind == RuleKind.Date && r.Of != DateOf.Taken || r.Kind == RuleKind.Name && (r.Text ?? "").IndexOf('{') >= 0)) return true;
+            return false;
         }
 
         /// <summary>The same, of rules not made ready yet: one that is switched on asks.</summary>
@@ -131,8 +143,11 @@ namespace Spacetide.Core.Rename
         /// <summary>The placeholders a file's own notes fill in.</summary>
         internal static readonly Regex TagPlaceholder = new Regex(@"\{\s*(taken|date taken( or modified)?|camera( model)?|artist|title|album|track( number)?)\s*[:}]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        public static RuleSet Compile(IList<Rule> rules)
+        /// <summary>The rules made ready.  <paramref name="say"/> puts a problem into the reader's language (the UI
+        /// passes its word list in); without it problems are in English.</summary>
+        public static RuleSet Compile(IList<Rule> rules, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             var set = new RuleSet();
             for (int i = 0; i < rules.Count; i++)
             {
@@ -149,9 +164,9 @@ namespace Spacetide.Core.Rename
                         step.Find = find;
                         if (pattern)
                         {
-                            step.Regex = Patterns.Make(find, r.MatchCase, Patterns.MatchMilliseconds, out string why);
-                            if (why != null) problem = "The pattern to find cannot be used. " + why;
-                            else step.Into = Replacement.Read(step.Regex, r.With, out problem);
+                            step.Regex = Patterns.Make(find, r.MatchCase, Patterns.MatchMilliseconds, out string why, say);
+                            if (why != null) problem = Say("The pattern to find cannot be used.") + " " + why;
+                            else step.Into = Replacement.Read(step.Regex, r.With, out problem, say);
                         }
                         break;
                     case RuleKind.Add:
@@ -167,8 +182,10 @@ namespace Spacetide.Core.Rename
                     case RuleKind.Date:
                         step.DateFmt = DateFormat(r);
                         try { DateTime.Now.ToString(step.DateFmt, CultureInfo.InvariantCulture); }
-                        catch (FormatException) { problem = "The date format is not one .NET understands (try yyyy-MM-dd)."; }
+                        catch (FormatException) { problem = Say("The date format is not one .NET understands (try yyyy-MM-dd)."); }
                         if (r.Of == DateOf.Taken) set.Sources |= FileTags.Sources.Photo | FileTags.Sources.Video;
+                        else if (r.Of == DateOf.Made) set.NeedsCreated = true;
+                        else set.NeedsModified = true;
                         break;
                     case RuleKind.Case:
                         if (r.Case == CaseMode.Keep) continue;
@@ -187,15 +204,15 @@ namespace Spacetide.Core.Rename
                                     string source = entry.TrimStart('.');
                                     if (source.Length > 0) sources.Add("." + source);
                                 }
-                                if (sources.Count == 0) problem = "Enter the extensions to replace, such as jpeg; jpe, or leave From blank.";
+                                if (sources.Count == 0) problem = Say("Enter the extensions to replace, such as jpeg; jpe, or leave From blank.");
                                 else step.FromExtensions = sources.ToArray();
                             }
                         }
                         break;
                     case RuleKind.Name:
                         if (string.IsNullOrWhiteSpace(r.Text)) continue;
-                        step.Template = Organizer.CompiledTemplate.Compile(r.Text, allowTags: true);
-                        if (step.Template.CompileError != null) problem = "The new name: " + step.Template.CompileError + ".";
+                        step.Template = Organizer.CompiledTemplate.Compile(r.Text, allowTags: true, say);
+                        if (step.Template.CompileError != null) problem = string.Format(Say("The new name: {0}."), step.Template.CompileError);
                         else foreach (var part in step.Template.Parts)
                         {
                             switch (part.Kind)
@@ -204,7 +221,10 @@ namespace Spacetide.Core.Rename
                                 case PartKind.Ext: step.NeedsExtension = true; break;
                                 case PartKind.Number: set.Numbers = true; break;
                                 case PartKind.FolderNumber: set.NumbersPerFolder = true; break;
-                                case PartKind.TakenOrModified:
+                                case PartKind.Created: set.NeedsCreated = true; break;
+                                case PartKind.Date: set.NeedsModified = true; break;
+                                case PartKind.Size: set.NeedsSize = true; break;
+                                case PartKind.TakenOrModified: set.NeedsModified = true; goto case PartKind.Taken;
                                 case PartKind.Taken: set.Sources |= FileTags.Sources.Photo | FileTags.Sources.Video; break;
                                 case PartKind.Camera: set.Sources |= FileTags.Sources.Photo; break;
                                 case PartKind.Title:
@@ -244,12 +264,13 @@ namespace Spacetide.Core.Rename
             return false;
         }
 
-        static int DigitsFor(int start, int count)
-        {
-            int digits = 1;
-            for (long last = (long)start + Math.Max(0, count - 1); last >= 10; last /= 10) digits++;
-            return digits;
-        }
+        static int DigitsFor(int start, int count) => Digits((long)start + Math.Max(0, count - 1));
+
+        // Both the first number and the row number fit in an int. Their sum has at most ten digits.
+        static int Digits(long n) =>
+            n < 10000 ? (n < 100 ? (n < 10 ? 1 : 2) : (n < 1000 ? 3 : 4)) :
+            n < 1000000 ? (n < 100000 ? 5 : 6) :
+            n < 100000000 ? (n < 10000000 ? 7 : 8) : (n < 1000000000 ? 9 : 10);
 
         // ------------------------------------------------------------------ one name
 
@@ -273,6 +294,38 @@ namespace Spacetide.Core.Rename
                 Length = s.Length;
             }
 
+            // Simple words can use the spare buffer. Keep the original untouched until
+            // all separators and letters are known, so the full formatter can take over.
+            public bool TryTitle(ref bool touched)
+            {
+                if (Other.Length < Length) return false;
+                var letters = CultureInfo.CurrentCulture.TextInfo;
+                bool start = true, changed = false;
+                for (int i = 0; i < Length; i++)
+                {
+                    char c = Text[i], result = c;
+                    if ((uint)((c | 32) - 'a') <= 25)
+                    {
+                        result = letters.ToLower(c);
+                        if (start) result = letters.ToUpper(result);
+                        start = false;
+                    }
+                    else if ((uint)(c - '0') > 9)
+                    {
+                        if (c != ' ' && c != '_' && c != '-' && c != '.' && c != '(' && c != ')') return false;
+                        start = true;
+                    }
+                    Other[i] = result;
+                    changed |= result != c;
+                }
+                if (changed)
+                {
+                    (Text, Other) = (Other, Text);
+                    touched = true;
+                }
+                return true;
+            }
+
             public char[] DateBuf = new char[32];
 
             /// <summary>Text put before what is there, or after it.</summary>
@@ -294,6 +347,21 @@ namespace Spacetide.Core.Rename
                 Length += count;
             }
 
+            // The last step can write a changed ASCII extension beside the stem
+            // without making two temporary strings. Leave Unicode to string casing.
+            public string FinishExtension(string text, int start, bool upper)
+            {
+                int count = text.Length - start, first = upper ? 'a' : 'A';
+                Room(Length + count);
+                for (int i = 0; i < count; i++)
+                {
+                    char c = text[start + i];
+                    if (c >= 128) return null;
+                    Text[Length + i] = (uint)(c - first) < 26 ? (char)(c ^ 32) : c;
+                }
+                return new string(Text, 0, Length + count);
+            }
+
             public override string ToString() => new string(Text, 0, Length);
 
             RuleSet _rules;    // the rules this thread worked for last, and its own copy of each of their patterns
@@ -303,7 +371,7 @@ namespace Spacetide.Core.Rename
             /// <summary>
             /// The thread's own copy of a step's regular expression.  One shared by the threads of a plan is allowed,
             /// and several times as slow: it keeps what a match needs to work with for one caller at a time, and
-            /// every other thread makes that anew for each name (as Search found: docs/how-it-works.md).
+            /// every other thread makes that anew for each name (as Search found).
             /// </summary>
             public Regex Own(RuleSet rules, int step)
             {
@@ -338,11 +406,17 @@ namespace Spacetide.Core.Rename
         internal sealed class Example
         {
             public readonly string[] After;
+            /// <summary>For a rule that did not match the item: why (the file does not say what it asks).</summary>
+            public readonly string[] Why;
             public readonly Dictionary<int, string[]> Values = new Dictionary<int, string[]>();
             public int FailedAt = -1;
             public string Error;
 
-            public Example(int count) => After = new string[count];
+            public Example(int count)
+            {
+                After = new string[count];
+                Why = new string[count];
+            }
 
             public Action<int, string> Capture(int step, int count)
             {
@@ -351,10 +425,35 @@ namespace Spacetide.Core.Rename
             }
         }
 
+        // How many places of the text the first (or last) so many characters take: a character such as an emoji takes two,
+        // and is one to whoever counts them. It goes whole or not at all.
+        static int Characters(Work w, int count, bool atEnd)
+        {
+            int cut = 0;
+            for (; count > 0 && cut < w.Length; count--)
+            {
+                int at = atEnd ? w.Length - cut - 2 : cut;
+                bool two = cut + 1 < w.Length && char.IsSurrogatePair(w.Text[at], w.Text[at + 1]);
+                cut += two ? 2 : 1;
+            }
+            return cut;
+        }
+
         internal string Apply(string name, long modified, long created, FileTags tags, string folder, int n, int count, int nInFolder, int countInFolder, out string error,
             bool directory, Example example, long size = -1)
         {
             error = null;
+            // A plain prefix needs no split, buffer or extension handling.
+            if (example == null && _steps.Count == 1)
+            {
+                var only = _steps[0].R;
+                if (only.Kind == RuleKind.Add && !only.AtEnd && only.Text.Length <= Replacement.MaxResult - name.Length)
+                    return only.Text + name;
+            }
+            // A rule that asks for what the file does not say (a track number, a date taken) does not match it, as a
+            // Replace that finds nothing: the name goes on to the next rule as it was. Why is given back in error, beside
+            // the name, for the list to say.
+            string unmatched = null;
             var w = _work ??= new Work();
             // "photo.JPG" is photo + .JPG; ".gitignore" is all name (as Organizer.Split has it)
             int dot = directory ? name.Length : name.LastIndexOf('.');
@@ -386,7 +485,12 @@ namespace Spacetide.Core.Rename
                             replaced = !ReferenceEquals(after, before) && after != before;
                             if (replaced) w.Set(after);
                         }
-                        else replaced = Replace(w, s.Find, r.With ?? "", r.MatchCase);
+                        else
+                        {
+                            bool? changed = Replace(w, s.Find, r.With ?? "", r.MatchCase);
+                            if (changed == null) { error = "the replacement expands this name too far"; return null; }
+                            replaced = changed.Value;
+                        }
                         if (splitExtension)
                         {
                             if (!replaced) w.Length = stem;
@@ -412,7 +516,7 @@ namespace Spacetide.Core.Rename
                         touched = true;
                         break;
                     case RuleKind.Remove:
-                        int cut = Math.Min(r.Count, w.Length);
+                        int cut = Characters(w, r.Count, r.AtEnd);
                         if (!r.AtEnd) Array.Copy(w.Text, cut, w.Text, 0, w.Length - cut);
                         w.Length -= cut;
                         touched |= cut > 0;
@@ -429,14 +533,14 @@ namespace Spacetide.Core.Rename
                             time = tags?.Taken ?? 0;
                             if (time == 0)
                             {
-                                error = Organizer.NotSaid(tags, "when it was taken");
-                                return null;
+                                Unmatched(s.Index, Organizer.NotSaid(tags, "when it was taken"));
+                                continue;
                             }
                         }
                         if (!Organizer.HasFileDate(time))
                         {
-                            error = r.Of == DateOf.Made ? Organizer.MissingCreated : Organizer.MissingModified;
-                            return null;
+                            Unmatched(s.Index, r.Of == DateOf.Made ? Organizer.MissingCreated : Organizer.MissingModified);
+                            continue;
                         }
                         var when = DateTime.FromFileTimeUtc(time).ToLocalTime();
                         int wrote = Organizer.FormatDateFast(when, s.DateFmt, w.DateBuf, 0);
@@ -471,6 +575,7 @@ namespace Spacetide.Core.Rename
                         touched = true;
                         break;
                     case RuleKind.Case:
+                        if (r.Case == CaseMode.Title && w.TryTitle(ref touched)) break;
                         if (r.Case == CaseMode.Lower || r.Case == CaseMode.Upper)
                         {
                             // letter by letter where it lies, as string.ToLower and ToUpper do
@@ -508,6 +613,11 @@ namespace Spacetide.Core.Rename
                             {
                                 char c = current[i];
                                 if ((upper ? char.ToUpperInvariant(c) : char.ToLowerInvariant(c)) == c) continue;
+                                if (example == null && k + 1 == _steps.Count && w.Length <= Replacement.MaxResult)
+                                {
+                                    string result = w.FinishExtension(current, ext == null ? dot : 0, upper);
+                                    if (result != null) { error = unmatched; return result; }
+                                }
                                 string now = ext ?? name.Substring(dot);
                                 ext = upper ? now.ToUpperInvariant() : now.ToLowerInvariant();
                                 break;
@@ -521,23 +631,28 @@ namespace Spacetide.Core.Rename
                         touched |= w.Length != untidy.Length || !ReferenceEquals(tidy, untidy);
                         break;
                     case RuleKind.Name:
-                        w.Length = s.Template.Write(ref w.Other, w.Text, w.Length, ext ?? (s.NeedsExtension && dot < name.Length ? name.Substring(dot) : ""), modified, folder,
+                        int written = s.Template.Write(ref w.Other, w.Text, w.Length, ext ?? (s.NeedsExtension && dot < name.Length ? name.Substring(dot) : ""), modified, folder,
                             s.NeedsKind && !directory ? FileTypes.OfName(name) : FileCategory.Other, 1 + n, DigitsFor(1, count), tags ?? FileTags.None, out error,
                             created, example?.Capture(s.Index, s.Template.Parts.Count), name, dot,
                             1 + nInFolder, NumbersPerFolder ? DigitsFor(1, countInFolder) : 0, directory ? -1 : size);
-                        if (error != null) return null;
+                        if (error != null)
+                        {
+                            if (!Organizer.IsNotSaid(error)) return null;
+                            Unmatched(s.Index, error);
+                            error = null;
+                            continue;
+                        }
+                        w.Length = written;
                         (w.Text, w.Other) = (w.Other, w.Text);
                         touched = true;
                         break;
                 }
-                if (example != null)
-                {
-                    // A sample can grow exponentially under repeated {name}{name} templates.
-                    if (w.Length > Replacement.MaxResult) { error = "Too long to preview"; return null; }
-                    example.After[s.Index] = w.ToString() + (ext ?? name.Substring(dot));
-                }
+                // The full batch can grow as fast as the example under repeated rules.
+                if (w.Length > Replacement.MaxResult) { error = "Too long to preview"; return null; }
+                if (example != null) example.After[s.Index] = w.ToString() + (ext ?? name.Substring(dot));
             }
             if (example != null) example.FailedAt = -1;
+            error = unmatched;
             // untouched: the name itself, not a copy of it
             if (!touched && ext == null) return name;
             int extLength = ext != null ? ext.Length : name.Length - dot;
@@ -545,6 +660,15 @@ namespace Spacetide.Core.Rename
             if (ext != null) ext.CopyTo(0, w.Text, w.Length, extLength);
             else name.CopyTo(dot, w.Text, w.Length, extLength);
             return new string(w.Text, 0, w.Length + extLength);
+
+            // the step leaves the name as it was; the first such reason is the one given back
+            void Unmatched(int step, string why)
+            {
+                unmatched ??= why;
+                if (example == null) return;
+                example.Why[step] = why;
+                example.After[step] = w.ToString() + (ext ?? name.Substring(dot));
+            }
         }
 
         /// <summary>
@@ -597,13 +721,22 @@ namespace Spacetide.Core.Rename
             return true;
         }
 
-        /// <summary>Every place the text is found gets the other text; false when it is found nowhere (and nothing changed).</summary>
-        static bool Replace(Work w, string find, string with, bool matchCase)
+        /// <summary>False when nothing matched, null if the replacement would expand too far.</summary>
+        static bool? Replace(Work w, string find, string with, bool matchCase)
         {
             int m = find.Length, at = IndexOf(w.Text, 0, w.Length, find, matchCase);
             if (at < 0) return false;
-            int most = w.Length + (with.Length > m ? (w.Length / m + 1) * (with.Length - m) : 0);
-            if (w.Other.Length < most) w.Other = new char[Math.Max(most, w.Other.Length * 2)];
+            // Only count matches in advance when the upper bound could be too big.
+            // One match in a long name need not expand it by much.
+            int extra = Math.Max(0, with.Length - m);
+            long most = w.Length + (long)(w.Length / m) * extra;
+            if (most > Replacement.MaxResult && extra > 0)
+            {
+                most = w.Length;
+                for (int i = at; i >= 0; i = IndexOf(w.Text, i + m, w.Length, find, matchCase))
+                    if ((most += extra) > Replacement.MaxResult) return null;
+            }
+            if (w.Other.Length < most) w.Other = new char[Math.Max((int)most, w.Other.Length * 2)];
             int from = 0, to = 0;
             while (at >= 0)
             {
@@ -645,9 +778,7 @@ namespace Spacetide.Core.Rename
         /// <summary>A number with its leading zeros, and what stands between it and the name, before or after the name.</summary>
         static void PutNumber(Work w, long number, int digits, string between, bool atEnd)
         {
-            int length = 1;
-            for (long v = number; v >= 10; v /= 10) length++;
-            if (length < digits) length = digits;
+            int length = Math.Max(digits, Digits(number));
             int added = length + between.Length;
             w.Room(w.Length + added);
             if (!atEnd) Array.Copy(w.Text, 0, w.Text, added, w.Length);

@@ -26,6 +26,82 @@ namespace Spacetide.Cli
         static FileTree Scan(string target) =>
             ScanEngine.Scan(new ScanOptions { Path = target, Method = ScanMethod.Enumerate }, new ScanProgress(), CancellationToken.None);
 
+        static void CompareHistory(FileTree tree, string file, Action<bool, string> check)
+        {
+            var walked = Snapshots.Save(tree, tree.ScannedAt.AddSeconds(1), includeParts: false);
+            Snapshots.ClearCaches();
+            var joined = Snapshots.Load(file);
+            var full = Snapshots.Load(walked);
+            check(joined.Info.Hash == full.Info.Hash && joined.ByPath.Count == full.ByPath.Count &&
+                full.ByPath.All(p => joined.ByPath.TryGetValue(p.Key, out var value) &&
+                    value.Files == p.Value.Files && value.Alloc == p.Value.Alloc && value.Size == p.Value.Size),
+                "the history made from " + tree.Parts.Length + " locations matches a separate walk of every folder");
+        }
+
+        static void EditDuringSave(FileTree tree, string file, Action<bool, string> check)
+        {
+            int before = tree.Files[tree.Root], node = tree.FindByPath(file);
+            long bytes = tree.Alloc[tree.Root];
+            var taken = tree.ScannedAt.AddSeconds(2);
+            string saved;
+            try
+            {
+                Snapshots.PartWrittenForTest = () =>
+                {
+                    Snapshots.PartWrittenForTest = null;
+                    tree.Remove(node);
+                };
+                saved = Snapshots.Save(tree, taken, includeParts: true);
+            }
+            finally { Snapshots.PartWrittenForTest = null; }
+
+            Snapshots.ClearCaches();
+            var combined = Snapshots.Load(saved);
+            int files = 0;
+            long alloc = 0;
+            foreach (string path in tree.Parts)
+            {
+                var part = Snapshots.List(path).Single(p => p.Taken == taken);
+                var row = combined.ByPath[path.TrimEnd('\\')];
+                files += part.Files;
+                alloc += part.TotalAlloc;
+                check(row.Files == part.Files && row.Alloc == part.TotalAlloc,
+                    "the saved part agrees with its folder in the set after a concurrent edit");
+            }
+            check(tree.Files[tree.Root] == before - 1 && files == before && alloc == bytes &&
+                combined.Info.Files == files && combined.Info.TotalAlloc == alloc,
+                "an edit during a save affects the next reading, never just one history in the set");
+        }
+
+        static void FolderScopes(string first, string second, string outside, Action<bool, string> check)
+        {
+            var disk = new VolumeInfo { Root = @"X:\", Letter = 'X', FileSystem = "NTFS", Kind = DriveKind.Fixed };
+            check(ScanEngine.CanUseMftIfElevated(disk) && ScanEngine.ListsFolder(@"X:\Selected", disk) &&
+                !ScanEngine.ListsFolder(@"x:\", disk) && ScanEngine.WhyNotFast(disk, ScanMethod.Mft, asAdministrator: true) == null,
+                "on an MFT-capable drive only a drive root can start the full index read");
+            disk.FileSystem = "exFAT";
+            check(FatScanner.Supports(disk) && !ScanEngine.ListsFolder(@"X:\Selected", disk),
+                "the direct FAT scanner can still read just the selected folder");
+
+            var volume = VolumeInfo.ForPath(first);
+            var method = ScanEngine.CanUseMftIfElevated(volume) ? ScanMethod.Mft : ScanMethod.Enumerate;
+            foreach (string target in new[] { first, ScanSet.Canonical(new[] { first, second }) })
+            {
+                var options = new ScanOptions { Path = target, Method = method, UseSavedDriveIndex = true };
+                var progress = new ScanProgress { Live = new LiveScan(target) };
+                var tree = ScanEngine.Scan(options, progress, default);
+                int count = tree.IsSet ? 5 : 3;
+                check(tree.Target == target && tree.FindByPath(outside) < 0 && tree.Files[tree.Root] == count &&
+                    progress.Files == count && progress.Bytes == tree.Alloc[tree.Root] && progress.BytesRead == 0 &&
+                    progress.BytesToRead == 0 && tree.Mft == null && tree.RefreshDrives == null && !tree.FastScanFailed &&
+                    progress.Live.Parts.All(part => part.Ready?.RootPath == part.Path),
+                    "folder results and live progress include only the selected locations, " + count + " files");
+            }
+            var wider = new FileTree { RootPath = Path.GetDirectoryName(first), RequestedPath = first };
+            check(ScanEngine.Refresh(wider, new ScanOptions { Path = first }, new ScanProgress(), default, out var why) == null &&
+                why == "the selected locations changed", "a saved wider scan cannot refresh in place of a selected folder");
+        }
+
         static void CopyAcrossSlices(Action<bool, string> check)
         {
             // The last folders in this width land on opposite sides of a parallel copy boundary.
@@ -88,6 +164,7 @@ namespace Spacetide.Cli
             Write(Path.Combine(b, @"one\z.bin"), 1_300_000);      // a folder of the same name as one in Alpha
             Write(Path.Combine(b, @"deep\er\w.bin"), 1_100_000);
             Write(Path.Combine(c, "c.bin"), 1_500_000);
+            FolderScopes(a, b, c, check);
 
             // ---- what a set is
             string ab = ScanSet.Canonical(new[] { b + "\\", a.ToUpperInvariant(), a, Path.Combine(a, "one") });
@@ -100,6 +177,9 @@ namespace Spacetide.Cli
             var siblings = Enumerable.Range(0, 1500).Select(i => $@"T:\Samples\Folder {i:D4}").ToArray();
             check(ScanSet.Canonical(siblings.Reverse().Concat(siblings.Select(p => p + @"\Sub"))) == string.Join("|", siblings),
                 "a large selection keeps every sibling once and drops only its children");
+            check(ScanSet.Contains(@"D:\Photos", @"d:\photos\one.jpg") && ScanSet.Contains(@"D:\", @"D:\Photos") && ScanSet.Contains(@"D:\Photos\", @"D:\Photos") &&
+                  !ScanSet.Contains(@"D:\Photos", @"D:\Photos2\one.jpg") && !ScanSet.Contains(@"D:\Photos", @"D:\"),
+                "a location holds what is inside it, not what only begins with its name");
             check(ScanSet.ParsePaths("\"T:\\A;B\"; T:\\C\r\n\"U:\\D E\"").SequenceEqual(new[] { @"T:\A;B", @"T:\C", @"U:\D E" }),
                 "pasting quoted paths keeps semicolons inside a name");
             check(ScanSet.Label(@"C:\|D:\") == "C: and D:" && ScanSet.Label(@"C:\|D:\|E:\|F:\") == "4 drives" && ScanSet.Label(@"C:\|D:\Work\src|E:\src") == @"C:, D:\Work\src and E:\src",
@@ -131,7 +211,7 @@ namespace Spacetide.Cli
                 "a folder name both folders have is found in the right one");
             check(t.FindByPath(dir) < 0 && t.FindByPath(Path.Combine(dir, "Alphabet")) < 0, "paths outside the set are not in it");
 
-            // what a Fast scan gives: one tree of the whole drive, the set's folders inside it
+            // A previously indexed drive can still supply a view of the selected folders.
             var whole = Scan(dir);
             var fromWhole = FileTree.Combine(new List<(FileTree Tree, int Node, string Path)> { (whole, whole.FindByPath(a), a), (whole, whole.FindByPath(b), b) }, ab, t.Metric, 30);
             check(fromWhole.CheckStructure() == "" && fromWhole.Count == t.Count && fromWhole.Alloc[fromWhole.Root] == t.Alloc[t.Root] &&
@@ -175,6 +255,15 @@ namespace Spacetide.Cli
             check(ten.Length > 600 && tt.Parts.Length == 10 && tenInfo != null && ScanCache.Load(tenInfo.File, 30).Parts.Length == 10 &&
                   tenSnap != null && Snapshots.List(ten).Count == 1,
                 $"a set of ten long folders ({ten.Length} characters) is saved, opens again and has its history");
+            CompareHistory(tt, tenSnap, check);
+            EditDuringSave(tt, Path.Combine(many[0], "f.bin"), check);
+            // The second root sorts between the first root and its child.
+            string prefix = Path.Combine(dir, "prefix");
+            Write(Path.Combine(prefix, "inside", "data.bin"), 1_100_000);
+            Write(Path.Combine(prefix + "-more", "data.bin"), 1_200_000);
+            var mixed = Scan(ScanSet.Canonical(new[] { prefix, prefix + "-more" }));
+            CompareHistory(mixed, Snapshots.Save(mixed), check);
+            EditDuringSave(mixed, Path.Combine(prefix, "inside", "data.bin"), check);
 
             // ---- the history: only exactly the same folders are compared
             var t0 = new DateTime(2026, 3, 1, 9, 0, 0);
@@ -327,10 +416,7 @@ namespace Spacetide.Cli
                 Settings.Current.ScheduleVolumes.Clear();
                 Settings.Current.ScheduleSelected = false;
                 // what such a drive gets when its time comes: a first scan, saved and in the history, and no
-                // notification about growth (there is nothing to compare it with) - shown here on a folder, with Fast
-                // scan off: a folder stands in for a drive only in a standard scan.  As administrator (GitHub runs the
-                // tests so) the scan of a folder is a Fast scan of its whole drive, saved as that drive's and not as
-                // the folder's - which is where this looks for it.
+                // notification about growth (there is nothing to compare it with). Use a small folder for the test.
                 Settings.Current.ScanWith = ScanMethod.Enumerate;
                 int firstBefore = Snapshots.List(a).Count;
                 var firstScan =BackgroundTasks.CheckWithoutWindow(new ScanCache.Info { RootPath = a }, CancellationToken.None, lowPriority: false);
@@ -343,6 +429,34 @@ namespace Spacetide.Cli
                 check(unchanged != null && recorded.Length == 2 && recorded[0].Taken > recorded[1].Taken &&
                     recorded[0].TotalAlloc == recorded[1].TotalAlloc && recorded[0].Files == recorded[1].Files,
                     "an unchanged automatic scan adds a second point without inventing a change");
+                // ---- a saved scan that a power cut damaged: the check scans the folder again and saves it
+                foreach (bool zeros in new[] { true, false })
+                {
+                    string savedFile = ScanCache.Find(a).File;
+                    var bytes = File.ReadAllBytes(savedFile);
+                    if (zeros) Array.Clear(bytes, bytes.Length / 2, bytes.Length - bytes.Length / 2);
+                    else Array.Resize(ref bytes, bytes.Length - bytes.Length / 8);
+                    File.WriteAllBytes(savedFile, bytes);
+                    bool broken = false;
+                    try { ScanCache.Load(savedFile, 30); } catch (Exception ex) { broken = ScanCache.UnreadableCache(ex); }
+                    var repaired = BackgroundTasks.CheckWithoutWindow(ScanCache.Find(a), CancellationToken.None, lowPriority: false, scheduled: true);
+                    var opened = ScanCache.LoadComplete(a, SizeMetric.OnDisk, 30);
+                    check(broken && repaired != null && repaired.UsedNow > 0 && opened != null && opened.FindByPath(Path.Combine(a, @"two\y.bin")) >= 0,
+                        $"a scheduled check of a damaged saved scan ({(zeros ? "its second half zeros" : "its end missing")}) scans again and saves it");
+                }
+
+                // ---- folders whose names read the same as a file's name, and one too long to be one
+                string deepName = Path.Combine(dir, new string('d', 90), new string('e', 90));
+                string[] alike = { Path.Combine(dir, "Backup 1"), Path.Combine(dir, "Backup_1"), Path.Combine(dir, "Backup-1"), deepName };
+                for (int i = 0; i < alike.Length; i++) Write(@"\\?\" + Path.Combine(alike[i], "f" + i + ".bin"), 1000 * (i + 1));
+                for (int round = 0; round < 2; round++)
+                    foreach (string folder in alike) { var scan = Scan(folder); ScanCache.Save(scan); Snapshots.Save(scan); }
+                var infos = ScanCache.List();
+                check(alike.All(folder => infos.Count(i => string.Equals(i.Target, folder, StringComparison.OrdinalIgnoreCase)) == 1) &&
+                      Enumerable.Range(0, alike.Length).All(i => ScanCache.LoadComplete(alike[i], SizeMetric.OnDisk, 30)?.FindByPath(Path.Combine(alike[i], "f" + i + ".bin")) >= 0),
+                    "\"Backup 1\", \"Backup_1\" and \"Backup-1\" each keep a saved scan of their own, and so does a folder with a very long path");
+                check(alike.All(folder => Snapshots.List(folder).Count == 2 && Snapshots.List(folder).All(s => string.Equals(s.RootPath, folder, StringComparison.OrdinalIgnoreCase))),
+                    "... and each its own history");
                 DriveDisconnectFixtures.Run(dir, check);
             }
             finally

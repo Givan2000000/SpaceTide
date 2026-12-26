@@ -2,29 +2,21 @@
 
 ## Desktop scan times
 
-Zitah LLC ran all four signed desktop applications on 15 December 2026 on the same Windows 11 Pro
-PC with a Ryzen 9 9950X3D. Each app started with the target path. We measured wall time until we
-detected results in its window, including startup, prompts and the time to read the result.
-We discarded one warm-up per app and workload, rotated the order and kept every measured run.
+Times run from launch until the results are in the app's window, including startup and prompts.
+Measured on 15 December 2026 on one Windows 11 Pro PC with a Ryzen 9 9950X3D.
 
 | Median time and peak working set | 3.3 TB drive (admin) | 250,000 files (standard user) |
 | --- | ---: | ---: |
-| SpaceTide Free 1.4.0 | 1.41 s · 365.7 MiB | 0.52 s · 101.6 MiB |
-| WizTree 4.34 | 6.56 s · 2,282.3 MiB | 1.03 s · 161.4 MiB |
-| WinDirStat 2.9.3 | 7.29 s · 2,062.8 MiB | 0.56 s · 124.2 MiB |
-| TreeSize Free 4.8.1 | 23.72 s · 428.9 MiB | 1.81 s · 133.4 MiB |
+| SpaceTide Free 1.4.0 | 1.41 s (365.7 MiB) | 0.52 s (101.6 MiB) |
+| WizTree 4.34 | 6.56 s (2,282.3 MiB) | 1.03 s (161.4 MiB) |
+| WinDirStat 2.9.3 | 7.29 s (2,062.8 MiB) | 0.56 s (124.2 MiB) |
+| TreeSize Free 4.8.1 | 23.72 s (428.9 MiB) | 1.81 s (133.4 MiB) |
 
 The drive test used administrator rights on a live NTFS system volume with about five million files
 on a Crucial T705. The folder test used ordinary permissions on a Samsung 990 PRO with 5,100
 subfolders and 250,000 generated 4 KiB files. The measurements above are medians of four drive
-runs and eight folder runs per app. The filesystem cache was warm. SpaceTide Free started with
-a new data directory each time.
-
-SpaceTide Free recorded 1.41 s on the drive and 0.52 s on the folder from launch to detected results.
-The [1.3.3 measurements](https://www.spacetide.app/scan-times-1.3.3.csv) were 1.41 s and 0.50 s.
-We used Windows accessibility text for SpaceTide and window images for the other apps.
-The different signals and polling delays can affect small differences, especially on the folder.
-Hardware, background activity and permissions can change the order.
+runs and eight folder runs per app, with a warm filesystem cache.
+Small differences, especially on the folder, can turn around on another run or PC.
 
 SpaceTide Free’s own drive timer reported a median 1.20 s. WizTree’s reported 4.61 s.
 Built-in timers may start and stop at different points. Drive capacity describes the volume.
@@ -54,79 +46,60 @@ Windows may still cache them. On a direct launch, rendering acceleration and som
 preparation can start on first input. These results describe an untouched scan. Browsing
 the tree or using file tools can increase memory use.
 
-SpaceTide Free’s median peak private commit changed from 250.6 to 229.5 MiB on the drive
-and from 155.2 to 86.5 MiB on the folder. SpaceTide had the lowest median peak private commit in both tests.
-The gap to TreeSize Free on the folder was just 0.4 MiB, smaller than the variation between runs.
-Five seconds after results, WinDirStat held the least private commit at 72.7 MiB. SpaceTide held
-82.2 MiB, down from 141.9 MiB in 1.3.3.
+SpaceTide had the lowest median peak private commit in both tests. The gap to TreeSize Free on the
+folder was just 0.4 MiB, smaller than the variation between runs. Five seconds after the folder's results,
+WinDirStat held the least private commit at 72.7 MiB. SpaceTide held 82.2 MiB.
 
-[All 48 runs (CSV)](https://www.spacetide.app/scan-times-1.4.0.csv) · [Test method](https://www.spacetide.app/scan-method-1.4.0.txt)
+[All 48 runs (CSV)](https://www.spacetide.app/scan-times-1.4.0.csv) | [Test method](https://www.spacetide.app/scan-method-1.4.0.txt)
 
 ## Scan and export
 
-The full version of SpaceTide took 40% of WizTree’s time to scan and export this folder on this PC.
-Both programs ran without administrator rights on the same NTFS folder, with a warm filesystem cache. Each number includes process startup, scanning, CSV writing
-and exit. This measures the entire command, not an isolated scan of the NTFS file table.
+SpaceTide 1.5.0 preview took **151.5 ms** and WizTree 4.34 took **411.3 ms** at the median
+to scan a folder and export 50,000 paths and logical sizes to CSV. Both commands
+ran without elevation on a warm filesystem cache. Elapsed time includes process
+startup, scanning, CSV writing and exit.
 
-| Windows app | Elapsed milliseconds in order | Median |
+| Windows app | Eight runs in milliseconds | Median |
 | --- | --- | ---: |
-| SpaceTide 1.4.0 | 155, 163, 156, 155, 155, 155, 165, 158 | **155.5 ms** |
-| WizTree 4.34 | 398, 395, 392, 392, 384, 390, 395, 392 | **392 ms** |
+| SpaceTide 1.5.0 preview | 146.058, 151.627, 147.389, 151.664, 154.373, 151.833, 149.098, 151.472 | **151.5 ms** |
+| WizTree 4.34 | 409.262, 403.853, 403.910, 413.994, 429.423, 410.492, 413.381, 412.053 | **411.3 ms** |
 
-To repeat it, create 100 subfolders, each with 500 files named image-1.jpg through image-500.jpg,
-each containing 100 zero bytes. Use an empty output folder outside that tree. Run each command once
-to warm up, then time eight pairs with fresh output filenames, alternating which app goes first.
-Start with SpaceTide in the first measured pair. Wait for each process to exit before starting the next.
+The exported paths and logical sizes matched the generated set in every run.
+The 100 folders each held 500 files of 100 bytes, for a total of 5,000,000 bytes.
+The two CSV formats include different fields. The comparison excludes allocated
+sizes. File mix, permissions and cache state can change the result.
 
-```text
-SpaceTide.exe --export <csv> <folder> --files --no-elevate --out <status-file>
-WizTree64.exe <folder> /export=<csv> /admin=0 /exportfolders=0
-```
+## Desktop engine
 
-All eight pairs returned the same 50,000 paths and logical sizes (5,000,000 bytes). The output formats
-and fields differ. For these very small files, SpaceTide reported 104 bytes on disk per file and
-WizTree reported zero allocated bytes. We compared logical sizes only. Hardware, file mix, permissions
-and caching can all change the result.
+The 1.5.0 developer build used generated data. These times exclude starting the app.
 
-## Copy performance · SpaceTide 1.2.0
+| Workload | Run 1 | Run 2 | Run 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| NTFS index, 2 million records (ms) | 347 | 344 | 347 | **347** |
+| Search 3 million names (ms) | 1.7 | 1.6 | 1.8 | **1.7** |
+| Plan 20,000 names (ms) | 15.4 | 17.6 | 15.9 | **15.9** |
+| List, plan and rename 20,000 files (s) | 0.426 | 0.427 | 0.437 | **0.427** |
+| Copy and verify 10,000 files of 16 KiB (s) | 0.52 | 0.44 | 0.47 | **0.47** |
 
-![Median throughput for 20,000 small files](copy-benchmark.svg)
+Each NTFS result is the median of three unbuffered reads of a generated index.
+All nine scans matched the in-memory reference entry for entry. Each search
+result is the best of five attempts to find “report final” in memory, with 1,764
+matches. All renamed files across 20 folders passed the undo and content checks.
 
-On this **small-file workload**, SpaceTide copied and verified **1.6× as many files per second as Robocopy**
-and **19.7× as many as Explorer’s copy operation**. File size, hardware and other activity affect the result.
+## Browsing a saved scan
 
-| Elapsed time | Run 1 | Run 2 | Run 3 | Median | Median files/s |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| SpaceTide with read-back verification | 1.03 s | 1.03 s | 0.92 s | **1.03 s** | **19,353** |
-| Robocopy /E /MT:16 | 1.68 s | 1.65 s | 1.57 s | **1.65 s** | **12,109** |
-| Explorer copy operation, window suppressed | 20.34 s | 20.54 s | 20.23 s | **20.34 s** | **983** |
-
-## Run it yourself
-
-From the repository root in PowerShell with the [build tools](../README.md#build-it-yourself) installed,
-run the following. Each run creates its own data in a new temporary directory.
-
-```powershell
-.\build.ps1 -Tests
-1..3 | ForEach-Object {
-    $folder = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
-    $report = "$folder.txt"
-    $options = '--files 20000 --bytes 50 --folders 20 --only spacetide,explorer,robocopy --check'
-    $arguments = "--bench-copy ""$folder"" $options --out ""$report"""
-    $run = Start-Process .\src\Spacetide\bin\Tests\SpaceTide.exe -Wait -PassThru -WindowStyle Hidden -ArgumentList $arguments
-    if ($run.ExitCode) { throw "Benchmark failed. See $report" }
-    Get-Content -LiteralPath $report
-}
-```
+Opening Explore, Search and Largest files from a saved scan of 3 million entries peaked at
+**85.1 to 88.5 MiB** of private working set in six runs. With shared and mapped pages, the median
+peak was 216.2 MiB in three runs. A fresh scan and large file operations can use more. Measured with
+SpaceTide 1.2.0.
 
 ## Test conditions
 
-- 14 December 2026, Windows 11 x64 build 26300, 32 logical CPUs, standard permissions.
-- One Samsung 990 PRO NVMe SSD, NTFS, source and destination on the same volume. Each run generated 20,000 files of 50 bytes across 20 folders.
-- The order was SpaceTide, Explorer, Robocopy. The harness requested cache eviction before each method.
-  SpaceTide used default verification inside the timer. After timing, the harness compared each output tree
-  with the original. All nine passed. File rates use unrounded elapsed times.
-- This measures local copies with the Copy / Move engine and Windows shell copy operation without UI.
-  Network drives and large files can have different bottlenecks.
+The export and engine results above are from 19 December 2026, the search from 25 December 2026, on
+Windows 11 Pro x64 build 26300, Ryzen 9 9950X3D, 16 cores and 32 logical processors,
+a 4 TB Samsung 990 PRO NVMe SSD with NTFS, and standard permissions.
+The export used the unsigned SpaceTide 1.5.0 x64 preview. The signed desktop scan
+comparison at the top of the page is from an earlier release.
+Copies and moves beside File Explorer, Robocopy, FastCopy and TeraCopy have [a page of their own](copy-benchmarks.md).
 
-[Benchmark source](../src/Spacetide/Cli/Diagnostics/CopyBench.cs) · [More file sizes and other tools](how-it-works.md#copying-and-moving-fast) · [Memory measurements](how-it-works.md#memory-while-browsing-a-large-scan)
+[Benchmark source](../src/Spacetide/Cli/Diagnostics/CopyBench.cs)

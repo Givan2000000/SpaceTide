@@ -35,12 +35,12 @@ namespace Spacetide.Cli
         {
             "--selftest", "--verify-refresh", "--verify-fast-refresh", "--bench", "--compare", "--test-tree",
             "--fixtures", "--test-mft", "--history-check", "--test-background", "--test-tray", "--demo-history",
-            "--bench-cache", "--bench-dupes", "--bench-dupe-open", "--check-drive-reads", "--check-fat",
+            "--bench-cache", "--bench-dupes", "--bench-dupe-open", "--check-drive-reads", "--check-raised", "--check-fat",
             "--find-deleted", "--recover-deleted", "--put-back", "--verify-undelete", "--check-files",
             "--restore-points", "--search-free-space", "--free-space-trial", "--bench-open", "--bench-read",
-            "--bench-delete", "--bench-rename", "--probe-id", "--dev-folders", "--apps", "--recycle", "--make-icon",
+            "--bench-delete", "--bench-rename", "--bench-rename-scan", "--probe-id", "--dev-folders", "--apps", "--recycle", "--make-icon",
             "--bench-fat", "--bench-search", "--bench-mft", "--bench-organize", "--bench-cleanup", "--bench-permissions",
-            "--bench-copy",
+            "--bench-copy", "--bench-list-refresh", "--update-check",
         };
 
         internal static readonly string[] DeveloperWindowModes =
@@ -86,6 +86,19 @@ namespace Spacetide.Cli
                     Usage = "<drive> [--mb 1024] [--seconds 2]   measure read and write speeds " +
                             "using a temporary test file",
                     Run = (args, report) => DriveReport.Speed(report, args.Target(""), args.Int("--mb", 1024), args.Int("--seconds", 2))
+                },
+                // the installer runs it as it finishes (installer\Updates.iss): the buyer's key, kept beside the app
+                ["--take-key"] = new Command
+                {
+                    Usage = "<installer>   keep the key the website put in this installer beside the app",
+                    Run = (args, report) => UpdateDownload.Take(args.Target(""), UpdateDownload.Folder, report),
+                    Hidden = true
+                },
+                ["--report-install"] = new Command
+                {
+                    Usage = "count this licensed installation when requested in setup",
+                    Run = (args, report) => UpdateDownload.ReportInstall(),
+                    Hidden = true
                 },
             };
             AddDeveloperCommands(commands);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using Spacetide.UI.Views;
 
 namespace Spacetide.UI
 {
@@ -23,17 +24,11 @@ namespace Spacetide.UI
                 {
                     owner._sections.Remove(host);
                     if (owner.Arranging) show(false);
-                    if (owner._sections.Count == 0)
-                    {
-                        owner.SetArranging(false);
-                        owner.ArrangePage.Visibility = Visibility.Collapsed;
-                    }
+                    if (owner._sections.Count == 0) owner.SetArranging(false);
                 }
                 owner = window;
                 if (owner == null) return;
                 owner._sections[host] = (show, reset);
-                if (!owner.Arranging) owner.ArrangePage.Visibility = Visibility.Visible;
-                owner.ArrangePage.ToolTip = ArrangeInstructions;
                 if (owner.Arranging) show(true);
             }
             host.Loaded += (s, e) => Update();
@@ -43,23 +38,47 @@ namespace Spacetide.UI
 
         internal void SetArranging(bool on)
         {
-            Arranging = on && _sections.Count != 0;
+            Arranging = on && CanArrange;
             ArrangeBar.Visibility = Arranging ? Visibility.Visible : Visibility.Collapsed;
-            NavigationBand.Visibility = Arranging ? Visibility.Collapsed : Visibility.Visible;
-            ArrangePage.Visibility = Arranging || _sections.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ShowBands();
             ArrangeHint.Text = ArrangeInstructions;
-            foreach (var group in _sections.Values.ToArray()) group.Show(Arranging);
+            foreach (var group in PartsInUse()) group.Show(Arranging);
             if (Arranging) FinishArrangement.Focus();
-            else if (ArrangeBar.IsKeyboardFocusWithin) ArrangePage.Focus();
+            else if (ArrangeBar.IsKeyboardFocusWithin) ViewMenu.Focus();
         }
 
-        internal const string ArrangeInstructions = "Drag a section or use the arrow keys. Changes save automatically.";
+        /// <summary>The parts of what is in use, not of the page under an open log.</summary>
+        (Action<bool> Show, Action Reset)[] PartsInUse() => _sections.Where(part => part.Key.IsDescendantOf(HostInUse)).Select(part => part.Value).ToArray();
 
-        void ArrangePage_Click(object sender, RoutedEventArgs e) => SetArranging(sender == ArrangePage);
-
-        void ResetArrangement_Click(object sender, RoutedEventArgs e)
+        /// <summary>The row over the page is away while its parts are arranged and while a chart has the whole window.</summary>
+        void ShowBands()
         {
-            foreach (var group in _sections.Values.ToArray()) group.Reset();
+            NavigationBand.Visibility = Arranging || _chartRoom != ChartRoom.Page ? Visibility.Collapsed : Visibility.Visible;
+            PageArea.SideUseful = _chartRoom == ChartRoom.Page;
+            // without that row the bar of what loads is at the top of what there is instead
+            System.Windows.Controls.Panel bar = NavigationBand.Visibility == Visibility.Visible ? PaneHeader : PageRoom;
+            if (WorkBar.Parent != bar)
+            {
+                ((System.Windows.Controls.Panel)WorkBar.Parent).Children.Remove(WorkBar);
+                WorkBar.VerticalAlignment = bar == PaneHeader ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                bar.Children.Add(WorkBar);
+            }
+            ArrangeBar.UpdateLayout();
+            SheetRoom.Margin = new Thickness(0, Arranging ? ArrangeBar.ActualHeight : 0, 0, 0);   // (under the row that ends it)
+        }
+
+        internal static string ArrangeInstructions => Words.Get("Drag a section or use the arrow keys. Changes save automatically.");
+
+        internal bool CanArrange => PartsInUse().Length > 0;
+
+        void FinishArrangement_Click(object sender, RoutedEventArgs e) => SetArranging(false);
+
+        void ResetArrangement_Click(object sender, RoutedEventArgs e) => ResetSections();
+
+        internal void ResetSections()
+        {
+            foreach (var group in PartsInUse()) group.Reset();
+            PageArea.ResetPlace();   // (a guide that is closed now, too)
             Settings.Current.Save();
         }
     }

@@ -524,7 +524,7 @@ namespace Spacetide.Core
         {
             readonly string _pat;
             readonly bool _ignoreCase;
-            int _pos;
+            int _pos, _expanded;
             readonly List<Op> _ops = new List<Op>();
             readonly List<byte> _lits = new List<byte>();
             readonly List<BitMask> _masks = new List<BitMask>();
@@ -880,8 +880,9 @@ namespace Spacetide.Core
             void Emit(Node node)
             {
                 if (_failed) return;
-                // Nested counted groups multiply as they unroll. Leave large programs to .NET.
-                if (_ops.Count >= 2048) { _failed = true; return; }
+                // Count the work as well as the output. Repeating a group containing
+                // a {0} count can visit many nodes without emitting any instructions.
+                if (++_expanded > 2048 || _ops.Count >= 2048) { _failed = true; return; }
                 if (node is EmptyNode) return;
                 if (node is AnchorNode an)
                 {

@@ -15,8 +15,8 @@ namespace Spacetide.Core
         {
             CheckLocalPath(path);
             var stamp = ScannedDelete.Review(tree, node, path, exactLocation: true);
-            CheckFolderKind(File.GetAttributes(path));
-            return new Target(path, stamp, tree.Size[node], tree.Files[node], tree.Dirs[node]);
+            CheckFolderKind(File.GetAttributes(Organize.Organizer.Long(path)));
+            return new Target(path, stamp, tree, node);
         }
 
         internal static Target ReviewFolder(string path, ScannedDelete.Stamp? selected = null,
@@ -40,11 +40,11 @@ namespace Spacetide.Core
                     throw new IOException("A different folder is now at this path. Refresh the scan and select it again.");
                 selected = current;
             }
-            else CheckFolderKind(File.GetAttributes(path));
+            else CheckFolderKind(File.GetAttributes(Organize.Organizer.Long(path)));
 
             var options = new ScanOptions
             {
-                Path = path, LimitToFolder = true, KeepRefreshState = false, Method = ScanMethod.Enumerate, RequireCompleteListing = true,
+                Path = path, KeepRefreshState = false, Method = ScanMethod.Enumerate, RequireCompleteListing = true,
                 Metric = SizeMetric.Logical
             };
             progress ??= new ScanProgress();
@@ -77,25 +77,6 @@ namespace Spacetide.Core
                 throw new IOException("Choose an ordinary local folder at its original location.");
         }
 
-        internal static IEnumerable<string> FilesInFolders(string[] folders, bool includeSubfolders)
-        {
-            var pending = new Stack<string>();
-            for (int i = folders.Length - 1; i >= 0; i--) pending.Push(folders[i]);
-            while (pending.Count > 0)
-            {
-                string folder = pending.Pop();
-                CheckLocalPath(folder);
-                CheckFolderKind(File.GetAttributes(folder));
-                var entries = FolderListing.List(folder) ?? throw new IOException("Could not read " + folder);
-                foreach (var entry in entries)
-                {
-                    if (!entry.IsFolder) yield return Path.Combine(folder, entry.Name);
-                    else if (includeSubfolders && !entry.IsLink && !entry.IsCloudOnly && (entry.Attributes & Native.FILE_ATTRIBUTE_SYSTEM) == 0)
-                        pending.Push(Path.Combine(folder, entry.Name));
-                }
-            }
-        }
-
         internal static void CheckFolder(Target target, CancellationToken stop)
         {
             var tree = target.Folder;
@@ -106,13 +87,66 @@ namespace Spacetide.Core
             ScannedDelete.CheckRecycleContents(tree, tree.Root, target.Path, stop, exactLocation: true);
         }
 
-        internal static FastDelete.Result RemoveFolder(Target target, Writer writer, FastDelete.Progress progress, CancellationToken stop)
+        /// <param name="rest">What is still there of a folder that went in part, reviewed: the same names without those that
+        /// are gone, so a second try takes them and refuses what somebody else changed.  Null when all went or nothing did.</param>
+        internal static FastDelete.Result RemoveFolder(Target target, Writer writer, FastDelete.Progress progress, CancellationToken stop, out Target rest)
         {
+            rest = null;
             CheckFolder(target, stop);
             var tree = target.Folder;
-            Action<int, string> erase = writer == null ? null : (node, path) => writer.RemoveFromScan(tree, node, path, stop);
-            return ScannedDelete.Remove(tree, tree.Root, target.Path, target.Stamp, progress, stop,
-                writer == null ? FastDelete.DefaultThreads(target.Path) : 1, exactLocation: true, eraseFile: erase);
+            var went = new bool[tree.Count];
+            Action<int, string> erase = writer == null ? null : (node, path) =>
+            {
+                try { writer.RemoveFromScan(tree, node, path, stop); }
+                catch (IOException) when (writer.Damaged)
+                {
+                    // (written to by this run, not changed by somebody else: a second try takes it)
+                    if (AfterDamage(path, tree.IdentityOf(node), tree.Size[node]) is Target now) tree.Modified[node] = now.Modified;
+                    throw;
+                }
+            };
+            var result = ScannedDelete.Remove(tree, tree.Root, target.Path, target.Stamp, progress, stop,
+                writer == null ? FastDelete.DefaultThreads(target.Path) : 1, exactLocation: true, eraseFile: erase, went: went);
+            if (result.RootRemoved) return result;
+            var gone = new List<int>();   // (what was in a folder that went goes with it)
+            for (int i = 0; i < went.Length; i++)
+                if (went[i] && !went[tree.Parent[i]]) gone.Add(i);
+            if (gone.Count == 0) return result;
+            tree.RemoveMany(gone);
+            try { rest = new Target(target.Path, tree, ScannedDelete.ReviewFolderRoot(tree, target.Path)); }
+            catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException) { }   // (then it is refused as changed)
+            return result;
+        }
+
+        /// <summary>A file this run wrote to and could not delete, as it is now; null when it is not that file any more.</summary>
+        internal static Target AfterDamage(string path, long id, long bytes)
+        {
+            try { return Review(path) is Target now && now.Id == id && now.Bytes == bytes ? now : null; }
+            catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>Whether an item of a scan holds anything it did not hold in an earlier one, or that is not as it was there.</summary>
+        internal static bool HoldsMore(FileTree now, int node, FileTree before, int was)
+        {
+            bool Other(int a, int b) => now.IsDir(a) != before.IsDir(b) || now.IdentityOf(a) is long id && before.IdentityOf(b) is long old && id != old && id != 0 && old != 0 ||
+                !now.IsDir(a) && (now.Size[a] != before.Size[b] || now.Modified[a] != before.Modified[b]);
+            if (Other(node, was)) return true;
+            var pending = new Stack<(int Now, int Before)>();
+            var known = new Dictionary<string, int>(StringComparer.Ordinal);
+            pending.Push((node, was));
+            while (pending.Count > 0)
+            {
+                var folder = pending.Pop();
+                if (!now.IsDir(folder.Now)) continue;
+                known.Clear();
+                foreach (int child in before.Children(folder.Before)) known[before.GetName(child)] = child;
+                foreach (int child in now.Children(folder.Now))
+                {
+                    if (!known.TryGetValue(now.GetName(child), out int same) || Other(child, same)) return true;
+                    pending.Push((child, same));
+                }
+            }
+            return false;
         }
     }
 }

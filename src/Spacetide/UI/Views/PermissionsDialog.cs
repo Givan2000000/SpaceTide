@@ -23,22 +23,20 @@ namespace Spacetide.UI.Views
         {
             InitializeComponent();
             HeaderHost.Content = Dialogs.Header(window.Title, window.Close);
-            ItemPath.Text = path;
-            ItemPath.ToolTip = path;
+            ItemPath.ShowPath(path);
         }
 
         internal static async void Show(Window owner, FileTree tree, int node, string path)
         {
-            var reading = Task.Run(() => FilePermissions.Read(path));
+            var reading = Task.Run(() => FilePermissions.Read(path, Words.Get));
             var window = Dialogs.NewWindow(owner, Words.Get("NTFS permissions"));
-            double scale = MainWindow.UiScale;
+            var room = Dialogs.Room();
             var view = new PermissionsDialog(window, path)
             {
-                Width = Math.Min(600, SystemParameters.WorkArea.Width / scale - 80),
-                Height = Math.Min(460, SystemParameters.WorkArea.Height / scale - 80),
+                Width = Math.Min(760, room.Width + 48),
+                Height = Math.Min(440, room.Height + 40),
             };
-            window.Content = Dialogs.Shadowed(new Border { Style = V.StyleOf("Card"), Padding = new Thickness(20),
-                Margin = new Thickness(16), LayoutTransform = new ScaleTransform(scale, scale), Child = view });
+            Dialogs.Card(window, view).Padding = new Thickness();   // (the table goes from edge to edge)
             window.KeyDown += (s, e) => { if (e.Key == Key.Escape) window.Close(); };
             view.ReportButton.Click += (s, e) => PermissionReportDialog.Show(window, tree, new[] { node });
             window.Show();
@@ -52,12 +50,12 @@ namespace Spacetide.UI.Views
             try { permissions = await reading; }
             catch (Exception ex) when (ex is Win32Exception || ex is NotSupportedException || ex is ArgumentException)
             {
-                if (window.IsVisible) Message.Text = "Could not read permissions. " + ex.Message;
+                if (window.IsVisible) Message.Text = Words.Get("Could not read permissions.") + " " + CopyStatus.Reason(ex.Message);
                 return;
             }
             if (!window.IsVisible) return;
             string owner = permissions.Owner?.Value;
-            OwnerLine.Text = "Owner: " + (owner ?? "Unspecified");
+            OwnerLine.Text = string.Format(Words.Get("Owner: {0}"), owner ?? Words.Get("Unspecified"));
             OwnerLine.ToolTip = owner;
             int count = permissions.Entries.Length;
             Sources.IsEnabled = count > 0;
@@ -65,10 +63,12 @@ namespace Spacetide.UI.Views
             CopyRules.Click += (s, e) =>
             {
                 try { Clipboard.SetText(permissions.Sddl()); }
-                catch (Exception ex) { Dialogs.Info(window, Words.Get("Could not copy the security descriptor"), ex.Message); }
+                catch (Exception ex) { Dialogs.Info(window, Words.Get("Could not copy the security descriptor"), CopyStatus.Reason(ex.Message)); }
             };
-            Status.Text = (permissions.InheritanceEnabled ? "Inheritance enabled" : "Inheritance disabled")
-                + $" ({count:N0} permission " + (count == 1 ? "entry)" : "entries)");
+            Status.Text = count == 1
+                ? Words.Get(permissions.InheritanceEnabled ? "Inheritance enabled (1 permission entry)" : "Inheritance disabled (1 permission entry)")
+                : string.Format(Words.Get(permissions.InheritanceEnabled ? "Inheritance enabled ({0} permission entries)" : "Inheritance disabled ({0} permission entries)"),
+                    count.ToString("N0"));
             if (count == 0) Message.Text = permissions.EmptyMessage;
             else
             {
@@ -90,7 +90,7 @@ namespace Spacetide.UI.Views
             var names = await Task.Run(permissions.ResolveAccounts);
             if (!window.IsVisible || names.Count == 0) return;
             if (permissions.Owner != null && names.TryGetValue(permissions.Owner, out string ownerName))
-                OwnerLine.Text = "Owner: " + ownerName;
+                OwnerLine.Text = string.Format(Words.Get("Owner: {0}"), ownerName);
             foreach (var entry in permissions.Entries)
                 if (entry.Identity != null && names.TryGetValue(entry.Identity, out string name)) entry.SetAccount(name);
         }

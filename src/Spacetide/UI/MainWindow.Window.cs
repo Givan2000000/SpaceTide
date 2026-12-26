@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -26,36 +27,71 @@ namespace Spacetide.UI
 
         const double DesignWidth = 1440, DesignHeight = 900, DesignMinWidth = 1040, DesignMinHeight = 640;
 
-        /// <summary>The sidebar's standard width and how far it can be dragged (design units).  The pages keep the
-        /// room they are laid out for (the window's smallest width less the standard sidebar): a wider sidebar makes
-        /// the smallest window wider by as much.</summary>
+        /// <summary>The width of the pages at the side as it comes and how far it can be dragged (design units).  The page
+        /// itself keeps the room it is laid out for: the list beside it makes the smallest window wider by as much.</summary>
         internal const int SidebarStandard = 214, SidebarMin = 184, SidebarMax = 320;
         internal static int ClampSidebar(int width) => Math.Max(SidebarMin, Math.Min(SidebarMax, width));
-        double SmallestWidth => DesignMinWidth - SidebarStandard + Settings.Current.SidebarWidth;
+        double SmallestWidth => DesignMinWidth - SidebarStandard + (Settings.Current.PagesAtSide ? Settings.Current.SidebarWidth : 0);
 
         void ApplySidebar()
         {
             var column = RootGrid.ColumnDefinitions[0];
-            bool hidden = Settings.Current.SidebarHidden || _chartRoom != ChartRoom.Page;
-            NavRail.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
-            SidebarButton.ToolTip = hidden ? Words.Get("Show sidebar (Ctrl+B)") : Words.Get("Hide sidebar (Ctrl+B)");
-            SidebarIcon.Data = Visuals.Icon(hidden ? "IcShowSidebar" : "IcHideSidebar");
-            column.MinWidth = hidden ? 0 : SidebarMin;
-            column.Width = new GridLength(hidden ? 0 : Settings.Current.SidebarWidth);
+            bool side = Settings.Current.PagesAtSide, shown = side && _chartRoom == ChartRoom.Page;
+            PlacePages(side);
+            NavRail.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            column.MinWidth = shown ? SidebarMin : 0;
+            column.Width = new GridLength(shown ? Settings.Current.SidebarWidth : 0);
             FitSidebarRoom();
+        }
+
+        /// <summary>The names of the pages stand in the title row or in the list at the side: the same buttons, moved.</summary>
+        void PlacePages(bool side)
+        {
+            if (side == (NavHome.Parent == RailBrowse)) return;
+            var style = V.StyleOf(side ? "NavItem" : "NavTab");
+            foreach (var page in new[] { NavHome, NavExplore, NavFiles, NavTypes, NavChanges, NavRename, NavCopy, NavDelete,
+                NavClean, NavDupes, NavApps, NavRecover, NavDrives, NavSettings, NavAbout })
+            {
+                var home = page == NavSettings || page == NavAbout ? side ? RailApp : OwnTabs
+                    : !side ? (Panel)Tabs : PageTabs.GetIsTool(page) ? RailTools : RailBrowse;
+                ((Panel)page.Parent).Children.Remove(page);
+                page.Style = style;
+                if (page.Visibility == Visibility.Hidden) page.Visibility = Visibility.Visible;   // (what the title row had no room for)
+                home.Children.Add(page);
+            }
+            ApplySimple();
+            FitOwnTabs();
+        }
+
+        /// <summary>View, Settings and About leave the other pages their room in a smaller window: only their icons stay, which
+        /// everybody knows.</summary>
+        void FitOwnTabs()
+        {
+            const double Smaller = 1280;
+            bool icon = Settings.Current.TabIcons && !Settings.Current.PagesAtSide && TitleBar.ActualWidth < Smaller;
+            foreach (var part in new ContentControl[] { ViewMenu, NavSettings, NavAbout })
+            {
+                PageTabs.SetIconOnly(part, icon);
+                part.ToolTip = icon ? part.Content : null;
+            }
         }
 
         void Sidebar_Click(object sender, RoutedEventArgs e) => ToggleSidebar();
 
-        void ToggleSidebar()
+        internal void ToggleSidebar() => SetPagesAtSide(!Settings.Current.PagesAtSide);
+
+        internal void SetPagesAtSide(bool side)
         {
             var s = Settings.Current;
-            s.SidebarHidden = !s.SidebarHidden;
-            if (s.SidebarHidden && (NavRail.IsKeyboardFocusWithin || SidebarSplitter.IsKeyboardFocused))
-                SidebarButton.Focus();
-            ApplySidebar();
-            if (!s.SidebarHidden && _navMap.TryGetValue(_current, out var item)) RevealNavItem(item);
+            s.PagesAtSide = side;
             s.Save();
+            ApplySidebar();
+            ApplyMinimumSize();
+            if (_navMap.TryGetValue(_current, out var item))
+            {
+                item.Focus();
+                RevealNavItem(item);
+            }
         }
 
         /// <summary>The sidebar widens only as far as the page keeps its room: on a screen narrower than the window's
@@ -103,7 +139,7 @@ namespace Spacetide.UI
 
         void ApplyMinimumSize()
         {
-            var work = SystemParameters.WorkArea;
+            var work = RoomOnScreen(this);
             MinWidth = Math.Min(SmallestWidth * UiScale, work.Width);
             MinHeight = Math.Min(DesignMinHeight * UiScale, work.Height);
         }
@@ -127,7 +163,7 @@ namespace Spacetide.UI
             s.Save();
             ApplyScale();
             if (ViewHost.Content is Views.SettingsView settings) settings.ZoomChanged();   // its "Zoom" says the new size
-            Toast($"Size {Math.Round(z * 100)}%" + (Math.Abs(z - 1) < 0.001 ? "" : ". Press Ctrl+0 to return to 100%."));
+            Toast(string.Format(Words.Get(Math.Abs(z - 1) < 0.001 ? "Size {0}%" : "Size {0}%. Press Ctrl+0 to return to 100%."), Math.Round(z * 100)));
         }
 
         protected override void OnPreviewMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
@@ -149,6 +185,7 @@ namespace Spacetide.UI
             if (forced != null && double.TryParse(forced, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double f) && f >= 0.5 && f <= 2) scale = f;
             else if (Settings.Disabled) scale = 1.0; // test runs are always drawn at the design size
             UiScale = scale;
+            Reading.SetLetters(this, scale * VisualTreeHelper.GetDpi(this).PixelsPerDip);
             RootGrid.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? null : new ScaleTransform(scale, scale);
             ApplyCaption();
             var work = SystemParameters.WorkArea;
@@ -166,6 +203,13 @@ namespace Spacetide.UI
             }
         }
 
+        protected override void OnDpiChanged(DpiScale before, DpiScale now)
+        {
+            base.OnDpiChanged(before, now);
+            Reading.SetLetters(this, UiScale * now.PixelsPerDip);
+            ApplyMinimumSize();
+        }
+
         // ------------------------------------------------------------------ window placement
 
         /// <summary>Restores the last size and position, but only if it is still on a connected screen.</summary>
@@ -175,7 +219,13 @@ namespace Spacetide.UI
             // Sizes saved before version 2 of the placement were the old start-up size (nearly the whole screen):
             // the first start after the update uses the new, smaller default instead.
             if (s.WinLayout < 2) return;
-            if (double.IsNaN(s.WinLeft) || double.IsNaN(s.WinWidth) || s.WinWidth < MinWidth || s.WinHeight < MinHeight) return;
+            if (double.IsNaN(s.WinLeft) || double.IsNaN(s.WinWidth) || s.WinWidth < MinWidth || !(s.WinHeight >= MinHeight)) return;
+            // (before there is a window, this is the main screen's)
+            if (Math.Abs(s.WinDpi - VisualTreeHelper.GetDpi(this).PixelsPerInchX) > 0.5)
+            {
+                RestoreOnOtherScale(s);
+                return;
+            }
             double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
             double vr = vl + SystemParameters.VirtualScreenWidth, vb = vt + SystemParameters.VirtualScreenHeight;
             double visibleW = Math.Min(s.WinLeft + s.WinWidth, vr) - Math.Max(s.WinLeft, vl);
@@ -204,6 +254,26 @@ namespace Spacetide.UI
             if (s.WinMaximized) SourceInitialized += (o, e) => WindowState = WindowState.Maximized;
         }
 
+        /// <summary>On a screen of another scale than the main one's, WPF places a new window as if it had the main one's: it would
+        /// open elsewhere and in another size.  There it is put in place in pixels, once it exists.</summary>
+        void RestoreOnOtherScale(Settings s)
+        {
+            int Pixels(double units) => (int)Math.Round(units * s.WinDpi / 96);
+            var place = new RECT { Left = Pixels(s.WinLeft), Top = Pixels(s.WinTop), Right = Pixels(s.WinLeft + s.WinWidth), Bottom = Pixels(s.WinTop + s.WinHeight) };
+            var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) };
+            var screen = MonitorFromRect(ref place, 0 /* none: that screen is gone */);
+            if (screen == IntPtr.Zero || !GetMonitorInfo(screen, ref info)) return;
+            int width = Math.Min(place.Right - place.Left, info.rcWork.Right - info.rcWork.Left), height = Math.Min(place.Bottom - place.Top, info.rcWork.Bottom - info.rcWork.Top);
+            int left = Math.Max(info.rcWork.Left, Math.Min(place.Left, info.rcWork.Right - width)), top = Math.Max(info.rcWork.Top, Math.Min(place.Top, info.rcWork.Bottom - height));
+            SourceInitialized += (o, e) =>
+            {
+                var window = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                // (twice: as it comes to that screen, Windows gives it a size to go with the other scale)
+                for (int i = 0; i < 2; i++) SetWindowPos(window, IntPtr.Zero, left, top, width, height, 0x0004 /* keep the order */ | 0x0010 /* do not activate */);
+                if (s.WinMaximized) WindowState = WindowState.Maximized;
+            };
+        }
+
         void SavePlacement()
         {
             if (Settings.Disabled) return;
@@ -217,11 +287,14 @@ namespace Spacetide.UI
                 s.WinHeight = r.Height;
             }
             s.WinMaximized = (WindowState == WindowState.Minimized ? _beforeMinimize : WindowState) == WindowState.Maximized;
+            s.WinDpi = VisualTreeHelper.GetDpi(this).PixelsPerInchX;
             s.WinLayout = 2;
             s.Save();
         }
 
         // ------------------------------------------------------------------ the chart on the whole window or screen
+
+        const double TitleHeight = 38, StatusHeight = 26;
 
         ChartRoom _chartRoom;
         bool _covering;
@@ -241,15 +314,12 @@ namespace Spacetide.UI
             _chartRoom = room;
             PlaceExplorePath();
             bool wide = room != ChartRoom.Page, screen = room == ChartRoom.Screen;
-            SidebarButton.Visibility = StatusBar.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            StatusBar.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
             ApplySidebar();
-            RootGrid.RowDefinitions[3].Height = new GridLength(wide ? 0 : 28);
+            StatusRow.Height = new GridLength(wide ? 0 : StatusHeight);
+            ShowKeyRow();
+            ShowTasks();
             TitleBar.Visibility = screen ? Visibility.Collapsed : Visibility.Visible;
-            // A note lies on the lower edge of a page.  A chart that has the room has its legend and the line on what
-            // is selected there, so meanwhile notes come in at the top: just under the page's buttons, on the strip
-            // that heads the chart - where a note on how to leave full screen is looked for anyway.
-            ToastHost.VerticalAlignment = wide ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-            ToastHost.Margin = wide ? V.Space(24, 54, 24, 0) : V.Space(24, 0, 24, 30);
             ApplyCaption();
             CoverScreen(screen);
         }
@@ -259,7 +329,7 @@ namespace Spacetide.UI
         /// where the top of the window is the page's own buttons.</summary>
         void ApplyCaption()
         {
-            double height = _chartRoom == ChartRoom.Screen ? 0 : Settings.Current.UseClassicLayout ? 36 : 46;
+            double height = _chartRoom == ChartRoom.Screen ? 0 : TitleHeight;
             RootGrid.RowDefinitions[0].Height = new GridLength(height);
             var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
             if (chrome != null) chrome.CaptionHeight = height * UiScale;
@@ -268,10 +338,11 @@ namespace Spacetide.UI
         internal void ApplyLayout(bool redraw = true)
         {
             LayoutMetrics.Apply();
-            ApplyCaption();
+            ApplyEdge();
             // A simultaneous palette change already redraws the custom bars and charts.
             if (redraw)
                 foreach (var view in _views.Values) Redraw(view);
+            RedrawRows();   // (the size bars move behind the rows, or to a column of their own)
         }
 
         /// <summary>The window as it is without a chart filling it (before it closes or hides, so that its own size
@@ -306,7 +377,18 @@ namespace Spacetide.UI
                 _resizeMode = ResizeMode;
                 _resizeBorder = chrome?.ResizeBorderThickness ?? default;
                 _covering = true;
-                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;   // maximised keeps clear of the taskbar
+                // Maximised keeps clear of the taskbar: the window is put back to normal, straight onto the whole screen.
+                // (Restored to its own size first, it would show at that size between the two.)  The place is in the
+                // screen's work area coordinates, as WPF counts them too.
+                if (placement.showCmd == 3 /* maximised */)
+                {
+                    var cover = placement;
+                    int dx = info.rcWork.Left - info.rcMonitor.Left, dy = info.rcWork.Top - info.rcMonitor.Top;
+                    cover.showCmd = 1; // normal
+                    cover.rcNormalPosition = new RECT { Left = info.rcMonitor.Left - dx, Top = info.rcMonitor.Top - dy,
+                        Right = info.rcMonitor.Right - dx, Bottom = info.rcMonitor.Bottom - dy };
+                    SetWindowPlacement(hwnd, ref cover);
+                }
                 // Hiding the WPF title bar alone leaves Windows able to paint its caption over the chart.
                 WindowStyle = WindowStyle.None;
                 ResizeMode = ResizeMode.NoResize;   // no edges to drag at the screen's edges
@@ -322,6 +404,9 @@ namespace Spacetide.UI
                 WindowStyle = _windowStyle;
                 ResizeMode = _resizeMode;
                 if (chrome != null) chrome.ResizeBorderThickness = _resizeBorder;
+                // Back to maximised in one step: maximise from the screen, then give back the size it restores to (set
+                // first, the place would show the window at that size between the two).
+                if (_placement.showCmd == 3) ShowWindow(hwnd, 3);
                 SetWindowPlacement(hwnd, ref _placement);
             }
         }
@@ -329,7 +414,19 @@ namespace Spacetide.UI
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
+            (ViewHost.Content as HomeView)?.Returned();
+            MovedAway.Look(this);
+            PasteHere.Look(this);
+            PasteChoices();
             if (_covering) Topmost = true;
+        }
+
+        // A check box of File Explorer's copy window, clicked while this window was behind it, shows here too.
+        async void PasteChoices()
+        {
+            if (!await Settings.Current.TakePasteChoices() || IsClosed) return;
+            if (_views.TryGetValue("copy", out var view) && view is Views.CopyView copy) copy.ShowAutoVerify();
+            (ViewHost.Content as Views.SettingsView)?.Activated();
         }
 
         protected override void OnDeactivated(EventArgs e)
@@ -351,7 +448,30 @@ namespace Spacetide.UI
         static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr MonitorFromRect(ref RECT place, int flags);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+        /// <summary>The top and the bottom, in pixels, of the screen this window is on, without the taskbar.</summary>
+        internal static (double Top, double Bottom) ScreenOf(Window window)
+        {
+            var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) };
+            return GetMonitorInfo(MonitorFromWindow(new System.Windows.Interop.WindowInteropHelper(window).Handle, 2 /* the nearest screen */), ref info)
+                ? (info.rcWork.Top, info.rcWork.Bottom) : (0, SystemParameters.PrimaryScreenHeight);
+        }
+
+        /// <summary>How large the screen is that a window stands on, without the taskbar, in the units windows are measured in.
+        /// None given: the screen of the app's window.</summary>
+        internal static Size RoomOnScreen(Window window)
+        {
+            window ??= Application.Current.MainWindow;
+            var handle = window == null ? IntPtr.Zero : new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            var info = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (handle == IntPtr.Zero || !GetMonitorInfo(MonitorFromWindow(handle, 2), ref info)) return SystemParameters.WorkArea.Size;   // (not there yet: it opens on the main screen)
+            var scale = VisualTreeHelper.GetDpi(window);
+            return new Size((info.rcWork.Right - info.rcWork.Left) / scale.DpiScaleX, (info.rcWork.Bottom - info.rcWork.Top) / scale.DpiScaleY);
+        }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool GetWindowPlacement(IntPtr window, ref WINDOWPLACEMENT placement);
@@ -362,13 +482,94 @@ namespace Spacetide.UI
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr window, int command);
+
         // ------------------------------------------------------------------ window chrome
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        static readonly bool WindowsDrawsEdge = Environment.OSVersion.Version.Build >= 22000;
+
+        /// <summary>A fine line around the window, so that it stands out from what lies behind it.  Windows 11 draws it, with
+        /// its own round corners; before that the window draws it.  The Classic layout keeps the window it had.</summary>
+        internal void ApplyEdge()
+        {
+            bool plain = Settings.Current.UseClassicLayout;
+            if (WindowsDrawsEdge)
+            {
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                uint edge = Theme.Look.Edge;
+                int corners = 2 /* round */, line = plain ? -1 /* the color Windows picks */ : (int)((edge & 0xFF) << 16 | edge & 0xFF00 | edge >> 16 & 0xFF);
+                DwmSetWindowAttribute(hwnd, 33, ref corners, 4);
+                DwmSetWindowAttribute(hwnd, 34, ref line, 4);
+            }
+            else RootBorder.BorderThickness = new Thickness(plain || WindowState == WindowState.Maximized || _covering ? 0 : 1);
+        }
 
         void UpdateMaxState()
         {
             double pad = SystemParameters.WindowResizeBorderThickness.Left + 4;
-            RootBorder.Padding = WindowState == WindowState.Maximized ? new Thickness(pad) : new Thickness(0);
-            MaxIcon.Data = Visuals.Icon(WindowState == WindowState.Maximized ? "IcRestore" : "IcMaximize");
+            bool full = WindowState == WindowState.Maximized;
+            RootBorder.Padding = new Thickness(full ? pad : 0);
+            ApplyEdge();
+            MaxIcon.Data = Visuals.Icon(full ? "IcRestore" : "IcMaximize");
+            MaxBtn.ToolTip = full ? Words.Get("Restore") : Words.Get("Maximize");
+        }
+
+        // ------------------------------------------------------------------ moving the window
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+
+        Point? _tabHeld;   // where a tab was pressed that may yet be dragged
+
+        /// <summary>Windows moves the window by what is empty in the title row, and the tabs leave little of that.  A tab
+        /// moves it too when it is dragged (a click opens its page), and so does what is empty in the row below.</summary>
+        void MoveByTopRows()
+        {
+            TitleBar.PreviewMouseLeftButtonDown += (s, e) => _tabHeld = OnTab(e.GetPosition(TitleBar)) ? e.GetPosition(this) : (Point?)null;
+            TitleBar.PreviewMouseLeftButtonUp += (s, e) => _tabHeld = null;
+            TitleBar.PreviewMouseMove += (s, e) =>
+            {
+                if (_tabHeld == null) return;
+                var way = e.GetPosition(this) - _tabHeld.Value;
+                bool held = e.LeftButton == MouseButtonState.Pressed;
+                if (held && way.Length < 8) return;   // a click with an unsteady hand
+                _tabHeld = null;
+                if (!held) return;
+                Mouse.Capture(null);   // the tab is let go: its page does not open
+                HoldCaption();
+            };
+            NavigationBand.MouseLeftButtonDown += (s, e) =>
+            {
+                var at = e.GetPosition(NavigationBand);
+                // (an open menu of this row gets the click that closes it, wherever it was)
+                if (!new Rect(NavigationBand.RenderSize).Contains(at) || !IsEmpty(NavigationBand, at)) return;
+                e.Handled = true;
+                if (e.ClickCount == 2) Max_Click(s, e);
+                else HoldCaption();
+            };
+        }
+
+        /// <summary>From here Windows moves the window as if its title bar had been pressed: snapping, and away from maximized.</summary>
+        void HoldCaption() => SendMessage(new System.Windows.Interop.WindowInteropHelper(this).Handle, 0xA1 /* WM_NCLBUTTONDOWN */, (IntPtr)2 /* HTCAPTION */, IntPtr.Zero);
+
+        bool OnTab(Point at)
+        {
+            for (DependencyObject hit = V.Seen(TitleBar.InputHitTest(at)); hit != null && hit != TitleBar; hit = VisualTreeHelper.GetParent(hit))
+                if (hit == Tabs || hit == OwnTabs) return true;
+            return false;
+        }
+
+        /// <summary>Nothing there takes a click, a button that is off neither.</summary>
+        static bool IsEmpty(UIElement row, Point at)
+        {
+            for (var hit = VisualTreeHelper.HitTest(row, at)?.VisualHit; hit != null && hit != row; hit = VisualTreeHelper.GetParent(hit))
+                if (hit is UIElement { Focusable: true }) return false;
+            return true;
         }
 
         void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -377,17 +578,24 @@ namespace Spacetide.UI
 
         void ShowAccessStatus(bool administrator)
         {
+#if TESTS
+            administrator |= Actions.Film != null;
+#endif
             AccessStatus.Text = administrator ? Words.Get("Running as administrator") : Words.Get("Running with standard permissions");
             AccessStatus.ToolTip = administrator
-                ? Words.Get("SpaceTide has permission to read drive indexes directly for Fast scan on supported drives.")
-                : Words.Get("SpaceTide can scan folders your Windows account can open. Fast scan needs administrator access.");
+                ? Words.Get("SpaceTide runs as administrator, so your scans are at their fastest.")
+                : Words.Get("SpaceTide sees the folders you can open. As administrator it sees all of them, and scans much faster.");
         }
 
         /// <summary>Fast scan is in use when the app has administrator rights and standard scans were not asked for.</summary>
         internal static bool FastScanOn => Elevation.IsAdministrator && Settings.Current.ScanWith != ScanMethod.Enumerate;
 
-        /// <summary>The memory figure at the top right: shown unless Settings (Appearance, Memory use) turns it off.</summary>
-        public void ApplyMemoryUse() => MemoryUse.Visibility = Settings.Current.ShowMemory ? Visibility.Visible : Visibility.Collapsed;
+        /// <summary>The memory figure in the status line: shown unless Settings (Appearance, Memory use) turns it off.</summary>
+        public void ApplyMemoryUse()
+        {
+            MemoryUse.AsShare = Settings.Current.MemoryAsShare;
+            MemoryUse.Visibility = Settings.Current.ShowMemory ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         internal void EnableFastScan()
         {
@@ -397,7 +605,7 @@ namespace Spacetide.UI
                 s.ScanWith = ScanMethod.Auto;
                 s.Save();
             }
-            if (Elevation.IsAdministrator) Toast(Words.Get("Fast scan is on"));
+            if (Elevation.IsAdministrator) Toast(Words.Get("Fast scan is on"), kind: NoteKind.Done);
             else RequestElevation();
             UpdateScanModeControls();
         }
@@ -415,21 +623,35 @@ namespace Spacetide.UI
         {
             if (AdminNotice.Visibility != Visibility.Visible) return;
             if (FastScanOn) AdminNotice.Visibility = Visibility.Collapsed;
-            else AdminNotice.Tag = Settings.Current.ScanWith == ScanMethod.Enumerate ? "Off" : null;
+            else if (!Equals(AdminNotice.Tag, "Closing")) AdminNotice.Tag = Settings.Current.ScanWith == ScanMethod.Enumerate ? "Off" : null;
         }
 
-        void CloseAdminNotice_Click(object sender, RoutedEventArgs e) => AdminNotice.Visibility = Visibility.Collapsed;
-
-        internal void RefreshStartupReminder() => AdminNotice.DataContext = !Settings.Current.HideAdminNotice;
-
-        void AdminNoticePreference_Changed(object sender, RoutedEventArgs e)
+        /// <summary>The cross asks whether the reminder is to come back; once more, it closes without an answer.</summary>
+        void CloseAdminNotice_Click(object sender, RoutedEventArgs e)
         {
-            bool hide = ((ToggleSwitch)sender).IsChecked != true;
-            if (Settings.Current.HideAdminNotice == hide) return;
-            Settings.Current.HideAdminNotice = hide;
+            if (Equals(AdminNotice.Tag, "Closing")) AdminNotice.Visibility = Visibility.Collapsed;
+            else AdminNotice.Tag = "Closing";
+        }
+
+        void ShowNoticeAgain_Click(object sender, RoutedEventArgs e) => AdminNotice.Visibility = Visibility.Collapsed;
+
+        void HideNotice_Click(object sender, RoutedEventArgs e)
+        {
+            AdminNotice.Visibility = Visibility.Collapsed;
+            Settings.Current.HideAdminNotice = true;
+            Settings.Current.Save();
+            if (_views.TryGetValue("settings", out var settingsPage)) (settingsPage as SettingsView)?.Refresh();
+        }
+
+        /// <summary>"Always start as administrator" in the message, as Settings has it.</summary>
+        internal void RefreshStartupReminder() => AdminNotice.DataContext = Settings.Current.AlwaysAdmin;
+
+        void AlwaysAdmin_Click(object sender, RoutedEventArgs e)
+        {
+            Settings.Current.AlwaysAdmin = ((CheckBox)sender).IsChecked == true;
             RefreshStartupReminder();
             Settings.Current.Save();
-            if (_views.TryGetValue("settings", out var settingsPage)) (settingsPage as SettingsView)?.Refresh();   // its "Fast scan reminder"
+            if (_views.TryGetValue("settings", out var settingsPage)) (settingsPage as SettingsView)?.Refresh();
         }
 
         /// <summary>The message's button: Fast scan switched off is turned back on (with the question about a restart
@@ -445,37 +667,59 @@ namespace Spacetide.UI
         public void RequestElevation()
         {
             if (Elevation.IsAdministrator) return;
+            var always = new CheckBox { Content = Words.Get("Always start as administrator"), IsChecked = Settings.Current.AlwaysAdmin };
             if (!Dialogs.Confirm(this, Words.Get("Restart as administrator?"),
-                    (ViewHost.Content is RecoverView ? "Recover needs administrator rights to read deleted files from the selected drives." :
-                    "Fast scan needs administrator rights to read the drive’s file index directly. It also includes folders you normally can’t open.") +
-                    "\n\nWindows will ask for permission (UAC).",
-                    Words.Get("Restart as administrator")))
+                    Words.Get(ViewHost.Content is RecoverView ? "Recover needs administrator rights to read deleted files from the selected drives." :
+                    "Fast scan is much quicker and also sees folders you normally can’t open.") +
+                    "\n\n" + Words.Get("Windows will ask for your permission."),
+                    Words.Get("Restart as administrator"), choice: always))
                 return;
+            if (Settings.Current.AlwaysAdmin != (always.IsChecked == true)) AlwaysAdmin_Click(always, null);
             RestartAsAdmin();
         }
 
-        void RestartAsAdmin()
+        internal void RestartAsAdmin()
         {
-            var t = AppState.I.Tree;
-            string target = string.IsNullOrEmpty(t?.RequestedPath) ? t?.RootPath : t.RequestedPath;
-            if (AppState.I.IsScanning) target = _scanPath;
-            string args = ViewHost.Content is RecoverView recovery && !string.IsNullOrEmpty(recovery.SelectedLocations)
-                ? "--recover-locations " + QuoteArg(recovery.SelectedLocations)
-                : string.IsNullOrEmpty(target) ? "--no-elevate" : "--scan " + QuoteArg(target);
-            if (Elevation.RelaunchElevated(args, restarting: true))
+            if (!RestartNow()) return;
+            if (Elevation.RelaunchElevated(RestartArguments(), restarting: true))
             {
                 _scanCts?.Cancel();
                 BackgroundTasks.Exit();
             }
         }
 
-        /// <summary>Quotes a path for a command line. A trailing backslash must be doubled ("C:\\") or it would escape the quote.</summary>
-        public static string QuoteArg(string path)
+        bool RestartNow()
         {
-            if (string.IsNullOrEmpty(path)) return "\"\"";
-            int trailing = 0;
-            for (int i = path.Length - 1; i >= 0 && path[i] == '\\'; i--) trailing++;
-            return "\"" + path + new string('\\', trailing) + "\"";
+            if (WorkRunning() && !Dialogs.Confirm(this, Words.Get("Restart SpaceTide now?"), Words.Get("Work in progress will stop."), Words.Get("Restart now"))) return false;
+            Settings.Current.WaitForSave();   // (the new one starts with them)
+            return true;
         }
+
+        /// <summary>Closes SpaceTide and opens it again where it was, as it runs now (for a new display language).</summary>
+        internal void Restart()
+        {
+            if (!RestartNow()) return;
+            // (the open scan reopens from where it is saved, so it is made again only if scans are not kept)
+            if (Elevation.Restart(RestartArguments(rescan: !Settings.Current.ReopenLastScan)))
+            {
+                _scanCts?.Cancel();
+                BackgroundTasks.Exit();
+            }
+        }
+
+        // What the new SpaceTide opens: the drives Recover was searching, or the scan being made now, or (rescan) the
+        // one open now.
+        string RestartArguments(bool rescan = true)
+        {
+            var t = AppState.I.Tree;
+            string target = AppState.I.IsScanning ? _scanPath : !rescan ? null :
+                string.IsNullOrEmpty(t?.RequestedPath) ? t?.RootPath : t.RequestedPath;
+            return ViewHost.Content is RecoverView recovery && !string.IsNullOrEmpty(recovery.SelectedLocations)
+                ? "--recover-locations " + QuoteArg(recovery.SelectedLocations)
+                : string.IsNullOrEmpty(target) ? "--no-elevate" : "--scan " + QuoteArg(target);
+        }
+
+        /// <summary>Quotes a path for a command line (ShellIntegration.QuoteArg, which the paste listener uses without WPF).</summary>
+        public static string QuoteArg(string path) => ShellIntegration.QuoteArg(path);
     }
 }

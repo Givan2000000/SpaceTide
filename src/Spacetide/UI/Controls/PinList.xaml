@@ -1,0 +1,62 @@
+<UserControl x:Class="Spacetide.UI.Controls.PinList"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls"
+             xmlns:ui="clr-namespace:Spacetide.UI"
+             Visibility="Collapsed">
+    <UserControl.Resources>
+        <DataTemplate x:Key="Pin">
+            <Button Click="Pin_Click" PreviewKeyDown="Pin_KeyDown" ContextMenuOpening="Pin_ContextMenuOpening" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}" Cursor="Hand" FocusVisualStyle="{StaticResource KeyboardFocusMark}">
+                <Button.ContextMenu><ContextMenu /></Button.ContextMenu>
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <c:RowBar Share="{Binding Row.BarShare}" Within="{Binding Row.BarWithin}" Ink="{Binding Row.BarInk}" />
+                            <Border x:Name="Veil" Padding="{DynamicResource RowPadding}">
+                                <DockPanel Margin="2,0,8,0" Opacity="{Binding Strength}">
+                                    <Path DockPanel.Dock="Left" Data="{StaticResource IcPin}" Style="{StaticResource Icon}" Width="12" Height="12" Margin="5,3" />
+                                    <c:ItemIcon DockPanel.Dock="Left" Symbol="{Binding Icon}" Margin="2,0,4,0" />
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Row.SizeText}" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Center" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding Name, Mode=OneTime}" /><Run Text="{Binding Place, Mode=OneTime}" Foreground="{DynamicResource Muted}" />
+                                    </TextBlock>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Veil" Property="Background" Value="{DynamicResource HoverOverlay}" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1">
+        <StackPanel>
+            <Grid x:Name="Title">
+                <Button x:Name="Head" AutomationProperties.Name="{ui:Tr 'Pinned'}" Click="Head_Click" Style="{StaticResource Bare}" HorizontalContentAlignment="Left" Padding="8,4">
+                    <StackPanel Orientation="Horizontal">
+                        <Path x:Name="Arrow" Style="{StaticResource Icon}" Data="{StaticResource IcChevronDown}" Width="10" Height="10" />
+                        <TextBlock Text="{ui:Tr 'Pinned'}" FontWeight="SemiBold" Foreground="{DynamicResource Text}" Margin="8,0,10,0" />
+                        <TextBlock x:Name="Keys" Foreground="{DynamicResource Muted}" />
+                    </StackPanel>
+                </Button>
+                <Button Click="Hide_Click" ToolTip="{ui:Tr 'Hide pinned folders'}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource PaneClose}">
+                            <Setter Property="Visibility" Value="Hidden" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Title}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=Title}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </Grid>
+            <!-- a long list of them scrolls by itself: the folders keep their room -->
+            <ScrollViewer x:Name="Scroll" MaxHeight="196" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <ItemsControl x:Name="List" ItemTemplate="{StaticResource Pin}" KeyboardNavigation.TabNavigation="Once" KeyboardNavigation.DirectionalNavigation="Contained" />
+            </ScrollViewer>
+        </StackPanel>
+    </Border>
+</UserControl>

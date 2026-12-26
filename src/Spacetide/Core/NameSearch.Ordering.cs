@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Spacetide.Core
 {
@@ -20,25 +21,20 @@ namespace Spacetide.Core
             return ((long)(node >> RankShift) << sizeBits) | (maxSize - size);
         }
 
-        static List<int> OrderMatches(FileTree tree, int[] ids, CompactLongs sizes, Order order, bool descending,
+        internal static List<int> OrderMatches(FileTree tree, int[] ids, CompactLongs sizes, Order order, bool descending,
                                       int limit, CancellationToken ct, bool keepRanks = false)
         {
             if (limit == 0) return new List<int>();
-            if (order == Order.Name || order == Order.Folder)
+            if (limit >= ids.Length && ids.Length >= ParallelSort.Min)
             {
-                if (limit >= ids.Length && ids.Length >= ParallelSort.Min)
-                {
-                    if (order == Order.Folder) return AllByFolder(tree, ids, descending, ct);
-                    Comparison<int> by = descending
-                        ? (Comparison<int>)((a, b) => CompareNames(tree, b, a))
-                        : (a, b) => CompareNames(tree, a, b);
-                    ParallelSort.Sort(ids, by);
-                    ct.ThrowIfCancellationRequested();
-                    return new List<int>(ids);
-                }
-                if (order == Order.Name) return FirstByName(tree, ids, limit, descending, ct);
-                return FirstByFolder(tree, ids, limit, descending, ct);
+                using var sorted = InOrder(tree, ids, sizes, order, descending, ct);
+                var all = new List<int>(sorted);
+                if (order == Order.Best && !keepRanks)
+                    for (int i = 0; i < all.Count; i++) all[i] &= NodeMask;
+                return all;
             }
+            if (order == Order.Name) return FirstByName(tree, ids, limit, descending, ct);
+            if (order == Order.Folder) return FirstByFolder(tree, ids, limit, descending, ct);
 
             List<int> Result(int[] sorted, int count)
             {
@@ -47,18 +43,12 @@ namespace Spacetide.Core
                     for (int i = 0; i < result.Count; i++) result[i] &= NodeMask;
                 return result;
             }
-            if (limit == int.MaxValue && ids.Length >= ParallelSort.Min)
-            {
-                ParallelSort.Sort(ids, (a, b) => SortKey(tree, sizes, order, descending, a)
-                    .CompareTo(SortKey(tree, sizes, order, descending, b)));
-                ct.ThrowIfCancellationRequested();
-                return Result(ids, ids.Length);
-            }
             if (ids.Length <= (long)limit * 4)
             {
                 var keys = new long[ids.Length];
                 for (int i = 0; i < ids.Length; i++) keys[i] = SortKey(tree, sizes, order, descending, ids[i]);
                 Array.Sort(keys, ids);
+                NameTies(tree, keys, ids);
                 return Result(ids, limit);
             }
             // A common query may match millions of names. A bounded max-heap keeps the worst retained key
@@ -67,7 +57,20 @@ namespace Spacetide.Core
             var heapKeys = new long[limit];
             SelectBest(tree, sizes, order, descending, ids, 0, ids.Length, heapIds, heapKeys);
             Array.Sort(heapKeys, heapIds);
+            NameTies(tree, heapKeys, heapIds);
             return Result(heapIds, limit);
+        }
+
+        /// <summary>Entries alike in the order that was asked for stand by name.</summary>
+        static void NameTies(FileTree tree, long[] keys, int[] ids)
+        {
+            Comparer<int> byName = null;
+            for (int i = 1, first = 0; i <= ids.Length; i++)
+            {
+                if (i < ids.Length && keys[i] == keys[first]) continue;
+                if (i - first > 1) Array.Sort(ids, first, i - first, byName ??= Comparer<int>.Create((a, b) => CompareNames(tree, a & NodeMask, b & NodeMask)));
+                first = i;
+            }
         }
 
         // The heap can occupy the front of the input. Only slots already visited are overwritten,
@@ -123,6 +126,14 @@ namespace Spacetide.Core
                 Array.Sort(ids, by);
                 return ids.Take(limit).ToList();
             }
+            var chunks = worker == null ? new[] { new ArraySegment<int>(ids) } : worker.Blocks();
+#if !NATIVE_PASTE
+            if ((ids?.Length ?? worker.Total) >= ParallelSort.Min && NativeNames.First(t, chunks, limit, descending, ct) is { } first)
+            {
+                if (worker == null) first.Sort(by);
+                return first;
+            }
+#endif
             var best = new List<int>(limit * 4);
             var starts = t.NameStart;
             var lens = t.NameLen;
@@ -146,7 +157,6 @@ namespace Spacetide.Core
                     }
                 }
             }
-            var chunks = worker == null ? new[] { new ArraySegment<int>(ids) } : worker.Blocks();
             foreach (var chunk in chunks)
             for (int i = 0; i < chunk.Count; i++)
             {
@@ -180,43 +190,181 @@ namespace Spacetide.Core
             return best;
         }
 
-        // A later page needs the full order. Rank each distinct path once so workers can compare
-        // numbers instead of walking the same path prefixes for every pair of files.
-        static List<int> AllByFolder(FileTree tree, int[] ids, bool descending, CancellationToken ct)
+        const int BySize = int.MaxValue - 1, ById = int.MaxValue;   // the last levels of a sort: the largest first, then as the scan has them
+        const int Name = 1, PlaceShift = 10;                        // those of a name before them: how far it has been compared
+
+        /// <summary>All of a long list in an order.  Entries alike in it come largest first.</summary>
+        internal static NodeList InOrder(FileTree tree, IList<int> ids, CompactLongs sizes, Order order, bool descending, CancellationToken ct)
         {
-            var parents = tree.Parent;
-            var ranks = new Dictionary<int, int>();
-            for (int i = 0; i < ids.Length; i++)
+            ulong Last(int node, int level) => level == ById ? (ulong)(uint)node : (ulong)SortKey(tree, sizes, Order.Size, true, node);
+            int AfterLast(int level) => level == BySize ? ById : -1;
+            ulong turn = descending ? ulong.MaxValue : 0;
+            if (order == Order.Name)
+                return KeySort.Sort(ids, (node, level) => level >= BySize ? Last(node, level) : turn ^ NameKey(tree, node, Math.Max(Name, level), 8, out _),
+                    (node, level) => level >= BySize ? AfterLast(level) : AfterName(tree, node, Math.Max(Name, level), 8), ct);
+            if (order == Order.Folder)
             {
-                if ((i & 32767) == 0) ct.ThrowIfCancellationRequested();
-                ranks[parents[ids[i]]] = 0;
+                // the place of its folder, and as much of its name as there is room for beside it
+                var folders = new FolderPlaces(tree, ct);
+                int letters = 7;
+                while (letters > 1 && folders.Count >> (8 * (8 - letters)) != 0) letters--;
+                return KeySort.Sort(ids, (node, level) => level >= BySize ? Last(node, level)
+                        : turn ^ (level == 0 ? (ulong)(uint)folders.Of(tree.Parent[node]) << (8 * letters) | NameKey(tree, node, Name, letters, out _)
+                                             : NameKey(tree, node, level, 8, out _)),
+                    (node, level) => level >= BySize ? AfterLast(level) : AfterName(tree, node, Math.Max(Name, level), level == 0 ? letters : 8), ct);
             }
-            var folders = ranks.Keys.ToArray();
-            var paths = new string[folders.Length];
-            for (int i = 0; i < folders.Length; i++)
+            int after = order == Order.Changed ? BySize : ById;
+            // KeySort compares unsigned values. Flip the sign bit to keep the same order as the first results.
+            return KeySort.Sort(ids, (node, level) => level >= BySize ? Last(node, level) : (ulong)SortKey(tree, sizes, order, descending, node) ^ (1UL << 63),
+                (node, level) => level >= BySize ? AfterLast(level) : after, ct);
+        }
+
+        /// <summary>By a number each entry has, and those with the same one largest first.</summary>
+        internal static NodeList InGroups(FileTree tree, IList<int> ids, CompactLongs sizes, Func<int, ulong> group, CancellationToken ct) =>
+            KeySort.Sort(ids, (node, level) => level == 0 ? group(node) : level == ById ? (ulong)(uint)node : (ulong)SortKey(tree, sizes, Order.Size, true, node),
+                (node, level) => level == 0 ? BySize : level == BySize ? ById : -1, ct);
+
+        static int AfterName(FileTree tree, int node, int level, int room)
+        {
+            NameKey(tree, node, level, room, out int next);
+            return next;
+        }
+
+        /// <summary>The next bytes of a name, written so that they compare as <see cref="CompareNames(FileTree, int, int)"/> does:
+        /// letters in upper case, a number by how many digits it has and then by them.</summary>
+        /// <param name="level">How much of the name was compared before; entries alike so far have come equally far.</param>
+        internal static ulong NameKey(FileTree t, int node, int level, int room, out int next)
+        {
+            int start = t.NameStart[node], length = t.NameLen[node];
+            return start >= 0 ? NameKey(new ByteLetters(t.Names), start, length, level - Name, room, out next)
+                              : NameKey(new CharLetters(t.WideNames), ~start, length, level - Name, room, out next);
+        }
+
+        static ulong NameKey<T>(T name, int start, int length, int done, int room, out int next) where T : struct, ILetters
+        {
+            ulong key = 0;
+            int at = start + (done >> PlaceShift), end = start + length, skip = done & ((1 << PlaceShift) - 1);
+            while (at < end)
             {
-                if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
-                paths[i] = folders[i] >= 0 ? tree.GetPath(folders[i]) : "";
+                int from = at, written = room + skip;
+                char c = name[at];
+                if ((uint)(c - '0') > 9)
+                {
+                    at++;
+                    c = Rename.NameComparer.Fold(c);
+                    if (c < 0xFF)
+                    {
+                        if (c == '\\') c = '\u0001';   // (between folders: a folder comes before those whose names go on)
+                        key = key << 8 | c;
+                        if (--room == 0) { next = Name + ((at - start) << PlaceShift); return key; }
+                        continue;
+                    }
+                    Put(0xFF); Put(c >> 8); Put(c);
+                }
+                else
+                {
+                    while (at < end && name[at] == '0') at++;
+                    int digits = at, zeros = at - from;
+                    while (at < end && (uint)(name[at] - '0') <= 9) at++;
+                    int many = at - digits;
+                    Put('0');
+                    if (many < 254) Put(many + 1);
+                    else { Put(0xFF); Put(many >> 8); Put(many); }
+                    for (int i = digits; i < at; i++) Put(name[i]);
+                    // the same number: with more zeros before it first
+                    if (zeros < 254) Put(255 - zeros);
+                    else { Put(1); Put((65535 - zeros) >> 8); Put(65535 - zeros); }
+                }
+                if (room > 0) continue;
+                // (a sign or a number that goes on: from there the next time, without what is written)
+                next = Name + (skip < 0 ? ((from - start) << PlaceShift) + written : (at - start) << PlaceShift);
+                return key;
             }
-            var comparer = StringComparer.OrdinalIgnoreCase;
-            ParallelSort.Sort(paths, folders, comparer);
-            int rank = 0;
-            for (int i = 0; i < folders.Length; i++)
+            next = BySize;
+            return key << (8 * room);
+
+            void Put(int value)
             {
-                // Case-only path differences still sort together by file name.
-                if (i > 0 && !comparer.Equals(paths[i - 1], paths[i])) rank++;
-                ranks[folders[i]] = rank;
+                if (skip > 0) skip--;
+                else if (room > 0) { key = key << 8 | (byte)value; room--; }
+                else skip = -1;
             }
-            ct.ThrowIfCancellationRequested();
-            ParallelSort.Sort(ids, (a, b) =>
+        }
+
+        /// <summary>Which folder comes before which when they are listed by their paths, as a number for each.</summary>
+        sealed class FolderPlaces
+        {
+            readonly uint[] _folders;    // a bit for each entry that is a folder
+            readonly int[] _before;      // the folders before each 32 entries
+            readonly int[] _place;
+            internal int Count { get; }
+
+            internal FolderPlaces(FileTree tree, CancellationToken ct)
             {
-                int pa = parents[a], pb = parents[b];
-                int c = pa == pb ? 0 : ranks[pa] - ranks[pb];
-                if (c == 0) c = CompareNames(tree, a, b);
-                return descending ? -c : c;
-            });
-            ct.ThrowIfCancellationRequested();
-            return new List<int>(ids);
+                int entries = tree.Count;
+                _folders = new uint[(entries + 31) >> 5];
+                _before = new int[_folders.Length];
+                var options = new ParallelOptions { CancellationToken = ct };
+                Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, _folders.Length, 4096), options, range =>
+                {
+                    for (int i = range.Item1; i < range.Item2; i++)
+                        for (int node = i << 5, end = Math.Min(entries, node + 32); node < end; node++)
+                            if (tree.IsDir(node)) _folders[i] |= 1u << (node & 31);
+                });
+                int count = 0;
+                for (int i = 0; i < _folders.Length; i++)
+                {
+                    _before[i] = count;
+                    count += Bits(_folders[i]);
+                }
+                Count = count;
+                _place = new int[count];
+                var nodes = new int[count];
+                for (int i = 0, k = 0; i < _folders.Length; i++)
+                    for (uint bits = _folders[i], node = (uint)i << 5; bits != 0; bits >>= 1, node++)
+                        if ((bits & 1) != 0) nodes[k++] = (int)node;
+                // the folders of each folder together and by name, then through them from the top
+                var parents = tree.Parent;
+                int Above(int node) => node == tree.Root || parents[node] < 0 ? -1 : At(parents[node]);
+                using var byParent = KeySort.Sort(nodes,
+                    (node, level) => level == 0 ? (ulong)(uint)(Above(node) + 1) : level == ById ? (ulong)(uint)node : NameKey(tree, node, level, 8, out _),
+                    (node, level) => level == 0 ? Name : level == ById ? -1 : AfterName(tree, node, level, 8) is var next && next == BySize ? ById : next, ct);
+                var first = new int[count + 2];
+                foreach (int node in nodes) first[Above(node) + 2]++;
+                for (int i = 1; i < first.Length; i++) first[i] += first[i - 1];
+                var open = new Stack<(int Next, int End)>();
+                open.Push((0, first[1]));
+                int place = 0;
+                while (open.Count > 0)
+                {
+                    var (next, end) = open.Pop();
+                    if (next == end) continue;
+                    open.Push((next + 1, end));
+                    int folder = At(byParent[next]);
+                    _place[folder] = place++;
+                    open.Push((first[folder + 1], first[folder + 2]));
+                }
+            }
+
+            static int Bits(uint x)
+            {
+                x -= (x >> 1) & 0x55555555;
+                x = (x & 0x33333333) + ((x >> 2) & 0x33333333);
+                return (int)(((x + (x >> 4)) & 0x0F0F0F0F) * 0x01010101 >> 24);
+            }
+
+            int At(int node) => _before[node >> 5] + Bits(_folders[node >> 5] & ((1u << (node & 31)) - 1));
+
+            internal int Of(int folder) => folder < 0 ? 0 : _place[At(folder)];
+        }
+
+        /// <summary>A path as it compares with others: what lies in a folder comes right after it, before "Folder 2".</summary>
+        readonly struct PathLetters<T> : ILetters where T : struct, ILetters
+        {
+            readonly T _path;
+            internal PathLetters(T path) => _path = path;
+            public char this[int i] => _path[i] is var c && c == '\\' ? '\u0001' : c;
+            public string Text(int start, int len) => _path.Text(start, len);
         }
 
         /// <summary>Keeps the first matches by folder, then name, with one cached path per compared folder.</summary>
@@ -242,26 +390,18 @@ namespace Spacetide.Core
             // for that comparison and keep a string only for folders that can still contribute.
             int CompareFolder(int folder, string cutoff)
             {
+                var last = new PathLetters<StringLetters>(new StringLetters(cutoff));
                 if (paths.TryGetValue(folder, out var path))
-                    return string.Compare(path, cutoff, StringComparison.OrdinalIgnoreCase);
+                    return CompareNames(new PathLetters<StringLetters>(new StringLetters(path)), 0, path.Length, last, 0, cutoff.Length);
                 if (folder < 0) return -cutoff.Length;
                 t.CopyPathToScratch(folder, out var buffer, out int start, out int length);
-                int n = Math.Min(length, cutoff.Length);
-                for (int i = 0; i < n; i++)
-                {
-                    char a = buffer[start + i], b = cutoff[i];
-                    if ((a | b) >= 128)
-                        return string.Compare(new string(buffer, start, length), cutoff, StringComparison.OrdinalIgnoreCase);
-                    if (a == b) continue;
-                    int diff = Rename.NameComparer.Fold(a) - Rename.NameComparer.Fold(b);
-                    if (diff != 0) return diff;
-                }
-                return length - cutoff.Length;
+                return CompareNames(new PathLetters<ManagedCharLetters>(new ManagedCharLetters(buffer)), start, length, last, 0, cutoff.Length);
             }
             int Compare(int a, int b)
             {
                 int pa = parents[a], pb = parents[b];
-                int c = pa == pb ? 0 : string.Compare(PathOf(pa), PathOf(pb), StringComparison.OrdinalIgnoreCase);
+                int c = pa == pb ? 0 : CompareFolder(pa, PathOf(pb));
+                if (c == 0) c = pa.CompareTo(pb);   // (folders told apart only by the case of a letter)
                 return c != 0 ? c : CompareNames(t, a, b);
             }
             Comparison<int> by = descending ? (Comparison<int>)((a, b) => Compare(b, a)) : Compare;
@@ -297,6 +437,7 @@ namespace Spacetide.Core
                             continue;
                         }
                         folderOrder = CompareFolder(parent, worstPath);
+                        if (folderOrder == 0) folderOrder = parent.CompareTo(worstParent);
                         if (descending) folderOrder = -folderOrder;
                         if (folderOrder > 0)
                         {
@@ -378,6 +519,38 @@ namespace Spacetide.Core
                 j++;
             }
             return (lenA - i).CompareTo(lenB - j);
+        }
+
+        /// <summary>The bounded first search can choose a different order for ties. Its rows stay first, in their order,
+        /// when the full order arrives, so that nothing on screen moves.</summary>
+        internal static void KeepFirst(List<int> first, List<int> all)
+        {
+            int same = 0;
+            while (same < first.Count && same < all.Count && first[same] == all[same]) same++;
+            if (same == first.Count) return;
+            var shown = new HashSet<int>(first);
+            // A large tie can scatter them across millions of matches. Rule out
+            // most IDs by their low bits before consulting the full set.
+            var bits = new uint[1024];
+            foreach (int node in first) bits[(node >> 5) & (bits.Length - 1)] |= 1u << node;
+            int kept = 0, left = first.Count;
+            for (int i = 0; i < all.Count; i++)
+            {
+                int node = all[i];
+                if ((bits[(node >> 5) & (bits.Length - 1)] & (1u << node)) != 0 && shown.Contains(node))
+                {
+                    // Each node occurs once. After the last one, the suffix is
+                    // already in place. Shift just the other rows in this prefix.
+                    if (--left != 0) continue;
+                    for (int j = kept - 1; j >= 0; j--) all[first.Count + j] = all[j];
+                    for (int j = 0; j < first.Count; j++) all[j] = first[j];
+                    return;
+                }
+                all[kept++] = node;
+            }
+            // A bounded file-picker search can omit some of the previous ties.
+            all.RemoveRange(kept, all.Count - kept);
+            all.InsertRange(0, first);
         }
     }
 }

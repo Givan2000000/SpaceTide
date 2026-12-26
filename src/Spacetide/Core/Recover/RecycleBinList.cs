@@ -34,12 +34,17 @@ namespace Spacetide.Core.Recover
             public long Ms;
         }
 
+        internal static string UserSid()
+        {
+            try { using var user = WindowsIdentity.GetCurrent(); return user.User?.Value; }
+            catch { return null; }
+        }
+
         /// <summary>The current user's Recycle Bin on the drive <paramref name="root"/> ("C:\").</summary>
         public static Result ForDrive(string root)
         {
             string bin = Path.Combine(root, "$Recycle.Bin");
-            string sid = null;
-            try { sid = WindowsIdentity.GetCurrent().User?.Value; } catch { }
+            string sid = UserSid();
             // NTFS: a folder per user.  FAT and exFAT know no users: the pairs lie in the bin folder itself.
             string own = sid == null ? null : Path.Combine(bin, sid);
             if (own != null && Directory.Exists(own)) return ReadFolder(own);
@@ -74,24 +79,71 @@ namespace Spacetide.Core.Recover
         }
 
         /// <summary>
+        /// Which of the bin's items of one name a run of SpaceTide moved there: the last one that went before the run
+        /// noted it (<paramref name="noted"/>).  A log from before that was noted has only when the run began
+        /// (<paramref name="began"/>): the first one that went since then, as a later one is a later run's.  Null when
+        /// it is not in the bin any more.
+        /// </summary>
+        internal static Item? OfRun(IEnumerable<Item> sameName, long noted, long began)
+        {
+            const long Second = TimeSpan.TicksPerSecond;
+            Item? found = null;
+            bool before = false;   // found is from the minute before the run's log was made
+            foreach (var item in sameName)
+            {
+                long at = item.RecycledAt;
+                if (noted != 0)
+                {
+                    // (the clock both read moves in steps of up to 16 ms)
+                    if (at <= noted + Second / 20 && at >= noted - 60 * Second && (found == null || at > found.Value.RecycledAt)) found = item;
+                }
+                else if (at >= began - 2 * Second)
+                {
+                    if (found == null || before || at < found.Value.RecycledAt) found = item;
+                    before = false;
+                }
+                else if (at >= began - 60 * Second && (found == null || before && at > found.Value.RecycledAt))
+                {
+                    found = item;
+                    before = true;
+                }
+            }
+            return found;
+        }
+
+        /// <summary>
         /// Puts an item of the bin back where it came from, as Explorer's "Restore" does: the item is moved back
         /// under its old name (a rename on its own drive, whatever its size) and its note removed.  Nothing is
         /// overwritten: when there is a file or folder of that name now, it says so and leaves the bin as it is.
         /// The folder the item was in is made again if it is gone.
         /// </summary>
-        public static bool PutBack(Item item, out string why)
+        public static bool PutBack(Item item, out string why) => PutBack(item, false, out _, out why);
+
+        /// <summary>
+        /// Moves an item out of the bin to where it was (<paramref name="at"/>). With <paramref name="keepBoth"/>, an item
+        /// whose name is in use there now comes back beside that one with a number added, "name (2)", as a copy is named.
+        /// </summary>
+        public static bool PutBack(Item item, bool keepBoth, out string at, out string why)
         {
             why = null;
+            at = item.Original;
             string folder = Path.GetDirectoryName(item.Note);
             string data = Path.Combine(folder, "$R" + Path.GetFileName(item.Note).Substring(2));
             if (!item.Present || !(File.Exists(data) || Directory.Exists(data))) { why = "its contents are no longer in the bin"; return false; }
             if (!string.Equals(Path.GetPathRoot(item.Original), Path.GetPathRoot(folder), StringComparison.OrdinalIgnoreCase)) { why = "it came from another drive than the bin it is in"; return false; }
-            if (File.Exists(item.Original) || Directory.Exists(item.Original)) { why = "there is a file or folder of its name there now"; return false; }
+            if (File.Exists(at) || Directory.Exists(at))
+            {
+                if (!keepBoth) { why = "there is a file or folder of its name there now"; return false; }
+                string home = Path.GetDirectoryName(at);
+                at = Path.Combine(home, Copy.CopyPlan.CopyName(home, Path.GetFileName(at), Directory.Exists(data)));
+            }
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(item.Original));
-                if (Directory.Exists(data)) Directory.Move(data, item.Original);
-                else File.Move(data, item.Original);
+                // (with a number added it can be longer than Windows' usual limit; a folder is moved only between two paths of one form)
+                string from = Organize.Organizer.Long(data), to = Organize.Organizer.Long(at);
+                Directory.CreateDirectory(Organize.Organizer.Long(Path.GetDirectoryName(at)));
+                if (Directory.Exists(data)) Directory.Move(from, to);
+                else File.Move(from, to);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
             {
@@ -103,6 +155,8 @@ namespace Spacetide.Core.Recover
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { why = "it is back, but its note in the bin could not be removed (" + ex.Message + ")"; }
             return true;
         }
+
+        static readonly char[] NotInAPath = Path.GetInvalidPathChars();
 
         /// <summary>
         /// One "$I" note.  Two layouts exist: Windows Vista to 8.1 (a 1, the size, the time, then room for 260
@@ -133,7 +187,8 @@ namespace Spacetide.Core.Recover
             original = Encoding.Unicode.GetString(b, at, len * 2);
             size = BitConverter.ToInt64(b, 8);
             recycledAt = BitConverter.ToInt64(b, 16);
-            return size >= 0 && original[1] == ':';
+            // (a note Windows wrote holds a path Windows takes: anything else is a damaged one)
+            return size >= 0 && original[1] == ':' && original.IndexOfAny(NotInAPath) < 0;
         }
     }
 }

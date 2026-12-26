@@ -41,6 +41,19 @@ namespace Spacetide.Core.Drives
             d.ErrorLogEntries = U128(log, 176);
             d.MinutesOverWarning = BitConverter.ToUInt32(log, 192);
             d.MinutesOverCritical = BitConverter.ToUInt32(log, 196);
+            d.HostReads = U128(log, 64);
+            d.HostWrites = U128(log, 80);
+            d.BusyMinutes = U128(log, 96);
+            // up to eight sensors besides the one above, 0 where there is none
+            var sensors = new System.Collections.Generic.List<int>();
+            for (int at = 200; at < 216; at += 2)
+                if (Kelvin(log[at] | log[at + 1] << 8) is int c) sensors.Add(c);
+            d.SensorsC = sensors.Count > 0 ? sensors.ToArray() : null;
+            // how often, and how long, it slowed itself down to cool off: lightly, then heavily
+            d.ThrottleCount = BitConverter.ToUInt32(log, 216);
+            d.HeavyThrottleCount = BitConverter.ToUInt32(log, 220);
+            d.ThrottleSeconds = BitConverter.ToUInt32(log, 224);
+            d.HeavyThrottleSeconds = BitConverter.ToUInt32(log, 228);
         }
 
         /// <summary>
@@ -48,7 +61,7 @@ namespace Spacetide.Core.Drives
         /// of 12 bytes (number, flags, current and worst value, 6 bytes raw).  Only the attributes that mean the
         /// same on every drive are read; the rest are kept for the details.
         /// </summary>
-        public static void AtaAttributes(byte[] data, DriveHealth d)
+        public static void AtaAttributes(byte[] data, DriveHealth d, int sectorBytes = 512)
         {
             if (data == null || data.Length < 2 + 30 * 12) return;
             var list = new System.Collections.Generic.List<SmartAttribute>();
@@ -77,19 +90,34 @@ namespace Spacetide.Core.Drives
                     case 197: d.Pending = a.Raw & 0xFFFFFFFF; break;
                     case 198: d.Uncorrectable = a.Raw & 0xFFFFFFFF; break;
                     case 199: d.CrcErrors = a.Raw & 0xFFFFFFFF; break;
-                    case 241: if (d.BytesWritten == null) d.BytesWritten = (a.Raw & 0xFFFFFFFFFFFF) * 512; break;
-                    case 242: if (d.BytesRead == null) d.BytesRead = (a.Raw & 0xFFFFFFFFFFFF) * 512; break;
+                    // power lost without warning: an SSD's own count (on a hard disk 174 means other things)
+                    case 174: if (d.Ssd == true) d.UnsafeShutdowns ??= a.Raw & 0xFFFFFFFF; break;
+                    // (only where they count sectors: SSD makers also count in GB or 32 MB units, and a figure that far off
+                    // is worse than none - the device statistics, read first, give these on most drives)
+                    case 241: if (d.BytesWritten == null && CountsSectors(d)) d.BytesWritten = (a.Raw & 0xFFFFFFFFFFFF) * sectorBytes; break;
+                    case 242: if (d.BytesRead == null && CountsSectors(d)) d.BytesRead = (a.Raw & 0xFFFFFFFFFFFF) * sectorBytes; break;
                     // an SSD's life left, as the value that counts down from 100: Intel (233), many makers (231),
-                    // Samsung (177), Crucial and Micron (202) - in that order where a drive has several
+                    // Samsung (177), Crucial and Micron (202) - in that order where a drive has several. (On the others
+                    // 233 counts what was written to the flash and stays at 100: a worn SSD was said to be as new.)
                     case 233: case 231: case 177: case 202:
+                        if (a.Id == 233 && !IsIntel(d)) break;
                         if (a.Current > 0 && a.Current <= 100 && Rank(a.Id) < lifeRank) { lifeLeft = a.Current; lifeRank = Rank(a.Id); }
                         break;
                 }
             }
-            if (lifeLeft is int left && d.Ssd != false) d.LifeUsedPercent = 100 - left;
+            if (lifeLeft is int left && d.Ssd != false) d.LifeUsedPercent ??= 100 - left;     // (device statistics, read first, say it the same way on every drive)
         }
 
         static int Rank(byte id) => id == 233 ? 0 : id == 231 ? 1 : id == 177 ? 2 : 3;
+
+        static bool IsIntel(DriveHealth d) =>
+            d.Model.IndexOf("INTEL", StringComparison.OrdinalIgnoreCase) >= 0 || d.Model.IndexOf("SSDSC", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            d.Model.IndexOf("Solidigm", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>Whether attributes 241 and 242 count sectors on this drive: on hard disks, and on Samsung's
+        /// SSDs.  Intel counts in 32 MB units and SandForce, Phison and SanDisk controllers in GB.</summary>
+        static bool CountsSectors(DriveHealth d) =>
+            d.Ssd == false || d.Model.StartsWith("Samsung", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>A temperature attribute's raw value: degrees in its lowest byte (the bytes above are the lowest
         /// and highest seen, on drives that keep them).</summary>
@@ -128,7 +156,38 @@ namespace Spacetide.Core.Drives
             ushort rate = W(217);
             if (rate == 1) d.Ssd = true;
             else if (rate >= 0x401 && rate < 0xFFFF) { d.Ssd = false; d.Rpm = rate; }
+
+            // what it can do, as tools such as CrystalDiskInfo list it (words 82 and 83 hold the command sets,
+            // 83 being valid only with its top bits 01)
+            bool Valid(ushort w) => w != 0 && w != 0xFFFF;
+            ushort sets = W(82), sets2 = W(83);
+            bool sets2Valid = (sets2 & 0xC000) == 0x4000;
+            var features = new System.Collections.Generic.List<string>();
+            if (Valid(sets) && (sets & 1) != 0) features.Add("S.M.A.R.T.");
+            if (sets2Valid && (sets2 & 0x400) != 0) features.Add("48-bit LBA");
+            if (Valid(caps) && (caps & 0x100) != 0) features.Add("NCQ");
+            if (Valid(W(169)) && (W(169) & 1) != 0) features.Add("TRIM");
+            if (sets2Valid && (sets2 & 0x8) != 0) features.Add("APM");
+            if (sets2Valid && (sets2 & 0x200) != 0) features.Add("AAM");
+            if (Valid(caps) && Valid(W(78)) && (W(78) & 0x100) != 0) features.Add("DevSleep");
+            d.Features = string.Join(", ", features);
+
+            // the newest ATA command set it follows (word 80), and its SATA version (word 222, when its top bits say serial)
+            string ata = "";
+            ushort major = W(80);
+            if (Valid(major))
+                for (int bit = AtaVersions.Length - 1; bit >= 0 && ata.Length == 0; bit--)
+                    if ((major & 1 << bit) != 0) ata = AtaVersions[bit];
+            string sata = "";
+            ushort transport = W(222);
+            if (Valid(transport) && transport >> 12 == 1)
+                for (int bit = SataVersions.Length - 1; bit >= 0 && sata.Length == 0; bit--)
+                    if ((transport & 1 << bit) != 0) sata = SataVersions[bit];
+            d.Standard = ata.Length > 0 && sata.Length > 0 ? ata + ", " + sata : ata + sata;
         }
+
+        static readonly string[] AtaVersions = { "", "", "", "", "ATA/ATAPI-4", "ATA/ATAPI-5", "ATA/ATAPI-6", "ATA/ATAPI-7", "ATA8-ACS", "ACS-2", "ACS-3", "ACS-4" };
+        static readonly string[] SataVersions = { "", "SATA 1.0a", "SATA II", "SATA 2.5", "SATA 2.6", "SATA 3.0", "SATA 3.1", "SATA 3.2", "SATA 3.3", "SATA 3.4", "SATA 3.5" };
 
         /// <summary>ATA device statistics, the general page (log 4, page 1): eight-byte entries whose top bits say
         /// whether they are there and valid.  Power-on hours, and sectors read and written - which the SMART
@@ -145,6 +204,15 @@ namespace Spacetide.Core.Drives
             if (Entry(16) is long hours) d.PowerOnHours = hours;
             if (Entry(24) is long written) d.BytesWritten = written * sectorBytes;
             if (Entry(40) is long read) d.BytesRead = read * sectorBytes;
+        }
+
+        /// <summary>ATA device statistics, the page about SSDs (log 4, page 7): how much of the life its maker gives it is
+        /// used.  Its header names the page: a drive that does not have it may answer with another.</summary>
+        public static void AtaWear(byte[] page, DriveHealth d)
+        {
+            if (page == null || page.Length < 16 || page[2] != 7) return;
+            long q = U64(page, 8);
+            if ((q & (3L << 62)) == (3L << 62)) d.LifeUsedPercent = (int)(q & 0xFF);
         }
 
         /// <summary>STORAGE_TEMPERATURE_DATA_DESCRIPTOR: the warning and critical temperatures, and the current one

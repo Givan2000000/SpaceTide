@@ -16,7 +16,13 @@ namespace Spacetide.Core.Scanning
         // Each directory publishes one contiguous range after writing it. Readers never touch reserved, unwritten slots.
         List<LiveFolder> _listed;
         readonly Dictionary<int, LiveFolder> _totals = new Dictionary<int, LiveFolder>();
+#if TESTS
         int _indexed;
+        // Published names and parent links stay fixed until _listed is retired. Keep only
+        // the open path under _q. Its listing and totals can still change on every poll.
+        string _browsePath;
+        int _browseNode = -1;
+#endif
         readonly Stack<Work> _priority = new Stack<Work>();
         int _preferred = -1;
         string _preferredPath;
@@ -27,8 +33,17 @@ namespace Spacetide.Core.Scanning
         // its child on the route goes straight to the front of the queue.
         void UpdatePreference(string path)
         {
-            if (ReferenceEquals(path, _preferredPath)) return;
+            if (path == _preferredPath) return;
             _preferredPath = path;
+#if TESTS
+            if (_browseNode >= 0 && path == _browsePath)
+            {
+                _segments = null;
+                _ancestor = _browseNode;
+                Prefer(_ancestor);
+                return;
+            }
+#endif
             _ancestor = _root;
             _nextSegment = 0;
             _segments = path != null && ScanSet.Contains(_rootPath, path)
@@ -110,6 +125,7 @@ namespace Spacetide.Core.Scanning
                 (InPreferredFolder(pending[i].Id) ? _priority : _stack).Push(pending[i]);
         }
 
+#if TESTS
         // Called away from the dispatcher. Only the open folder is copied; the full tree is built once at the end.
         internal FileTree Browse(string path, ref int revision, out bool[] complete)
         {
@@ -125,6 +141,8 @@ namespace Spacetide.Core.Scanning
             lock (_q)
             {
                 if (_listed == null) return null;
+                if (_listed.Count == _indexed && _browseNode >= 0 && path == _browsePath &&
+                    (!_totals.TryGetValue(_browseNode, out var current) || current.Revision == revision)) return null;
                 newFolders = new LiveFolder[_listed.Count - _indexed];
                 _listed.CopyTo(_indexed, newFolders, 0, newFolders.Length);
                 _indexed += newFolders.Length;
@@ -150,13 +168,20 @@ namespace Spacetide.Core.Scanning
             TreeBuilder copy;
             lock (_q)
             {
-                if (_listed == null || !ScanSet.Contains(_rootPath, path)) return null;
-                int node = _root;
-                foreach (string name in path.Substring(_rootPath.TrimEnd('\\').Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
+                if (_listed == null) return null;
+                int node = _browseNode;
+                if (node < 0 || path != _browsePath)
                 {
-                    if (!_totals.TryGetValue(node, out var parent)) return null;
-                    node = FindFolderChild(parent, name);
-                    if (node < 0) return null;
+                    if (!ScanSet.Contains(_rootPath, path)) return null;
+                    node = _root;
+                    foreach (string name in path.Substring(_rootPath.TrimEnd('\\').Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (!_totals.TryGetValue(node, out var parent)) return null;
+                        node = FindFolderChild(parent, name);
+                        if (node < 0) return null;
+                    }
+                    _browsePath = path;
+                    _browseNode = node;
                 }
                 if (!_totals.TryGetValue(node, out var folder) || folder.Revision == revision) return null;
                 revision = folder.Revision;
@@ -175,6 +200,7 @@ namespace Spacetide.Core.Scanning
             }
             return FileTree.Build(copy, 0, path, SizeMetric.OnDisk, 30);
         }
+#endif
 
         // A path request only needs immediate children. Leave aggregation of the rest of the drive
         // to the regular snapshot. The ranges are published in parent-before-child order.
@@ -250,10 +276,11 @@ namespace Spacetide.Core.Scanning
 
         // A raw volume index has no folder work queue. Read just the opened directory through Windows while the
         // sequential read continues. Its entries never go into the authoritative scan or its counters.
-        internal static FileTree BrowseOne(string path, CancellationToken token, string child = null)
+        internal static FileTree BrowseOne(string path, CancellationToken token, string child = null, bool trackIds = false)
         {
             token.ThrowIfCancellationRequested();
-            var b = new TreeBuilder(128, 4096, false);
+            if (child != null && child.Length > Native.MaxNameChars) throw new System.IO.PathTooLongException();
+            var b = new TreeBuilder(128, 4096, trackIds);
             try
             {
                 int root = b.AddNode(-1, path, NodeFlags.Directory);
@@ -270,6 +297,7 @@ namespace Spacetide.Core.Scanning
                 }
                 finally { Marshal.FreeHGlobal(worker.Buffer); }
                 token.ThrowIfCancellationRequested();
+                if (scan._sourceLost) throw ScanUnavailableException.ForPath(path);
                 var tree = FileTree.Build(b, root, path, SizeMetric.OnDisk, 30);
                 b = null;
                 return tree;

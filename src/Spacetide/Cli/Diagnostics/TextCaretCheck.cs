@@ -44,17 +44,28 @@ namespace Spacetide.UI
                 box.Text = "";
                 box.UpdateLayout();
                 var hint = (TextBlock)box.Template.FindName("Hint", box);
-                var origin = hint.TranslatePoint(new Point(hint.Padding.Left, 0), box);
-                double hintMiddle = origin.Y + hint.ActualHeight / 2;
-                var empty = box.GetRectFromCharacterIndex(0);
-                box.Text = "MiWi";
-                box.UpdateLayout();
-                var typed = box.GetRectFromCharacterIndex(0);
-                int middle = box.GetCharacterIndexFromPoint(new Point(box.GetRectFromCharacterIndex(2).X + 0.5, typed.Top + typed.Height / 2), true);
-                bool aligned = Math.Abs(empty.X - origin.X) <= 1 && Math.Abs(empty.Y + empty.Height / 2 - hintMiddle) <= 1 &&
-                    Math.Abs(typed.X - empty.X) <= 1 && middle == 2;
-                report.Add($"{box.Tag}: hint {origin.X:F1}, caret {empty.X:F1}, typed {typed.X:F1}, click {middle}, aligned {aligned}");
-                passed &= aligned;
+                // All of it counted from the edge a line begins at.  On a page from right to left a Latin text turns its box or
+                // hint over, and ends where an Arabic one begins.
+                var page = (FrameworkElement)VisualTreeHelper.GetParent(box);
+                Rect At(int index) => box.TransformToVisual(page).TransformBounds(box.GetRectFromCharacterIndex(index));
+                double left = Area(box, page).Left;
+                bool turned = hint.FlowDirection != page.FlowDirection;
+                var place = Area(hint, page);
+                double hintStart = place.Left + (turned ? hint.Padding.Right : hint.Padding.Left) - left, hintMiddle = place.Top + place.Height / 2;
+                var empty = At(0);
+                double caret = empty.Left - left;
+                foreach (string text in Reading.FromRight ? new[] { "MiWi", "\u0633\u0644\u0627\u0645" } : new[] { "MiWi" })
+                {
+                    box.Text = text;
+                    box.UpdateLayout();
+                    double typed = Math.Min(At(0).Left, At(text.Length).Left) - left;
+                    var first = box.GetRectFromCharacterIndex(0);
+                    int middle = box.GetCharacterIndexFromPoint(new Point(box.GetRectFromCharacterIndex(2).X + 0.5, first.Top + first.Height / 2), true);
+                    bool aligned = Math.Abs(caret - hintStart) <= 1 && Math.Abs(empty.Y + empty.Height / 2 - hintMiddle) <= 1 &&
+                        Math.Abs(typed - caret) <= 1 && middle == 2;
+                    report.Add($"{box.Tag}: hint {hintStart:F1}, caret {caret:F1}, typed {typed:F1}, click {middle}, aligned {aligned}");
+                    passed &= aligned;
+                }
                 box.Clear();
             }
             var focusBrush = FindResource("FocusOutline");
@@ -82,7 +93,7 @@ namespace Spacetide.UI
             {
                 rename.RuleList.SelectedIndex = index;
                 UpdateLayout();
-                var boxes = Descendants<TextBox>(rename.RuleRows).Where(b => b.IsVisible && b.Tag is string).ToArray();
+                var boxes = Descendants<TextBox>(rename.EditorFields).Where(b => b.IsVisible && b.Tag is string).ToArray();
                 foreach (var box in boxes) Check(box);
                 return boxes;
             }
@@ -91,21 +102,14 @@ namespace Spacetide.UI
             var rules = RuleFields(0);
             passed &= addFields.Length >= 1 && rules.Length >= 2 && addFields.Length + rules.Length >= 3;
             if (rules.Length > 0) await CheckEditingOutline(rules[0], "rename");
-            if (rules.FirstOrDefault() is SearchBox find && VisualTreeHelper.GetParent(find) is WrapPanel row)
-            {
-                var parts = row.Children.OfType<FrameworkElement>().ToArray();
-                CheckRegexLayout(find, row, parts.Where(p => p.IsVisible), "Rename, options closed");
-                var options = parts.OfType<Button>().Single();
-                options.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                UpdateLayout();
-                CheckRegexLayout(find, row, parts.Where(p => p.IsVisible), "Rename, options open");
-            }
+            if (rules.FirstOrDefault() is SearchBox find && VisualTreeHelper.GetParent(find) is FormLine line)
+                CheckRegexLayout(find, rename.EditorFields, line.Children.OfType<FrameworkElement>().Concat(Descendants<CheckBox>(rename.EditorFields)), "Rename");
             else passed = false;
-            ShowView("search");
+            ShowView("explore");
             await Task.Delay(200);
             UpdateLayout();
-            var search = Find<SearchBox>(ViewHost, b => b.IsVisible);
-            if (search != null)
+            var search = GetView<ExploreView>("explore").Find;
+            if (search.IsVisible)
             {
                 Check(search);
                 await CheckEditingOutline(search, "search");

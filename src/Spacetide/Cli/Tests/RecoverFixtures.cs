@@ -505,6 +505,33 @@ namespace Spacetide.Cli
             var paths2 = res2 == null ? new List<string>() : Enumerable.Range(0, res2.Files.Count).Where(i => res2.Files.Size[i] > 0).Select(i => res2.Files.PathOf(i, out _)).ToList();
             check(paths2.Count == 2 && paths2.Contains(@"X:\gone soon.txt") && paths2.Contains(@"X:\Many\file number 7.dat"),
                   $"{what}, folders in pieces: the two deleted files are found, in a folder of 60 too, and none of the 60 others" + (res2 == null ? " - " + why : " (" + string.Join(", ", paths2) + ")"));
+
+            // A deleted folder whose entries fill its cluster to the last - itself, the one above, an old one and 13 files -
+            // and behind it a deleted file's contents: they are not more entries of it.
+            var filled = Enumerable.Range(0, 13).Select(i => File($"F{i:00}.BIN", 600, T0)).ToArray();
+            Item album = Folder("ALBUM", T0, filled), behind = File("behind it.dat", 6000, T0);
+            var lab3 = new FatLab(FatImages.Fat(bits, Folder("", T0, album, behind), fragment: false), bits);
+            foreach (var f in filled) lab3.Delete(f);
+            lab3.Delete(behind);
+            lab3.Delete(album);
+            SampleFiles.Random(301, 6000).Select(x => (byte)(x | 0x20)).ToArray().CopyTo(lab3.Img, (int)lab3.ClusterOffset(behind.First));
+            var res3 = ReadFat(lab3.Img, out why);
+            var paths3 = res3 == null ? new List<string>() : Enumerable.Range(0, res3.Files.Count).Select(i => res3.Files.PathOf(i, out _)).ToList();
+            var wanted = new HashSet<string>(filled.Select(f => @"X:\_LBUM\_" + f.Name.Substring(1)).Concat(new[] { @"X:\_LBUM", @"X:\behind it.dat", @"X:\_LBUM\_DELETED.TXT", @"X:\_DELETED.TXT" }));
+            check(behind.First == album.First + 1 && paths3.Count == wanted.Count && wanted.SetEquals(paths3),
+                  $"{what}: a deleted folder whose cluster is full ends there: what another file left in the cluster behind it is not listed as files" +
+                  (res3 == null ? " - " + why : $" ({paths3.Count} entries; not expected: {string.Join(", ", paths3.Where(p => !wanted.Contains(p)).Take(3))})"));
+
+            // a folder whose chain of clusters is damaged costs what is in it, not the whole drive
+            Item hurt = Folder("Hurt", T0, File("not seen.txt", 700, T0)), gone1 = File("gone one.txt", 900, T0), gone2 = File("gone two.txt", 900, T0);
+            var lab4 = new FatLab(FatImages.Fat(bits, Folder("", T0, hurt, gone1, Folder("Whole", T0, gone2)), fragment: false), bits);
+            lab4.Delete(gone1);
+            lab4.Delete(gone2);
+            SetFatEntry(lab4.Img, bits, hurt.First, hurt.First);      // it leads back to itself
+            var res4 = ReadFat(lab4.Img, out why);
+            var paths4 = res4 == null ? new List<string>() : Enumerable.Range(0, res4.Files.Count).Where(i => res4.Files.Size[i] > 0).Select(i => res4.Files.PathOf(i, out _)).ToList();
+            check(res4 != null && res4.Unread == 1 && paths4.Count == 2 && paths4.Contains(@"X:\gone one.txt") && paths4.Contains(@"X:\Whole\gone two.txt"),
+                  $"{what}: a damaged folder is counted as one that could not be read, and the files deleted elsewhere are found" + (res4 == null ? " - " + why : " (" + string.Join(", ", paths4) + ")"));
         }
 
         // ------------------------------------------------------------------ exFAT
@@ -718,6 +745,18 @@ namespace Spacetide.Cli
                       by.TryGetValue(@"C:\Users\me\Documents\letter.txt", out var letter) && letter.Present && !letter.IsFolder && letter.Size == 1234 && letter.RecycledAt == when.ToFileTimeUtc() &&
                       by.TryGetValue(@"D:\Old\folder", out var folder) && folder.Present && folder.IsFolder && folder.Size == 99999 &&
                       by.TryGetValue(@"C:\Photos\lost.jpg", out var lostOne) && !lostOne.Present;
+            RecycleBinList.Item At(double seconds) => new RecycleBinList.Item { Original = @"C:\report.txt", RecycledAt = when.AddSeconds(seconds).ToFileTimeUtc() };
+            double? Pick(double noted, double began, params double[] went)
+            {
+                var item = RecycleBinList.OfRun(went.Select(At), noted < 0 ? 0 : when.AddSeconds(noted).ToFileTimeUtc(), when.AddSeconds(began).ToFileTimeUtc());
+                return item is RecycleBinList.Item found ? (DateTime.FromFileTimeUtc(found.RecycledAt) - when).TotalSeconds : (double?)null;
+            }
+            // two runs removed the same name: at 100 s (noted at 100.1), and again at 500 s
+            check(Pick(100.1, 99, 100, 500) == 100 && Pick(100.1, 99, 500, 100) == 100 && Pick(500.1, 499, 100, 500) == 500 && Pick(100.1, 99, 500) == null &&
+                  Pick(100.1, 99, 20, 100, 500) == 100 && Pick(100.1, 99) == null,
+                "Recycle Bin: undoing a run takes the item that run moved there, not one of the same name that went earlier or later");
+            check(Pick(-1, 100, 99, 500) == 99 && Pick(-1, 100, 500, 130, 700) == 130 && Pick(-1, 100, 50, 70) == 70 && Pick(-1, 100, 50, 130) == 130 && Pick(-1, 100, 10) == null,
+                "Recycle Bin: for a run from before the time was noted, it is the first of that name since the run began");
             check(ok, $"Recycle Bin: the bin's notes are read in both layouts - where each item came from, its size and when it was recycled - and whether the item itself is still there ({bin.Items.Count} items, {bin.Unreadable} not a note)");
         }
 
@@ -747,6 +786,10 @@ namespace Spacetide.Cli
                   FileSignatures.Check("clip.mp4", mp4, mp4.Length) == FileSignatures.Matches && FileSignatures.Check("notes.txt", jpeg, jpeg.Length) == FileSignatures.NotKnown &&
                   FileSignatures.Check(@"X:\folder.jpg\noextension", jpeg, jpeg.Length) == FileSignatures.NotKnown,
                   "a file's beginning is compared with how its type begins; a type with no fixed beginning is not judged");
+            int Begins(string name, string bytes) => FileSignatures.Check(name, bytes.PadRight(32, '\u0001').Select(c => (byte)c).ToArray(), 32);
+            check(Begins("app.pdb", "BSJB") == FileSignatures.Matches && Begins("app.pdb", "Microsoft C/C++ MSF 7.00\r\n") == FileSignatures.Matches && Begins("app.pdb", "PK") == FileSignatures.Differs &&
+                  Begins("map.tif", "II*\u0000") == FileSignatures.Matches && Begins("map.tif", "II+\u0000") == FileSignatures.Matches && Begins("map.tiff", "MM\u0000+") == FileSignatures.Matches && Begins("map.tif", "II") == FileSignatures.Differs,
+                  "a .NET program's symbols and a TIFF picture of more than 4 GB begin as their kinds do");
         }
     }
 }

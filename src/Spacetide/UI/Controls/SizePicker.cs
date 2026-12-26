@@ -18,6 +18,7 @@ namespace Spacetide.UI.Controls
         internal const long Kilobyte = 1L << 10, Megabyte = 1L << 20;
         internal const string InvalidSize = "Enter a valid size. In a range, the first size must be no larger than the second.";
         const long Custom = -1;
+        const double LongestSize = 112;
         static readonly (string, long)[] Units = { ("Bytes", 1L), ("KB", Kilobyte), ("MB", Megabyte), ("GB", 1L << 30), ("TB", 1L << 40) };
         static readonly (string, Comparison)[] Comparisons =
         {
@@ -32,6 +33,15 @@ namespace Spacetide.UI.Controls
         (Comparison Match, string Amount, long Unit, string End, long EndUnit) _custom = (Comparison.AtLeast, "1", Megabyte, "10", Megabyte);
         public event EventHandler Changed;
 
+        /// <summary>The presets, for a page that offers them in a menu.</summary>
+        internal System.Collections.Generic.IList<System.Windows.Controls.Primitives.ToggleButton> Choices => _presets.Choices;
+
+        internal void Choose(System.Windows.Controls.Primitives.ToggleButton choice)
+        {
+            choice.IsChecked = true;
+            choice.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, choice));
+        }
+
         public SizePicker() : this(minimumOnly: false) { }
 
         internal SizePicker(bool minimumOnly)
@@ -40,22 +50,32 @@ namespace Spacetide.UI.Controls
             _minimumOnly = minimumOnly;
             var key = Guid.NewGuid().ToString("N");
             _preset = minimumOnly ? Megabyte : 0;
-            string Suffix(string label) => minimumOnly ? label : label + " or more";
+            string Suffix(string label) => minimumOnly ? label : string.Format(Words.Get("{0} or more"), label);
             var fixedSizes = new[] { (Suffix("100 KB"), 100 * Kilobyte), (Suffix("1 MB"), Megabyte),
-                (Suffix("10 MB"), 10 * Megabyte), (Suffix("100 MB"), 100 * Megabyte), ("Custom…", Custom) };
-            _options = minimumOnly ? fixedSizes : new[] { ("Any size", 0L) }.Concat(fixedSizes).ToArray();
+                (Suffix("10 MB"), 10 * Megabyte), (Suffix("100 MB"), 100 * Megabyte), (Words.Get("Custom…"), Custom) };
+            _options = minimumOnly ? fixedSizes : new[] { (Words.Get("Any size"), 0L) }.Concat(fixedSizes).ToArray();
             _presets = Picker.Of(minimumOnly ? Words.Get("Smallest file") : Words.Get("Size"), key, _preset, preset =>
             {
                 if (preset != Custom && preset != _preset) SelectPreset(preset);
             }, _options);
-            _presets.KeepValueWidth(minimumOnly ? 66 : 112);
+            _presets.KeepValueWidth(minimumOnly ? 66 : LongestSize);
             _presets.Choices.Last().Click += (s, e) => EditCustom();
             Content = _presets;
         }
 
+        /// <summary>For the line over a list: no frame, and the arrow stands beside the words.</summary>
+        /// <param name="keepsRoom">What is beside it stays where it is when a longer size is chosen.</param>
+        internal void MakeQuiet(bool keepsRoom = false)
+        {
+            _presets.Quiet = true;
+            _presets.SetResourceReference(TagProperty, "IcSizes");
+            _presets.ValueUpTo(LongestSize);
+            if (keepsRoom) Loaded += (s, e) => MinWidth = ActualWidth - _presets.ValueWidth + LongestSize;
+        }
+
         static TextBox Amount(string text)
         {
-            var box = new TextBox { MinWidth = 56, Height = 35, Margin = V.Space(right: 6), Text = text };
+            var box = new TextBox { MinWidth = 56, Margin = V.Space(right: 6), Text = text };
             static bool DigitsOnly(string entry) => entry.All(c => c >= '0' && c <= '9' || c == '.' || c == ',');
             box.PreviewTextInput += (s, e) => e.Handled = !DigitsOnly(e.Text);
             DataObject.AddPastingHandler(box, (s, e) =>
@@ -71,8 +91,7 @@ namespace Spacetide.UI.Controls
             var window = Dialogs.NewWindow(Window.GetWindow(this), title);
             var draft = _custom;
             string group = Guid.NewGuid().ToString("N");
-            var body = new StackPanel { Width = 386 };
-            body.Children.Add(Dialogs.Header(title, window.Close));
+            var body = new StackPanel();
 
             var firstLabel = V.Text("", "Caption");
             var lastLabel = V.Text(Words.Get("Maximum size"), "Caption");
@@ -84,8 +103,8 @@ namespace Spacetide.UI.Controls
             problem.TextWrapping = TextWrapping.Wrap;
             problem.Margin = V.Space(top: 8);
 
-            var firstUnit = Picker.Of("", group + "-unit", draft.Unit, unit => draft.Unit = unit, Units);
-            var lastUnit = Picker.Of("", group + "-end", draft.EndUnit, unit => draft.EndUnit = unit, Units);
+            var firstUnit = Picker.Of("", group + "-unit", draft.Unit, unit => draft.Unit = unit, Said(Units));
+            var lastUnit = Picker.Of("", group + "-end", draft.EndUnit, unit => draft.EndUnit = unit, Said(Units));
             var firstField = AmountField(firstLabel, first, firstUnit);
             var lastField = AmountField(lastLabel, last, lastUnit);
             AutomationProperties.SetName(last, lastLabel.Text);
@@ -93,7 +112,7 @@ namespace Spacetide.UI.Controls
 
             if (!_minimumOnly)
             {
-                var comparison = Picker.Of(Words.Get("Match"), group, draft.Match, value => { draft.Match = value; Update(); }, Comparisons);
+                var comparison = Picker.Of(Words.Get("Match"), group, draft.Match, value => { draft.Match = value; Update(); }, Said(Comparisons));
                 comparison.Margin = V.Space(bottom: 12);
                 body.Children.Add(comparison);
             }
@@ -107,16 +126,8 @@ namespace Spacetide.UI.Controls
             body.Children.Add(fields);
             body.Children.Add(problem);
 
-            apply.HorizontalAlignment = HorizontalAlignment.Right;
-            apply.Margin = V.Space(top: 8);
-            body.Children.Add(apply);
             window.KeyDown += (s, e) => { if (e.Key == Key.Escape) window.Close(); };
-            var card = new Border
-            {
-                Style = V.StyleOf("Card"), Padding = new Thickness(20), Margin = new Thickness(18),
-                LayoutTransform = new ScaleTransform(MainWindow.UiScale, MainWindow.UiScale), Child = body
-            };
-            window.Content = Dialogs.Shadowed(card);
+            Dialogs.Fill(window, 386, new[] { body }, new[] { apply });
             window.Loaded += (s, e) => { first.Focus(); first.SelectAll(); };
             first.TextChanged += (s, e) => { draft.Amount = first.Text; Update(); };
             last.TextChanged += (s, e) => { draft.End = last.Text; Update(); };
@@ -125,15 +136,16 @@ namespace Spacetide.UI.Controls
             void Update()
             {
                 bool between = draft.Match == Comparison.Between;
-                string label = draft.Match switch
+                string english = draft.Match switch
                 {
-                    Comparison.Exactly => Words.Get("Size"),
-                    Comparison.AtMost or Comparison.LessThan => Words.Get("Maximum size"),
-                    _ => Words.Get("Minimum size")
+                    Comparison.Exactly => "Size",
+                    Comparison.AtMost or Comparison.LessThan => "Maximum size",
+                    _ => "Minimum size"
                 };
+                string label = Words.Get(english);
                 firstLabel.Text = label;
                 AutomationProperties.SetName(first, label);
-                AutomationProperties.SetName(firstUnit, label + " unit");
+                AutomationProperties.SetName(firstUnit, Words.Get(english + " unit"));   // "Size unit", "Maximum size unit", "Minimum size unit"
                 lastField.Visibility = between ? Visibility.Visible : Visibility.Collapsed;
                 Grid.SetColumnSpan(firstField, between ? 1 : 3);
                 apply.IsEnabled = TryBounds(draft.Match, draft.Amount, draft.Unit, draft.End, draft.EndUnit, out _, out _);
@@ -150,6 +162,9 @@ namespace Spacetide.UI.Controls
             else ShowPreset();
         }
 
+        /// <summary>The choices with their names in the chosen language.</summary>
+        static (string, T)[] Said<T>((string Label, T Value)[] options) => Array.ConvertAll(options, o => (Words.Get(o.Label), o.Value));
+
         static FrameworkElement AmountField(TextBlock label, TextBox amount, Picker unit)
         {
             label.Margin = V.Space(bottom: 6);
@@ -164,15 +179,19 @@ namespace Spacetide.UI.Controls
             Changed?.Invoke(this, EventArgs.Empty);
         }
 
+        string _short;
+
         void ShowPreset()
         {
             _presets.Choices[Array.FindIndex(_options, option => option.Value == _preset)].IsChecked = true;
             if (_preset != Custom) { _presets.ToolTip = null; return; }
-            string unit = Units.First(pair => pair.Item2 == _custom.Unit).Item1;
-            string first = $"{_custom.Amount.Trim()} {unit}";
-            string lastUnit = Units.First(pair => pair.Item2 == _custom.EndUnit).Item1;
+            string unit = Words.Get(Units.First(pair => pair.Item2 == _custom.Unit).Item1);
+            string first = _custom.Amount.Trim() == "1" && _custom.Unit == 1 ? Core.Format.Bytes(1) : $"{_custom.Amount.Trim()} {unit}";
+            string lastUnit = Words.Get(Units.First(pair => pair.Item2 == _custom.EndUnit).Item1);
             string last = $"{_custom.End.Trim()} {lastUnit}";
-            string description = Comparisons[(int)_custom.Match].Item1 + " " + first;
+            string description = _custom.Match == Comparison.Between
+                ? string.Format(Words.Get("Between {0} and {1}"), first, last)
+                : string.Format(Words.Get(Comparisons[(int)_custom.Match].Item1 + " {0}"), first);   // "At least {0}" ... "Exactly {0}"
             string summary = _custom.Match switch
             {
                 Comparison.AtLeast => _minimumOnly ? first : "≥ " + first,
@@ -182,9 +201,26 @@ namespace Spacetide.UI.Controls
                 Comparison.Exactly => "= " + first,
                 _ => unit == lastUnit ? $"{_custom.Amount.Trim()}–{last}" : $"{first}–{last}"
             };
-            if (_custom.Match == Comparison.Between) description += " and " + last;
-            _presets.ShowValue(summary, description);
+            _presets.ShowValue(_short = summary, description);
             _presets.ToolTip = description;
+        }
+
+        /// <summary>The choice as it is saved: a size of the list in bytes, or one of one's own as "1.5*1048576".  Anything else changes nothing.</summary>
+        internal string Saved
+        {
+            get => _preset == Custom ? _custom.Amount.Trim() + "*" + _custom.Unit.ToString(CultureInfo.InvariantCulture) : _preset.ToString(CultureInfo.InvariantCulture);
+            set
+            {
+                string[] parts = value.Split('*');
+                if (!long.TryParse(parts.Last(), NumberStyles.None, CultureInfo.InvariantCulture, out long number)) return;
+                if (parts.Length == 1 && _options.Any(option => option.Value == number)) _preset = number;
+                else if (parts.Length == 2 && Units.Any(unit => unit.Item2 == number) && TryBounds(Comparison.AtLeast, parts[0], number, "", 1, out _, out _))
+                {
+                    _custom = (Comparison.AtLeast, parts[0], number, _custom.End, _custom.EndUnit);
+                    _preset = Custom;
+                }
+                ShowPreset();
+            }
         }
 
         internal bool TryRange(out long minimum, out long maximum)
@@ -194,6 +230,9 @@ namespace Spacetide.UI.Controls
             maximum = long.MaxValue;
             return true;
         }
+
+        /// <summary>The same in as few words as the list has for it: "1.5 MB".</summary>
+        internal string Short => _preset == Custom ? _short : FilterLabel;
 
         internal string FilterLabel => _preset == 0 ? null : _preset == Custom
             ? _presets.ToolTip as string : _options.First(option => option.Value == _preset).Label;

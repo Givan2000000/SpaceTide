@@ -6,16 +6,18 @@ namespace Spacetide.UI
         void Activated();
     }
 
-    /// <summary>Views that operate on a folder chosen elsewhere (e.g. duplicates).</summary>
-    public interface IFolderTarget
-    {
-        void SetFolder(int node);
-    }
-
     /// <summary>Views that listen to app-wide events and must stop when they are replaced (after a theme switch).</summary>
     public interface IDetachable
     {
         void Detach();
+    }
+
+    /// <summary>Tools that read something else than the scan: the Refresh button and F5 read that again.</summary>
+    public interface IRefreshable
+    {
+        bool CanRefresh { get; }
+        string RefreshTip { get; }
+        void Refresh();
     }
 
     /// <summary>
@@ -25,6 +27,42 @@ namespace Spacetide.UI
     public interface IThemeAware
     {
         void ThemeChanged();
+    }
+
+    /// <summary>What a page puts into the row over it: after the place, and before the search box.  And the top of its list.</summary>
+    public sealed class PageBar
+    {
+        System.Windows.FrameworkElement _start;
+        internal System.Windows.FrameworkElement Start { get => _start; set => _start = Free(value); }
+
+        /// <summary>The top of the page's list, which names the box that filters it.</summary>
+        internal Controls.ListTop Top { get; set; }
+
+        /// <summary>The page's button that takes back what it has just done: Ctrl+Z presses it while it is there.</summary>
+        internal System.Func<System.Windows.Controls.Button> Undo { get; set; }
+
+        /// <summary>Out of the place it has in the page's own markup.</summary>
+        internal static System.Windows.FrameworkElement Free(System.Windows.FrameworkElement part)
+        {
+            if (part?.Parent is System.Windows.Controls.Panel panel) panel.Children.Remove(part);
+            else if (part?.Parent is System.Windows.Controls.ContentControl host) host.Content = null;
+            return part;
+        }
+    }
+
+    /// <summary>What a note is about: something to know, something done, something that did not work.</summary>
+    public enum NoteKind { Info, Done, Problem }
+
+    public interface IPageBar
+    {
+        PageBar Bar { get; }
+    }
+
+    /// <summary>A page with a menu of its own, Options, in the head of its list: its parts that can be hidden, then what else it can
+    /// do.  What changes one chart is at that chart, and what is the same on every page in View.</summary>
+    public interface IPageMenu
+    {
+        void FillMenu(PageMenu menu);
     }
 
 #if TESTS

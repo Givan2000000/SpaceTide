@@ -114,7 +114,7 @@ namespace Spacetide.Cli
             var deny = File.GetAccessControl(special);
             deny.AddAccessRule(new FileSystemAccessRule(guest, FileSystemRights.WriteData, AccessControlType.Deny));
             File.SetAccessControl(special, deny);
-            var tree = ScanEngine.Scan(new ScanOptions { Path = dir, Method = ScanMethod.Enumerate, LimitToFolder = true }, new ScanProgress(), default);
+            var tree = ScanEngine.Scan(new ScanOptions { Path = dir, Method = ScanMethod.Enumerate }, new ScanProgress(), default);
             File.Delete(gone);
             var selected = new[] { tree.FindByPath(dir) };
             PermissionReport Read(PermissionReport.Scope scope) => PermissionReport.Read(tree, selected, scope, false, new PermissionReport.Progress(), default);

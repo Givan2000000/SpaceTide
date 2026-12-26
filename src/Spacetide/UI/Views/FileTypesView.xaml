@@ -1,0 +1,126 @@
+<UserControl x:Class="Spacetide.UI.Views.FileTypesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <Grid>
+        <!-- in the row under the title (Bar) -->
+        <Grid Visibility="Collapsed">
+            <c:LocationButton x:Name="Locations" Click="ChooseFolder_Click" />
+        </Grid>
+        <ContentControl x:Name="Empty" Visibility="Collapsed" />
+        <DockPanel x:Name="Main">
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+                <c:ChosenCard x:Name="Chosen" />
+            </Border>
+            <c:TwoPanes x:Name="Panes" Key="types" Labels="File types|Charts" Usual="0.4" LeastList="450" SidePlain="True">
+                <c:TwoPanes.List>
+                    <DockPanel>
+                        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                            <c:ListTop.Box>
+                                <c:SearchBox x:Name="Search" FilterChanged="Search_Changed" />
+                            </c:ListTop.Box>
+                            <c:OneLine>
+                                <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                    <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
+                                        <RadioButton x:Name="ByKind" Style="{StaticResource Segment}" GroupName="types-list" Content="{ui:Tr 'By kind'}" Checked="List_Checked" />
+                                        <RadioButton x:Name="ByExtension" Style="{StaticResource Segment}" GroupName="types-list" Content="{ui:Tr 'By extension'}" Checked="List_Checked" />
+                                    </StackPanel>
+                                </Border>
+                                <Button x:Name="ColumnsButton" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}" c:OneLine.Drop="1"
+                                        ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                            </c:OneLine>
+                        </c:ListTop>
+                        <c:ListFoot>
+                            <c:OneLine>
+                                <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" />
+                                <TextBlock x:Name="Endings" Style="{StaticResource ListFact}" c:OneLine.Drop="1" />
+                            </c:OneLine>
+                        </c:ListFoot>
+                        <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+                        <Grid>
+                            <c:RowsFrame x:Name="Frame" />
+                            <c:RowList x:Name="List" SelectionMode="Single" ItemContainerStyle="{StaticResource BarRow}" KeyDown="List_KeyDown" SelectionChanged="List_SelectionChanged"
+                                      MouseDoubleClick="List_MouseDoubleClick" ContextMenuOpening="List_ContextMenuOpening">
+                                <ListView.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem x:Name="ShowItem" Header="{ui:Tr 'Show in Largest files'}" InputGestureText="Enter" Click="ShowInLargest_Click" />
+                                        <Separator />
+                                        <MenuItem Header="{ui:Tr 'Copy extension'}" InputGestureText="Ctrl+C" Click="Copy_Click" />
+                                        <MenuItem Header="{ui:Tr 'Copy row'}" InputGestureText="Ctrl+Shift+C" Click="CopyRow_Click" />
+                                    </ContextMenu>
+                                </ListView.ContextMenu>
+                                <ListView.View>
+                                    <GridView>
+                                        <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Kind'}" Width="220">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel ToolTip="{Binding Tip}" Background="Transparent">
+                                                        <Button Style="{StaticResource IconButton}" Width="22" Height="16" Padding="0" Visibility="{Binding ArrowVisibility}" Click="Fold_Click" Focusable="False"
+                                                                ToolTip="{ui:Tr 'Show or hide its extensions'}">
+                                                            <Path Data="{Binding Arrow}" Width="10" Height="10" Stretch="Uniform" Fill="{DynamicResource Text2}" />
+                                                        </Button>
+                                                        <c:ItemIcon Symbol="{Binding Icon}" Margin="{Binding Indent}" />
+                                                        <TextBlock Text="{Binding Name}" FontWeight="{Binding Weight}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="BarColumn" Header="{ui:Tr 'Size proportion'}" Width="128">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <c:FolderShareBar Height="16" TotalFraction="{Binding Proportion}" Depth="{Binding Depth}" Kind="{Binding Kind}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ShareColumn" Header="{ui:Tr '% of location'}" ui:GridColumns.Right="True" Width="90">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding ShareText}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="80">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding FilesText}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="AverageColumn" Header="{ui:Tr 'Average'}" ui:GridColumns.Right="True" Width="90">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding AverageText}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="KindColumn" Header="{ui:Tr 'Type'}" Width="110">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding KindText}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </ListView.View>
+                            </c:RowList>
+                            <c:NoMatches x:Name="Hint" Sign="{DynamicResource IcShapes}" />
+                        </Grid>
+                    </DockPanel>
+                </c:TwoPanes.List>
+                <c:TwoPanes.Side>
+                    <DockPanel>
+                        <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
+                        <c:Pane><c:MapPane x:Name="Map" Page="types" /></c:Pane>
+                    </DockPanel>
+                </c:TwoPanes.Side>
+            </c:TwoPanes>
+        </DockPanel>
+    </Grid>
+</UserControl>

@@ -18,7 +18,6 @@ namespace Spacetide.UI.Views
         async Task<bool> CheckDates(VolumeInfo volume, string folder, List<string> report)
         {
             var previous = _sources;
-            int pageSize = MaxRows;
             using var search = DeletedSearch.From(Spacetide.Cli.RestoreFixtures.SampleDrive(out _));
             var source = new RecoverySource(volume, new[] { volume.Root }) { Search = search };
             var files = search.Files;
@@ -55,7 +54,7 @@ namespace Spacetide.UI.Views
                 if (!calendar) report.Add($"Calendar button: DatePicker open {DateFrom.IsDropDownOpen}, popup open {popup.IsOpen}, child {popup.Child?.GetType().Name}.");
                 DateFrom.IsDropDownOpen = false;
                 bool custom = WhenColumn.ActualWidth > 0 &&
-                              _shown.Select(r => r.Name).SequenceEqual(new[] { "picture.png", "journal.txt", "tiny.txt", source.Free.FileName(0) }) &&
+                              Rows().Select(r => r.Name).SequenceEqual(new[] { "picture.png", "journal.txt", "tiny.txt", source.Free.FileName(0) }) &&
                               _shown[0].WhenText.StartsWith("changed ") && _shown[2].WhenText.StartsWith("deleted ") &&
                               _shown[3].WhenText.StartsWith("taken ");
                 await _main.Capture(Path.Combine(folder, "date-range.png"));
@@ -67,57 +66,53 @@ namespace Spacetide.UI.Views
                     Rebuild();
                 }
                 SetTimes("11:30", "11:30");
-                bool minute = _shown.Single().Name == "journal.txt";
+                bool minute = Rows().Single().Name == "journal.txt";
                 SetTimes("11:31", "11:31");
-                minute &= _shown.Count == 0 && !DateError.IsVisible;
+                minute &= _shown.Count == 0 && _dateProblem == null;
                 SetTimes("25:90", "");
-                minute &= _shown.Count == 0 && DateError.IsVisible;
+                minute &= _shown.Count == 0 && _dateProblem != null && EmptyText.IsVisible && EmptyText.Text == _dateProblem;
                 SetTimes("", "");
-                MaxRows = 2;
-                Rebuild();
                 var columns = ((GridView)List.View).Columns;
                 WhenColumn.Width += 12;
                 var widths = columns.Select(column => column.Width).ToArray();
-                Pages.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                bool pages = _pageStarts.Count == 1 && _shown.Count == 2 && !Pages.Next.IsEnabled &&
-                    columns.Select(column => column.Width).SequenceEqual(widths);
+                Rebuild(live: true);
+                bool pages = _shown.Count > 2 && columns.Select(column => column.Width).SequenceEqual(widths);
                 StateWhole.IsChecked = true;
-                pages &= _pageStarts.Count == 0 && _shown.Single().Found == 0;
+                pages &= Rows().Single().Found == 0;
                 StateAll.IsChecked = true;
                 Search.Text = "tiny";
                 _searchDelay.Stop();
                 Rebuild();
-                bool combined = _shown.Single().Name == "tiny.txt";
+                bool combined = Rows().Single().Name == "tiny.txt";
                 Search.Text = "";
                 _searchDelay.Stop();
                 ShowBin.IsChecked = true;
-                bool bin = _shown.Single().Name == "bin.txt";
+                bool bin = Rows().Single().Name == "bin.txt";
                 DateFrom.SelectedDate = day.AddDays(1);
-                bin &= _shown.Count == 0 && DateError.IsVisible;
+                bin &= _shown.Count == 0 && _dateProblem != null && EmptyText.Text == _dateProblem;
                 DateFrom.SelectedDate = null;
-                bin &= _shown.Single().Name == "bin.txt";
+                bin &= Rows().Single().Name == "bin.txt";
                 Pick("Unknown date");
-                bin &= _shown.Single().Name == "unknown.txt";
+                bin &= Rows().Single().Name == "unknown.txt";
                 ShowDeleted.IsChecked = true;
-                bool unknown = _shown.Count > 0 && _shown.All(r => r.When == 0 && r.WhenText == "Unknown");
+                bool unknown = _shown.Count > 0 && Rows().All(r => r.When == 0 && r.WhenText == "Unknown");
                 Pick("Last hour");
                 ShowBin.IsChecked = true;
                 source.Bin.Items.Clear();
                 source.Bin.Items.Add(new RecycleBinList.Item { Original = @"X:\bin.txt", Present = true, RecycledAt = DateTime.UtcNow.AddMinutes(-10).ToFileTimeUtc() });
                 source.Bin.Items.Add(new RecycleBinList.Item { Original = @"X:\older.txt", Present = true, RecycledAt = DateTime.UtcNow.AddMinutes(-65).ToFileTimeUtc() });
                 Rebuild();
-                bool hour = _shown.Single().Name == "bin.txt";
-                var clear = ActiveFilters.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Content, "Clear filters"));
-                clear?.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                bool removed = clear != null && DateAny.IsChecked == true && ActiveFilters.Visibility == Visibility.Collapsed &&
-                    _shown.Select(r => r.Name).SequenceEqual(new[] { "bin.txt", "older.txt" });
-                report.Add($"Date filters: calendar opens {calendar}; local day boundaries, deletion, modification, journal and picture dates {custom}; exact minute and invalid time {minute}; paging {pages}; name and state filters {combined}; Recycle Bin, open and reversed ranges {bin}; unknown dates {unknown}; last hour {hour}.");
-                report.Add($"Clear filters restores both Recycle Bin results {removed}.");
+                bool hour = Rows().Single().Name == "bin.txt";
+                var clear = ActiveFilters.ShowAllForTest;
+                clear.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                bool removed = DateAny.IsChecked == true && ActiveFilters.Visibility == Visibility.Collapsed &&
+                    Rows().Select(r => r.Name).SequenceEqual(new[] { "bin.txt", "older.txt" });
+                report.Add($"Date filters: calendar opens {calendar}; local day boundaries, deletion, modification, journal and picture dates {custom}; exact minute and invalid time {minute}; column widths kept as results come in {pages}; name and state filters {combined}; Recycle Bin, open and reversed ranges {bin}; unknown dates {unknown}; last hour {hour}.");
+                report.Add($"Show all restores both Recycle Bin results {removed}.");
                 return calendar && custom && minute && pages && combined && bin && unknown && hour && removed;
             }
             finally
             {
-                MaxRows = pageSize;
                 _sources = previous;
                 Pick("Any time");
                 ShowDeleted.IsChecked = true;

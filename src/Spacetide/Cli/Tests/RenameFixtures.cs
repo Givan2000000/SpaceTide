@@ -22,6 +22,7 @@ namespace Spacetide.Cli
         {
             sb.AppendLine("-- the Rename page --");
             Rules(check);
+            JournalRows(check);
             Plans(check);
             var filtered = Some(@"C:\Example", new[] { "one.txt", "kept.txt", "two.txt" });
             var plan = RenamePlan.Make(filtered, new[] { new Rule(RuleKind.Name) { Text = "kept" } },
@@ -34,14 +35,369 @@ namespace Spacetide.Cli
             var number = new RuleSet.Example(1);
             plan.ShowSteps(2, new[] { 0, 2 }, number);
             check(number.After[0] == plan.NewName[2], "the editor example follows the numbering of the filtered batch");
+            foreach (var invalid in new[] { new[] { 0, 0 }, new[] { 2, 1 }, new[] { 3 } })
+            {
+                bool rejected = false;
+                try { RenamePlan.Make(filtered, new[] { new Rule(RuleKind.Number) }, ClashMode.Skip, included: invalid); }
+                catch (ArgumentException ex) when (ex.ParamName == "included") { rejected = true; }
+                check(rejected, "a filter cannot send a row twice, out of order or outside the rename list");
+            }
+            var names = Enumerable.Range(0, 70001).Select(i => i % 3 == 0 ? "Summer " + i + ".JPG" : "Other.txt").ToArray();
+            int[] Matching(string words, bool regex = false) => NameSearch.Matching(new NameSearch.Query(words, regex), names.Length, (int i, ref NameSearch.Row row) => row.Name = names[i], default);
+            var matches = Matching("summer jpg");
+            check(matches.SequenceEqual(Enumerable.Range(0, names.Length).Where(i => i % 3 == 0)) && Matching("summer*.jpg").SequenceEqual(matches) &&
+                Matching(@"^summer \d+\.jpg$", true).SequenceEqual(matches) && Matching("!other").SequenceEqual(matches) && Matching("summer|other").Length == names.Length && Matching("winter").Length == 0,
+                "large name filters keep the exact numbering order across blocks and the final partial block");
+            using (var stop = new CancellationTokenSource())
+            {
+                stop.Cancel();
+                var held = Folder(@"C:\Example", "extra.txt");
+                bool canceled = false;
+                try { filtered.With(new[] { new FolderPicks { Read = held, AllFiles = true } }, filtered.Count,
+                    new[] { held }, null, null, stop.Token); }
+                catch (OperationCanceledException) { canceled = true; }
+                check(canceled && filtered.Count == 3 && filtered.Name[1] == "kept.txt",
+                    "Stop during a picker import from already read folders preserves the previous list");
+            }
             StepExamples(check);
             Lists(check);
+            NamesFromLinux(check);
             Differences(check);
             Directory.CreateDirectory(dir);
+            DroppedFiles(Path.Combine(dir, "dropped"), check);
             PresetsAndProtection(dir, check);
+            Stopped(dir, check);
+            Arrivals(Path.Combine(dir, "arrivals"), check);
             OnDisk(Path.Combine(dir, "disk"), check, plain: false);
             OnDisk(Path.Combine(dir, "plain"), check, plain: true);
+            ParallelUndo(Path.Combine(dir, "parallel"), 16, check);
+            ParallelUndo(Path.Combine(dir, "single"), 1, check);
+            ParallelUndo(Path.Combine(dir, "uneven"), 2, check, uneven: true);
+            CheckRanges(check);
+            CheckJournal(Path.Combine(dir, "journal"), check);
+            RecordFull(Path.Combine(dir, "record full"), check);
+            PassingIds(Path.Combine(dir, "passing ids"), check);
+            LongChain(Path.Combine(dir, "linked names"), check);
+            OneLetterNames(Path.Combine(dir, "one letter"), check);
             FoldersOnDisk(check);
+        }
+
+        /// <summary>Linux takes any character but "/" in a name, and Windows shows such names in a folder of a drive it wrote
+        /// to: no path call takes them, and no list may fail over one.</summary>
+        static void NamesFromLinux(Action<bool, string> check)
+        {
+            var plain = new[] { @"C:\", @"C:\a", @"C:\a\b.txt", @"C:\a b\c.d\e", @"\\server\share\a\b.txt", @"\\server\share\a", "C:" };
+            check(plain.All(p => FileTree.NameIn(p) == Path.GetFileName(p)) && plain.Take(6).All(p => FileTree.Above(p) == Path.GetDirectoryName(p)) &&
+                  plain.Skip(1).Take(3).All(p => FileTree.Join(FileTree.Above(p), FileTree.NameIn(p)) == p),
+                "an item's name, its folder and the two put together again are what Windows' path calls say for ordinary paths");
+            const string odd = "X:\\what \"else\"\\a|b <c>.txt";
+            check(FileTree.NameIn(odd) == "a|b <c>.txt" && FileTree.Above(odd) == "X:\\what \"else\"" && FileTree.Above(FileTree.Above(odd)) == @"X:\" && FileTree.Above(@"X:\") == null,
+                "... and for names no path call takes, up to the drive and no further");
+
+            var b = new TreeBuilder(8, 128, trackFileIds: false);
+            int root = b.AddNode(-1, @"X:\", NodeFlags.Directory), folder = b.AddNode(root, "what \"else\"", NodeFlags.Directory);
+            var nodes = new[] { b.AddNode(folder, "a|b <c>.txt", NodeFlags.None), b.AddNode(root, "d\"e.txt", NodeFlags.None), b.AddNode(root, "plain.txt", NodeFlags.None) };
+            var tree = FileTree.Build(b, root, @"X:\");
+            var list = RenameList.Empty.AddScanned(tree, nodes, null, null, default);
+            check(list.Count == 3 && list.PathOf(0) == odd && list.Folders[list.Folder[0]].Name == "what \"else\"" && list.PathOf(2) == @"X:\plain.txt",
+                "files with such names, and in a folder with one, join the Rename list");
+            check(RemovedHere.Of(odd) == null && Safety.CannotRenameFolder("X:\\what \"else\"") == null && Safety.CannotOrganize(odd) == null,
+                "... and what is asked about each row - removed here, protected - is answered for them");
+        }
+
+        static void DroppedFiles(string root, Action<bool, string> check)
+        {
+            string[] paths = Enumerable.Range(0, 320).Select(i => Path.Combine(root, (i % 2).ToString(), $"IMG_{319 - i}.jpg")).ToArray();
+            foreach (string folder in new[] { "0", "1" }) Directory.CreateDirectory(Path.Combine(root, folder));
+            foreach (string path in paths) File.WriteAllText(path, "file");
+            string kept = Path.Combine(root, "0", "kept.txt");
+            File.WriteAllText(kept, "kept");
+            int listed = FolderListing.Listed;
+            var known = RenameList.DroppedFiles(paths);
+            var rows = UI.Views.RenameView.Added(RenameList.Empty, paths, Array.Empty<FolderPicks>(), known, Safety.CannotRenameFile, default, null);
+            check(known?.Count == 2 && FolderListing.Listed - listed == 2 && rows.Count == paths.Length &&
+                Enumerable.Range(0, rows.Count).All(i => rows.PathOf(i) == paths[i] && rows.Flags[i] == FileFlags.None && rows.Modified[i] > 0) &&
+                rows.Folders[rows.Folder[0]].Others.Contains("kept.txt"),
+                "rename: a drop reads each parent once, keeping input order, file details and unpicked names");
+            string sub = Directory.CreateDirectory(Path.Combine(root, "0", "sub")).FullName;
+            check(new[] { sub, kept + ".missing", kept + "." }.All(other => RenameList.DroppedFiles(paths.Concat(new[] { other }).ToArray()) == null),
+                "rename: a folder, missing item or unusual name still needs individual checks");
+            string missing = kept + ".missing";
+            var selection = paths.Concat(new[] { sub, missing, paths[19] }).ToArray();
+            var inspect = new HashSet<string>(StringComparer.Ordinal);
+            RenameList.DroppedFiles(selection, inspect: inspect);
+            var checkedPaths = UI.Views.FindFilesDialog.InspectPaths(selection, default);
+            check(inspect.SetEquals(new[] { sub, missing }) &&
+                Enumerable.Range(0, paths.Length).All(i => checkedPaths[i] == (paths[i], false)) &&
+                checkedPaths[paths.Length] == (sub, true) && checkedPaths[paths.Length + 1].Path == null &&
+                checkedPaths[paths.Length + 2] == (paths[19], false),
+                "rename: a mixed selection checks the folder and missing path individually and keeps both copies of a path in place");
+            var drop = UI.Views.FindFilesDialog.CheckPaths(selection, default, dropped: true);
+            check(drop.Reads == null && drop.Found.Select(item => item.Path).SequenceEqual(selection) &&
+                drop.Found.Where(item => item.Folder).Single().Path == sub,
+                "rename: a drop with a folder keeps missing items in order and cannot pass partial reads to the preview");
+            var more = rows.Plus(new[] { paths[14].ToUpperInvariant(), kept, paths[19], sub }, rows.Count + 1, out int added, true);
+            check(added == 1 && more.Count == rows.Count + 1 && more.PathOf(rows.Count) == kept && more.FileId[14] == rows.FileId[14],
+                "rename: existing names in a touched folder are not added twice and do not consume the limit");
+
+            listed = FolderListing.Listed;
+            var found = UI.Views.FindFilesDialog.InspectPaths(paths, default);
+            var adding = new UI.Views.FindFilesDialog.AddResult();
+            File.WriteAllText(paths[0], "changed");
+            var again = UI.Views.FindFilesDialog.InspectPaths(paths, default, adding: adding);
+            var fresh = UI.Views.RenameView.Added(RenameList.Empty, paths, adding.Parts, adding.Known, Safety.CannotRenameFile, default, null);
+            check(found.Select(item => item.Path).SequenceEqual(paths) && found.All(item => !item.Folder) && again.SequenceEqual(found) &&
+                fresh.Size[0] == 7 && rows.Size[0] == 4 && adding.Held == paths.Length + 2 && FolderListing.Listed - listed == 4,
+                "picker: Add checks every file again and hands the fresh reads to Rename, including a changed size");
+            File.Move(paths[1], paths[1] + ".moved");
+            File.Move(paths[2], paths[2] + ".moved");
+            Directory.CreateDirectory(paths[2]);
+            var mixed = UI.Views.FindFilesDialog.InspectPaths(paths, default);
+            check(mixed[1].Path == null && mixed[2] == (paths[2], true) && mixed.Skip(3).SequenceEqual(found.Skip(3)),
+                "picker: a missing file and a file replaced by a folder are found in their original places");
+            var changed = new UI.Views.FindFilesDialog.AddResult();
+            check(UI.Views.FindFilesDialog.InspectPaths(paths, default, changed).SequenceEqual(mixed) && changed.Known.Count == 0 && changed.Held == 0,
+                "picker: Add refuses to hand on a partial read when some files have changed type or disappeared");
+            using (var stop = new CancellationTokenSource())
+            {
+                stop.Cancel();
+                bool canceled = false;
+                try { UI.Views.FindFilesDialog.InspectPaths(paths, stop.Token); }
+                catch (OperationCanceledException) { canceled = true; }
+                check(canceled, "picker: a canceled batch stops before asking for its files");
+            }
+
+            rows.Before[80] = "before.jpg";
+            rows.Tags[80] = FileTags.None;
+            var less = rows.Without(new[] { 1, 1, 39 });
+            check(less.Count == rows.Count - 2 && less.Before[78] == "before.jpg" && less.Tags[78] == FileTags.None && less.FileId[78] == rows.FileId[80] &&
+                !less.Folders[less.Folder[1]].Others.Contains(rows.Name[1]) &&
+                less.Folders[less.Folder[2]].Others.Contains(rows.Name[1]) && rows.Before[80] == "before.jpg" && !rows.Folders[rows.Folder[1]].Others.Contains(rows.Name[1]),
+                "rename: removing rows preserves optional columns and reserves their names in the right folders without changing the old list");
+        }
+
+        // The same row buffer can be used for a file, a folder and then a shorter file.
+        // Preserve both the existing text format and the escaping of incomplete Unicode pairs.
+        static void JournalRows(Action<bool, string> check)
+        {
+            byte[] row = null;
+            bool Matches(string from, string to, long size, long modified, long created, long id, bool folder)
+            {
+                int length = RenameRun.JournalLine(ref row, from, to, size, modified, created, id, folder);
+                string line = $"move\t{from}\t{to}\t{size}\t{modified}\t{created}\t{id}" + (folder ? "\tdirectory" : "") + "\r\n";
+                return row.Take(length).SequenceEqual(UndoLog.Utf8.GetBytes(line)) &&
+                    UndoLog.Read(Encoding.UTF8.GetString(row, 0, length)) == line;
+            }
+            const long max = long.MaxValue;
+            check(Matches("a", "b", 1, 0, 99, 10, false) &&
+                Matches(new string('x', 240) + "\ud800", "文\udc00", max, max, max, max, false) &&
+                Matches("abc", "def", 0, -1, 2, long.MinValue, true) &&
+                Matches("x", "y", 0, 0, 0, 0, false),
+                "rename: reused undo records preserve tabs, Unicode names, all digits, signed IDs and the folder marker");
+        }
+
+        static void ParallelUndo(string root, int folders, Action<bool, string> check, bool uneven = false)
+        {
+            // In one folder run a full block and a one-file tail through both rename and Undo.
+            int count = folders == 1 ? 2049 : 1024;
+            string Folder(int i) => Path.Combine(root, "folder" + (uneven ? Math.Min(i, 1) : i % folders));
+            string Original(int i) => Path.Combine(Folder(i), "old-" + i + ".txt");
+            for (int i = 0; i < folders; i++) Directory.CreateDirectory(Folder(i));
+            for (int i = 0; i < count; i++) File.WriteAllText(Original(i), i.ToString());
+            var list = RenameList.Empty.With(RenameList.ReadWhole(root, true, null, default), true, null);
+            var rules = new[] { new Rule(RuleKind.Replace) { Text = "old-", With = "new-" } };
+            var plan = RenamePlan.Make(list, rules, ClashMode.Skip);
+            string log = RenameRun.Apply(plan, "Parallel undo", new OrganizeRun.Progress(), default);
+            string where = uneven ? "with all but one file in the same folder" : folders == 1 ? "in one folder" : "across 16 independent folders";
+            check(log != null && plan.State.Count(state => state == FileState.Renamed) == count &&
+                Enumerable.Range(0, count).All(i => File.ReadAllText(Path.Combine(Folder(i), "new-" + i + ".txt")) == i.ToString()),
+                "rename: every file " + where + " gets its new name and keeps its contents");
+            if (log == null || File.Exists(Original(0))) return;
+
+            File.WriteAllText(Original(0), "occupied");
+            int back = OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out var problems);
+            check(back == count - 1 && problems.Count == 1 && File.ReadAllText(Original(0)) == "occupied" &&
+                File.ReadAllText(Path.Combine(Folder(0), "new-0.txt")) == "0",
+                "rename: parallel Undo leaves a collision and its renamed file intact " + where);
+            File.Delete(Original(0));
+            back = OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out problems);
+            check(back == 1 && problems.Count == 0 && Enumerable.Range(0, count).All(i => File.ReadAllText(Original(i)) == i.ToString()),
+                "rename: retrying parallel Undo restores only the blocked file and every original has its own contents " + where);
+        }
+
+        static void CheckRanges(Action<bool, string> check)
+        {
+            var block = new RenameRun.RangeCheck(4);
+            check(!block.AddId(0) && block.AddId(-1) && !block.AddId(-1) && block.AddId(7) && block.AddId(15),
+                "rename: reject unknown and repeated file IDs and handle distinct IDs sharing a slot");
+            check(block.AddName("X.txt", 0, 5) && !block.AddName("path/x.TXT\t", 5, 10),
+                "rename: a journal field and a source name differing only in case cannot run together");
+            var spread = new RenameRun.RangeCheck(1024);
+            check(Enumerable.Range(1, 1024).All(i => spread.AddId((long)i << 16)) && !spread.AddId(17L << 16),
+                "rename: spread distinct IDs with the same low bits and still detect a repeated ID");
+            block.Clear();
+            check(block.AddId(-1) && block.AddName("X.txt", 0, 5) &&
+                new[] { "", ".", "end ", "a~1", "a:b", "a/b", @"a\b", "café" }.All(s => !block.AddName(s, 0, s.Length)),
+                "rename: the next block starts fresh and keeps aliases, paths and Unicode in order");
+        }
+
+        static void CheckJournal(string root, Action<bool, string> check)
+        {
+            Directory.CreateDirectory(root);
+            string Old(int i) => Path.Combine(root, "old-" + i + ".txt");
+            string Current(int i) => Path.Combine(root, "new-" + i + ".txt");
+            const int Count = 8;
+            for (int i = 0; i < Count; i++) File.WriteAllText(Current(i), i.ToString());
+            var list = RenameList.Empty.With(RenameList.ReadWhole(root, true, null, default), true, null);
+            string log = Path.Combine(root, "test.log");
+            using (var writer = new StreamWriter(log))
+            {
+                writer.WriteLine("# journal check");
+                for (int i = 0; i < Count; i++)
+                {
+                    int row = Array.IndexOf(list.Name, Path.GetFileName(Current(i)));
+                    string[] fields = { "move", Old(i), Current(i), list.Size[row].ToString(), list.Modified[row].ToString(),
+                        list.Created[row].ToString(), list.FileId[row].ToString() };
+                    switch (i)
+                    {
+                        case 1: fields[3] = "-1"; break;
+                        case 2: fields[4] = "9223372036854775808"; break;
+                        case 3: fields[5] = ""; break;
+                        case 4: fields[6] = "1a"; break;
+                        case 5: fields[6] = (list.FileId[row] == -1 ? -2 : -1).ToString(); break;
+                        case 6: fields[4] = fields[5] = fields[6] = "0"; break;
+                        case 7: fields[3] = "0000000000000000000" + fields[3]; break;
+                    }
+                    writer.WriteLine(string.Join("\t", fields));
+                }
+            }
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int back = OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out var problems);
+                check(back == (pass == 0 ? 2 : 0) && problems.Count == 6 && File.Exists(log) &&
+                    Enumerable.Range(0, Count).All(i =>
+                    {
+                        bool valid = i == 0 || i == 7;
+                        return !File.Exists(valid ? Current(i) : Old(i)) &&
+                            File.ReadAllText(valid ? Old(i) : Current(i)) == i.ToString();
+                    }), "rename: malformed and mismatched identities stay untouched alongside valid records " +
+                    (pass == 0 ? "on Undo" : "on retry"));
+            }
+        }
+
+        // The drive with SpaceTide's data fills up while names are changed: none may be changed that Undo does not know of.
+        static void RecordFull(string root, Action<bool, string> check)
+        {
+            foreach (int folders in new[] { 1, 16 })
+            {
+                const int Count = 600, Room = 41;
+                string dir = Path.Combine(root, folders.ToString());
+                string Old(int i) => Path.Combine(dir, "folder" + i % folders, "old-" + i + ".txt");
+                string New(int i) => Path.Combine(dir, "folder" + i % folders, "new-" + i + ".txt");
+                for (int i = 0; i < Count; i++) Write(Old(i), i.ToString());
+                var plan = RenamePlan.Make(Read(dir, deep: true), new[] { new Rule(RuleKind.Replace) { Text = "old-", With = "new-" } }, ClashMode.Skip);
+                var progress = new OrganizeRun.Progress();
+                string log;
+                UndoLog.RoomForTests = Room;
+                try { log = RenameRun.Apply(plan, "Record full", progress, default); }
+                finally { UndoLog.RoomForTests = -1; }
+                int changed = Enumerable.Range(0, Count).Count(i => File.Exists(New(i))), kept = Enumerable.Range(0, Count).Count(i => File.Exists(Old(i)));
+                int failed = plan.State.Count(state => state == FileState.Failed);
+                string where = folders == 1 ? "in one folder" : "in 16 folders at once";
+                check(log != null && changed == Room && kept == Count - Room && plan.State.Count(state => state == FileState.Renamed) == Room && progress.Done == Room &&
+                      failed >= 1 && failed == progress.Failed && plan.State.Count(state => state == FileState.Ready) == Count - Room - failed &&
+                      File.ReadAllLines(log).Count(line => line.StartsWith("move\t") && line.Split('\t').Length >= 7) == Room && File.ReadAllLines(log).Length == Room + 2 &&
+                      plan.Note[Array.IndexOf(plan.State, FileState.Failed)] == string.Format(UndoLog.Ended, "There is not enough space on the disk."),
+                    $"rename: when the undo record cannot be written any more, the run ends {where} with every changed name in the record and the rest as they were ({changed} changed, {failed} put back)");
+                check(log != null && OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out var problems) == Room && problems.Count == 0 &&
+                      Enumerable.Range(0, Count).All(i => File.ReadAllText(Old(i)) == i.ToString()), "rename: ... and Undo gives back every name that was changed " + where);
+            }
+            string none = Path.Combine(root, "none");
+            Write(Path.Combine(none, "old-1.txt"), "1");
+            int before = OrganizeRun.HistoryFiles().Count;
+            UndoLog.RoomForTests = 0;
+            try
+            {
+                check(RenameRun.Apply(RenamePlan.Make(Read(none), new[] { new Rule(RuleKind.Replace) { Text = "old-", With = "new-" } }, ClashMode.Skip), "No room", new OrganizeRun.Progress(), default) == null &&
+                      Files(none) == "old-1.txt" && OrganizeRun.HistoryFiles().Count == before, "rename: a run without room for its first record changes no name and leaves no record behind");
+            }
+            finally { UndoLog.RoomForTests = -1; }
+        }
+
+        // On FAT and exFAT a longer name gives a file another id. A list of such a drive holds none, so that Undo knows
+        // the file by its size and dates.
+        static void PassingIds(string root, Action<bool, string> check)
+        {
+            for (int i = 0; i < 20; i++) Write(Path.Combine(root, i + ".txt"), new string('x', i + 1));
+            string tree = root + " with folders";
+            for (int i = 0; i < 12; i++) Write(Path.Combine(tree, "a" + i % 3, "b" + i % 4, i + ".txt"), "x");
+            // the ids of all files below a folder, as Rename and as Move and sort list them, and how often each asked Windows whether they last
+            (long[] Ids, int Asked) Walk(bool rename)
+            {
+                int before = FolderListing.AskedIdsForTests;
+                var ids = rename ? RenameList.ReadWhole(tree, true, null, default).SelectMany(folder => folder.Entries).Where(e => !e.IsFolder).Select(e => e.FileId).ToArray()
+                                 : Organizer.FilesIn(tree, true, "", int.MaxValue, out _, default).Select(f => f.FileId).ToArray();
+                return (ids, FolderListing.AskedIdsForTests - before);
+            }
+            FolderListing.PassingIdsForTests = true;
+            try
+            {
+                foreach (bool rename in new[] { true, false })
+                {
+                    var (ids, asked) = Walk(rename);
+                    check(ids.Length == 12 && ids.All(id => id == 0) && asked == 1, $"{(rename ? "rename" : "organize")}: on a drive whose file ids do not last, none is taken from any folder of a walk, and the drive is asked once ({asked})");
+                }
+                var list = Read(root);
+                var plan = RenamePlan.Make(list, new[] { new Rule(RuleKind.Add) { Text = "a much longer name than before " } }, ClashMode.Skip);
+                string log = RenameRun.Apply(plan, "Passing ids", new OrganizeRun.Progress(), default);
+                var again = list.Renamed(plan).With(RenameList.Read(new[] { root }, null, default), false, null);
+                check(list.FileId.All(id => id == 0) && log != null && plan.State.All(state => state == FileState.Renamed) && again.Flags.All(flag => flag == FileFlags.None) &&
+                      File.ReadAllLines(log).Where(line => line.StartsWith("move\t")).All(line => line.Split('\t')[6] == "0"),
+                    "rename: on a drive whose file ids do not last, the list and the undo record hold none, and the list follows the new names");
+                check(OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out var problems) == 20 && problems.Count == 0 &&
+                      Enumerable.Range(0, 20).All(i => File.ReadAllText(Path.Combine(root, i + ".txt")).Length == i + 1), "rename: ... and Undo finds each file by its size and dates");
+            }
+            finally { FolderListing.PassingIdsForTests = false; }
+            check(Read(root).FileId.All(id => id != 0) || !VolumeInfo.ForPath(root).IsNtfs, "rename: on NTFS the list knows each file by its id");
+            var both = new[] { Walk(true), Walk(false) };
+            check(both.All(walk => walk.Asked == 1) && (both.All(walk => walk.Ids.Length == 12 && walk.Ids.Distinct().Count() == 12 && !walk.Ids.Contains(0)) || !VolumeInfo.ForPath(root).IsNtfs),
+                "rename, organize: on NTFS a walk through folders has each file's own id, and the drive is asked once");
+        }
+
+        // Windows refuses a rename asked in fewer bytes than its structure, which holds one character: a name of one
+        // letter must still be asked in full.
+        static void OneLetterNames(string root, Action<bool, string> check)
+        {
+            Directory.CreateDirectory(root);
+            foreach (string name in new[] { "one", "two", "three" }) File.WriteAllText(Path.Combine(root, name), name);
+            var list = RenameList.Empty.With(RenameList.ReadWhole(root, true, null, default), true, null);
+            var rules = new[] { new Rule(RuleKind.Replace) { Text = "one", With = "1" }, new Rule(RuleKind.Replace) { Text = "two", With = "2" },
+                new Rule(RuleKind.Replace) { Text = "three", With = "3" } };
+            var plan = RenamePlan.Make(list, rules, ClashMode.Skip);
+            string log = RenameRun.Apply(plan, "One-letter names", new OrganizeRun.Progress(), default);
+            check(log != null && plan.State.All(state => state == FileState.Renamed) &&
+                new[] { "1", "2", "3" }.All(name => File.Exists(Path.Combine(root, name))),
+                "rename: files can be given names of one letter");
+        }
+
+        static void LongChain(string root, Action<bool, string> check)
+        {
+            const int Count = 300;
+            string PathAt(int i) => Path.Combine(root, "step " + i.ToString("D3") + ".txt");
+            Directory.CreateDirectory(root);
+            for (int i = 1; i <= Count; i++) File.WriteAllText(PathAt(i), i.ToString());
+            var list = RenameList.Empty.With(RenameList.ReadWhole(root, true, null, default), true, null);
+            var rules = new[] { new Rule(RuleKind.Name) { Text = "step" }, new Rule(RuleKind.Number) { Start = 2, Digits = 3 } };
+            var plan = RenamePlan.Make(list, rules, ClashMode.Skip);
+            string log = RenameRun.Apply(plan, "Dependent names", new OrganizeRun.Progress(), default);
+            check(log != null && !File.Exists(PathAt(1)) && plan.State.All(state => state == FileState.Renamed) &&
+                Enumerable.Range(1, Count).All(i => File.ReadAllText(PathAt(i + 1)) == i.ToString()),
+                "rename: a large chain runs last name first without overwriting the next file");
+            if (log == null) return;
+            int back = OrganizeRun.Undo(log, new OrganizeRun.Progress(), default, out var problems);
+            check(back == Count && problems.Count == 0 && !File.Exists(PathAt(Count + 1)) &&
+                Enumerable.Range(1, Count).All(i => File.ReadAllText(PathAt(i)) == i.ToString()),
+                "rename: undo puts every file of a large chain back in reverse order");
         }
 
         static void PresetsAndProtection(string dir, Action<bool, string> check)
@@ -122,8 +478,11 @@ namespace Spacetide.Cli
             var missing = new RuleSet.Example(3);
             RuleSet.Compile(new[] { rules[0], new Rule(RuleKind.Date) { Of = DateOf.Taken }, rules[3] })
                 .Apply("d.jpg", 0, 0, FileTags.None, "Two", 0, 1, 0, 1, out missing.Error, false, missing);
-            check(missing.After[0] == "report.v2.jpg" && missing.FailedAt == 1 && missing.Error != null && missing.After[2] == null,
-                "a missing date stops the example at the right rule");
+            // (a detail the file does not have is no error: that rule leaves the name as it is, says why, and the rules
+            // after it go on)
+            check(missing.After[0] == "report.v2.jpg" && missing.FailedAt == -1 && missing.After[1] == missing.After[0] &&
+                missing.Why[1] != null && missing.Error == missing.Why[1] && missing.After[2] != null,
+                "a missing date leaves the name as it is at that rule, says why there, and the later rules go on");
         }
 
         static void FoldersOnDisk(Action<bool, string> check)
@@ -231,6 +590,10 @@ namespace Spacetide.Cli
             check(One("IMG_1234.jpg", new Rule(RuleKind.Remove) { Count = 4 }) == "1234.jpg" && One("IMG_1234.jpg", new Rule(RuleKind.Remove) { Count = 2, AtEnd = true }) == "IMG_12.jpg" &&
                   One("ab.jpg", new Rule(RuleKind.Remove) { Count = 9 }) == ".jpg",
                 "rename: Remove takes characters from the start or the end of the name, never from the extension");
+            check(One("\U0001F600\U0001F601ab.jpg", new Rule(RuleKind.Remove) { Count = 1 }) == "\U0001F601ab.jpg" &&
+                  One("ab\U0001F600\U0001F601.jpg", new Rule(RuleKind.Remove) { Count = 1, AtEnd = true }) == "ab\U0001F600.jpg" &&
+                  One("a\U0001F600b.jpg", new Rule(RuleKind.Remove) { Count = 2 }) == "b.jpg" && One("a\U0001F600.jpg", new Rule(RuleKind.Remove) { Count = 9, AtEnd = true }) == ".jpg",
+                "rename: an emoji is one character to Remove, and goes whole or stays whole");
             check(One("a.txt", new Rule(RuleKind.Number)) == "a 05.txt", "rename: Number adds the file's number after the name, with digits enough for all 12 (" + One("a.txt", new Rule(RuleKind.Number)) + ")");
             check(One("a.txt", new Rule(RuleKind.Number) { AtEnd = false, With = "-", Start = 100, Digits = 5 }) == "00104-a.txt", "rename: ... or before it, from any start, with the digits asked for");
             check(One("a.txt", new Rule(RuleKind.Number) { PerFolder = true }) == "a 2.txt", "rename: ... or counted in each folder from the start (the 2nd of 3 here)");
@@ -252,9 +615,18 @@ namespace Spacetide.Cli
             check(One("hello WORLD.TXT", new Rule(RuleKind.Case) { Case = CaseMode.Title }) == "Hello World.TXT" && One("hello WORLD.txt", new Rule(RuleKind.Case) { Case = CaseMode.Sentence }) == "Hello world.txt" &&
                   One("Hello.txt", new Rule(RuleKind.Case) { Case = CaseMode.Upper }) == "HELLO.txt",
                 "rename: Case changes the letters of the name, not of the extension");
+            var title = new Rule(RuleKind.Case) { Case = CaseMode.Title };
+            var stems = new[] { "23ab_CD6ef-gh(7Xi)", "iJssel.MIXED", "aBc ÖSTERREICH", "l'arbre", "東京 1st", "ab9C_2dd" };
+            check(stems.All(stem => One(stem + ".JPG", title) == Organizer.ApplyCase(stem, CaseMode.Title) + ".JPG"),
+                "rename: title case matches the current culture through digits, punctuation and non-ASCII text");
             check(One("a.JPG", new Rule(RuleKind.Extension)) == "a.jpg" && One("a.jpg", new Rule(RuleKind.Extension) { Case = CaseMode.Upper }) == "a.JPG" &&
                   One("a.jpeg", new Rule(RuleKind.Extension) { Case = CaseMode.Keep, Text = ".jpg" }) == "a.jpg" && One("a.jpeg", new Rule(RuleKind.Extension) { Case = CaseMode.Keep, Text = "" }) == "a.jpeg",
                 "rename: Extension makes it lower or upper case, or another one; an empty new one changes nothing");
+            var lowerExtension = new Rule(RuleKind.Extension);
+            check(One("Set.v2.Az_0-Z", new Rule(RuleKind.Add) { Text = "Trip " }, lowerExtension) == "Trip Set.v2.az_0-z" &&
+                  One("Part.aZ[9]", new Rule(RuleKind.Extension) { Case = CaseMode.Upper }) == "Part.AZ[9]" &&
+                  One("Photo.AÉ和Z", lowerExtension) == "Photo.aé和z",
+                "rename: changing the last extension keeps the stem, punctuation and invariant Unicode casing");
             var jpeg = new Rule(RuleKind.Extension) { Case = CaseMode.Keep, FromExtensions = ".jpeg; jpe", Text = "jpg" };
             check(One("a.JPEG", jpeg) == "a.jpg" && One("a.jpe", jpeg) == "a.jpg" && One("a.jpeg.bak", jpeg) == "a.jpeg.bak" &&
                   One("a.pjpeg", jpeg) == "a.pjpeg" && One("a.png", jpeg) == "a.png" && One("a", jpeg) == "a" && One(".jpeg", jpeg) == ".jpeg",
@@ -377,6 +749,15 @@ namespace Spacetide.Cli
             check(expansion.Invalid == 2 && expansion.Note.Any(n => n != null && n.Contains("expands")) &&
                   expansion.Note.Any(n => n != null && n.Contains("255 characters")),
                 "rename: Windows-length and excessive intermediate-expansion errors are reported separately");
+            var copies = Enumerable.Repeat(new Rule(RuleKind.Name) { Text = "{name}{name}" }, 9).ToArray();
+            var tooMany = RenamePlan.Make(ListOf(Folder(@"C:\D", new string('x', 130) + ".txt")), copies, ClashMode.Skip);
+            check(tooMany.Invalid == 1 && tooMany.Note[0] == "Too long to preview" && tooMany.NewName[0] == null,
+                "rename: repeated templates stop at the same limit for every file as for the editor example");
+            var literal = new Rule(RuleKind.Replace) { Text = "x", With = new string('y', 520) };
+            var changed = RenamePlan.Make(ListOf(Folder(@"C:\D", new string('x', 130) + ".txt", "x" + new string('b', 129) + ".txt")),
+                new[] { literal, new Rule(RuleKind.Name) { Text = "short" } }, ClashMode.Skip);
+            check(changed.Invalid == 1 && changed.Ready == 1 && changed.Note.Any(n => n != null && n.Contains("expands")) && changed.NewName.Contains("short.txt"),
+                "rename: oversized literal replacements stop, but a few matches can still be shortened by a later rule");
             var nested = Rx("^((a|aa)+)+$", "matched");
             var names = ListOf(Folder(@"C:\D", "a.txt", new string('a', 110) + "!.txt"));
             var timeout = RenamePlan.Make(names, new[] { nested }, ClashMode.Skip);
@@ -394,6 +775,13 @@ namespace Spacetide.Cli
 
         static void Plans(Action<bool, string> check)
         {
+            // An inversion at a boundary between two stretches of an otherwise ordered folder.
+            var sorted = Enumerable.Range(0, 20000).Select(i => $"IMG_{i:D5}.jpg").ToArray();
+            var swapped = (string[])sorted.Clone();
+            (swapped[8255], swapped[8256]) = (swapped[8256], swapped[8255]);
+            var wide = ListOf(Folder(@"C:\Wide", swapped));
+            check(wide.Name.SequenceEqual(sorted), "rename: a late pair out of order in a wide folder does not change numbering");
+
             var number = new[] { new Rule(RuleKind.Name) { Text = "Trip {n}" } };
             var twelve = ListOf(Folder(@"C:\D", Enumerable.Range(1, 12).Select(i => $"IMG_{i}.jpg").OrderBy(s => s, StringComparer.Ordinal).ToArray()));   // as NTFS lists them: 1, 10, 11, 12, 2 ...
             var p = RenamePlan.Make(twelve, number, ClashMode.AddNumber);
@@ -413,6 +801,20 @@ namespace Spacetide.Cli
 
             p = RenamePlan.Make(ListOf(Folder(@"C:\D", "a.JPG")), new[] { new Rule(RuleKind.Extension) }, ClashMode.Skip);
             check(p.Ready == 1 && p.NewName[0] == "a.jpg", "rename: .JPG to .jpg is a rename of the same file, not a clash with itself");
+
+            // The two different target names have the same full case-insensitive hash.
+            const string first = "src0ex18rk.txt", second = "src0lbc5d7.txt";
+            var collide = new[] { new Rule(RuleKind.Replace) { Text = "old", With = "src" } };
+            var collision = Some(@"C:\D", new[] { "old0ex18rk.txt", "old0lbc5d7.txt" });
+            p = RenamePlan.Make(collision, collide, ClashMode.Skip);
+            check(NameComparer.Hash(first) == NameComparer.Hash(second) && p.Ready == 2 && p.Taken == 0 &&
+                p.NewName.SequenceEqual(new[] { first, second }) && p.Order[0].SequenceEqual(new[] { 0, 1 }),
+                "rename: unrelated names with identical hashes can both be claimed");
+            collision = Some(@"C:\D", new[] { "old0lbc5d7.txt", first, "old0ex18rk.txt" });
+            p = RenamePlan.Make(collision, collide, ClashMode.Skip, included: new[] { 0, 2 });
+            check(p.Ready == 1 && p.State[1] == FileState.Unchanged && p.State[2] == FileState.Taken &&
+                p.NewName[0] == second && p.Order[0].SequenceEqual(new[] { 0 }),
+                "rename: a filtered-out name blocks an exact match even when another target has the same hash");
 
             // a chain: 1 -> 2 while 2 -> 3: 2 has to go first
             var chain = ListOf(Folder(@"C:\D", "1.txt", "2.txt"));
@@ -698,7 +1100,7 @@ namespace Spacetide.Cli
             check(everything != null && everything.Count == 8 + 5 + 1 + 1 + 2 && string.Join(",", Enumerable.Range(0, 9).Select(i => everything.Name[i])) == "cloud,hidden,link,Sub1,sub2,sub10,system,deep,a.txt" &&
                   string.Join(",", Enumerable.Range(9, 5).Select(i => everything.Name[i])) == "b.txt,desktop.ini,IMG2.jpg,IMG10.jpg,x.txt" && everything.FileId[8] == 7 &&
                   everything.Flags[T(everything, "Sub1")] == FileFlags.Directory && everything.Flags[T(everything, "hidden")] == (FileFlags.Directory | FileFlags.Protected) &&
-                  everything.Flags[T(everything, "link")] == (FileFlags.Directory | FileFlags.Protected) && everything.Flags[T(everything, "system")] == (FileFlags.Directory | FileFlags.Protected) &&
+                  everything.Flags[T(everything, "link")] == (FileFlags.Directory | FileFlags.Protected | FileFlags.Link) && everything.Flags[T(everything, "system")] == (FileFlags.Directory | FileFlags.Protected) &&
                   everything.Flags[T(everything, "cloud")] == (FileFlags.Directory | FileFlags.Protected | FileFlags.CloudOnly) && everything.Flags[T(everything, "desktop.ini")] == FileFlags.Protected &&
                   everything.Folders.Length == 5 && everything.Folders[0].Path == top + @"\T" && everything.Folders[1].Path == top + @"\T\Sub1" && everything.Folders[0].Others.Count == 0 &&
                   foldersOnly != null && foldersOnly.Count == 8 && foldersOnly.Folders.Length == 2 && foldersOnly.Folders[0].Others.Count == 5 && read == 0,
@@ -881,6 +1283,27 @@ namespace Spacetide.Cli
                 }
             check(same, "rename: a long list sorted on all cores is in exactly the order one thread gives (File Explorer's order of names)" + where);
 
+            // The same index sorter serves the picker, Explore, Recover and the file lists.
+            int count = ParallelSort.Min * 2 + 3;
+            int[] positions = ParallelSort.Positions(count);
+            int[] reversed = ParallelSort.Order(count, (a, b) => b.CompareTo(a));
+            check(positions.SequenceEqual(Enumerable.Range(0, count)) &&
+                ParallelSort.Order(count, (a, b) => a.CompareTo(b)) == null && reversed.SequenceEqual(positions.Reverse()),
+                "an ordered list needs no new index, and its reverse keeps every position");
+            (reversed[count / 2], reversed[count / 2 + 1]) = (reversed[count / 2 + 1], reversed[count / 2]);
+            ParallelSort.Sort(reversed, (a, b) => a.CompareTo(b));
+            check(reversed.SequenceEqual(positions), "a single inversion across a boundary is sorted too");
+
+            var runs = positions.Select(i => i % (count / 4) / 3).ToArray();
+            var tied = (int[])positions.Clone();
+            ParallelSort.Sort((int[])runs.Clone(), tied, Comparer<int>.Default);
+            check(tied.SequenceEqual(positions.OrderBy(i => runs[i])),
+                "equal keys keep their original order across already sorted pieces");
+            bool stopped = false;
+            try { ParallelSort.Order(count, (a, b) => a.CompareTo(b), new CancellationToken(true)); }
+            catch (OperationCanceledException) { stopped = true; }
+            check(stopped, "an already ordered list still observes Stop");
+
             // many equal keys, sorted with the items beside them (Explore's order by name, the Organize dialog's columns):
             // exactly what LINQ's OrderBy and OrderByDescending give - equal names keep their order - short or long
             bool asLinq = true;
@@ -923,6 +1346,10 @@ namespace Spacetide.Cli
             check(gone.Length == 1 && !gone[0].Changed && added.Length == 1 && !added[0].Changed, "rename: a name that stays has nothing marked");
             NameDiff.Compare("a.txt", "New a.txt", out gone, out added);
             check(Shown(gone) == "a.txt" && Shown(added) == "[New ]a.txt", "rename: text put in front marks only what is new");
+            NameDiff.Compare("no extension", "new_no extension", out gone, out added);
+            check(Shown(gone) == "no extension" && Shown(added) == "[new_]no extension", "rename: ... as it was put there, also before a name that begins with the same letter: " + Shown(added));
+            NameDiff.Compare("tide \U0001F30A.txt", "tide \U0001F30B.txt", out gone, out added);
+            check(Shown(gone) == "tide [\U0001F30A].txt" && Shown(added) == "tide [\U0001F30B].txt", "rename: an emoji is marked whole, never half of it");
             string longA = new string('a', 250), longB = new string('b', 250);
             NameDiff.Compare(longA, longB, out gone, out added);
             check(gone.Length == 1 && gone[0].Changed && added.Length == 1 && added[0].Changed, "rename: two long names with nothing in common are marked whole");
@@ -940,6 +1367,97 @@ namespace Spacetide.Cli
 
         static RenameList Read(string folder, bool deep = false) =>
             RenameList.Empty.With(RenameList.ReadTree(folder, deep, null, int.MaxValue, out _, CancellationToken.None), addFiles: true, null);
+
+        // A run that is stopped goes on with what it left, and never with what it did.
+        static void Stopped(string root, Action<bool, string> check)
+        {
+            RenamePlan StopAt(RenameList names, Rule rule, int at, List<string> logs)
+            {
+                using var stop = new CancellationTokenSource();
+                var made = RenamePlan.Make(names, new[] { rule }, ClashMode.AddNumber);
+                RenameRun.DoneForTests = done => { if (done == at) stop.Cancel(); };
+                try { logs.Add(RenameRun.Apply(made, "test stop", new OrganizeRun.Progress(), stop.Token)); }
+                finally { RenameRun.DoneForTests = null; }
+                return made;
+            }
+            int Undo(List<string> logs) => Enumerable.Reverse(logs).Sum(log => OrganizeRun.Undo(log, new OrganizeRun.Progress(), CancellationToken.None, out _));
+            string dir = Path.Combine(root, "stopped");
+            for (int i = 1; i <= 40; i++) Write(Path.Combine(dir, $"f{i:00}.txt"), "x");
+            var runs = new List<string>();
+            var rule = new Rule(RuleKind.Add) { Text = "old_" };
+            RenamePlan plan;
+            using (File.Open(Path.Combine(dir, "f05.txt"), FileMode.Open, FileAccess.Read, FileShare.None)) plan = StopAt(Read(dir), rule, 12, runs);
+            int Old() => Directory.GetFiles(dir, "old_*").Length;
+            var rest = RenameRun.Left(plan, refused: true);
+            bool stopped = Old() == 12 && plan.State.Count(s => s == FileState.Failed) == 1 && rest.Sum(names => names?.Length ?? 0) == 28 && RenameRun.Left(plan, refused: false).Sum(names => names?.Length ?? 0) == 27;
+            RenameRun.Again(plan, rest);
+            var more = new OrganizeRun.Progress();
+            runs.Add(RenameRun.Apply(plan, "test the rest", more, CancellationToken.None));
+            check(stopped && more.Done == 28 && Old() == 40 && Directory.GetFiles(dir, "old_old_*").Length == 0 && plan.List.Renamed(plan).Name.All(name => name.StartsWith("old_f", StringComparison.Ordinal)),
+                "rename: a stopped run goes on with the 27 it had not come to and the one that was in use; the 12 done keep their new names");
+            check(OrganizeRun.TimeOf(runs[1], TimeSpan.Zero) is TimeSpan took && took == OrganizeRun.ReadHistoryRun(runs[1]).Took &&
+                  OrganizeRun.TimeOf(runs[1], took) == TimeSpan.Zero && OrganizeRun.ReadHistoryRun(runs[1]).Took == TimeSpan.Zero,
+                "rename: the page and the action log say the same time of a run, without the time it was held");
+            check(Undo(runs) == 40 && Old() == 0 && File.Exists(Path.Combine(dir, "f40.txt")), "rename: undoing both parts gives all 40 their old names back");
+
+            // with folders among the names: those further down are done first, so what is left is still where the plan has it
+            string tree = Path.Combine(root, "stopped folders");
+            foreach (string file in new[] { @"a\b\c\1.txt", @"a\b\2.txt", @"a\3.txt", "4.txt" }) Write(Path.Combine(tree, file), "x");
+            var all = RenameList.Empty.Plus(new[] { "a", @"a\b", @"a\b\c", @"a\b\c\1.txt", @"a\b\2.txt", @"a\3.txt", "4.txt" }.Select(name => Path.Combine(tree, name)).ToList(),
+                int.MaxValue, out _, allowDirectories: true, CancellationToken.None);
+            all.ReadAdded(0, null, null, CancellationToken.None);
+            for (int at = 1; at < 7; at++)
+            {
+                runs.Clear();
+                plan = StopAt(all, rule, at, runs);
+                int done = plan.State.Count(s => s == FileState.Renamed);
+                runs.Add(RenameRun.Apply(plan, "test the rest", new OrganizeRun.Progress(), CancellationToken.None));
+                bool whole = done < 7 && plan.State.All(s => s == FileState.Renamed) && File.Exists(Path.Combine(tree, @"old_a\old_b\old_c\old_1.txt")) && File.Exists(Path.Combine(tree, @"old_a\old_b\old_2.txt"));
+                check(whole && Undo(runs) == 7 && File.Exists(Path.Combine(tree, @"a\b\c\1.txt")) && File.Exists(Path.Combine(tree, "4.txt")),
+                    "rename: folders and files stopped after " + at + " go on to the end, and come back");
+            }
+        }
+
+        // Refresh lists what came into the added folders since, and nothing that was taken off the list.
+        static void Arrivals(string dir, Action<bool, string> check)
+        {
+            foreach (string file in new[] { @"sub\b.txt", @"sub\c.txt", @"gone\only.txt" }) Write(Path.Combine(dir, file), "x");
+            Directory.CreateDirectory(Path.Combine(dir, "empty"));
+            var all = new AddedFolder(dir, FolderUse.Files | FolderUse.Deep);
+            var list = RenameList.Empty.AddFiles(RenameList.ReadWhole(dir, true, null, CancellationToken.None), null, null, CancellationToken.None)
+                .AddedWithFolders(0, new[] { all }, CancellationToken.None);
+            var held = new (FileTree, int)[1];
+            List<FolderPicks> Arrived(RenameList from) => from.Arrived(held, null, CancellationToken.None);
+            string Names(RenameList of) => string.Join(",", of.Name);
+            bool nothing = Arrived(list).Count == 0;
+            int[] Places(params string[] names) => Array.ConvertAll(names, name => Array.IndexOf(list.Name, name));
+            var fewer = list.LeaveOut(Places("c.txt", "only.txt"), CancellationToken.None);
+            nothing &= fewer.Count == 1 && Arrived(fewer).Count == 0;
+            // An undo elsewhere restored names in a folder whose last row was taken off.
+            string gone = Path.Combine(dir, "gone"), prior = Path.Combine(dir, "prior");
+            string only = Path.Combine(gone, "only.txt"), original = Path.Combine(gone, "original.txt");
+            File.Move(only, original);
+            Directory.Move(gone, prior);
+            var restored = fewer.Restored(new Dictionary<string, string> { [gone] = prior, [only] = original });
+            check(Arrived(restored).Count == 0 && Arrived(fewer).Count > 0 && Names(restored) == Names(fewer),
+                "rename: Undo follows an omitted file and its folder without adding the file back on Refresh");
+            Directory.Move(prior, gone);
+            File.Move(original, only);
+            foreach (string file in new[] { "top.txt", @"sub\a.txt", @"empty\first.txt", @"new\below\deep.txt" }) Write(Path.Combine(dir, file), "x");
+            var found = Arrived(fewer);
+            var now = fewer.WithArrived(found, null, null, CancellationToken.None);
+            check(nothing && Names(now) == "top.txt,first.txt,deep.txt,a.txt,b.txt" && now.AddedWith.All(n => n == 1) && now.Added[0].Brought == 7 && Arrived(now).Count == 0,
+                "rename: Refresh lists what came into an added folder, also into its empty and its new folders, and leaves out what was taken off the list: " + Names(now));
+            // the folder itself renamed: what was left out of it is still known
+            var folders = RenameList.Empty.Plus(new[] { Path.Combine(dir, "sub") }, int.MaxValue, out _, allowDirectories: true, CancellationToken.None);
+            folders.ReadAdded(0, null, null, CancellationToken.None);
+            var both = folders.AddFiles(RenameList.ReadWhole(dir, true, null, CancellationToken.None), null, null, CancellationToken.None).AddedWithFolders(0, new[] { all }, CancellationToken.None);
+            both = both.LeaveOut(new[] { Array.IndexOf(both.Name, "c.txt") }, CancellationToken.None);
+            var plan = RenamePlan.Make(both, new[] { new Rule(RuleKind.Add) { Text = "x_" } }, ClashMode.Skip);
+            string log = RenameRun.Apply(plan, "test arrivals", new OrganizeRun.Progress(), CancellationToken.None);
+            check(File.Exists(Path.Combine(dir, @"x_sub\c.txt")) && File.Exists(Path.Combine(dir, @"x_sub\x_b.txt")) && Arrived(both.Renamed(plan)).Count == 0, "rename: ... also once the folder it is in has another name");
+            OrganizeRun.Undo(log, new OrganizeRun.Progress(), CancellationToken.None, out _);
+        }
 
         static void OnDisk(string dir, Action<bool, string> check, bool plain)
         {

@@ -13,7 +13,7 @@ using static Spacetide.Core.FileErasure;
 
 namespace Spacetide.Cli
 {
-    internal static class FileErasureFixtures
+    internal static unsafe class FileErasureFixtures
     {
         internal static void Run(string root, Action<bool, string> check)
         {
@@ -57,6 +57,15 @@ namespace Spacetide.Cli
             var empty = Review(Make("empty", Array.Empty<byte>()));
             zero.Remove(empty, default);
             check(!File.Exists(empty.Path), "zero-length file deletion");
+            string marked = Make("read-only", contents);
+            File.SetAttributes(marked, FileAttributes.ReadOnly);
+            string said = null;
+            try { zero.Remove(Review(marked), default); }
+            catch (IOException ex) { said = ex.Message; }
+            check(said == "This file is read-only, so it cannot be overwritten." && File.ReadAllBytes(marked).SequenceEqual(contents) &&
+                (File.GetAttributes(marked) & FileAttributes.ReadOnly) != 0, "overwriting a read-only file is refused in words, and it stays as it was");
+            plain.Remove(Review(marked), default);
+            check(!File.Exists(marked), "a single read-only file is deleted, as it is inside a folder");
             var stale = Review(Make("stale", contents));
             File.Move(stale.Path, stale.Path + ".old");
             Make("stale", contents);
@@ -71,6 +80,15 @@ namespace Spacetide.Cli
             string alias = Make("alias", File.ReadAllBytes(current.Path));
             check(DuplicateFinder.ReplaceWithHardLink(current.Path, alias, out _) && Refused(() => zero.Remove(Review(alias), default)) &&
                 File.Exists(alias) && File.Exists(current.Path), "overwriting one name of a hard-linked file is refused");
+            string holes = Path.Combine(root, "holes");
+            using (var fs = File.Create(holes))
+            {
+                const uint FSCTL_SET_SPARSE = 0x900C4;
+                Native.DeviceIoControl(fs.SafeFileHandle, FSCTL_SET_SPARSE, null, 0, null, 0, out _, IntPtr.Zero);
+                fs.SetLength(256L << 20);
+            }
+            check(current.OnDisk == current.Bytes && Review(alias).OnDisk == 0 && Review(holes) is { Bytes: 256L << 20, OnDisk: < 1L << 20 },
+                "what deleting frees: a file's size, nothing for one that has another name, and only what is stored of one with holes");
             string streamed = Make("streams", contents);
             using (var h = Native.CreateFileW(@"\\?\" + streamed + ":extra", 0x40000000, 0, IntPtr.Zero, 2, 0, IntPtr.Zero))
             using (var data = new FileStream(h, FileAccess.Write)) data.WriteByte(7);
@@ -86,6 +104,8 @@ namespace Spacetide.Cli
                     "a stopped Delete review exits before reading the folder");
             }
             CheckFolderReview(root, progress, check);
+            CheckPartOfFolder(root, check);
+            CheckLastLook(root, check);
             using var rng = RandomNumberGenerator.Create();
             int[] schedule = OverwritePatterns.For(Method.Gutmann, 35, rng);
             int[] center = schedule.Skip(4).Take(27).ToArray();
@@ -95,13 +115,150 @@ namespace Spacetide.Cli
             OverwritePatterns.Fill(pattern, 0x924924, pattern.Length);
             check(pattern.Select((b, i) => b == new byte[] { 0x92, 0x49, 0x24 }[i % 3]).All(b => b) && BlockSize % 3 == 0,
                 "three-byte patterns stay in phase across blocks and a short tail");
-            var complex = new TextFilter(@"^(?<part>ab)\k<part>\.\d+$", true);
-            check(complex.Matches("ABab.12") && !complex.Matches("ab.1") && new TextFilter("(", true).Problem != null &&
-                new TextFilter("a.b", false).Matches("a.b") && !new TextFilter("a.b", false).Matches("axb"),
+            bool Has(NameSearch.Query words, string name) => NameSearch.Matches(new NameSearch.Row { Name = name }, words);
+            var complex = new NameSearch.Query(@"^(?<part>ab)\k<part>\.\d+$", true);
+            check(Has(complex, "ABab.12") && !Has(complex, "ab.1") && new NameSearch.Query("(", true).Problem != null &&
+                Has(new NameSearch.Query("a.b"), "a.b") && !Has(new NameSearch.Query("a.b"), "axb"),
                 "list regex supports captures, backreferences and invalid-pattern feedback while plain text stays literal");
-            var slow = new TextFilter("^(a+)+$", true);
-            check(!slow.Matches(new string('a', 2000) + "!") && slow.Problem != null && !slow.Matches("a"),
+            var slow = new NameSearch.Query("^(a+)+$", true);
+            check(!Has(slow, new string('a', 2000) + "!") && slow.Problem == NameSearch.Query.TooSlow && !Has(slow, "a"),
                 "a timed-out list expression stops the whole filter");
+        }
+
+        static void CheckPartOfFolder(string root, Action<bool, string> check)
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "Part")).FullName, sub = Directory.CreateDirectory(Path.Combine(folder, "a", "b")).FullName;
+            Directory.CreateDirectory(Path.Combine(folder, "c"));
+            string open = Path.Combine(sub, "open.bin"), beside = Path.Combine(sub, "beside.bin");
+            void Fill()
+            {
+                foreach (string path in new[] { open, beside, Path.Combine(folder, "a", "one.bin"), Path.Combine(folder, "c", "two.bin") }) File.WriteAllBytes(path, new byte[3000]);
+            }
+            Fill();
+            bool More(Target now, Target before) => HoldsMore(now.Folder, now.Folder.Root, before.Folder, before.Folder.Root);
+            foreach (bool overwrite in new[] { false, true })
+            {
+                string how = overwrite ? "overwritten" : "deleted";
+                using var writer = overwrite ? new Writer(Method.Zero, 2, true) : null;
+                var progress = new FastDelete.Progress();
+                if (writer != null) writer.Progress = progress;
+                Directory.CreateDirectory(Path.Combine(folder, "c"));
+                Fill();
+                FastDelete.Result result;
+                Target rest;
+                using (File.Open(open, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    result = RemoveFolder(ReviewFolder(folder), writer, progress, default, out rest);
+                check(!result.RootRemoved && File.Exists(open) && !File.Exists(beside) && !Directory.Exists(Path.Combine(folder, "c")) &&
+                    result.Stayed.Count == 1 && result.Stayed[0].Path == open && result.Stayed[0].Why == ShellRecycle.InUse && result.Errors == 1,
+                    $"a folder {how} in part names the one file in use and not the folders it is in");
+                check(progress.Files == 3 && progress.Bytes == 9000 && progress.Errors == 1 && progress.Dirs == 1 && (!overwrite || progress.Written == 4 * 3000 * 3),
+                    $"what is counted of a folder {how} in part: 3 of 4 files, and what was to be written of the last is not awaited");
+                check(rest?.FileCount == 1 && rest.Bytes == 3000 && rest.SubfolderCount == 2, $"what is left of a folder {how} in part is counted again");
+                string added = Path.Combine(sub, "added.bin");
+                File.WriteAllText(added, "not reviewed");
+                bool refused = false;
+                try { RemoveFolder(rest, writer, new FastDelete.Progress(), default, out _); }
+                catch (IOException) { refused = true; }
+                check(refused && File.Exists(open) && File.Exists(added) && More(ReviewFolder(folder), rest), $"a file put into what is left of a folder {how} in part keeps all of it");
+                File.Delete(added);
+                check(!More(ReviewFolder(folder), rest), "a folder read again that holds the same is no more than was asked about");
+                rest = ReviewFolder(folder);
+                check(RemoveFolder(rest, writer, new FastDelete.Progress(), default, out _).RootRemoved && !Directory.Exists(folder), $"a second try takes what was left of a folder {how} in part");
+                Directory.CreateDirectory(sub);
+            }
+            foreach (string name in new[] { "x.bin", "y.bin" }) File.WriteAllBytes(Path.Combine(sub, name), new byte[BlockSize * 4]);
+            using (var stop = new CancellationTokenSource())
+            using (var writer = new Writer(Method.Gutmann, 35))
+            {
+                var damaged = new System.Collections.Generic.List<string>();
+                writer.Progress = new FastDelete.Progress { Damaged = (path, bytes) => damaged.Add(path) };
+                // (35 passes over the first file take long enough to be stopped in)
+                using var watch = new Timer(_ => { if (Interlocked.Read(ref writer.Progress.Written) > 0) stop.Cancel(); }, null, 0, 1);
+                var all = ReviewFolder(folder);
+                RemoveFolder(all, writer, writer.Progress, stop.Token, out var rest);
+                watch.Change(Timeout.Infinite, Timeout.Infinite);
+                check(damaged.Count == 1 && File.Exists(damaged[0]) && Directory.GetFiles(sub).Length == 2 && rest == null &&
+                    RemoveFolder(all, null, new FastDelete.Progress(), default, out _).RootRemoved && !Directory.Exists(folder),
+                    "a folder stopped while a file in it was overwritten is deleted in a second try, the damaged file too");
+            }
+            string single = Path.Combine(root, "damaged.bin");
+            File.WriteAllBytes(single, new byte[BlockSize * 2]);
+            File.SetLastWriteTimeUtc(single, DateTime.UtcNow.AddHours(-1));   // (written twice within one tick of the clock, its time would stay)
+            using (var stop = new CancellationTokenSource())
+            using (var writer = new Writer(Method.Zero, 2))
+            {
+                string damaged = null;
+                writer.Progress = new FastDelete.Progress { Damaged = (path, bytes) => damaged = path };
+                var target = Review(single);
+                string said = null;
+                try { writer.Remove(target, stop.Token, (pass, offset) => stop.Cancel()); }
+                catch (IOException ex) { said = ex.Message; }
+                var now = AfterDamage(single, target.Id, target.Bytes);
+                check(damaged == single && writer.Damaged && said.EndsWith("The run was stopped before this item was done.") && now != null && !now.Same(target),
+                    "a file whose overwriting was stopped is reported as damaged");
+                writer.Remove(now, default);
+                check(!File.Exists(single) && !writer.Damaged, "it can be overwritten and deleted in a second try");
+            }
+        }
+
+        // Whatever is different anywhere below a folder keeps all of it, whether one thread looks or several.
+        static void CheckLastLook(string root, Action<bool, string> check)
+        {
+            string folder = Path.Combine(root, "Last look"), deep = Path.Combine(folder, "g37", "inner", "deep"), file = Path.Combine(deep, "kept.bin");
+            for (int i = 0; i < 60; i++)
+            {
+                string at = Directory.CreateDirectory(Path.Combine(folder, "g" + i, "inner", "deep")).FullName;
+                File.WriteAllBytes(Path.Combine(at, "kept.bin"), new byte[100 + i]);
+                File.WriteAllBytes(Path.Combine(folder, "g" + i, "side.bin"), new byte[10]);
+            }
+            var written = File.GetLastWriteTimeUtc(file);
+            string aside = Path.Combine(root, "aside.bin"), other = Path.Combine(deep, "other.bin");
+            var target = ReviewFolder(folder);
+            bool Goes()
+            {
+                try { CheckFolder(target, default); return true; }
+                catch (IOException) { return false; }
+            }
+            void Put(int size) { File.WriteAllBytes(file, new byte[size]); File.SetLastWriteTimeUtc(file, written); }
+            void Aside() => File.Move(file, aside);
+            void Back() { File.Delete(file); File.Move(aside, file); File.SetLastWriteTimeUtc(file, written); }
+            var changes = new (string What, Action Do, Action Undo)[]
+            {
+                ("a file added", () => File.WriteAllBytes(other, new byte[1]), () => File.Delete(other)),
+                ("a folder added", () => Directory.CreateDirectory(other), () => Directory.Delete(other)),
+                ("a file gone", Aside, Back),
+                ("a file of another size", () => Put(5000), () => Put(137)),
+                ("a file written again", () => File.SetLastWriteTimeUtc(file, written.AddSeconds(3)), () => File.SetLastWriteTimeUtc(file, written)),
+                ("another file of the same name, size and time", () => { Aside(); Put(137); }, Back),
+                ("a folder in the place of a file", () => { Aside(); Directory.CreateDirectory(file); }, () => { Directory.Delete(file); File.Move(aside, file); }),
+                ("a file renamed", () => File.Move(file, other), () => File.Move(other, file)),
+            };
+            int before = ScannedDelete.CheckTogether;
+            try
+            {
+                foreach (int together in new[] { int.MaxValue, 16, 1 })
+                {
+                    ScannedDelete.CheckTogether = together;
+                    string how = together == int.MaxValue ? "one folder at a time" : together == 1 ? "all folders at once" : "several folders at once";
+                    check(Goes(), "a reviewed folder that nobody touched may go, " + how);
+                    foreach (var (what, change, undo) in changes)
+                    {
+                        change();
+                        bool goes = Goes();
+                        undo();
+                        check(!goes, $"{what} four folders down keeps the whole folder, {how}");
+                    }
+                    check(Goes(), "and with that undone it may go again, " + how);
+                    using var stop = new CancellationTokenSource();
+                    stop.Cancel();
+                    bool stopped = false;
+                    try { CheckFolder(target, stop.Token); }
+                    catch (OperationCanceledException) { stopped = true; }
+                    check(stopped, "a stop ends the last look, " + how);
+                }
+            }
+            finally { ScannedDelete.CheckTogether = before; }
+            Directory.Delete(folder, true);
         }
 
         static void CheckFolderReview(string root, ScanProgress progress, Action<bool, string> check)

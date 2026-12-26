@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Linq;
 using Spacetide.Core;
 using Spacetide.Core.Duplicates;
@@ -14,8 +16,9 @@ namespace Spacetide.UI.Views
         {
             public readonly ObservableCollection<DupRow> Rows = new ObservableCollection<DupRow>();
             readonly ConcurrentQueue<(DupFile First, DupFile Copy)> _pending = new ConcurrentQueue<(DupFile, DupFile)>();
-            readonly Dictionary<DupFile, DupRow> _headers = new Dictionary<DupFile, DupRow>();
-            long _wasted;
+            readonly Dictionary<DupFile, DupRow> _sets = new Dictionary<DupFile, DupRow>();
+            readonly Stopwatch _sinceShown = Stopwatch.StartNew();
+            TimeSpan _showing;
 
             public void Found(DupFile first, DupFile copy, bool newSet, DuplicateSafety safety, FileTree tree)
             {
@@ -34,35 +37,52 @@ namespace Spacetide.UI.Views
                     if (!additions.TryGetValue(pair.First, out var copies)) additions[pair.First] = copies = new List<DupFile>();
                     copies.Add(pair.Copy);
                 }
-                foreach (var entry in additions)
-                {
-                    var first = entry.Key;
-                    var copies = entry.Value;
-                    if (!_headers.TryGetValue(first, out var header))
-                    {
-                        var group = new DuplicateGroup { Size = first.Size };
-                        group.Files.Add(first);
-                        header = new DupRow { IsHeader = true, Group = group };
-                        _headers.Add(first, header);
-                        view._groups.Add(group);
-                        if (!finishing)
-                        {
-                            Rows.Add(header);
-                            Rows.Add(view.FileRow(group, first));
-                        }
-                    }
-                    var g = header.Group;
-                    if (finishing) { g.Files.AddRange(copies); continue; }   // ShowResults builds the final rows once
-                    int insert = Rows[Rows.Count - 1].Group == g ? Rows.Count : Rows.IndexOf(header) + 1 + g.Files.Count;
-                    g.Files.AddRange(copies);
-                    foreach (var file in copies) Rows.Insert(insert++, view.FileRow(g, file));
-                    header.UpdateHeader(g.Files.Any(f => f.ProgramFile));
-                    _wasted += copies.Count * g.Size;
-                }
+                var picked = view.Results.PickedCount == 1 ? view.Results.SelectedItem : null;
+                foreach (var entry in additions) Add(view, entry.Key, entry.Value, finishing);
                 if (finishing) return;
-                view.ShowState(true);
-                view.ResultSummary.Text = $"{_headers.Count:N0} {(_headers.Count == 1 ? "set" : "sets")} so far, {Format.Bytes(_wasted)} in extra copies";
-                if (view._ticked > 0) view.UpdateSelection();
+                if (picked != null && !ReferenceEquals(view.Results.SelectedItem, picked)) view.Results.SelectedItem = picked;
+                // the numbers and the map are worked out from every set found so far: with very many no more than a tenth of the time
+                if (_sinceShown.Elapsed.Ticks < 10 * _showing.Ticks) return;
+                _sinceShown.Restart();
+                view.ShowState();
+                _showing = _sinceShown.Elapsed;
+            }
+
+            /// <summary>What was marked while the search went on, in the finished sets.  A rule is used once more: a set can have grown since.</summary>
+            public void KeepMarks(IEnumerable<DuplicateGroup> finished, CopyMarks marks)
+            {
+                foreach (var group in finished)
+                {
+                    if (!group.Files.Any(f => f.Selected)) continue;
+                    var kept = group.Files.Select(f => _sets.TryGetValue(f, out var set) ? set.Group.Kept : KeepRule.None).FirstOrDefault(rule => rule != KeepRule.None);
+                    if (kept == KeepRule.None || kept == KeepRule.Own || kept == KeepRule.Folder) group.Kept = kept == KeepRule.None ? KeepRule.Own : kept;
+                    else marks.Apply(group, kept);
+                }
+            }
+
+            void Add(DuplicatesView view, DupFile first, List<DupFile> copies, bool finishing)
+            {
+                bool known = _sets.TryGetValue(first, out var set);
+                if (!known)
+                {
+                    var group = new DuplicateGroup { Size = first.Size };
+                    group.Files.Add(first);
+                    _sets.Add(first, set = new DupRow(view, group, null));
+                    view._groups.Add(group);
+                }
+                var g = set.Group;
+                if (finishing) { g.Files.AddRange(copies); return; }   // ShowResults makes the final list once
+                if (known) view.Marks.Change(g, () => g.Files.AddRange(copies));
+                else
+                {
+                    g.Files.AddRange(copies);
+                    view.Marks.Add(g);
+                    Rows.Add(set);
+                    Rows.Add(new DupRow(view, g, first));
+                }
+                int insert = Rows[Rows.Count - 1].Group == g ? Rows.Count : Rows.IndexOf(set) + 1 + g.Files.Count - copies.Count;
+                foreach (var file in copies) Rows.Insert(insert++, new DupRow(view, g, file));
+                set.Refresh();
             }
         }
     }

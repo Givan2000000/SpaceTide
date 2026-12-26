@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Spacetide.Core;
+using Spacetide.Core.Duplicates;
 using Spacetide.Core.Scanning;
 
 namespace Spacetide.Cli
@@ -37,10 +38,77 @@ namespace Spacetide.Cli
                 sb.AppendLine($"  {Format.Bytes(t.Alloc[c]),10}  {Format.Bytes(t.Size[c]),10}  {t.Files[c],9:N0} files  {t.GetName(c)}");
         }
 
+        internal static bool ExploreOrder(StringBuilder sb, int files, int repeat)
+        {
+            if (files < 1 || files > 2000000 || repeat < 1) throw new ArgumentOutOfRangeException();
+            var builder = new TreeBuilder(files + 1, files * 12 + 64, false);
+            const string path = @"T:\";
+            int root = builder.AddNode(-1, path, NodeFlags.Directory);
+            var random = new Random(23);
+            for (int i = 0; i < files; i++)
+            {
+                int id = builder.AddNode(root, "file" + i, NodeFlags.None);
+                long n = random.Next(1 << 27);
+                // Include zero, ties, cluster alignment, and both encodings of large values.
+                if (i % 4096 == 0) n = (long)i << 30;
+                if (i % 4096 == 1) n += 5L << 40;
+                builder.Size[id] = n;
+                builder.Alloc[id] = (n + 4095) & ~4095L;
+            }
+            var tree = FileTree.Build(builder, root, path, preferFileBacked: false);
+            int start = tree.ChildStart[tree.Root];
+            if (tree.ChildCount[tree.Root] != files) return false;
+            var seen = new int[tree.Count];
+            var times = new double[repeat];
+            int run = 0;
+            foreach (string mode in new[] { "logical", "on disk", "already ordered" })
+            {
+                var metric = mode == "logical" ? SizeMetric.Logical : SizeMetric.OnDisk;
+                for (int r = 0; r < repeat; r++)
+                {
+                    if (mode != "already ordered")
+                        for (int i = 0; i < files; i++) tree.ChildList[start + i] = i + 1;
+                    var sw = Stopwatch.StartNew();
+                    tree.SortChildren(metric);
+                    times[r] = sw.Elapsed.TotalMilliseconds;
+                    long last = long.MaxValue;
+                    var sizes = tree.MetricArray;
+                    run++;
+                    for (int i = 0; i < files; i++)
+                    {
+                        int id = tree.ChildList[start + i];
+                        if (id <= 0 || id >= tree.Count || seen[id] == run || sizes[id] > last) return false;
+                        seen[id] = run;
+                        last = sizes[id];
+                    }
+                }
+                Array.Sort(times);
+                sb.AppendLine($"Explore {mode}, {files:N0} files, median {times[repeat / 2]:F2} ms");
+            }
+            var rows = new UI.TreeRowCollection((node, depth) => new UI.TreeRow { Node = node, Depth = depth });
+            long before = GC.GetTotalMemory(true);
+            for (int r = 0; r < repeat; r++)
+            {
+                if (r > 0) rows.RemoveChildren(0, 0, files);
+                var sw = Stopwatch.StartNew();
+                rows.InsertChildren(0, tree.ChildList, start, files, 1);
+                times[r] = sw.Elapsed.TotalMilliseconds;
+                if (rows.Count != files) return false;
+                for (int i = 0; i < files; i += Math.Max(1, files / 50))
+                    if (rows[i].Node != tree.ChildList[start + i] || rows.IndexOf(rows[i]) != i) return false;
+            }
+            Array.Sort(times);
+            long retained = GC.GetTotalMemory(true) - before;
+            sb.AppendLine($"Explore expand, {files:N0} rows, median {times[repeat / 2]:F2} ms, managed heap change {retained:N0} bytes");
+            GC.KeepAlive(rows);
+            GC.KeepAlive(tree);
+            return true;
+        }
+
         // ------------------------------------------------------------------ duplicates
 
         /// <summary>--bench-dupes: a duplicate search as the Duplicates page runs it, with the time of each stage.</summary>
-        public static bool Duplicates(StringBuilder sb, string path, long minBytes, bool withSystem, bool fromDrive = false, int threads = 0)
+        public static bool Duplicates(StringBuilder sb, string path, long minBytes, bool withSystem, bool fromDrive = false, int threads = 0, bool check = false, bool repeat = false, bool reverse = false, bool hashSpeeds = false)
         {
             var t = ScanReport.Scan(ScanEngine.NormalizePath(path), ScanMethod.Auto);
             int scope = t.FindByPath(t.RequestedPath);
@@ -54,21 +122,90 @@ namespace Spacetide.Cli
             long firstMs = -1;
             opt.MatchFound = (first, copy, newSet) => { if (firstMs < 0) firstMs = sw.ElapsedMilliseconds; };
             var sets = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scope, opt, p, System.Threading.CancellationToken.None);
+            sw.Stop();
             sb.AppendLine($"=== Duplicates in {t.GetPath(scope)}: files of {Format.Bytes(minBytes)} and more{(withSystem ? "" : ", system folders skipped")} ===");
             sb.AppendLine($"Scan: {t.Elapsed.TotalSeconds:0.0} s, {t.Files[scope]:N0} files; search: {sw.Elapsed.TotalSeconds:0.00} s with {opt.Threads} threads ({opt.ProbeThreads} for the first pass)");
+            sb.AppendLine($"Search time {sw.Elapsed.TotalMilliseconds:F2} ms, {p.BytesHashed:N0} bytes hashed");
             sb.AppendLine(p.Summary);
             if (firstMs >= 0) sb.AppendLine($"the first match was ready after {firstMs:N0} ms");
+            if (repeat)
+            {
+                string[] Keys(List<Spacetide.Core.Duplicates.DuplicateGroup> groups) => groups.Select(g =>
+                    g.Hash + "|" + string.Join("|", g.Files.Select(f => f.Path))).OrderBy(k => k, StringComparer.Ordinal).ToArray();
+                var expected = Keys(sets);
+                foreach (bool reuse in new[] { reverse, !reverse })
+                {
+                    opt.SkipReuse = !reuse;
+                    var next = new Spacetide.Core.Duplicates.DupProgress();
+                    firstMs = -1;
+                    sw.Restart();
+                    var again = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scope, opt, next, System.Threading.CancellationToken.None);
+                    sw.Stop();
+                    sb.AppendLine($"Repeat (cache {reuse}) {sw.Elapsed.TotalMilliseconds:F2} ms, first {firstMs} ms, {next.BytesHashed:N0} bytes hashed, {next.Reused} reused");
+                    if (!expected.SequenceEqual(Keys(again))) throw new System.IO.IOException("Duplicate sets changed on repeat.");
+                    if (reuse) sets = again;
+                }
+            }
             sb.AppendLine($"{sets.Count:N0} sets, {Format.Bytes(sets.Sum(g => g.Wasted))} could be freed");
-            // the hash on its own, in memory: what a faster hash could save at most
-            var data = new byte[64 << 20];
-            new Random(1).NextBytes(data);
-            var x = new Spacetide.Core.Duplicates.XxHash64();
-            x.Update(data, 0, 1 << 20);   // warm up
-            var hs = Stopwatch.StartNew();
-            for (int r = 0; r < 8; r++) x.Update(data, 0, data.Length);
-            x.Digest();
-            sb.AppendLine($"xxHash64 alone, in memory: {0.5 / hs.Elapsed.TotalSeconds:0.0} GB/s on one thread ({opt.Threads} threads hash at once in the full pass)");
+            if (check)
+            {
+                var verifier = new Spacetide.Core.Duplicates.DuplicateFinder.CopyVerifier();
+                int checkedFiles = 0;
+                sw.Restart();
+                foreach (var group in sets)
+                    for (int i = 1; i < group.Files.Count; i++)
+                    {
+                        if (!verifier.Verify(group.Files[0].Path, group.Files[i].Path, group.Size, out string reason))
+                        {
+                            sb.AppendLine("Verification failed: " + reason);
+                            return false;
+                        }
+                        checkedFiles++;
+                    }
+                sb.AppendLine($"Verified {checkedFiles:N0} copies in {sw.Elapsed.TotalMilliseconds:F2} ms");
+            }
+            sb.AppendLine($"Large blocks: {ContentHash.Resolve(ContentHash.Preference)}");
+            if (hashSpeeds) HashSpeeds(sb);
+            else
+            {
+                // Keep the original XXH64 streaming baseline for comparisons with older reports.
+                var data = new byte[64 << 20];
+                new Random(1).NextBytes(data);
+                var x = new XxHash64();
+                x.Update(data, 0, 1 << 20);
+                var hs = Stopwatch.StartNew();
+                for (int r = 0; r < 8; r++) x.Update(data, 0, data.Length);
+                x.Digest();
+                sb.AppendLine($"xxHash64 alone, in memory: {0.5 / hs.Elapsed.TotalSeconds:0.0} GB/s on one thread ({opt.Threads} threads hash at once in the full pass)");
+            }
             return true;
+        }
+
+        static unsafe void HashSpeeds(StringBuilder sb)
+        {
+            sb.AppendLine("Single-thread hash in memory (GiB/s):");
+            var data = new byte[(64 << 20) + 64];
+            new Random(1).NextBytes(data);
+            var choices = new[] { HashChoice.XXH64, HashChoice.XXH3, HashChoice.ChainHash }
+                .Where(c => ContentHash.Resolve(c) == c).ToArray();
+            fixed (byte* p = data)
+            foreach (int size in new[] { 1 << 10, 4 << 10, 8 << 10, 32 << 10, 256 << 10, 512 << 10, 1 << 20, 4 << 20, 64 << 20 })
+            {
+                var times = choices.ToDictionary(c => c, c => new double[5]);
+                ulong sum = 0;
+                for (int round = 0; round <= 5; round++)
+                    for (int i = 0; i < choices.Length; i++)
+                    {
+                        var choice = choices[(i + round) % choices.Length];
+                        var sw = Stopwatch.StartNew();
+                        for (int r = 0; r < (256 << 20) / size; r++)
+                            sum += ContentHash.Hash(p + (r & 63), size, choice);
+                        sw.Stop();
+                        if (round > 0) times[choice][round - 1] = 0.25 / sw.Elapsed.TotalSeconds;
+                    }
+                sb.AppendLine($"{size / 1024} KiB: " + string.Join(", ", choices.Select(c => $"{c} {times[c].OrderBy(x => x).ElementAt(2):F2}")));
+                GC.KeepAlive(sum);
+            }
         }
 
         // ------------------------------------------------------------------ against a reference walk
@@ -91,7 +228,7 @@ namespace Spacetide.Cli
             bool same = t.Files[node] == reference.Files && t.Dirs[node] == reference.Dirs && t.Size[node] + t.HardLinkDuplicateBytes == reference.Bytes;
             sb.AppendLine(same ? "RESULT: PASS - identical file/folder counts and bytes (after hard-link accounting)"
                                : "RESULT: DIFFERENT - inspect (files changing during the scan also cause small differences)");
-            return true;
+            return same;
         }
 
         sealed class Totals
@@ -129,7 +266,7 @@ namespace Spacetide.Cli
             while (stack.Count > 0)
             {
                 string d = stack.Pop();
-                IntPtr h = FindFirstFileExW(@"\\?\" + d.TrimEnd('\\') + @"\*", FindExInfoBasic, out var fd, 0, IntPtr.Zero, FindFirstExLargeFetch);
+                IntPtr h = FindFirstFileExW(Core.Organize.Organizer.Long(d).TrimEnd('\\') + @"\*", FindExInfoBasic, out var fd, 0, IntPtr.Zero, FindFirstExLargeFetch);
                 if (h == new IntPtr(-1)) { acc.Denied++; continue; }
                 try
                 {

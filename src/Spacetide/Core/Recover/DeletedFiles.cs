@@ -73,20 +73,33 @@ namespace Spacetide.Core.Recover
         /// <summary>The most a <see cref="ClusterRead"/> is asked for at once (bytes), unless one cluster is larger.</summary>
         public const int MaxRead = 1 << 20;
 
+        /// <summary>How many clusters are asked for at once where a longer read failed.</summary>
+        internal const int Piece = 16;
+
+        /// <summary>Where a reader's last reads failed: the stretch that is read in pieces since, and the piece of it that is
+        /// read cluster by cluster. (Each reader has its own; it goes for the stretch alone, so reading back is fine.)</summary>
+        internal struct Refused { public long From, Until, OneFrom, OneUntil; }
+
         // Preserve large sequential reads while allowing a short read before a bad cluster or on
         // a device which rejects a larger request. Only the named-file salvage path records a gap.
-        internal static int ReadPrefix(ClusterRead read, long first, int count, byte[] into, bool allowGap = false)
+        // A failing drive can take seconds over every read that fails, so what failed is remembered: one bad cluster
+        // costs three such reads (its stretch, its piece, itself), wherever it lies. Halving a megabyte anew behind each
+        // piece that could be read took about twenty.
+        internal static int ReadPrefix(ClusterRead read, long first, int count, byte[] into, ref Refused bad, bool allowGap = false)
         {
-            while (!read(first, count, into))
+            while (true)
             {
-                if (count == 1)
+                int n = first >= bad.OneFrom && first < bad.OneUntil ? 1
+                      : first >= bad.From && first < bad.Until ? (int)Math.Min(Math.Min(count, Piece), bad.Until - first) : count;
+                if (read(first, n, into)) return n;
+                if (n == 1)
                 {
                     if (allowGap) return 0;
                     throw new System.IO.IOException($"cluster {first:N0} could not be read");
                 }
-                count /= 2;
+                if (n > Piece) { bad.From = first; bad.Until = first + n; }
+                else { bad.OneFrom = first; bad.OneUntil = first + n; }
             }
-            return count;
         }
         public long[] Order;            // larger = changed later (NTFS: the record's log number; FAT: the time made)
         public long[] DeletedAt;        // FILETIME, UTC; 0 = not known (only Windows' record of changes knows it)
@@ -216,6 +229,7 @@ namespace Spacetide.Core.Recover
             RunCount[i]++;
         }
 
+#if TESTS
         /// <summary>The lists several readers filled, as one, in the order of the records (so that the result does not
         /// depend on which reader met which record).</summary>
         public static DeletedFiles Merge(IList<DeletedFiles> parts)
@@ -249,6 +263,7 @@ namespace Spacetide.Core.Recover
             }
             return d;
         }
+#endif
 
         internal static DeletedFiles MergeChunks(DeletedFiles[] parts)
         {
@@ -415,6 +430,7 @@ namespace Spacetide.Core.Recover
             return n;
         }
 
+#if TESTS
         /// <summary>
         /// Sorts every file into a <see cref="Verdict"/>.  The runs of all files are gone through once, in the order
         /// they lie on the drive: first against each other (two deleted files that both had a cluster: the one changed
@@ -422,6 +438,7 @@ namespace Spacetide.Core.Recover
         /// only where a deleted file lay.
         /// </summary>
         public void Classify(ClusterBits inUse) => Classify(inUse, default);
+#endif
 
         internal void Classify(ClusterBits inUse, System.Threading.CancellationToken ct, DeletedSearchProgress progress = null)
         {
@@ -442,6 +459,14 @@ namespace Spacetide.Core.Recover
             // 1. clusters two deleted files both had
             bool shared = false;
             var open = new List<int>();     // runs that reach past where the sweep is
+            var counted = new long[n];      // per run: up to which cluster it is counted as taken (once, however many had it since)
+            void Superseded(int run, int file, long from, long to)
+            {
+                from = Math.Max(from, counted[run]);
+                if (to <= from) return;
+                TakenLater[file] += to - from;
+                counted[run] = to;
+            }
             for (int k = 0; k < n; k++)
             {
                 if ((k & 4095) == 0)
@@ -459,10 +484,10 @@ namespace Spacetide.Core.Recover
                     if (end <= s) { open.RemoveAt(a); continue; }
                     if (other == o) continue;
                     shared = true;
-                    long both = Math.Min(e, end) - s;
+                    long to = Math.Min(e, end);
                     // no telling which was later: neither can be relied on
-                    if (Order[o] <= Order[other]) TakenLater[o] += both;
-                    if (Order[other] <= Order[o]) TakenLater[other] += both;
+                    if (Order[o] <= Order[other]) Superseded(r, o, s, to);
+                    if (Order[other] <= Order[o]) Superseded(q, other, s, to);
                 }
                 // very many runs over the same clusters: the list stays short, the one ending soonest goes
                 if (open.Count >= 64)
@@ -590,7 +615,8 @@ namespace Spacetide.Core.Recover
         /// <summary>
         /// Which of file <paramref name="i"/>'s clusters are not its own any more: in use by another file now, or had
         /// by a file that was deleted later.  Pairs (from, to), counted in the file's own clusters and in rising
-        /// order.  What lies there is another file's contents: it is never read as this one's.
+        /// order.  What lies there is another file's contents: it is never read as this one's.  Throws
+        /// <see cref="System.IO.IOException"/> when the drive does not say which clusters are in use.
         /// </summary>
         public long[] NotItsOwn(int i, ClusterBits inUse)
         {
@@ -617,7 +643,8 @@ namespace Spacetide.Core.Recover
                     {
                         winFirst = c & ~7L;
                         winCount = c < 0 ? 0 : inUse(winFirst, win);
-                        if (c >= winFirst + winCount) { winCount = 0; open = open < 0 ? c : open; c = end - 1; continue; }   // past the map: not to be read
+                        // (a file with space outside the drive was sorted out by Classify: here the map itself could not be read)
+                        if (c >= winFirst + winCount) throw new System.IO.IOException($"cluster {c:N0} could not be read");
                     }
                     bool used = (win[(c - winFirst) >> 3] >> (int)((c - winFirst) & 7) & 1) != 0;
                     if (used && open < 0) open = c;
@@ -759,10 +786,11 @@ namespace Spacetide.Core.Recover
             return sb.ToString();
         }
 
+        /// <summary>For the reports of the command line, which are the same in every region.</summary>
         public static string Day(long fileTime, bool minutes = false)
         {
             if (fileTime <= 0) return minutes ? "?" : "          ";
-            try { return DateTime.FromFileTimeUtc(fileTime).ToLocalTime().ToString(minutes ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd"); }
+            try { return DateTime.FromFileTimeUtc(fileTime).ToLocalTime().ToString(minutes ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture); }
             catch (ArgumentOutOfRangeException) { return minutes ? "?" : "          "; }
         }
     }

@@ -35,7 +35,7 @@ namespace Spacetide.Core
     /// The scanned file system as an immutable-shaped struct-of-arrays tree packed into one unmanaged
     /// <see cref="NativeArena"/>. Children are stored in CSR form (ChildStart/ChildCount into ChildList) and kept
     /// sorted by the active size metric, largest first. Directory Size/Alloc/Files/Dirs/Recent are subtree totals;
-    /// directory Modified is the newest time in the subtree.
+    /// directory Modified is the newest time in the subtree, dates in the future left out.
     /// </summary>
     public sealed unsafe partial class FileTree
     {
@@ -55,6 +55,9 @@ namespace Spacetide.Core
         public DirIntMap ChildCount;
         public NativeArray<int> ChildList;
         public int ChildListLength;
+        // A replaced slice can leave a gap. Only persistence needs the physical extent.
+        internal int ChildExtent => Math.Max(_childExtent, ChildListLength);
+        int _childExtent;
         /// <summary>
         /// The names, one byte a letter: nearly every name has only letters of U+0000 to U+00FF (Latin-1), and those
         /// take half the room of .NET's two bytes. A name with any other letter is kept whole in
@@ -99,7 +102,35 @@ namespace Spacetide.Core
         public TimeSpan? LastRefreshElapsed; // the latest live check, including one that returned this same tree
         /// <summary>File id -> folder id of files that were being written (changed, not yet closed) when the scan was
         /// made. Windows records nothing more about them until they are closed, so a refresh lists their folders.</summary>
-        public Dictionary<long, long> OpenFiles = new Dictionary<long, long>();
+        public Dictionary<long, long> OpenFiles
+        {
+            get { SettleJournal(); return _openFiles; }
+            set { (_openFiles, _journalRead) = (value, null); }
+        }
+        Dictionary<long, long> _openFiles = new Dictionary<long, long>();
+        volatile Task<Scanning.UsnJournal.Changes> _journalRead;
+
+        /// <summary>The scan does not wait until the change journal is read through, which can take longer than listing a
+        /// small folder a hundred times: saving and refreshing the scan do, the only ones that need it.</summary>
+        internal void ReadJournalLater(in Scanning.UsnJournal.Position at, Task<Scanning.UsnJournal.Changes> read) =>
+            (JournalId, JournalUsn, _journalRead) = (at.JournalId, at.Usn, read);
+
+        /// <summary>Waits for it.  Without Windows' record of changes the scan stands as it is; it just cannot be refreshed.</summary>
+        internal void SettleJournal()
+        {
+            if (_journalRead is not { } read) return;
+            Scanning.UsnJournal.Changes changes = null;
+            try { changes = read.Result; } catch (AggregateException) { }
+            lock (read)
+            {
+                if (_journalRead != read) return;   // (somebody else was waiting too)
+                if (changes != null && changes.End.JournalId == JournalId) _openFiles = changes.OpenFiles;
+                else JournalId = 0;
+                _journalRead = null;
+            }
+        }
+        /// <summary>The file with this scan, to move it on after a check that finds nothing new (null: none yet).</summary>
+        internal ScanCache.SavedCopy Saved;
         /// <summary>Whole-drive scans: used space of the drive minus the scan total at the last full scan
         /// (long.MinValue = not a whole-drive scan). A refresh must leave this gap about the same.</summary>
         public long GapAtFullScan = long.MinValue;
@@ -116,11 +147,22 @@ namespace Spacetide.Core
         /// <summary>Folders of the set that could not be scanned (gone, or on a drive that is not connected). Such a
         /// scan stays out of the set's growth history: it would look as if those folders had been emptied.</summary>
         public string[] MissingParts = new string[0];
-        /// <summary>Folders of a set: the used space of each one's drive when it was scanned (not saved with the scan).</summary>
+        /// <summary>For a set whose scan was stopped: the places it had not read to the end. They are missing, or as the scan
+        /// before found them (then that one's time is this one's too). Null for a scan that was not stopped.</summary>
+        internal string[] StoppedParts;
+        /// <summary>Nobody stopped it: the drives of <see cref="StoppedParts"/> did not answer.</summary>
+        internal bool Unanswered;
+        /// <summary>Used space of each location's drive at scan time. History need not probe other drives after a file operation.</summary>
         public Dictionary<string, long> PartUsedBytes;
         internal Dictionary<int, (long Total, long Free)> DriveSpace;
         internal (string Drive, TimeSpan Elapsed)[] DriveTimes;
         internal Scanning.LiveScan LiveSession;
+        /// <summary>What fills each folder (<see cref="FolderKinds"/>), once a page has asked for it.</summary>
+        internal volatile FolderKinds Kinds;
+        internal volatile bool MakingKinds;
+        /// <summary>A live scan's copy: the locations whose finished results it holds. One that finished after it was
+        /// made still shows what it had then, and is not yet said to be ready.</summary>
+        internal HashSet<string> ReadyParts;
 
         internal (long Total, long Free) Capacity(int node)
         {
@@ -128,8 +170,117 @@ namespace Spacetide.Core
             return node == Root && string.Equals(VolumeRoot, RootPath, StringComparison.OrdinalIgnoreCase)
                 ? (VolumeTotalBytes, VolumeFreeBytes) : default;
         }
+
+        /// <summary>The same for all that was scanned: its drive, or every drive of a set.</summary>
+        internal (long Total, long Free) WholeCapacity()
+        {
+            var (total, free) = Capacity(Root);
+            if (IsSet && DriveSpace != null)
+                foreach (var drive in DriveSpace.Values) (total, free) = (total + drive.Total, free + drive.Free);
+            return (total, free);
+        }
+
         // A live set can refresh its spinning NTFS drives. The saved scan contains only the combined tree.
         internal Dictionary<string, FileTree> RefreshDrives;
+
+        /// <summary>
+        /// What each drive of a set brought to it, by drive, while the set is open: a later check after SpaceTide changed
+        /// files on some of its drives keeps the others' parts as they are, and these keep their figures too.
+        /// Older saved scans lack the identities needed to reuse these results.
+        /// </summary>
+        internal Dictionary<string, DriveFacts> FactsByDrive;
+
+        internal sealed class DriveFacts
+        {
+            public string[] Methods, FileSystems;
+            public uint Serial;
+            // For separately enumerated roots, keep the identity and counts without holding the individual trees.
+            internal Dictionary<string, DriveFacts> Folders;
+            internal bool External;
+            internal (uint Serial, ulong File, long Created, long Written) Identity;
+            public int Denied, Orphans, HardLinks, Threads;
+            public long HardLinkBytes;
+            public bool FastScanFailed;
+            public TimeSpan Time;
+
+            internal static DriveFacts Of(List<FileTree> trees, TimeSpan time, bool fastScanFailed)
+            {
+                var f = new DriveFacts { Time = time, FastScanFailed = fastScanFailed, Methods = new string[trees.Count] };
+                var systems = new List<string>();
+                for (int i = 0; i < trees.Count; i++)
+                {
+                    var t = trees[i];
+                    f.Methods[i] = t.ScanMethod ?? "";
+                    if (!string.IsNullOrEmpty(t.FileSystem)) systems.Add(t.FileSystem);
+                    f.Denied += t.DeniedCount;
+                    f.Orphans += t.OrphanCount;
+                    f.HardLinks += t.HardLinkCount;
+                    f.HardLinkBytes += t.HardLinkDuplicateBytes;
+                    f.Threads = Math.Max(f.Threads, t.ScanThreads);
+                }
+                f.FileSystems = systems.ToArray();
+                return f;
+            }
+
+            internal DriveFacts AfterChange(string path, (uint Serial, ulong File, long Created, long Written) identity)
+            {
+                var copy = (DriveFacts)MemberwiseClone();
+                if (Folders != null && Folders.TryGetValue(path, out var previous))
+                {
+                    var folder = (DriveFacts)previous.MemberwiseClone();
+                    folder.Identity = identity;
+                    copy.Folders = new Dictionary<string, DriveFacts>(Folders, StringComparer.OrdinalIgnoreCase) { [path] = folder };
+                }
+                else copy.Identity = identity;
+                return copy;
+            }
+
+            internal void RecordFolder(string path)
+            {
+                Folders = new Dictionary<string, DriveFacts>(StringComparer.OrdinalIgnoreCase) { [path] = (DriveFacts)MemberwiseClone() };
+            }
+
+            internal void AddFolders(IEnumerable<DriveFacts> folders)
+            {
+                var methods = new List<string>(Methods);
+                var systems = new List<string>(FileSystems);
+                foreach (var f in folders)
+                {
+                    methods.AddRange(f.Methods);
+                    systems.AddRange(f.FileSystems);
+                    Denied += f.Denied;
+                    Orphans += f.Orphans;
+                    HardLinks += f.HardLinks;
+                    HardLinkBytes += f.HardLinkBytes;
+                    Threads = Math.Max(Threads, f.Threads);
+                    FastScanFailed |= f.FastScanFailed;
+                }
+                Methods = methods.ToArray();
+                FileSystems = systems.ToArray();
+            }
+
+            /// <summary>These, and what the folders <paramref name="nodes"/> of an earlier scan brought to it, as far as its
+            /// entries tell. (Its own numbers are of all its places together.)</summary>
+            internal DriveFacts With(FileTree earlier, int[] nodes)
+            {
+                if (nodes.Length == 0) return this;
+                Methods = new List<string>(Methods) { earlier.ScanMethod ?? "" }.ToArray();
+                if (!string.IsNullOrEmpty(earlier.FileSystem))
+                {
+                    var systems = new List<string>(FileSystems);
+                    systems.AddRange(earlier.FileSystem.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries));
+                    FileSystems = systems.ToArray();
+                }
+                Threads = Math.Max(Threads, earlier.ScanThreads);
+                foreach (int node in nodes)
+                    foreach (int v in earlier.InCopyOrder(node))
+                    {
+                        if (earlier.Has(v, NodeFlags.Denied)) Denied++;
+                        if (earlier.Has(v, NodeFlags.HardLink)) HardLinks++;
+                    }
+                return this;
+            }
+        }
         internal int RefreshDrivesVersion;
         public bool IsSet => Parts != null;
         /// <summary>What the scan is of, as a scan target: what to scan to do it again, and what its growth history and
@@ -153,6 +304,24 @@ namespace Spacetide.Core
         {
             _fullIndex?.TrimWorkingSet();
             _arena?.TrimWorkingSet();
+            if (_arena == null)
+            {
+                // An incremental scan maps columns independently.
+                Size.LoBuf.Owner?.TrimWorkingSet();
+                Alloc.LoBuf.Owner?.TrimWorkingSet();
+                Flags.LoBuf.Owner?.TrimWorkingSet();
+                Flags.JunctionBuf?.Owner?.TrimWorkingSet();
+                FileId?.LoBuf.Owner?.TrimWorkingSet();
+                FileId?.SeqBuf.Owner?.TrimWorkingSet();
+                NameLen.LoBuf.Owner?.TrimWorkingSet();
+                ChildList.Owner?.TrimWorkingSet();
+                _dirIndex.ChunksBuf.Owner?.TrimWorkingSet();
+                _dirFiles.Owner?.TrimWorkingSet();
+                _dirDirs.Owner?.TrimWorkingSet();
+                _dirChildCount.Owner?.TrimWorkingSet();
+                _dirChildStart.Owner?.TrimWorkingSet();
+                _dirOrder?.Owner?.TrimWorkingSet();
+            }
             if (Parent?.Owner != _arena) Parent?.Owner?.TrimWorkingSet();
             if (Modified?.Owner != _arena) Modified?.Owner?.TrimWorkingSet();
             if (NameStart?.Owner != _arena) NameStart?.Owner?.TrimWorkingSet();
@@ -594,6 +763,7 @@ namespace Spacetide.Core
             //    folder sums its children lock-free on any core; rare >= 2 GiB totals are batched per worker and
             //    committed between levels before parents read them.
             long cutoff = DateTime.UtcNow.AddDays(-recentDays).ToFileTimeUtc();
+            long latest = (DateTime.UtcNow + Format.ClockError).ToFileTimeUtc();
             int denied = 0, links = 0;
             const uint HighBit = CompactLongs.HighBit;
             const uint OverflowBit = CompactLongs.OverflowBit;
@@ -626,7 +796,7 @@ namespace Spacetide.Core
                     uint sv = sLo[v], av = aLo[v];
                     long vSize = (sv & HighBit) == 0 ? sv : (sv & OverflowBit) == 0 ? ((long)(sv & IndexMask) << 12) : sHi[sv & IndexMask];
                     long vAlloc = (av & HighBit) == 0 ? av : (av & OverflowBit) == 0 ? ((long)(av & IndexMask) << 12) : aHi[av & IndexMask];
-                    long vMod = mPtr[v], vRecent = 0;
+                    long own = mPtr[v], vMod = own <= latest ? own : 0, vRecent = 0;
                     int vFiles = 0, vDirs = 0;
                     int end = s + c;
                     for (int j = s; j < end; j++)
@@ -639,7 +809,7 @@ namespace Spacetide.Core
                         long cm = mPtr[ch];
                         vSize += csVal;
                         vAlloc += caVal;
-                        if (cm > vMod) vMod = cm;
+                        if (cm > vMod && cm <= latest) vMod = cm;
                         if ((f & DirBit) != 0)
                         {
                             int csSlot = dirIndex.DirSlotOf(ch);
@@ -662,7 +832,7 @@ namespace Spacetide.Core
                     else (ovAlloc ??= new List<(int, long)>()).Add((v, vAlloc));
                     if (CompactLongs.TryEncodeInline(vRecent, out uint rRaw)) rLo[vs] = rRaw;
                     else (ovRecent ??= new List<(int, long)>()).Add((vs, vRecent));
-                    mPtr[v] = vMod;
+                    mPtr[v] = vMod != 0 ? vMod : own;
                     df[vs] = vFiles;
                     dd[vs] = vDirs;
                 }
@@ -899,9 +1069,10 @@ namespace Spacetide.Core
                 }
             }
             if (reachable != ReachableCount) return $"{ReachableCount:N0} entries reachable, {reachable:N0} expected";
+            var actualOrder = DirectoryOrder;
             if (tail != _dirOrderCount) return $"{_dirOrderCount:N0} directories in the traversal, {tail:N0} expected";
             for (int k = 0; k < tail; k++)
-                if (dirOrder[k] != _dirOrder[k]) return $"the traversal differs at position {k:N0}";
+                if (dirOrder[k] != actualOrder[k]) return $"the traversal differs at position {k:N0}";
             return "";
         }
 #endif
@@ -918,6 +1089,9 @@ namespace Spacetide.Core
             long cutoff = RecentCutoff = DateTime.UtcNow.AddDays(-recentDays).ToFileTimeUtc();
             if (Count < (1 << 19)) InitSmallCachedTree(cutoff);
             else InitLargeCachedTree(cutoff);
+            // A saved child column can contain gaps left by growing folders.
+            _childExtent = ChildListLength;
+            ChildListLength = ReachableCount - 1;
             _dirRecent.TrimOverflow();
             Version++;
         }
@@ -1235,7 +1409,10 @@ namespace Spacetide.Core
         /// and the child lists come out in the same pass; the parts are copied at the same time.
         /// </summary>
         public static FileTree Combine(IList<(FileTree Tree, int Node, string Path)> parts, string target, SizeMetric metric, int recentDays)
-            => CopyParts(parts, target, metric, recentDays, folderRoot: false);
+        {
+            try { return CopyParts(parts, target, metric, recentDays, folderRoot: false); }
+            catch (AggregateException ex) when (ex.Flatten().InnerException is ChangedException) { throw new ChangedException(); }
+        }
 
         // The original child lists already hold the entries in sibling order. Queue only the
         // nonempty folders and save a cursor at each slice so workers can start mid-folder.
@@ -1244,16 +1421,42 @@ namespace Spacetide.Core
             int _folder, _next, _end;
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-            public int Take(FileTree tree, NativeGrowBuffer<int> folders)
+            public int Take(FileTree tree, NativeGrowBuffer<int> folders, int known)
             {
-                if (_next == _end)
+                while (_next == _end)   // (more than once only when a folder was emptied meanwhile)
                 {
+                    if (_folder >= known) throw new ChangedException();
                     int slot = folders[_folder++];
                     _next = tree._dirChildStart[slot];
                     _end = _next + tree._dirChildCount[slot];
                 }
                 return tree.ChildList[_next++];
             }
+        }
+
+        /// <summary>An action took entries off a scan while it was being copied: the copy would be of neither state.</summary>
+        internal sealed class ChangedException : InvalidOperationException
+        {
+            internal ChangedException() : base("The scan changed while it was being copied.") { }
+        }
+
+        /// <summary>The entries of a folder in the order <see cref="Combine"/> copies them in, the folder itself first: the
+        /// k-th of them is the k-th of that part of the set.</summary>
+        internal int[] InCopyOrder(int node)
+        {
+            var order = new int[Files[node] + Dirs[node] + 1];
+            order[0] = node;
+            int tail = 1;
+            for (int h = 0; h < tail; h++)
+            {
+                int v = order[h];
+                if (!IsDir(v)) continue;
+                int slot = _dirIndex.DirSlotOf(v), start = _dirChildStart[slot], count = _dirChildCount[slot];
+                if (count > order.Length - tail) return Array.Empty<int>();   // (not the figures it was copied with)
+                for (int k = 0; k < count; k++) order[tail++] = ChildList[start + k];
+            }
+            if (tail < order.Length) Array.Resize(ref order, tail);
+            return order;
         }
 
         static FileTree CopyParts(IList<(FileTree Tree, int Node, string Path)> parts, string target, SizeMetric metric, int recentDays, bool folderRoot)
@@ -1265,6 +1468,7 @@ namespace Spacetide.Core
             var slices = new List<(int Part, int From, int Child, int Name, int Wide, int Dir, PartCursor Cursor)>[k];
             var lens = new int[k];
             var partNonRootDirs = new int[k];
+            var withEntries = new int[k];
             var nameChars = new long[k];
             var wideChars = new long[k];
             bool anyJunction = false;
@@ -1290,7 +1494,7 @@ namespace Spacetide.Core
                     for (int h = 0; h < tail; h++)
                     {
                         if (h % Slice == 0) work.Add((p, h, tail, (int)chars, (int)wideAll, dirAt, cursor));
-                        int v = h == 0 ? node : cursor.Take(t, ord);
+                        int v = h == 0 ? node : cursor.Take(t, ord, folders);
                         if (h > 0)
                         {
                             if (starts[v] >= 0) chars += nameLen[v];
@@ -1305,6 +1509,7 @@ namespace Spacetide.Core
                         tail += c;
                     }
                     lens[p] = tail;
+                    withEntries[p] = folders;
                     partNonRootDirs[p] = dirAt;
                     nameChars[p] = chars;
                     wideChars[p] = wideAll;
@@ -1404,9 +1609,11 @@ namespace Spacetide.Core
                     int b = block[p], nb = nameBase[p], wb = wideBase[p], db = dirBase[p];
                     int child = w.Child, at = nb + w.Name, wideAt = wb + w.Wide, dirAt = db + w.Dir;
                     int end = w.From + Math.Min(Slice, lens[p] - w.From);
+                    int known = withEntries[p], entries = lens[p], dirEnd = db + partNonRootDirs[p];
+                    long nameEnd = nb + nameChars[p], wideEnd = wb + wideChars[p];
                     for (int h = w.From; h < end; h++)
                     {
-                        int u = h == 0 ? parts[p].Node : cursor.Take(t, ord);
+                        int u = h == 0 ? parts[p].Node : cursor.Take(t, ord, known);
                         int id = h == 0 ? extraRoot + p : b + h - 1;
                         r.Size.SetParallel(id, t.Size[u]);
                         r.Alloc.SetParallel(id, t.Alloc[u]);
@@ -1441,6 +1648,7 @@ namespace Spacetide.Core
                             if ((uf & NodeFlags.Directory) != 0)
                             {
                                 int slot = t._dirIndex.DirSlotOf(u);
+                                if (dirAt >= dirEnd) throw new ChangedException();
                                 ds = dirAt++;
                                 df[ds] = t._dirFiles[slot];
                                 dd[ds] = t._dirDirs[slot];
@@ -1454,12 +1662,14 @@ namespace Spacetide.Core
                             int len2 = t.NameLen[u], from = tNameStart[u];
                             if (from >= 0)
                             {
+                                if (at + len2 > nameEnd) throw new ChangedException();
                                 if (len2 > 0) Buffer.MemoryCopy(tNames + from, rNames + at, len2, len2);
                                 rNameStart[id] = at;
                                 at += len2;
                             }
                             else
                             {
+                                if (wideAt + len2 > wideEnd) throw new ChangedException();
                                 if (len2 > 0) Buffer.MemoryCopy(tWide + ~from, rWide + wideAt, (long)len2 * sizeof(char), (long)len2 * sizeof(char));
                                 rNameStart[id] = ~wideAt;
                                 wideAt += len2;
@@ -1467,6 +1677,7 @@ namespace Spacetide.Core
                             r.NameLen.SetParallel(id, (ushort)len2);
                         }
                         if (count == 0) continue;
+                        if (child + count > entries) throw new ChangedException();
                         int firstId = b + child - 1;
                         child += count;
                         dcs[ds] = firstId - 1;
@@ -1556,6 +1767,36 @@ namespace Spacetide.Core
         public CompactLongs MetricArray => Metric == SizeMetric.Logical ? Size : Alloc;
         public string GetName(int id) => Letters.Text(Names, WideNames, NameStart[id], NameLen[id]);
 
+        /// <summary>A name can have this letter: always true of those of one byte. The others are gone through the first time one
+        /// is asked for, and a bit is kept for each there is.</summary>
+        internal bool HasLetter(char c)
+        {
+            if (c <= 0xFF) return true;
+            var (names, has) = _letters;
+            if (names != WideNames)
+            {
+                names = WideNames;
+                has = new uint[2048];
+                char* at = names.Ptr;
+                for (long i = 0, n = names.Length; i < n; i++) has[at[i] >> 5] |= 1u << (at[i] & 31);
+                _letters = Tuple.Create(names, has);
+            }
+            return (has[c >> 5] & 1u << (c & 31)) != 0;
+        }
+        Tuple<NativeArray<char>, uint[]> _letters = Tuple.Create<NativeArray<char>, uint[]>(null, null);
+
+        /// <summary>The name to read: of a folder scanned together with other places its own, "Photos", not the whole path that
+        /// the tree keeps for it, unless another of them has the same.</summary>
+        public string ShownName(int id)
+        {
+            string name = GetName(id);
+            if (!IsSet || Parent[id] != Root || ScanSet.IsDriveRoot(name)) return name;
+            string own = ScanSet.ShortName(name);
+            for (int i = ChildStart[Root], end = i + ChildCount[Root]; i < end; i++)
+                if (ChildList[i] != id && string.Equals(ScanSet.ShortName(GetName(ChildList[i])), own, StringComparison.OrdinalIgnoreCase)) return name;
+            return own;
+        }
+
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal long FileRecentOf(int id) =>
             (Flags.Lo[id] & (ushort)(NodeFlags.Exists | NodeFlags.Deleted)) == (ushort)NodeFlags.Exists && Modified[id] >= RecentCutoff ? Alloc[id] : 0;
@@ -1567,6 +1808,16 @@ namespace Spacetide.Core
         {
             int s = ChildStart[id], c = ChildCount[id];
             for (int k = 0; k < c; k++) yield return ChildList[s + k];
+        }
+
+        /// <summary>Whether an entry has the very name an entry of another scan has.</summary>
+        internal bool SameName(int id, FileTree other, int otherId)
+        {
+            int length = NameLen[id], a = NameStart[id], b = other.NameStart[otherId];
+            if (length != other.NameLen[otherId]) return false;
+            for (int i = 0; i < length; i++)
+                if (LetterAt(a, i) != other.LetterAt(b, i)) return false;
+            return true;
         }
 
         public bool NameEquals(int id, string s)
@@ -1596,6 +1847,23 @@ namespace Spacetide.Core
             int cut = path.LastIndexOf('\\');
             return cut < 0 ? "" : path.Substring(0, cut == 2 && path[1] == ':' ? 3 : cut);
         }
+
+        /// <summary>The last part of a path, the item's own name (a drive has none): by the text alone, as <see cref="FolderOf"/>.</summary>
+        public static string NameIn(string path)
+        {
+            int cut = path.LastIndexOf('\\');
+            return cut < 0 && path.Length == 2 && path[1] == ':' ? "" : path.Substring(cut + 1);
+        }
+
+        /// <summary>The folder a path lies in; null for a drive, which lies in none. For going up from folder to folder.</summary>
+        public static string Above(string path)
+        {
+            string up = FolderOf(path);
+            return up.Length == 0 || up.Length >= path.Length ? null : up;
+        }
+
+        /// <summary>The path of an item in a folder. (Path.Combine refuses the names <see cref="FolderOf"/> speaks of.)</summary>
+        public static string Join(string folder, string name) => folder.TrimEnd('\\') + "\\" + name;
 
         public string GetExtension(int id)
         {
@@ -1793,10 +2061,10 @@ namespace Spacetide.Core
             {
                 for (int i = 0; i < mark.Length; i++) mark[i] = true;
             }
-            else if (!_hasDeleted && _dirOrder != null)
+            else if (!_hasDeleted && _dirIndex != null)
             {
                 mark[Root] = true;
-                var dirOrderBuf = _dirOrder;
+                var dirOrderBuf = DirectoryOrder;
                 var dirIndex = _dirIndex;
                 var dirChildStartBuf = _dirChildStart;
                 var dirChildCountBuf = _dirChildCount;
@@ -1864,8 +2132,210 @@ namespace Spacetide.Core
 
         // ------------------------------------------------------------------ metric / recent
 
+        const int WideFolder = 4096;
+
+        // Wide folders often have thousands of equal allocation sizes. Skip ordered
+        // ranges and radix passes for bytes that never differ (for example the low
+        // byte on cluster-aligned sizes). Only node IDs move. Publish the final order
+        // once, preserving the previous order of siblings with equal sizes.
+        void OrderWide(int start, int count, CompactLongs sizes, ref int[] first, ref int[] second)
+        {
+            int* children = ChildList.Ptr + start;
+            long different = VaryingSizeBits(children, count, sizes, out bool raw);
+            if (different == 0) return;
+            if (first == null || first.Length < count) first = new int[count];
+            fixed (int* a = first)
+            {
+                ulong bits = (ulong)different;
+                while ((bits & 1) == 0) bits >>= 1;
+                // One pass needs only the output array, even when the varying bits straddle two bytes.
+                if (bits <= 255)
+                {
+                    OrderDigits(children, count, sizes, different, a, null, raw);
+                    ChildList.CopyFrom(first, 0, start, count);
+                    return;
+                }
+                // Splitting pays off sooner for keys spanning many digits. For a
+                // narrow span, stay serial until the extra passes are costly enough.
+                int minimum = bits <= ushort.MaxValue ? 131072 : bits <= uint.MaxValue ? 65536 : 24576;
+                if (count >= minimum && OrderBySizeRanges(children, count, sizes, a, different))
+                {
+                    ChildList.CopyFrom(first, 0, start, count);
+                    return;
+                }
+                if (second == null || second.Length < count) second = new int[count];
+                fixed (int* b = second)
+                {
+                    int* result = OrderDigits(children, count, sizes, different, a, b, raw);
+                    ChildList.CopyFrom(result == a ? first : second, 0, start, count);
+                }
+            }
+        }
+
+        static long VaryingSizeBits(int* children, int count, CompactLongs sizes, out bool raw)
+        {
+            // Read small sizes directly until the first encoded or overflow value.
+            // Continue from there with the full decoder, keeping the prefix's differing bits.
+            uint* lo = sizes.Lo;
+            uint prior = lo[children[0]], diff = 0;
+            bool ordered = true;
+            int i = 1;
+            if ((prior & CompactLongs.HighBit) == 0)
+            {
+                for (; i < count; i++)
+                {
+                    uint val = lo[children[i]];
+                    if ((val & CompactLongs.HighBit) != 0) break;
+                    diff |= val ^ prior;
+                    ordered &= val <= prior;
+                    prior = val;
+                }
+                if (i == count)
+                {
+                    raw = true;
+                    return ordered ? 0 : diff;
+                }
+            }
+            raw = false;
+            long previous = sizes[children[i - 1]], different = diff;
+            for (; i < count; i++)
+            {
+                long value = sizes[children[i]];
+                different |= value ^ previous;
+                ordered &= value <= previous;
+                previous = value;
+            }
+            return ordered ? 0 : different;
+        }
+
+        static bool OrderBySizeRanges(int* source, int count, CompactLongs sizes, int* output, long different)
+        {
+            // Keep zero-byte items in their own range. For positive sizes, use
+            // the sample's upper quartile to choose a power-of-two range width.
+            // The last range includes every outlier and is sorted in full too.
+            int shift = 0, bias = 1, firstRange = 1;
+            if (different < 0 || sizes[source[0]] < 0)
+            {
+                // Signed keys use the full top byte in signed order.
+                shift = 56;
+                bias = 128;
+                firstRange = 0;
+            }
+            else
+            {
+                var sample = new long[31];
+                int step = count / sample.Length;
+                for (int i = 0; i < sample.Length; i++) sample[i] = sizes[source[i * step + step / 2]];
+                Array.Sort(sample);
+                long pivot = sample[23] == 0 ? sample[30] : sample[23];
+                // Leave headroom above the sample so one range need not sort
+                // most of the upper quarter of the folder.
+                while ((pivot >> shift) > 176) shift++;
+            }
+            // Count, assign offsets largest first, then scatter in input order.
+            // The offsets become exclusive ends. Every ID stays in the scratch array
+            // until all workers have finished sorting their disjoint ranges.
+            var ends = new int[257];
+            for (int i = 0; i < count; i++)
+                ends[(int)Math.Min(255L, ((sizes[source[i]] - firstRange) >> shift) + bias)]++;
+            int at = 0;
+            for (int i = 255; i >= 0; i--)
+            {
+                int n = ends[i];
+                if (n == count) return false;
+                ends[i] = at;
+                at += n;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                int id = source[i];
+                output[ends[(int)Math.Min(255L, ((sizes[id] - firstRange) >> shift) + bias)]++] = id;
+            }
+            // Each worker needs at most its largest range. Equal or already
+            // ordered ranges need no second array.
+            int lanes = Math.Min(Math.Min(count / 8192, 8), Environment.ProcessorCount);
+            Parallel.For(0, lanes, lane =>
+            {
+                int capacity = 0;
+                for (int i = lane + firstRange; i < 256; i += lanes)
+                    capacity = Math.Max(capacity, ends[i] - ends[i + 1]);
+                if (capacity < 2) return;
+                int[] scratch = null;
+                for (int i = lane + firstRange; i < 256; i += lanes)
+                {
+                    int from = ends[i + 1];
+                    int n = ends[i] - from;
+                    if (n < 2) continue;
+                    int* group = output + from;
+                    long mask = VaryingSizeBits(group, n, sizes, out bool raw);
+                    if (mask == 0) continue;
+                    if (scratch == null) scratch = new int[capacity];
+                    fixed (int* temp = scratch)
+                    {
+                        if (OrderDigits(group, n, sizes, mask, temp, group, raw) != group)
+                            Buffer.MemoryCopy(temp, group, n * 4L, n * 4L);
+                    }
+                }
+            });
+            return true;
+        }
+
+        static int* OrderDigits(int* source, int count, CompactLongs sizes, long different, int* a, int* b, bool raw)
+        {
+            uint* lo = sizes.Lo;
+            int* next = stackalloc int[256];
+            int* target = a;
+            // Start each stable pass at the next differing bit. In the last
+            // digit invert the sign bit so positive sizes precede negative ones.
+            ulong mask = (ulong)different;
+            for (int shift = 0; mask != 0; shift += 8, mask >>= 8)
+            {
+                while ((mask & 1) == 0) { mask >>= 1; shift++; }
+                for (int j = 0; j < 256; j++) next[j] = 0;
+                if (raw)
+                    for (int i = 0; i < count; i++) next[(lo[source[i]] >> shift) & 255]++;
+                else
+                    for (int i = 0; i < count; i++)
+                    {
+                        int id = source[i];
+                        uint v = lo[id];
+                        long value = (v & CompactLongs.HighBit) == 0 ? v : sizes[id];
+                        next[(value >> shift) & 255]++;
+                    }
+                int at = 0, sign = shift >= 56 ? 128 : 0;
+                for (int j = 255; j >= 0; j--)
+                {
+                    int slot = j ^ sign, n = next[slot];
+                    next[slot] = at;
+                    at += n;
+                }
+                if (raw)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        int id = source[i];
+                        target[next[(lo[id] >> shift) & 255]++] = id;
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        int id = source[i];
+                        uint v = lo[id];
+                        long value = (v & CompactLongs.HighBit) == 0 ? v : sizes[id];
+                        target[next[(value >> shift) & 255]++] = id;
+                    }
+                }
+                source = target;
+                target = target == a ? b : a;
+            }
+            return source;
+        }
+
         public void SortChildren(SizeMetric metric)
         {
+            if (ChildList.Shared) ChildList = ChildList.Clone();
             Metric = metric;
             var key = metric == SizeMetric.Logical ? Size : Alloc;
             var keyHi = key.Hi;
@@ -1881,7 +2351,7 @@ namespace Spacetide.Core
                 int* dirChildStart = dirChildStartBuf.Ptr;
                 int* childList = childListBuf.Ptr;
                 long[] keys = null;
-                int[] items = null;
+                int[] items = null, wide = null, spare = null;
                 for (int d = from; d < to; d++)
                 {
                     int c = dirChildCount[d];
@@ -1891,12 +2361,15 @@ namespace Spacetide.Core
                     {
                         int a = childList[s], b = childList[s + 1];
                         if (KeyOf(keyLo, a) < KeyOf(keyLo, b)) { childList[s] = b; childList[s + 1] = a; }
-                        if (c == 3)
+                        if (c == 3)   // (only neighbors change places: those of one size stay as they were)
                         {
-                            a = childList[s]; b = childList[s + 2];
-                            if (KeyOf(keyLo, a) < KeyOf(keyLo, b)) { childList[s] = b; childList[s + 2] = a; }
                             a = childList[s + 1]; b = childList[s + 2];
-                            if (KeyOf(keyLo, a) < KeyOf(keyLo, b)) { childList[s + 1] = b; childList[s + 2] = a; }
+                            if (KeyOf(keyLo, a) < KeyOf(keyLo, b))
+                            {
+                                childList[s + 1] = b; childList[s + 2] = a;
+                                a = childList[s];
+                                if (KeyOf(keyLo, a) < KeyOf(keyLo, b)) { childList[s] = b; childList[s + 1] = a; }
+                            }
                         }
                         continue;
                     }
@@ -1916,6 +2389,11 @@ namespace Spacetide.Core
                         }
                         continue;
                     }
+                    if (c >= WideFolder)
+                    {
+                        OrderWide(s, c, key, ref wide, ref spare);
+                        continue;
+                    }
                     if (keys == null || keys.Length < c) { keys = new long[Math.Max(64, c)]; items = new int[keys.Length]; }
                     for (int k = 0; k < c; k++)
                     {
@@ -1924,6 +2402,12 @@ namespace Spacetide.Core
                         keys[k] = -KeyOf(keyLo, ch);
                     }
                     Array.Sort(keys, items, 0, c);
+                    for (int k = 1, first = 0; k <= c; k++)   // those of one size as the drive lists them, after every scan alike
+                    {
+                        if (k < c && keys[k] == keys[first]) continue;
+                        if (k - first > 1) Array.Sort(items, first, k - first);
+                        first = k;
+                    }
                     childListBuf.CopyFrom(items, 0, s, c);
                 }
             }
@@ -1946,7 +2430,7 @@ namespace Spacetide.Core
             long cutoff = RecentCutoff;
             var dirRecent = CompactLongs.Allocate(DirCount);
             var dirIndex = _dirIndex;
-            int* dirOrder = _dirOrder.Ptr;
+            int* dirOrder = DirectoryOrder.Ptr;
             int* dirChildStart = _dirChildStart.Ptr;
             int* dirChildCount = _dirChildCount.Ptr;
             int* childList = ChildList.Ptr;
@@ -1997,6 +2481,7 @@ namespace Spacetide.Core
             {
                 if (cl[s + k] != id) continue;
                 int tail = c - k - 1;
+                ChildList.Writable(s + k, tail);
                 if (tail > 0)
                     Buffer.MemoryCopy(cl + s + k + 1, cl + s + k, (long)tail * sizeof(int), (long)tail * sizeof(int));
                 _dirChildCount[ps] = c - 1;
@@ -2020,8 +2505,7 @@ namespace Spacetide.Core
                 }
                 if (a == Root) break;
             }
-            Flags[id] |= NodeFlags.Deleted;
-            _hasDeleted = true;
+            Detach(id);
             Resort(p);
             Version++;
         }
@@ -2051,6 +2535,8 @@ namespace Spacetide.Core
                 if (cl[s + i] == v) { k = i; break; }
             if (k < 0) return;
             long size = key[v];
+            if ((k == 0 || key[cl[s + k - 1]] >= size) && (k + 1 == c || key[cl[s + k + 1]] <= size)) return;
+            ChildList.Writable(s, c);
             while (k + 1 < c && key[cl[s + k + 1]] > size) { cl[s + k] = cl[s + k + 1]; k++; }
             while (k > 0 && key[cl[s + k - 1]] < size) { cl[s + k] = cl[s + k - 1]; k--; }
             cl[s + k] = v;
@@ -2085,8 +2571,7 @@ namespace Spacetide.Core
                 d.Files += dir ? _dirFiles[idSlot] : 1;
                 d.Dirs += dir ? _dirDirs[idSlot] + 1 : 0;
                 totals[p] = d;
-                Flags[id] |= NodeFlags.Deleted;
-                _hasDeleted = true;
+                Detach(id);
                 gone.Add(id);
             }
             int* cl = ChildList.Ptr;
@@ -2097,7 +2582,13 @@ namespace Spacetide.Core
                 for (int k = 0; k < c; k++)
                 {
                     int ch = cl[s + k];
-                    if (!gone.Contains(ch)) cl[s + kept++] = ch;
+                    if (gone.Contains(ch))
+                    {
+                        if (k == kept) ChildList.Writable(s + k, c - k);
+                        continue;
+                    }
+                    if (k != kept) cl[s + kept] = ch;
+                    kept++;
                 }
                 _dirChildCount[ps] = kept;
                 var d = kv.Value;
@@ -2126,12 +2617,19 @@ namespace Spacetide.Core
                     list.Add(v);
                 }
             var key = MetricArray;
+            int[] wide = null, spare = null;
             foreach (var kv in changed)
             {
                 if (kv.Value.Count == 1) { Reposition(kv.Value[0], key); continue; }
                 int qs = _dirIndex.DirSlotOf(kv.Key);
                 int s = _dirChildStart[qs], c = _dirChildCount[qs];
+                ChildList.Writable(s, c);
                 if (c < 2) continue;
+                if (c >= WideFolder)
+                {
+                    OrderWide(s, c, key, ref wide, ref spare);
+                    continue;
+                }
                 var keys = new long[c];
                 var items = new int[c];
                 for (int k = 0; k < c; k++)

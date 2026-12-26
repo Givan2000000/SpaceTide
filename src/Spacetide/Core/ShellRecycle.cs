@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -63,24 +65,26 @@ namespace Spacetide.Core
         {
             readonly string _path;
             readonly Action<string, bool> _completed;
-            readonly Func<string, bool> _verify;
+            readonly Func<string, bool, bool> _allowed;
             readonly Action<string, string> _failed;
             bool _refused;
 
-            internal Sink(string path, Action<string, bool> completed, Func<string, bool> verify, Action<string, string> failed)
+            internal Sink(string path, Action<string, bool> completed, Func<string, bool, bool> allowed, Action<string, string> failed)
             {
                 _path = path;
                 _completed = completed;
-                _verify = verify;
+                _allowed = allowed;
                 _failed = failed;
             }
 
             public void PostDeleteItem(uint flags, IntPtr item, int result, IntPtr recycledItem)
             {
+                const uint asksAgain = 0x00270003;   // COPYENGINE_S_USER_RETRY: the bin did not take it, PreDeleteItem comes again
+                if (_refused || (uint)result == asksAgain) return;
                 // Explorer may return COPYENGINE_S_DONT_PROCESS_CHILDREN after moving the whole item into the bin.
                 if (result >= 0 && recycledItem != IntPtr.Zero) _completed?.Invoke(_path, true);
                 else if (result == 0) _completed?.Invoke(_path, false);
-                else if (!_refused) _failed?.Invoke(_path, Failure(result));
+                else _failed(_path, Failure(result, _path));
             }
             public void StartOperations() { }
             public void FinishOperations(int result) { }
@@ -90,10 +94,12 @@ namespace Spacetide.Core
             public void PostMoveItem(uint flags, IntPtr item, IntPtr dest, IntPtr name, int result, IntPtr created) { }
             public void PreCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr name) { }
             public void PostCopyItem(uint flags, IntPtr item, IntPtr dest, IntPtr name, int result, IntPtr created) { }
-            // A changed duplicate stops this shell batch before Windows touches it.
+            // A refused item stops this shell batch before Windows touches it (any answer that lets the batch go on
+            // lets Windows delete the item too).
             public int PreDeleteItem(uint flags, IntPtr item)
             {
-                _refused = _verify != null && !_verify(_path);
+                const uint recycles = 0x80;   // TSF_DELETE_RECYCLE_IF_POSSIBLE; without it Windows would delete the item for good
+                _refused = !_allowed(_path, (flags & recycles) != 0);
                 return _refused ? unchecked((int)0x800704C7) : 0;
             }
             public void PreNewItem(uint flags, IntPtr dest, IntPtr name) { }
@@ -124,39 +130,137 @@ namespace Spacetide.Core
         }
 
         internal const string InUse = "This item is in use. Close the program using it and try again.";
+        internal const string NoBin = "Windows can't move this item to the Recycle Bin. It may be too large for it, or the drive has none. You can delete it permanently instead.";
+
+        internal const string TooLong = "Windows can't move this item to the Recycle Bin. Its path is too long for it. You can delete it permanently instead.";
+        internal const string Skipped = "Windows did not move it to the Recycle Bin and gave no reason. You can delete it permanently instead.";
+
+        internal const string OddName = "Windows can't recycle this item because its name ends in a dot or a space. It would refer to another item.";
+        internal const string OddInside = "Windows can't move this folder to the Recycle Bin. Something in it has a very long path, or a name that ends in a dot or a space. You can delete it permanently instead.";
+
+        /// <summary>The Recycle Bin does not take the item, however often it is asked: it can only be deleted permanently.</summary>
+        internal static bool OnlyForGood(string reason) => reason is NoBin or TooLong or Skipped or OddName or OddInside;
+
+        const int Longest = 259;   // the longest path the bin takes
+
+        static bool IsFixed(string root) => Native.GetDriveTypeW(root) == 3;
+
+        /// <summary>Why Windows was about to delete the item instead: as far as the item itself tells.</summary>
+        static string Why(string path, string root)
+        {
+            if (path.Length > Longest) return TooLong;
+            if (!IsFixed(root)) return NoBin;
+            const int enough = 100_000;
+            const string plain = @"\\?\";   // (names are read as they are)
+            try
+            {
+                if (Directory.Exists(path) && new DirectoryInfo(plain + path).EnumerateFileSystemInfos("*", SearchOption.AllDirectories).Take(enough)
+                        .Any(item => item.FullName.Length > plain.Length + Longest || NormalizesAway(item.Name))) return OddInside;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+            return NoBin;
+        }
 
         internal static string Failure(Exception ex) =>
             (ex is Win32Exception win && win.NativeErrorCode is 32 or 33) ||
-            (uint)ex.HResult is 0x80070020 or 0x80070021 ? InUse : ex.Message;
+            (uint)ex.HResult is 0x80070020 or 0x80070021 ? InUse : ex is COMException ? Failure(ex.HResult, null) : ex.Message;
 
-        static string Failure(int result) => (uint)result switch
+        // The shell's answers (COPYENGINE_E_ in sherrors.h) in words.
+        static string Failure(int result, string path) => (uint)result switch
         {
             0x80070020 or 0x80070021 or 0x80270027 or 0x80270028 => InUse,
-            < 0x80000000 => "Windows skipped this item.",
-            _ => Marshal.GetExceptionForHR(result, IntPtr.Zero)?.Message ?? "Windows could not recycle this item."
+            < 0x80000000 => Skipped,
+            0x80270035 or 0x80270036 or 0x80270037 or 0x8027003A => NoBin,
+            0x800704B0 => Skipped,   // a file called "nul" or "aux", which the shell takes for a device
+            0x8007007A => TooLong,   // a name as long as names get
+            // The folder is there, so what the shell did not find is in it.
+            0x80070002 or 0x80070003 or 0x800700CE or 0x8027001D or 0x8027001E or 0x80270023 or 0x80270024 or 0x80270038
+                when path != null && Directory.Exists(path) => OddInside,
+            0x80270002 or 0x80270021 or 0x80270022 or 0x8027003F => new Win32Exception(5).Message,
+            0x80270023 or 0x80270024 => new Win32Exception(2).Message,
+            >= 0x80070000 and <= 0x8007FFFF => new Win32Exception(result & 0xFFFF).Message,
+            _ => $"Windows answered 0x{result:X8}"
         };
 
-        internal static string Run(string[] paths, IntPtr owner, Action<string, bool> completed, Func<string, bool> verify = null,
-            bool recycleOnly = true, Action<string, string> failed = null, CancellationToken stop = default)
+        /// <summary>What the bin of one drive turned down: after a few, items like them are not asked about one by one.</summary>
+        sealed class Refusals
         {
-            string error = null;
-            void RunOnSta()
+            const int Enough = 3;
+            const long Small = 1 << 20;   // (no bin is too small for these)
+            int _any, _large;
+            long _smallest = long.MaxValue;   // of the large ones
+            internal bool Took;               // it has a bin
+
+            /// <summary>On a fixed drive only files count, and large ones only for others at least as large: anything else can be turned
+            /// down for itself, and a drive mounted in a folder is not the one its path begins with.</summary>
+            internal void Add(string path, string kind)
             {
-                // A failed PreDeleteItem cancels every outstanding operation. Resume only after our own
-                // validation refused one item, never after Stop or a cancellation from the Windows dialog.
-                if (failed == null) { Batch(paths, null); return; }
-                var pending = new HashSet<string>(StringComparer.Ordinal);
-                for (int first = 0; first < paths.Length && error == null && !stop.IsCancellationRequested;)
-                {
-                    int end = first + Math.Min(128, paths.Length - first);
-                    while (first < end) pending.Add(paths[first++]);
-                    while (pending.Count > 0 && Batch(new List<string>(pending), pending)) { }
-                }
+                if (path.Length > Longest || !IsFixed(kind)) { _any++; return; }
+                if (Size(path) is not (>= 0 and long size) || !string.Equals(VolumeInfo.GetVolumeRoot(path), kind, StringComparison.OrdinalIgnoreCase)) return;
+                if (size < Small) { _any++; return; }
+                _large++;
+                _smallest = Math.Min(_smallest, size);
             }
 
-            bool Batch(IEnumerable<string> batch, HashSet<string> pending)
+            internal bool Covers(string path) => !Took && _any >= Enough || _large >= Enough && Size(path) >= _smallest;
+
+            static long Size(string path)
+            {
+                try { return new FileInfo(path) is { Exists: true } file ? file.Length : -1; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return -1; }
+            }
+        }
+
+        internal static string Run(string[] paths, IntPtr owner, Action<string, bool> completed, Func<string, bool> verify = null,
+            Action<string, string> failed = null, CancellationToken stop = default)
+        {
+            string error = null;
+            var turnedDown = new Dictionary<string, Refusals>(StringComparer.OrdinalIgnoreCase);
+            void RunOnSta()
+            {
+                if (failed == null) { Batch(paths, null); return; }
+                const int most = 128;
+                var ordered = paths.OrderBy(path => path.Length > Longest).ToArray();   // those too long for the bin do not hold up the others
+                for (int first = 0; first < ordered.Length; first += most)
+                    Take(new ArraySegment<string>(ordered, first, Math.Min(most, ordered.Length - first)));
+            }
+
+            // A failed PreDeleteItem cancels every outstanding operation. Resume only after our own
+            // validation refused an item, never after Stop or a cancellation from the Windows dialog.
+            // One item the bin cannot take has Windows delete its whole batch for good, so the rest is halved until it is alone.
+            void Take(IEnumerable<string> items)
+            {
+                if (error != null || stop.IsCancellationRequested) return;
+                var batch = new List<string>();
+                var pending = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string path in items)
+                    if (turnedDown.TryGetValue(Kind(path), out var before) && before.Covers(path)) failed(path, path.Length > Longest ? TooLong : NoBin);
+                    else if (pending.Add(path)) batch.Add(path);
+                if (batch.Count == 0 || !Batch(batch, pending)) return;
+                var left = batch.FindAll(pending.Contains);
+                int half = left.Count / 2;
+                if (half > 0) Take(left.GetRange(0, half));
+                if (left.Count > 0) Take(left.GetRange(half, left.Count - half));
+            }
+
+            // Its drive or share, and apart from the others a path too long for the bin.  (Not Path.GetPathRoot: it fails on some names.)
+            static string Kind(string path)
+            {
+                int end = path.StartsWith(@"\\", StringComparison.Ordinal) ? path.IndexOf('\\', path.IndexOf('\\', 2) + 1) : path.IndexOf('\\');
+                return (path.Length > Longest ? "long " : "") + path.Substring(0, end + 1);
+            }
+
+            Refusals Of(string path)
+            {
+                string kind = Kind(path);
+                if (!turnedDown.TryGetValue(kind, out var its)) turnedDown[kind] = its = new Refusals();
+                return its;
+            }
+
+            bool Batch(ICollection<string> batch, HashSet<string> pending)
             {
                 bool rejected = false, itemError = false;
+                string offered = null;   // the last one Windows was going to put into the bin
                 void Fail(string path, string reason)
                 {
                     if (pending == null) { error ??= path + "\n" + reason; return; }
@@ -164,9 +268,19 @@ namespace Spacetide.Core
                     itemError = true;
                     failed(path, reason);
                 }
-                bool Check(string path)
+                bool Check(string path, bool recycles)
                 {
                     if (stop.IsCancellationRequested || rejected) return false;
+                    if (!recycles)
+                    {
+                        rejected = true;
+                        // Windows decides for the whole batch, so any of them can be the reason; or for one it has just tried
+                        if (batch.Count > 1 && path != offered && pending != null) return false;
+                        Of(path).Add(path, Kind(path));
+                        Fail(path, Why(path, Kind(path)));
+                        return false;
+                    }
+                    offered = path;
                     try { return (verify == null || verify(path)) && !stop.IsCancellationRequested; }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested) { return false; }
                     catch (Exception ex)
@@ -179,6 +293,7 @@ namespace Spacetide.Core
                 void Done(string path, bool recycled)
                 {
                     pending?.Remove(path);
+                    if (recycled) Of(path).Took = true;
                     completed?.Invoke(path, recycled);
                 }
                 IFileOperation operation = null;
@@ -186,17 +301,17 @@ namespace Spacetide.Core
                 {
                     operation = (IFileOperation)new FileOperation();
                     operation.SetOwnerWindow(owner);
-                    // Keep the warning for permanent disposal and exclude HTML companion folders.
+                    // Only into the bin, and without HTML companion folders. Windows need not ask about deleting
+                    // for good (0x4000): that is never done here.
                     // With our own error report, let Windows continue past each sharing violation.
                     const uint noErrorUi = 0x400, silent = 4;
-                    operation.SetOperationFlags(0x40 | 0x10 | 0x2000 | 0x4000 | (recycleOnly ? 0x80000u : 0) |
-                        (failed == null ? 0 : noErrorUi | silent));
+                    operation.SetOperationFlags(0x40 | 0x10 | 0x2000 | 0x80000 | (failed == null ? 0 : noErrorUi | silent));
                     var iid = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
                     foreach (string path in batch)
                     {
                         if (NormalizesAway(path))
                         {
-                            Fail(path, "Windows can't recycle this item because its name ends in a dot or a space. It would refer to another item.");
+                            Fail(path, OddName);
                             continue;
                         }
                         try
@@ -204,13 +319,11 @@ namespace Spacetide.Core
                             SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out IntPtr item);
                             try
                             {
-                                var sink = failed != null ? new Sink(path, Done, Check, Fail) :
-                                    completed == null && verify == null ? null : new Sink(path, completed, verify, null);
-                                operation.DeleteItem(item, sink);
+                                operation.DeleteItem(item, new Sink(path, Done, Check, Fail));
                             }
                             finally { Marshal.Release(item); }
                         }
-                        catch (Exception ex) { Fail(path, Failure(ex)); }
+                        catch (Exception ex) { Fail(path, Failure(ex.HResult, path)); }
                     }
                     if (pending?.Count == 0 || stop.IsCancellationRequested) return false;
                     operation.PerformOperations();
@@ -222,7 +335,7 @@ namespace Spacetide.Core
                             foreach (string path in new List<string>(pending)) Fail(path, "Windows did not confirm this item was recycled.");
                     }
                 }
-                catch (Exception ex) { if (!rejected) error ??= Failure(ex); }
+                catch (Exception ex) { if (!rejected && !stop.IsCancellationRequested) error ??= Failure(ex); }
                 finally { if (operation != null) Marshal.ReleaseComObject(operation); }
                 return rejected && !stop.IsCancellationRequested;
             }

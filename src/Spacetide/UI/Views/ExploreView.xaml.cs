@@ -17,7 +17,7 @@ namespace Spacetide.UI.Views
     /// <summary>How much room Explore's chart has: its card on the page, the whole window, or the whole screen.</summary>
     public enum ChartRoom { Page, Window, Screen }
 
-    public partial class ExploreView : UserControl, IDetachable, IThemeAware
+    public partial class ExploreView : UserControl, IDetachable, IThemeAware, IPageBar, IPageMenu
     {
         readonly TreeRowList _rows = new TreeRowList();
         bool _suppress;
@@ -31,12 +31,7 @@ namespace Spacetide.UI.Views
         // the scan through Explore's filters, when any are on (AppState's own otherwise)
         static ExploreScope S => ExploreScope.I;
 
-        /// <summary>Raised when the user asks to look for duplicates inside a folder.</summary>
-        public event Action<int> FindDuplicatesRequested;
 
-        /// <summary>Raised when the user asks for the largest files inside a folder.</summary>
-        public event Action<int> LargestFilesRequested;
-        public event Action<int> FileTypesRequested;
 
         // Files need neither a folder chevron nor the treemap zoom outline.
         sealed class TreeCells : DataTemplateSelector
@@ -70,31 +65,31 @@ namespace Spacetide.UI.Views
             _charts = new IFolderChart[] { Sunburst, Treemap, Icicle, Bars, Bubbles, Flow, Squares, Scatter, Cloud, Timeline, Sizes, Kinds, FolderMap, Pie, Pie3D };
             ApplyMainDisplays();
             BuildChartShortcuts();
-            TreeDisplay.More.MinHeight = 28;
-            TreeDisplay.More.Padding = V.Space(9, 0, 9, 2);
-            TreeDisplay.More.Margin = V.Space(0, 2, 8, 2);
-            TreeDisplay.FillMenu = items => AddDisplayChoices(items, false);
-            UpdateTreeSummary();
-            AddFilterChip();
+            ButtonMenu.Under(ColumnsButton, ColumnsMenu);
+            ButtonMenu.Under(DepthButton, DepthMenu, CancelDepth);
+            ListenToFilters();
+            InitFiles();
             _ready = true;
             TreeList.Visibility = Visibility.Collapsed;
             Loaded += ShowFirstLayout;
             _columns = new GridColumns(TreeList, "explore")
-                .Add(NameColumn, "name", min: 156, max: 300, pad: 74, texts: () => _rows.Rows.Select(r => r.Name),
-                    extraPad: () => S.Tree?.LiveSession != null && (DriveList || !S.Tree.IsSet) ? 88 :
-                        _rows.HasDetails ? (DriveList ? 44 : 28) : 0)
+                // (a location's scan is told in the bar's column, LiveSizeShare: the names need no more room while it scans)
+                .Add(NameColumn, "name", min: 190, least: 150, max: 300, pad: 80, texts: () => _rows.Rows.Select(r => r.Name),
+                    extraPad: () => (_rows.HasDetails ? (DriveList ? 44 : 28) : 0) + (Settings.Current.BoldFolderPercent > 0 ? 14 : 0))
                 .Add(BarColumn, "bar", min: 88)
                 .Add(SizeColumn, "size", max: 240, texts: () => DriveList ? new[] {
                     Settings.Current.ExploreMeasure == TreeMeasure.Files ? Format.Count(int.MaxValue) :
-                    Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? "100%" : Format.Bytes(long.MaxValue) }
+                    Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Format.Percent(1) : Format.Bytes(long.MaxValue) }
                     : _rows.Rows.Select(r => r.SizeText), semiBold: true)
                 .Add(PercentColumn, "totalPercent")
                 .Add(ParentShareColumn, "ofFolder", min: 70)
                 .Add(FilesColumn, "files", max: 110, texts: () => DriveList ? new[] { Format.Count(int.MaxValue) } : _rows.Rows.Select(r => r.FilesText))
-                .Add(ChangedColumn, "changed", max: 170, texts: () => DriveList ? new[] { Settings.Current.FileDates == FileDateStyle.Relative
-                    ? "11 months ago" : Settings.Current.LastChange(DateTime.Now.ToFileTimeUtc()) } : _rows.Rows.Select(r => r.ModifiedText))
-                .Add(RecentColumn, "recent", max: 110, texts: () => DriveList ? new[] { Format.Bytes(long.MaxValue) } : _rows.Rows.Select(r => r.RecentText));
+                .Add(ChangedColumn, "changed", max: 212, texts: LongestChanges)
+                .Add(RecentColumn, "recent", max: 110, texts: () => DriveList ? new[] { Format.Bytes(long.MaxValue) } : _rows.Rows.Select(r => r.RecentText))
+                .Fill(NameColumn, BarColumn);
+            _columns.NameRoom = 240;
             // a click on a header sorts each folder's contents by that column (the charts stay largest first)
+            TreeList.SetValue(ItemMenu.PickedProperty, new Func<(FileTree, IList<int>)>(() => _rows.Tree is { } tree && tree == S.Tree ? (tree, SelectedNodes(tree)) : default));
             _sort = new HeaderSort(TreeList, (key, descending) =>
             {
                 Settings.Current.ExploreSort = key;
@@ -116,19 +111,27 @@ namespace Spacetide.UI.Views
             if (_sort.HasKey(settings.ExploreSort)) _sort.Set(settings.ExploreSort, settings.ExploreDescending);
             else ResetTreeSort();
             foreach (var chart in _charts) Listen(chart);
+            RowOnChart.Follow(TreeList, row => row is TreeRow { ScanStatus: null } item ? item.Node : -1, PointAt);
             S.TreeChanged += OnTreeChanged;
             S.FolderChanged += OnFolderChanged;
             S.SelectionChanged += OnSelectionChanged;
             S.DataChanged += OnDataChanged;
             S.AppsChanged += OnAppsChanged;
+            FolderKinds.Ready += OnKindsReady;
             Body.SizeChanged += (s, e) => FitPaneMinimums();
             HeightSplitter.SizeChanged += (s, e) => { if (e.HeightChanged) FitPaneMinimums(); };
             Splitter.SizeChanged += (s, e) => { if (e.WidthChanged) FitPaneMinimums(); };
-            SizeChangedEventHandler fitLegendWidth = (s, e) => { if (e.WidthChanged) FitLegend(); };
-            ChartFooter.SizeChanged += fitLegendWidth;
-            ChartActions.SizeChanged += fitLegendWidth;
-            ChartCard.SizeChanged += (s, e) => FitChartFooter();
-            ChartTools.SizeChanged += (s, e) => { if (e.WidthChanged) FitToolbar(); };
+            GuideArea.Placed += () => ChartGrip.Margin = GuideArea.Taken;   // (the guide has a handle of its own)
+            ChartBody.SizeChanged += (s, e) =>
+            {
+                FitToolbar();
+                PlaceFigures();
+            };
+            IsVisibleChanged += (s, e) =>   // what changed while another page was on screen
+            {
+                if (IsVisible && _fittedUnseen) FitToolbar();
+                FollowSearch();
+            };
             ChartSplit.SizeChanged += ChartSplit_SizeChanged;
             ApplyToolbarMode();
             ApplyPaneLayout();
@@ -153,6 +156,7 @@ namespace Spacetide.UI.Views
                 Body.Visibility = Visibility.Visible;
                 await Dispatcher.Yield(DispatcherPriority.Background);
             }
+            _columns.FitAhead(FolderPane.ActualWidth, FolderPane.ActualHeight);
             TreeList.Visibility = Visibility.Visible;
             if (TreeList.SelectedItem != null) TreeList.ScrollIntoView(TreeList.SelectedItem);
         }
@@ -162,99 +166,76 @@ namespace Spacetide.UI.Views
 
         void ApplyToolbarMode()
         {
-            Switches.Visibility = ExportBtn.Visibility = Settings.Current.Simple ? Visibility.Collapsed : Visibility.Visible;
+            Switches.Visibility = Settings.Current.Simple ? Visibility.Collapsed : Visibility.Visible;
             UpdateChartHeader();
             FitLegend();
         }
+
+        /// <summary>What fills each folder is worked out (on another thread): its rows take their colours.</summary>
+        void OnKindsReady(FileTree tree) => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (S.Tree != tree) return;
+            foreach (var row in _rows.Rows.Realized) row.RefreshKind();
+            Pinned.Refresh();
+            UpdateFullInfo();
+            if (_charts[(int)_kind].Mode == ColorMode.Type) BuildLegend();
+        }));
 
         internal void UpdateScanStates() => _rows.UpdateScanStates();
 
         // A scan replaces these rows repeatedly. Size the columns for their units, independently of which drive is ready.
         static bool DriveList => S.Tree?.IsSet == true && S.ExploreRoot == S.Tree.Root;
 
-        bool CompactToolbar => ChartCard.ActualWidth < 640;
-        void FitToolbar(bool settled = false)
+        /// <summary>What the row over the chart needs without the legend, as it was fitted last.</summary>
+        double _toolsWidth;
+        bool _fittedUnseen;   // (the words of a button cannot be measured before it is on screen)
+
+        /// <summary>
+        /// The row over the chart gives way in steps as the chart gets narrower: the names of the shortcuts, the word before
+        /// the colours, the shortcuts themselves (the menu after them has them all), the colours and the full screen button
+        /// (both are in the chart's settings too).  What is left over is the legend's.
+        /// </summary>
+        void FitToolbar()
         {
             if (MainHeading.Visibility == Visibility.Visible)
             {
                 if (_fullScreenPanel == null) FitPanelPicker(_mainPicker, _kind);
+                FitLegend();
                 return;
             }
-            bool compact = CompactToolbar;
-            bool overflow = ChartCard.ActualWidth < 465;
-            ColourPicker.Caption = ChartCard.ActualWidth < 310 || !overflow && ChartCard.ActualWidth < 535 ? "" : Words.Get("Color");
-            NamesToggle.Visibility = FullToggle.Visibility = ChartToolDivider.Visibility =
-                overflow ? Visibility.Collapsed : Visibility.Visible;
-            ChartCaption.Visibility = ChartCard.ActualWidth >= 680 ? Visibility.Visible : Visibility.Collapsed;
-            ChartShortcuts.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            ColourPicker.Visibility = _kind != ChartKind.FolderMap ? Visibility.Visible : Visibility.Collapsed;
-            UpdateChartButton();
-            // Reserve Add and Close before fitting the optional controls. The settings menu carries all of them.
-            _freeSpaceInMenu = overflow;
-            AddChartBtn.Visibility = _room == ChartRoom.Screen ? Visibility.Collapsed : Visibility.Visible;
-            AddChartBtn.Content = Words.Get("Add chart");
-            UpdateFreeSpaceToggle();
-            if (Switches.Visibility != Visibility.Visible || ChartTools.ActualWidth <= 0) return;
-            var any = new Size(double.PositiveInfinity, double.PositiveInfinity);
             double room = ChartTools.ActualWidth;
-            if (LeaveFullBtn.Visibility == Visibility.Visible)
+            _fittedUnseen = !IsVisible;
+            for (int step = 0; ; step++)
             {
-                LeaveFullBtn.Measure(any);
-                room -= LeaveFullBtn.DesiredSize.Width;
+                NameShortcuts(step < 1);
+                ChartShortcuts.Visibility = step < 3 ? Visibility.Visible : Visibility.Collapsed;
+                UpdateChartButton(alone: step >= 3);
+                if (step >= 6) ChartMenuName.Visibility = Visibility.Collapsed;
+                MapZoom.ShowWords(ZoomOutBtn, step < 2);
+                ColourPicker.Caption = step < 2 ? Words.Get("Color by") : "";
+                ColourPicker.Visibility = step < 4 && _kind != ChartKind.FolderMap ? Visibility.Visible : Visibility.Collapsed;
+                FullButton.Visibility = step < 5 && _room == ChartRoom.Page ? Visibility.Visible : Visibility.Collapsed;
+                AddChartBtn.Visibility = _room == ChartRoom.Screen ? Visibility.Collapsed : Visibility.Visible;
+                if (step == 6 || room <= 0 || ToolsNeed() <= room) break;
             }
-            if (CloseChartBtn.Visibility == Visibility.Visible)
-            {
-                CloseChartBtn.Measure(any);
-                room -= CloseChartBtn.DesiredSize.Width;
-            }
-            // Once it fits, the remaining controls can stay without another measure.
-            bool fitted = false;
-            bool Fits()
-            {
-                if (fitted) return true;
-                AddChartBtn.Measure(any);
-                double need = AddChartBtn.DesiredSize.Width;
-                foreach (UIElement item in Switches.Children)
-                    if (item.Visibility == Visibility.Visible)
-                    {
-                        // measured afresh: a part that changed inside it (the name of the chosen chart) is not
-                        // measured again through an element that did not
-                        InvalidateMeasures(item);
-                        item.Measure(any);
-                        need += item.DesiredSize.Width;
-                    }
-                return fitted = need <= room;
-            }
-            if (ChartCaption.Visibility == Visibility.Visible && !Fits()) ChartCaption.Visibility = Visibility.Collapsed;
-            if (ColourPicker.Visibility == Visibility.Visible && ColourPicker.Caption != "" && !Fits()) ColourPicker.Caption = "";
-            if (FreeSpaceHost.Visibility == Visibility.Visible && !Fits())
-            {
-                _freeSpaceInMenu = true;
-                UpdateFreeSpaceToggle();
-            }
-            if (ColourPicker.Visibility == Visibility.Visible && !Fits()) ColourPicker.Visibility = Visibility.Collapsed;
-            if (!overflow && !Fits()) FullToggle.Visibility = Visibility.Collapsed;
-            if (!overflow && !Fits()) NamesToggle.Visibility = ChartToolDivider.Visibility = Visibility.Collapsed;
-            if (!Fits())
-            {
-                AddChartBtn.Content = "";
-                if (!Fits()) ChartMenuName.Visibility = Visibility.Collapsed;
-            }
-            // A control first shown just now can come out a few pixels wider once drawn: if
-            // the row then breaks in two, it is fitted once more with the drawn sizes.
-            if (settled || _refitQueued) return;
-            _refitQueued = true;
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                _refitQueued = false;
-                double line = 0;
-                foreach (UIElement item in Switches.Children)
-                    if (item.Visibility == Visibility.Visible) line = Math.Max(line, item.DesiredSize.Height);
-                if (Switches.ActualHeight > line + 0.5) FitToolbar(settled: true);
-            }), DispatcherPriority.Loaded);
+            FitLegend();
         }
 
-        bool _refitQueued;
+        double ToolsNeed()
+        {
+            var any = new Size(double.PositiveInfinity, double.PositiveInfinity);
+            _toolsWidth = 0;
+            foreach (UIElement item in ChartTools.Children)
+            {
+                if (item == LegendArea || item.Visibility != Visibility.Visible) continue;
+                // measured afresh: a part that changed inside it (the name of the chosen chart) is not measured again
+                // through an element that did not
+                InvalidateMeasures(item);
+                item.Measure(any);
+                _toolsWidth += item.DesiredSize.Width;
+            }
+            return _toolsWidth;
+        }
 
         static void InvalidateMeasures(DependencyObject element)
         {
@@ -262,19 +243,16 @@ namespace Spacetide.UI.Views
             for (int i = 0, n = VisualTreeHelper.GetChildrenCount(element); i < n; i++) InvalidateMeasures(VisualTreeHelper.GetChild(element, i));
         }
 
-        bool _freeSpaceInMenu;
-
-        void UpdateChartButton()
+        /// <summary>The menu after the shortcuts: all charts, or the one on show where no shortcut is there to say it.</summary>
+        void UpdateChartButton(bool alone)
         {
             var chart = Charts.Of(_kind);
-            bool more = !IsShortcut(_kind);
-            bool showName = CompactToolbar || more;
-            ChartMenuName.Text = chart.Name;
-            ChartMenuName.Visibility = showName ? Visibility.Visible : Visibility.Collapsed;
-            ViewMore.IsChecked = showName;
-            System.Windows.Automation.AutomationProperties.SetName(ViewMore, "Choose chart. Current chart: " + chart.Name);
-            ViewMoreIcon.Data = Visuals.Icon(chart.Icon);
-            ViewMoreIcon.Visibility = showName ? Visibility.Visible : Visibility.Collapsed;
+            bool current = alone || !IsShortcut(_kind);
+            ChartMenuName.Text = current ? chart.Name : string.Format(Words.Get("All {0} charts"), Charts.All.Length);
+            ChartMenuName.Visibility = Visibility.Visible;
+            ViewMore.IsChecked = current;
+            System.Windows.Automation.AutomationProperties.SetName(ViewMore, string.Format(Words.Get("Choose chart. Current chart: {0}"), chart.Name));
+            ViewMoreIcon.Data = Visuals.Icon(current ? chart.Icon : "IcShapes");
             ViewMore.ToolTip = Words.Get("Choose a chart or arrange shortcuts (C shows the next chart)");
         }
 
@@ -303,7 +281,6 @@ namespace Spacetide.UI.Views
             Treemap.Refresh();
             foreach (var panel in _panels)
                 if (panel.Kind == ChartKind.Treemap) panel.Chart.Refresh();
-            UpdateFreeSpaceToggle();
             if (_kind == ChartKind.Treemap) BuildLegend();
         }
 
@@ -314,6 +291,8 @@ namespace Spacetide.UI.Views
             S.SelectionChanged -= OnSelectionChanged;
             S.DataChanged -= OnDataChanged;
             S.AppsChanged -= OnAppsChanged;
+            FolderKinds.Ready -= OnKindsReady;
+            DetachSearch();
             _rows.CancelDepth();
             _columns.Detach();
         }
@@ -339,36 +318,45 @@ namespace Spacetide.UI.Views
                 Legend.Children.Clear();
             }
             _suppress = true;
+            int beside = Beside(t);
+            var place = HoldPlace(t, beside);
             _treeVersion = t?.Version ?? -1;
             _treeMetric = t?.Metric ?? SizeMetric.OnDisk;
             SyncMeasure();
-            _rows.Reset(t, ListRoot);
-            _listLocation = S.ExploreRoot;
+            _rows.Reset(t, S.ExploreRoot);
+            ShowLocation();
+            place();
             _suppress = false;
+            if (beside >= 0) S.Select(beside);
             if (_rows.LiveDepth is int depth) _ = ChangeDepth(depth, restoreLive: true);
             UpdateColumnHeaders();
             _columns.ContentChanged();
+            FollowSearch();
+            ShowPanes();
+            Pinned.Refresh();
         }
 
         void ShowEmptyState(bool empty)
         {
-            if (empty) { Locations.SetTarget(null); Crumbs.Children.Clear(); SetRoom(ChartRoom.Page); }   // no scan, no chart to fill the window with
-            Toolbar.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            if (empty) { Locations.SetTarget(null); BuildCrumbs(); SetRoom(ChartRoom.Page); }   // no scan, no chart to fill the window with
+            Strip.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             Body.Visibility = empty || _firstLayout ? Visibility.Collapsed : Visibility.Visible;
             Empty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             if (empty && Empty.Content == null && Application.Current.MainWindow is MainWindow main)
-                Empty.Content = V.NeedScan(main, Words.Get("Nothing scanned yet"), Words.Get("Scan a drive or folder to explore its files by size."), "explore");
+                Empty.Content = V.NeedScan(main, "IcTreemap", Words.Get("Nothing scanned yet"), Words.Get("Scan a drive or folder to explore its files by size."), "explore");
         }
 
         void UpdateColumnHeaders()
         {
             var t = S.Tree;
-            BarColumn.Header = Settings.Current.ExploreMeasure == TreeMeasure.Files ? Words.Get("File Proportion") : Words.Get("Size Proportion");
+            BarColumn.Header = ScanningLocations && ShareBars.BehindRows ? Words.Get("Status") : Settings.Current.ExploreMeasure == TreeMeasure.Files ? Words.Get("File proportion") : Words.Get("Size proportion");
             SizeColumn.Header = Settings.Current.ExploreMeasure == TreeMeasure.Files ? Words.Get("File count") :
                 Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Words.Get("% of parent") :
                 t != null && t.Metric == SizeMetric.Logical ? Words.Get("Size") : Words.Get("On disk");
-            RecentColumn.Header = t == null ? Words.Get("Recent writes") : "Last " + t.RecentDays + " days";
-            ApplyColumns();   // the measure may now show what another column did
+            RecentColumn.Header = t == null ? Words.Get("Recent writes") : string.Format(Words.Get("Changed in {0} days"), t.RecentDays);
+            _columns?.Least(NameColumn, ScanningLocations ? 118 : 150);   // ("C:\\" needs less than a folder's name, and how its scan goes stands beside it)
+            ApplyColumns();   // the measure may now show what another column did, and the order goes by
+            if (_sort != null && TwinOfMeasure(_sort.Key == "parentShare" ? "ofFolder" : _sort.Key)) _sort.Set("size", _sort.Descending);
             _sort?.UpdateHeaders();
         }
 
@@ -376,31 +364,37 @@ namespace Spacetide.UI.Views
 
         /// <summary>
         /// How a folder's children are put in order for a column; null for the scan's own order (largest first).
-        /// The sort keys are read once per folder, so even a folder with 100,000 entries sorts in a moment.
+        /// The sort keys are read once per folder, so even a folder with 100,000 entries sorts in a moment.  Entries that
+        /// are alike in the column stay in the scan's order, both ways round: a refresh moves none of them about.
         /// </summary>
-        Action<FileTree, int[]> SortOrder(string key, bool descending)
+        internal Action<FileTree, int[]> SortOrder(string key, bool descending)
         {
             if (key == "share" || key == "totalShare" || key == "parentShare") key = "size"; // siblings have the same denominators
             if (key == "size" && Settings.Current.ExploreMeasure == TreeMeasure.Files) key = "fileCount";
             if (key == "size" && descending) return null;
             return (t, a) =>
             {
+                if (a.Length < 2) return;
+                int[] sorted;
                 if (key == "name")
                 {
                     var names = new string[a.Length];
                     for (int i = 0; i < a.Length; i++) names[i] = a[i] < 0 ? _rows.SortDetails.Get(a[i]).Name : t.GetName(a[i]);
-                    ParallelSort.Sort(names, a, StringComparer.CurrentCultureIgnoreCase);   // a folder of 100,000 on all cores
+                    sorted = ParallelSort.SortBy(a, names, StringComparer.CurrentCultureIgnoreCase, descending);
                 }
                 else if (key == "type" || key == "app")
                 {
                     // A to Z, and the entries without one (folders, or folders that are no app's) after them
                     var names = new string[a.Length];
+                    // (each kind's name as the column shows it, looked up once rather than once per entry)
+                    var kinds = new string[(int)FileCategory.Folder + 1];
+                    for (int k = 0; k < kinds.Length; k++) kinds[k] = TreeRow.KindText((FileCategory)k);
                     for (int i = 0; i < a.Length; i++)
                     {
                         int n = a[i];
-                        names[i] = n < 0 ? "" : key == "app" ? S.Apps.ForNode(n)?.Name ?? "" : t.IsDir(n) ? "" : FileTypes.Name(FileTypes.Of(t, n));
+                        names[i] = n < 0 ? "" : key == "app" ? S.Apps.ForNode(n)?.Name ?? "" : t.IsDir(n) ? "" : kinds[(int)FileTypes.Of(t, n)];
                     }
-                    ParallelSort.Sort(names, a, NamedFirst);
+                    sorted = ParallelSort.SortBy(a, names, NamedFirst, descending);
                 }
                 else
                 {
@@ -417,9 +411,9 @@ namespace Spacetide.UI.Views
                             key == "disk" ? _rows.SortDetails?.Bytes(n) ?? t.Alloc[n] : key == "logical" ? t.Size[n] :
                             key == "folders" ? t.Dirs[n] : _rows.SortDetails?.Bytes(n) ?? t.MetricOf(n);
                     }
-                    Array.Sort(k, a);
+                    sorted = ParallelSort.SortBy(a, k, Comparer<long>.Default, descending);
                 }
-                if (descending) Array.Reverse(a);
+                if (sorted != a) Array.Copy(sorted, a, a.Length);
             };
         }
 
@@ -429,7 +423,7 @@ namespace Spacetide.UI.Views
             if (t == null) return;
             int f = S.Folder;
             UpdateZoomMarker();
-            FollowListRoot(t);
+            if (FollowListRoot()) ShowLocation();
             // Hidden charts bind to the current folder on selection. Never retain the old scan in them.
             if (_kind != ChartKind.Treemap && Treemap.HasData) Treemap.SetData(null, -1);
             GiveFolder(_charts[(int)_kind], t, f);
@@ -437,18 +431,32 @@ namespace Spacetide.UI.Views
             BuildCrumbs();
             BuildLegend();
             SyncList(folderChanged: true);
+            FollowSearch();
             UpdateFullInfo();
         }
 
-        static void GiveFolder(IFolderChart chart, FileTree t, int folder)
+        void GiveFolder(IFolderChart chart, FileTree t, int folder)
         {
-            if (chart is TreemapChart map) map.Scanning = t.LiveSession != null;
+            if (chart is TreemapChart map)
+            {
+                map.Scanning = t.LiveSession != null;
+                map.Light(_lit, refresh: false);
+            }
             chart.SetData(t, folder);
+        }
+
+        /// <summary>The row under the mouse, outlined on every chart on show.</summary>
+        void PointAt(int node)
+        {
+            RowOnChart.Outline(_charts[(int)_kind], S.Tree, S.Folder, node);
+            foreach (var panel in _panels) RowOnChart.Outline(panel.Chart, S.Tree, S.Folder, node);
         }
 
         void OnSelectionChanged()
         {
             if (!_steppingSelection) _reselectChildren.Clear();
+            if (Searching && !_choosing) _results.List.Pick(0, -1);   // something in the charts was chosen instead
+            _chartChose = Searching && !_choosing;
             UpdateFullInfo();
             _charts[(int)_kind].SetHighlight(S.Selected);
             foreach (var panel in _panels) panel.Chart.SetHighlight(S.Selected);
@@ -456,6 +464,64 @@ namespace Spacetide.UI.Views
             // a key in the list moves on from the row it chose, at once; what the charts choose is shown once they are drawn
             if (TreeList.IsKeyboardFocusWithin) RevealAndSelect(S.Selected);
             else SyncList(folderChanged: false);
+        }
+
+        /// <summary>
+        /// The row that takes the place of the one chosen where that one is gone (deleted, or not in this newer scan): the next
+        /// one beside it, else the one before, else its folder.  -1 while the chosen one is still there, and after a scan's
+        /// first results: what was pasted meanwhile is in none of its lists yet and is chosen again once it is read.
+        /// </summary>
+        int Beside(FileTree t)
+        {
+            const int most = 2000;   // (rows looked at to each side)
+            var rows = _rows.Rows;
+            var old = _rows.Tree;
+            int at = TreeList.SelectedIndex;
+            if (at <= 0 || at >= rows.Count || old == null || t == null || old.Target != t.Target || old.LiveSession != null || rows.NodeAt(at) < 0 || Now(at) >= 0) return -1;
+            int depth = rows.DepthAt(at);
+            for (int step = 1; step >= -1; step -= 2)
+                for (int i = at + step; i > 0 && i < rows.Count && Math.Abs(i - at) < most && rows.DepthAt(i) >= depth; i += step)
+                    if (rows.DepthAt(i) == depth && Now(i) is int there and >= 0) return there;
+            for (int i = at - 1; i >= 0; i--)
+                if (rows.DepthAt(i) < depth) { if (Now(i) is int there and >= 0) return there; depth = rows.DepthAt(i); }
+            return -1;
+
+            int Now(int row) => NowIn(t, row);
+        }
+
+        /// <summary>What a row of the list is in this scan, a newer one of the same place or the same; -1 where it is gone.</summary>
+        int NowIn(FileTree t, int row)
+        {
+            var old = _rows.Tree;
+            int node = _rows.Rows.NodeAt(row);
+            return node < 0 ? -1 : old != t ? AppState.I.Find(t, old.GetPath(node)) : t.IsAlive(node) ? node : -1;
+        }
+
+        int _heldChoice = -1;   // chosen before the rows were made anew and still: nobody asked to be taken to it
+
+        /// <summary>
+        /// Call it before the rows are made anew for the same place (a refresh, something deleted), and what it returns after: the row
+        /// chosen, where it is in sight, else the first one in sight that is still there, then stands where it stood.
+        /// </summary>
+        Action HoldPlace(FileTree t, int beside)
+        {
+            var rows = _rows.Rows;
+            var old = _rows.Tree;
+            var scroll = GridColumns.ScrollOf(TreeList);
+            _heldChoice = -1;
+            if (scroll == null || rows.Count == 0 || old == null || t == null || old.Target != t.Target) return () => { };
+            double row = LazyRows.RowIn(scroll, rows.Count), was = scroll.VerticalOffset;
+            if (row <= 0) return () => { };
+            int top = Math.Min((int)Math.Ceiling(was / row - 0.01), rows.Count - 1), end = Math.Min(rows.Count, (int)((was + scroll.ViewportHeight) / row)), chosen = TreeList.SelectedIndex;
+            _heldChoice = chosen >= 0 ? NowIn(t, chosen) : -1;
+            if (_heldChoice < 0) _heldChoice = beside;
+            int held = chosen >= top && chosen < end ? _heldChoice : -1, at = chosen;
+            for (int i = top; held < 0 && i < end; i++) held = NowIn(t, at = i);
+            return () =>
+            {
+                if (held >= 0 && _rows.Find(held) is TreeRow now) scroll.ScrollToVerticalOffset(Math.Max(0, was + (_rows.Rows.IndexOf(now) - at) * row));
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => _heldChoice = -1));   // (once the list has followed: SyncList)
+            };
         }
 
         bool _listQueued, _listFolderChanged;
@@ -479,11 +545,13 @@ namespace Spacetide.UI.Views
             bool folderChanged = _listFolderChanged;
             _listFolderChanged = false;
             var t = S.Tree;
-            if (t == null || S.Folder < 0) return;
+            if (t == null || S.Folder < 0 || Searching) return;   // (the folders are out of sight: they follow once they are back)
             int f = S.Folder;
             int selected = S.Selected;
             int sel = _kind == ChartKind.Treemap || t.IsAncestorOrSelf(f, selected) ? selected : f;
-            if (sel >= 0 && (folderChanged || !(TreeList.SelectedItem is TreeRow shown && shown.Node == sel))) RevealAndSelect(sel);
+            var expanded = folderChanged && f != S.ExploreRoot ? ExpandCurrentFolder() : null;
+            if (sel >= 0 && (folderChanged || !(TreeList.SelectedItem is TreeRow shown && shown.Node == sel)))
+                RevealAndSelect(sel, sel == f ? expanded : null);
             if (folderChanged && _openWhenReady != null)
             {
                 int pending = t.FindByPath(_openWhenReady);
@@ -510,123 +578,106 @@ namespace Spacetide.UI.Views
                 _suppress = false;
             }
             UpdateColumnHeaders();
-            UpdateTreeSummary();
-            FollowListRoot(tree);
-            if (metricChanged || structureChanged) RebuildTree();
+            FollowListRoot();
+            ShowLocation();
+            if (metricChanged || structureChanged)
+            {
+                int beside = Beside(tree);
+                var place = HoldPlace(tree, beside);
+                RebuildTree(beside);
+                place();
+                if (beside >= 0) S.Select(beside);
+            }
             else
             {
                 _rows.RefreshAll();
                 if (TreeList.SelectedItem == null) SelectVisibleAncestor();
             }
             _columns.ContentChanged();
+            Pinned.Refresh();
             if (_kind != ChartKind.Treemap && Treemap.HasData) Treemap.SetData(null, -1);
             _charts[(int)_kind].Refresh();
             foreach (var panel in _panels) panel.Chart.Refresh();
-            if (metricChanged) UpdateFreeSpaceToggle();
             BuildCrumbs();
             BuildLegend();
+            FollowSearch();
             UpdateFullInfo();
         }
 
-        /// <summary>
-        /// The top of the folder list: Explore's location, except in a scan of several drives or folders (This PC).
-        /// There, once the chart is inside one of them, the path reads "This PC > G:\" and the list shows G:\ alone,
-        /// never the other drives' files under that path.  Up, Back or This PC in the path list them all again.
-        /// </summary>
-        static int ListRoot
+        // Only an explicit change of location can replace the top row. A chart follows its own folder.
+        bool FollowListRoot()
         {
-            get
-            {
-                var t = S.Tree;
-                int location = S.ExploreRoot, node = S.Folder;
-                if (t == null || !t.IsSet || location != t.Root || node < 0 || node == location) return location;
-                while (node >= 0 && t.Parent[node] != location) node = t.Parent[node];
-                return node >= 0 ? node : location;
-            }
+            if (_rows.Root == S.ExploreRoot) return false;
+            _suppress = true;
+            try { _rows.Reroot(S.ExploreRoot); }
+            finally { _suppress = false; }
+            UpdateColumnHeaders();
+            _columns.ContentChanged();
+            Pinned.Refresh();
+            return true;
         }
 
-        int _listLocation = -1;   // the location the list was made for: moving between its drives keeps what was open
-
-        void FollowListRoot(FileTree t)
-        {
-            int root = ListRoot;
-            if (_rows.Root == root) return;
-            if (_rows.Tree == t && _listLocation == S.ExploreRoot) _rows.Reroot(root);
-            else _rows.Reset(t, root);
-            _listLocation = S.ExploreRoot;
-        }
-
-        void RevealAndSelect(int node)
+        void RevealAndSelect(int node, TreeRow row = null)
         {
             if (S.Tree == null || node < 0) return;
-            var row = _rows.Reveal(node);
+            row ??= _rows.Reveal(node);
             if (row == null) return;
             _suppress = true;
             TreeList.SelectedItem = row;
-            TreeList.ScrollIntoView(row);
+            if (node != _heldChoice) TreeList.ScrollIntoView(row);
             _suppress = false;
+            if (TreeList.IsKeyboardFocusWithin) (Owner as MainWindow)?.KeysToRow(TreeList);
         }
 
         // ------------------------------------------------------------------ toolbar
 
         string _openWhenReady;
-        internal void ExpandCurrentFolder()
+        internal TreeRow ExpandCurrentFolder()
         {
             var tree = S.Tree;
-            _openWhenReady = tree?.LiveSession != null && tree.ChildCount[S.Folder] == 0 ? tree.GetPath(S.Folder) : null;
-            if (_rows.Find(S.Folder) is TreeRow row) _rows.Expand(row);
+            int folder = S.Folder;
+            if (tree == null || folder < 0 || _rows.Tree != tree) return null;
+            _openWhenReady = tree.LiveSession != null && tree.ChildCount[folder] == 0 ? tree.GetPath(folder) : null;
+            var row = _rows.Reveal(folder);
+            if (row != null) _rows.Expand(row);
+            return row;
         }
+
+        void ShowLocation() => Locations.SetFolder(_room == ChartRoom.Page ? null : WideLocation);
 
         void Locations_Click(object sender, RoutedEventArgs e) =>
-            (Window.GetWindow(this) as MainWindow)?.ChooseLocations("explore", S.FolderTarget);
+            (Owner as MainWindow)?.OfferLocations(Locations, "explore");
 
-
+        // This trail belongs to the charts. Its buttons zoom within the shared location.
         void BuildCrumbs()
         {
-            // too long for its room: the start gives way, never the folder you are in
-            Dispatcher.BeginInvoke(new Action(() => CrumbScroll.ScrollToRightEnd()), System.Windows.Threading.DispatcherPriority.Loaded);
-            Crumbs.Children.Clear();
             var t = S.Tree;
-            if (t == null) return;
-            var chain = new List<int>();
-            for (int v = S.Folder; v >= 0; v = t.Parent[v])
+            bool zoomed = t != null && S.Folder != S.ExploreRoot;
+            ChartPath.Visibility = zoomed && Settings.Current.ExploreChartVisible ? Visibility.Visible : Visibility.Collapsed;
+            var way = new List<(string, string, Action)>();
+            var nodes = new List<int>();
+            for (int v = zoomed ? S.Folder : -1; v >= 0; v = t.Parent[v])
             {
-                chain.Add(v);
-                if (v == S.ExploreRoot) break;
+                int node = v;
+                nodes.Add(node);
+                string name = node != S.ExploreRoot ? t.ShownName(node) :
+                    t.IsSet && node == t.Root ? LocationButton.Label(t.Target) : t.GetPath(node);
+                string tip = Format.Bytes(t.MetricOf(node));
+                if (node == S.Folder) tip = t.GetPath(node) + "\n" + tip;
+                way.Add((name, tip, () => WheelInto(node)));
+                if (node == S.ExploreRoot) break;
             }
-            chain.Reverse();
-            Locations.SetTarget(S.BrowseTarget);
-            for (int i = _room == ChartRoom.Page ? 1 : 0; i < chain.Count; i++)
-            {
-                int node = chain[i];
-                if (i > 0)
-                    Crumbs.Children.Add(new System.Windows.Shapes.Path { Data = Visuals.Icon("IcChevronRight"), Width = 10, Height = 10, Stretch = Stretch.Uniform, Fill = Theme.Live("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 2, right: 2) });
-                bool last = i == chain.Count - 1;
-                var btn = new Button
-                {
-                    Style = (Style)FindResource("Ghost"),
-                    Padding = _room == ChartRoom.Page ? V.Space(7, 3, 7, 5) : V.Space(7, 4, 7, 4),
-                    Foreground = last ? Theme.Live("Text") : Theme.Live("Text2"),
-                    FontWeight = last ? FontWeights.SemiBold : FontWeights.Normal,
-                    Content = new TextBlock { Text = node == t.Root && t.IsSet ? LocationButton.Label(t.Target) : node == t.Root ? t.RootPath : t.GetName(node), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = last ? Theme.Live("Text") : Theme.Live("Text2") },
-                    ToolTip = Format.Bytes(t.MetricOf(node)),
-                };
-                btn.Click += (s, e) => { S.Select(node); S.Navigate(node); };
-                Crumbs.Children.Add(btn);
-            }
-        }
-
-        /// <summary>The labels switch in the single-chart toolbar.</summary>
-        void Names_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_ready && !_syncingChartOptions) SetChartLabels(_kind, null, NamesToggle.IsChecked == true);
+            Crumbs.Show(way, menu: at => MenuOf(nodes[at]));
         }
 
         ChartRoom _room, _under;      // where the chart is, and where it was before it took the whole screen
         ChartPanel _fullScreenPanel;  // null when the main chart fills the screen
 
-        ChartKind VisibleChartKind => _fullScreenPanel?.Kind ?? _kind;
+        internal ChartKind VisibleChartKind => _fullScreenPanel?.Kind ?? _kind;
         IFolderChart VisibleChart => _fullScreenPanel?.Chart ?? _charts[(int)_kind];
+#if TESTS
+        internal FrameworkElement ShownChartForTest => VisibleChart as FrameworkElement;
+#endif
 
         void FullScreen_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
 
@@ -665,21 +716,22 @@ namespace Spacetide.UI.Views
                 _fullScreenPanel = room == ChartRoom.Screen ? panel : null;
                 _room = room;
                 bool wide = room != ChartRoom.Page;
-                TreeTools.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                Toolbar.Visibility = LeaveFullBtn.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
                 ApplyPaneLayout();
-                LeaveFullBtn.Visibility = FullInfo.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
                 LeaveFullBtn.ToolTip = room == ChartRoom.Screen ? Words.Get("Exit full screen (Esc)") : Words.Get("Return to the folder list (Esc)");
                 if (screenChanged && _panels.Count > 0) ArrangePanels();
                 else FitToolbar();
                 if (screenChanged) UpdateLegendVisibility();
                 var main = Application.Current.MainWindow as MainWindow;
                 main?.SetChartRoom(room);
+                ShowLocation();
                 BuildCrumbs();
-                if (room == ChartRoom.Screen) main?.Toast(Words.Get("Esc or F11 leaves full screen"));
+                string leave = Words.Get("Esc or F11 leaves full screen");
+                if (room == ChartRoom.Screen) main?.Toast(leave);
+                else main?.EndToast(leave);
                 UpdateFullInfo();
                 if (_ready) VisibleChart.Refresh();
             }
-            FullToggle.IsChecked = _room == ChartRoom.Screen;
         }
 
         int _lastTurn, _turned;
@@ -689,8 +741,8 @@ namespace Spacetide.UI.Views
         bool _wheelQueued;
 
         /// <summary>
-        /// The treemap steps the selection (with Ctrl, its zoom). The other charts go a folder in towards the pointer, or
-        /// one out, for each notch.
+        /// A chart goes a folder in towards the pointer, or one out, for each notch.  With Ctrl the treemap steps the selection
+        /// instead, to the folder around it and back.
         /// </summary>
         void Chart_Wheel(object sender, MouseWheelEventArgs e)
         {
@@ -698,9 +750,9 @@ namespace Spacetide.UI.Views
             var chart = ChartUnder(e.OriginalSource);
             if (chart == null) return;
             e.Handled = true;
-            if (KindOf(chart) == ChartKind.Treemap)
+            if (KindOf(chart) == ChartKind.Treemap && (Keyboard.Modifiers & ModifierKeys.Control) != 0)
             {
-                TreemapWheel(e.Delta, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
+                StepSelection(e.Delta);
                 return;
             }
             QueueTurn(chart, e.Delta, e.GetPosition((IInputElement)chart));
@@ -730,13 +782,15 @@ namespace Spacetide.UI.Views
             }));
         }
 
+#if TESTS
         /// <summary>The wheel turned over this point of the chart of the toolbar.</summary>
         internal void WheelAt(int delta, Point at, bool control = false)
         {
             if (S.Tree == null || S.Folder < 0) return;
-            if (_kind == ChartKind.Treemap) TreemapWheel(delta, control);
+            if (control && _kind == ChartKind.Treemap) StepSelection(delta);
             else Turn(_charts[(int)_kind], delta, at);
         }
+#endif
 
         /// <summary>
         /// One folder for each notch of the wheel (120), every notch counted: a touchpad or a fine wheel sends smaller
@@ -752,14 +806,23 @@ namespace Spacetide.UI.Views
             _turned += delta;
             int steps = _turned / 120;
             _turned %= 120;
-            for (; steps < 0 && S.Folder != S.ExploreRoot; steps++) WheelOut();
+            bool treemap = KindOf(chart) == ChartKind.Treemap;   // (what is chosen in it stays chosen)
+            for (; steps < 0 && S.CanGoUp; steps++)
+                if (treemap) S.GoUp();
+                else WheelOut();
+            // Going back can change the space above the chart. Use the new bounds
+            // for this turn, even if the next frame has not run yet.
+            if (steps > 0 && chart is UIElement { IsArrangeValid: false } view) view.UpdateLayout();
             // in: the folder under the pointer, then the one under it in that folder's chart, laid out but not drawn
-            for (; steps > 0; steps--)
+            for (int under = -1; steps > 0; steps--)
             {
                 int node = chart.NodeAt(at);
+                if (node >= 0) under = node;
+                else if (treemap) node = under;   // (it is not laid out before it is drawn; between two bubbles there is nothing to open)
                 while (node >= 0 && node != t.Root && t.Parent[node] != S.Folder) node = t.Parent[node];
                 if (node < 0 || node == t.Root || !t.IsDir(node) || t.ChildCount[node] == 0) break;
-                WheelInto(node);
+                if (treemap && S.Selected >= 0 && t.IsAncestorOrSelf(node, S.Selected)) S.Navigate(node);
+                else WheelInto(node);
             }
         }
 
@@ -777,16 +840,12 @@ namespace Spacetide.UI.Views
             S.Navigate(node);
         }
 
-        /// <summary>The N key: the same as clicking the Labels switch.</summary>
+        /// <summary>The N key: names in the chart, or none.</summary>
         public void ToggleNames()
         {
-            if (_fullScreenPanel == null) NamesToggle.IsChecked = NamesToggle.IsChecked != true;
-            else
-            {
-                var kind = _fullScreenPanel.Kind;
-                bool names = DisplayFor(kind, _fullScreenPanel).Labels ?? Settings.Current.ChartNames;
-                SetChartLabels(kind, _fullScreenPanel, !names);
-            }
+            var kind = VisibleChartKind;
+            bool names = DisplayFor(kind, _fullScreenPanel).Labels ?? Settings.Current.ChartNames;
+            SetChartLabels(kind, _fullScreenPanel, !names);
         }
 
         bool _settingKind;
@@ -795,7 +854,7 @@ namespace Spacetide.UI.Views
 
         void BuildChartShortcuts()
         {
-            var drag = new ChartOrderDrag(ChartShortcuts, Orientation.Horizontal, (from, gap) =>
+            var drag = new OrderDrag(ChartShortcuts, Orientation.Horizontal, (from, gap) =>
             {
                 var order = Settings.Current.ChartOrder;
                 if (!Charts.Move(order, order[from], gap)) return;
@@ -821,15 +880,24 @@ namespace Spacetide.UI.Views
                 var info = Charts.Of(Settings.Current.ChartOrder[i]);
                 button.Content = info.Name;
                 button.SetResourceReference(TagProperty, info.Icon);
-                button.ToolTip = info.Name + " — " + info.About + ". " + (info.Kind == ChartKind.Treemap
-                    ? "Click a tile to select, double-click to zoom, or right-click for actions. " : "") + "Drag the shortcut to move it.";
+                button.ToolTip = string.Format(Words.Get(info.Kind == ChartKind.Treemap
+                    ? "{0} - {1}. Click a tile to select, double-click to zoom, or right-click for actions. Drag the shortcut to move it."
+                    : "{0} - {1}. Drag the shortcut to move it."), info.Name, Words.Unended(info.About));   // (the sentence has its own full stop)
                 System.Windows.Automation.AutomationProperties.SetName(button, info.Name);
                 button.IsChecked = info.Kind == _kind;
             }
             _settingKind = false;
-            UpdateChartButton();
+            FitToolbar();
             if (_mainPicker != null) RefreshPanelShortcuts(_mainPicker, _kind);
             foreach (var panel in _panels) RefreshPanelShortcuts(panel.Picker, panel.Kind);
+        }
+
+        /// <summary>The shortcuts say their names; without room for that, only the one of the chart on show does.</summary>
+        void NameShortcuts(bool all)
+        {
+            var named = (DataTemplate)FindResource("ChartNamed");
+            var icon = (DataTemplate)FindResource("ChartIcon");
+            foreach (RadioButton button in ChartShortcuts.Children) button.ContentTemplate = all || button.IsChecked == true ? named : icon;
         }
 
         void ApplyChartOrder(ChartKind[] order)
@@ -850,7 +918,7 @@ namespace Spacetide.UI.Views
         /// <summary>The fifth button: every chart by name, with a line on what it is good for.</summary>
         void MoreCharts_Click(object sender, RoutedEventArgs e)
         {
-            ViewMore.IsChecked = CompactToolbar || !IsShortcut(_kind);
+            ViewMore.IsChecked = ChartShortcuts.Visibility != Visibility.Visible || !IsShortcut(_kind);
             ToggleMenu(ViewMore, ChartMenu);
         }
 
@@ -882,7 +950,7 @@ namespace Spacetide.UI.Views
             return new MenuItem
             {
                 Header = text, Tag = kind, IsCheckable = true, IsChecked = on,
-                Icon = new System.Windows.Shapes.Path { Data = Visuals.Icon(info.Icon), Width = 15, Height = 15, Stretch = Stretch.Uniform, Fill = Theme.Live(on ? "Accent" : "Text2") },
+                Icon = V.Icon(info.Icon, 15, V.Res(on ? "Text" : "Text2")),
             };
         }
 
@@ -924,6 +992,10 @@ namespace Spacetide.UI.Views
             UpdateZoomMarker();
             UpdateLegendVisibility();
             ColExtension.Visibility = kind == ChartKind.Treemap ? Visibility.Visible : Visibility.Collapsed;
+            // (first as the treemap comes, otherwise before the last one: the order of Settings.ColoringsOf)
+            var colorings = ColourPicker.Choices;
+            int types = colorings.IndexOf(ColType), place = kind == ChartKind.Treemap ? 0 : colorings.Count - 2;
+            if (types != place) colorings.Move(types, place);
             _settingKind = true;
             ColSunburstFolders.Visibility = ColSunburstFiles.Visibility = kind == ChartKind.Sunburst ? Visibility.Visible : Visibility.Collapsed;
             SyncChartOptions();
@@ -931,19 +1003,17 @@ namespace Spacetide.UI.Views
             // which then carries that chart's icon
             for (int i = 0; i < ChartShortcuts.Children.Count; i++)
                 ((RadioButton)ChartShortcuts.Children[i]).IsChecked = Settings.Current.ChartOrder[i] == kind;
-            UpdateChartButton();
             _settingKind = false;
             // Only the chart on screen lays itself out; the others wait until they are chosen.
             for (int i = 0; i < _charts.Length; i++)
                 ((UIElement)_charts[i]).Visibility = i == (int)kind ? Visibility.Visible : Visibility.Collapsed;
             if (kind == ChartKind.Treemap) Treemap.InvalidateVisual();
             else _charts[(int)kind].Refresh();
-            if (updateLegend) BuildLegend();
-            bool cloud = kind == ChartKind.Cloud;
-            NamesToggle.Content = cloud ? Words.Get("Sizes") : Words.Get("Labels");
-            System.Windows.Automation.AutomationProperties.SetName(NamesToggle, cloud ? Words.Get("Size labels in name cloud") : Words.Get("Chart labels"));
-            NamesToggle.ToolTip = cloud ? Words.Get("Show sizes below names (N)") : Words.Get("Show chart labels (N)");
+            // the legend is this chart's from here on; without updateLegend the caller makes it
+            _legendEntries.Clear();
+            Legend.Children.Clear();
             FitToolbar();
+            if (updateLegend) BuildLegend();
             if (Settings.Current.Chart != kind)
             {
                 Settings.Current.Chart = kind;
@@ -1011,7 +1081,6 @@ namespace Spacetide.UI.Views
             SyncMeasure();
             _suppress = false;
             if (S.Tree != null) RebuildTree();
-            UpdateTreeSummary();
             ResetColumns();
         }
 
@@ -1047,51 +1116,39 @@ namespace Spacetide.UI.Views
         double _legendMoreWidth;
         int _visibleLegendEntries;
 
-        void FileTypes_Click(object sender, RoutedEventArgs e) => FileTypesRequested?.Invoke(S.Folder);
-
         void BuildLegend()
         {
-            var link = _kind == ChartKind.Treemap && Treemap.ByExtension && S.Tree != null
-                ? Visibility.Visible : Visibility.Collapsed;
-            if (FileTypesButton.Visibility != link)
-            {
-                FileTypesButton.Visibility = link;
-                // Size the legend with the new buttons now. Waiting for SizeChanged wraps the legend
-                // twice and makes the treemap repaint at two different heights on every switch.
-                ChartActions.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            }
-            var palette = Settings.Current.Appearance(_kind).RenderPalette;
+            var palette = Settings.Current.Appearance(_kind).RenderPaletteFor(DisplayFor(_kind).Coloring ?? Settings.Current.ChartColoringFor(_kind));
             if (_legendMore?.ContextMenu != null) _legendMore.ContextMenu.IsOpen = false;
             _legendEntries.Clear();
             Legend.Children.Clear();
             Legend.ItemWidth = double.NaN;
-            Legend.HorizontalAlignment = _kind == ChartKind.FolderMap ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
             if (_kind == ChartKind.FolderMap)
             {
                 for (int i = 0; i < FolderMap.Levels; i++)
                 {
                     uint color = palette == null ? FolderMapChart.LevelColor(i) : palette[i];
                     var band = new StackPanel { Background = new SolidColorBrush(Visuals.FromArgb(color)),
-                        Margin = new Thickness(1), ToolTip = i == 0 ? Words.Get("Folder shown in the chart") : i == 1 ? Words.Get("One level below the chart root") : $"{i} levels below the chart root" };
+                        Margin = new Thickness(1), ToolTip = i == 0 ? Words.Get("Folder shown in the chart") : i == 1 ? Words.Get("One level below the chart root") : string.Format(Words.Get("{0} levels below the chart root"), i) };
                     var label = new TextBlock { Margin = V.Space(0, 2, 0, 2), TextAlignment = TextAlignment.Center,
-                        FontSize = 11.5, Foreground = FolderMapChart.LabelInk(color), TextTrimming = TextTrimming.CharacterEllipsis };
-                    System.Windows.Automation.AutomationProperties.SetName(label, "Level " + i);
+                        FontSize = 11.5, Foreground = Theme.LettersOn(color), TextTrimming = TextTrimming.CharacterEllipsis };
+                    System.Windows.Automation.AutomationProperties.SetName(label, string.Format(Words.Get("Level {0}"), i));
                     band.Children.Add(label);
                     Legend.Children.Add(band);
                 }
             }
             else if (_kind == ChartKind.Treemap && Treemap.ByExtension)
             {
-                foreach (var entry in Treemap.ExtensionLegend(S.Tree, S.Folder)) AddChip(TreemapChart.BranchColour(entry.Slot), entry.Name);
+                foreach (var entry in Treemap.ExtensionLegend(S.Tree, S.Folder)) AddChip(Treemap.BranchColour(entry.Slot), entry.Name);
             }
             else if (_charts[(int)_kind].Mode == ColorMode.Type)
             {
-                foreach (var c in FileTypes.All)
-                    AddChip(ChartAppearance.CategoryColour(palette, c), FileTypes.Name(c).Split(',')[0].Split('&')[0].Trim());
+                foreach (var c in FolderKinds.Present(S.Tree) ?? (IEnumerable<FileCategory>)FileTypes.All)   // (only what is there, the largest first)
+                    AddChip(ChartAppearance.CategoryColour(palette, c), Words.Get(FileTypes.ShortName(c)));
             }
             else if (_charts[(int)_kind].Mode == ColorMode.Age)
             {
-                for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) AddChip(_kind == ChartKind.Treemap ? Settings.Current.Treemap.AgeColour(i) : palette == null ? FileTypes.AgeColor(i) : palette[i], FileTypes.AgeBucketNames[i]);
+                for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) AddChip(_kind == ChartKind.Treemap ? Settings.Current.Treemap.AgeColour(i) : palette == null ? Theme.Look.Ages[i] : palette[i], Words.Get(FileTypes.AgeBucketNames[i]));
             }
             else if (S.Tree == null || S.Folder < 0)
             {
@@ -1100,7 +1157,8 @@ namespace Spacetide.UI.Views
             else if (_kind == ChartKind.Bars)
             {
                 // the bars name their own rows; one line on how to use them is enough
-                Legend.Children.Add(new TextBlock { Text = Words.Get("Each bar shows a folder's contents. Click a bar to zoom in or its title to go up."), Style = (Style)FindResource("Caption"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center });
+                Legend.Children.Add(new TextBlock { Text = Words.Get("Each bar shows a folder's contents. Click a bar to zoom in or its title to go up."), Style = (Style)FindResource("Caption"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = V.Space(top: 2),
+                    ToolTip = Words.Get("Each bar shows a folder's contents. Click a bar to zoom in or its title to go up.") });
             }
             else
             {
@@ -1110,27 +1168,26 @@ namespace Spacetide.UI.Views
                 int start = t.ChildStart[S.Folder], count = t.ChildCount[S.Folder];
                 var grouping = _kind == ChartKind.Sunburst ? Sunburst.Grouping : SunburstGrouping.Items;
                 if (total > 0 && grouping != SunburstGrouping.Items)
-                    AddChip(SunburstChart.NeutralItemColor, grouping == SunburstGrouping.Files ? "Folders" : SunburstChart.DirectFilesLabel);
+                    AddChip(SunburstChart.NeutralItemColor, Words.Get(grouping == SunburstGrouping.Files ? "Folders" : SunburstChart.DirectFilesLabel));
                 for (int k = 0; k < count && k < 10; k++)
                 {
                     int node = t.ChildList[start + k];
                     long bytes = t.MetricOf(node);
                     if (bytes <= 0 || (k > 0 && bytes < total / 100)) break;
                     if (grouping == SunburstGrouping.Folders && !t.IsDir(node) || grouping == SunburstGrouping.Files && t.IsDir(node)) continue;
-                    uint colour = _kind == ChartKind.Treemap ? TreemapChart.BranchColour(k) : _charts[(int)_kind] is SunburstChart rings
+                    uint colour = _kind == ChartKind.Treemap ? Treemap.BranchColour(k) : _charts[(int)_kind] is SunburstChart rings
                         ? rings.ItemColor(t, node, k, 0, 0) : Visuals.NodeColor(t, node, ColorMode.Folder, k, 0, 0, palette);
                     AddChip(colour, t.GetName(node), Format.Bytes(bytes), node);
                 }
-                if (Legend.Children.Count == 0)
+                if (Legend.Children.Count == 0 && Visuals.IsEmpty(t, S.Folder))   // (else the chart says that there is nothing to show)
                     Legend.Children.Add(new TextBlock { Text = Words.Get("This folder is empty."), Style = (Style)FindResource("Caption") });
             }
             if (_legendEntries.Count > 0)
             {
                 if (_legendMore == null)
                 {
-                    _legendMore = V.Button(Words.Get("More"), (s, e) => ToggleMenu(_legendMore, LegendMenu));
-                    _legendMore.Padding = new Thickness(6, 1, 6, 1);
-                    _legendMore.Margin = new Thickness(4, 0, 0, 0);
+                    _legendMore = V.Button(Words.Get("More"), (s, e) => ToggleMenu(_legendMore, LegendMenu), "HeadMenu");
+                    _legendMore.Padding = new Thickness(6, 0, 6, 1);
                     _legendMore.ToolTip = Words.Get("Show more legend entries");
                     System.Windows.Automation.AutomationProperties.SetName(_legendMore, Words.Get("More legend entries"));
                 }
@@ -1142,63 +1199,65 @@ namespace Spacetide.UI.Views
             FitLegend();
         }
 
-        void FitChartFooter()
-        {
-            UpdateLegendVisibility();
-            // Changing the first chart's legend shouldn't move and redraw its neighbours. Keep room for
-            // two lines where the key sits between Move and Export, unless the charts are in a shallow strip.
-            ChartFooter.MinHeight = _panels.Count > 0 && _room != ChartRoom.Screen &&
-                ChartCard.ActualWidth >= 400 && ChartCard.ActualHeight >= 360 ? 48 : 0;
-        }
-
+        /// <summary>The meaning of the colours stands in the row over the chart, as much of it as there is room for, and under
+        /// the chart where that row is too narrow or each chart has a row of its own.</summary>
         void FitLegend()
         {
-            const double fullLabelWidth = 45;
+            const double fullLabelWidth = 45, rowHeight = 28;
+            UpdateLegendVisibility();
             bool levelKey = _kind == ChartKind.FolderMap;
             int levels = FolderMap.Levels;
-            double footerWidth = ChartFooter.ActualWidth;
-            double betweenButtons = footerWidth - ChartActions.DesiredSize.Width;
-            bool above = Legend.Children.Count > 0 && betweenButtons < (levelKey ? levels * fullLabelWidth + 2 : 175);
-            Grid.SetRow(LegendArea, above ? 0 : 1);
-            Grid.SetColumn(LegendArea, above ? 0 : 1);
-            Grid.SetColumnSpan(LegendArea, above ? 3 : 1);
-            LegendArea.Margin = new Thickness(0, 0, 0, above ? 6 : 0);
-            double width = Math.Floor(Math.Min(above ? footerWidth : betweenButtons, Legend.MaxWidth));
+            // (a key of one or two colors tells little: with less room than for half a dozen it stands under the chart, as on the other pages)
+            double least = levelKey ? levels * 22 + 2 : Math.Max(175, _legendEntries.Take(6).Sum(entry => entry.Width));
+            if (Legend.Children.Count == 1 && Legend.Children[0] is TextBlock hint)   // a sentence has room for all of it, or stands under the chart
+            {
+                hint.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                least = Math.Ceiling(hint.DesiredSize.Width);
+            }
+            double beside = ChartTools.Visibility == Visibility.Visible ? ChartTools.ActualWidth - _toolsWidth - 20 : 0;   // (its margins there)
+            // (before the first layout there is no width to tell by: it waits in the head, where most windows have the room, and the map is not drawn twice)
+            bool below = beside < least && (ChartTools.ActualWidth > 0 || ChartTools.Visibility != Visibility.Visible);
+            if ((LegendArea.Parent == LegendBelow) != below)
+            {
+                PageBar.Free(LegendArea);
+                if (below) { LegendBelow.Child = null; LegendBelow.Child = LegendArea; }
+                else
+                {
+                    LegendBelow.Child = null;
+                    ChartTools.Children.Add(LegendArea);
+                }
+                LegendArea.Margin = below ? new Thickness(0, 0, 0, 4) : V.Space(14, 0, 6, 0);
+            }
+            Legend.HorizontalAlignment = below ? levelKey ? HorizontalAlignment.Stretch : HorizontalAlignment.Left : HorizontalAlignment.Right;
+            // A folder may have no legend: keep the plot under the pointer steady even before the next frame is drawn.
+            LegendArea.MinHeight = below && ChartBody.ActualWidth >= 400 && ChartBody.ActualHeight >= 360 ? rowHeight : 0;
+            double width = Math.Floor(below ? ChartHead.ActualWidth : beside);
             if (!levelKey)
             {
                 FitLegendEntries(width);
                 return;
             }
-            double itemWidth = Math.Max(1, Math.Floor((width - 2) / levels));
+            double itemWidth = Math.Max(1, Math.Min(64, Math.Floor((width - 2) / levels)));
             Legend.ItemWidth = itemWidth;
             for (int i = 0; i < Legend.Children.Count; i++)
             {
                 var label = (TextBlock)((StackPanel)Legend.Children[i]).Children[0];
-                label.Text = itemWidth >= fullLabelWidth ? "Level " + i : i.ToString();
+                label.Text = itemWidth >= fullLabelWidth ? string.Format(Words.Get("Level {0}"), i) : i.ToString();
             }
         }
 
         void FitLegendEntries(double width)
         {
             if (_legendEntries.Count == 0) return;
-            int visible = 0, secondRowStart = -1;
+            // measured where it stands: before it was part of the window it had no look, and so no true size
+            _legendMore.Visibility = Visibility.Visible;
+            _legendMore.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _legendMoreWidth = Math.Ceiling(_legendMore.DesiredSize.Width);
+            int visible = 0;
             double used = 0;
-            for (; visible < _legendEntries.Count; visible++)
-            {
-                double entryWidth = _legendEntries[visible].Width;
-                if (entryWidth > width) break;
-                if (used + entryWidth > width)
-                {
-                    if (secondRowStart >= 0) break;
-                    secondRowStart = visible;
-                    used = 0;
-                }
-                used += entryWidth;
-            }
+            while (visible < _legendEntries.Count && used + _legendEntries[visible].Width <= width) used += _legendEntries[visible++].Width;
             bool overflow = visible < _legendEntries.Count;
-            if (overflow && secondRowStart >= 0)
-                while (visible > secondRowStart && used + _legendMoreWidth > width)
-                    used -= _legendEntries[--visible].Width;
+            if (overflow) while (visible > 0 && used + _legendMoreWidth > width) used -= _legendEntries[--visible].Width;
             _visibleLegendEntries = visible;
             for (int i = 0; i < _legendEntries.Count; i++)
                 Legend.Children[i].Visibility = i < visible ? Visibility.Visible : Visibility.Collapsed;
@@ -1213,11 +1272,16 @@ namespace Spacetide.UI.Views
                 var entry = _legendEntries[i];
                 var item = new MenuItem
                 {
-                    Header = entry.Size == null ? entry.Name : entry.Name + "  (" + entry.Size + ")",
+                    Header = entry.Name.Replace("_", "__") + (entry.Size == null ? "" : "  (" + entry.Size + ")"),
                     Icon = LegendMarker(entry.Color, entry.Node, 12)
                 };
                 if (entry.Node >= 0) item.Click += (s, e) => ChartClicked(entry.Node);
                 menu.Items.Add(item);
+            }
+            if (_kind == ChartKind.Treemap && Treemap.ByExtension)
+            {
+                menu.Items.Add(new Separator());
+                Choice(menu.Items, Words.Get("View file types in this folder"), () => (Owner as MainWindow)?.ShowFileTypesIn(S.Folder));
             }
             return menu;
         }
@@ -1232,25 +1296,25 @@ namespace Spacetide.UI.Views
         void AddLegendEntry(StackPanel chip, uint color, string text, string size, int node)
         {
             chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            _legendEntries.Add((color, text, size, node, chip.DesiredSize.Width));
+            _legendEntries.Add((color, text, size, node, Math.Ceiling(chip.DesiredSize.Width)));
             Legend.Children.Add(chip);
         }
 
         void AddChip(uint color, string text, string size, int node)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(7, 3, 7, 3), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Show " + text };
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(7, 3, 7, 4), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = string.Format(Words.Get("Show {0}"), text) };
             sp.Children.Add(LegendMarker(color, node, 11));
-            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 6), FontSize = 12.5, MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis });
-            sp.Children.Add(new TextBlock { Text = size, Margin = V.Space(left: 6, top: 1), FontSize = 11.5, Foreground = Theme.Live("Muted"), VerticalAlignment = VerticalAlignment.Center });
-            sp.MouseLeftButtonUp += (o, e) => ChartClicked(node);
+            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 6), FontSize = 12.5, MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = size, Margin = V.Space(left: 6, top: 1), FontSize = 11.5, Foreground = Theme.Live("Text2"), VerticalAlignment = VerticalAlignment.Center });
+            V.OnClick(sp, () => ChartClicked(node));
             AddLegendEntry(sp, color, text, size, node);
         }
 
         void AddChip(uint color, string text)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(6, 2, 6, 2) };
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(6, 2, 6, 3) };   // (on the line of the words on buttons)
             sp.Children.Add(LegendMarker(color, -1, 9));
-            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 5), FontSize = 11.5, Foreground = Theme.Live("Text2") });
+            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 5), FontSize = 12.5, Foreground = Theme.Live("Text2"), VerticalAlignment = VerticalAlignment.Center });
             AddLegendEntry(sp, color, text, null, -1);
         }
 
@@ -1258,13 +1322,29 @@ namespace Spacetide.UI.Views
 
         void TreeList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppress || S.Tree == null || TreeList.SelectedItems.Count > 1) return;
+            if (_suppress || S.Tree == null) return;
+            _marking = false;
+            if (TreeList.SelectedItems.Count > 1) { UpdateFullInfo(); return; }
             if (!(TreeList.SelectedItem is TreeRow row)) return;
             var t = S.Tree;
             _openWhenReady = null;
-            if (row.IsDetail) { S.Select(-1); return; }
-            S.Select(row.Node);
-            if (_kind != ChartKind.Treemap) S.Navigate(t.IsDir(row.Node) ? row.Node : t.Parent[row.Node]);
+            int node = row.IsDetail ? -1 : row.Node;
+            if (S.Selected == node) UpdateFullInfo();   // (it was one of several, and is now alone)
+            else S.Select(node);
+            if (row.IsDetail) return;
+            KeepOnChart(t, row.Node);
+        }
+
+        /// <summary>
+        /// Mark a row in the chart. If it is outside the chart, go out only far enough to see it.
+        /// (The treemap keeps its zoom.)
+        /// </summary>
+        void KeepOnChart(FileTree t, int node)
+        {
+            int folder = S.Folder;
+            if (_kind == ChartKind.Treemap || folder < 0) return;
+            while (folder != t.Root && !t.IsAncestorOrSelf(folder, node)) folder = t.Parent[folder];
+            S.Navigate(folder);
         }
 
         void Chevron_Click(object sender, RoutedEventArgs e)
@@ -1273,6 +1353,11 @@ namespace Spacetide.UI.Views
             if ((sender as FrameworkElement)?.DataContext is TreeRow row) ToggleFolder(row);
             e.Handled = true;
         }
+
+        // The longest there are, not those in the list now: a folder opened later may hold older files.
+        internal static IEnumerable<string> LongestChanges() => Settings.Current.FileDates == FileDateStyle.Relative
+            ? new[] { string.Format(Words.Get("{0} min ago"), 59), string.Format(Words.Get("{0} days ago"), 30), string.Format(Words.Get("{0} months ago"), 11) }
+            : new[] { Settings.Current.LastChange(new DateTime(DateTime.Now.Year, 12, 28, 22, 48, 58).ToFileTime()) };
 
         void ToggleFolder(TreeRow row)
         {
@@ -1306,15 +1391,16 @@ namespace Spacetide.UI.Views
             if (ListSelection.ItemAt(TreeList, e) is ListViewItem item &&
                 item.Content is TreeRow row)
             {
-                for (var hit = e.OriginalSource as Visual; hit != null && hit != item; hit = VisualTreeHelper.GetParent(hit) as Visual)
+                for (var hit = V.Seen(e.OriginalSource); hit != null && hit != item; hit = VisualTreeHelper.GetParent(hit) as Visual)
                     if (hit is Button) return;
                 if (e.ChangedButton != MouseButton.Left) return;
-                ActivateRow(row);
+                if (!row.CanOpen) ActivateRow(row);   // (a folder was opened or closed by the first of the two clicks)
                 e.Handled = true;
             }
         }
 
 #if TESTS
+        internal void ToggleForTest(TreeRow row) => ToggleFolder(row);
         internal Action<string> OpenFileForTest;
 #endif
         void ActivateRow(TreeRow row)
@@ -1343,13 +1429,20 @@ namespace Spacetide.UI.Views
 #if TESTS
             if (OpenFileForTest != null) { OpenFileForTest(path); return; }
 #endif
-            ShellOps.Open(path);
+            Actions.Open(path);
         }
 
         void TreeList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // A virtual tree can contain millions of rows. Never materialize them all with Ctrl+A.
-            if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control) e.Handled = true;
+            if (_marking && Keyboard.Modifiers == ModifierKeys.None && MarkKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
+            // A virtual tree can contain millions of rows. Never materialize them all with Ctrl+A: it takes those of one folder.
+            if (e.Key != Key.A || Keyboard.Modifiers != ModifierKeys.Control) return;
+            e.Handled = true;
+            if (S.Tree != null && _rows.Tree == S.Tree) PickSiblings();
         }
 
         List<int> SelectedNodes(FileTree tree)
@@ -1366,34 +1459,33 @@ namespace Spacetide.UI.Views
 
         void TreeList_KeyDown(object sender, KeyEventArgs e)
         {
-            if (!(TreeList.SelectedItem is TreeRow row) || S.Tree == null) return;
+            if (S.Tree == null || OnFileKey(e) || !(TreeList.SelectedItem is TreeRow row)) return;
             if (TreeList.SelectedItems.Count > 1)
             {
-                if (e.Key != Key.Delete && e.Key != Key.C && e.Key != Key.Enter) return;
+                if (e.Key != Key.Delete && e.Key != Key.Enter) return;
                 e.Handled = true;
                 var t = S.Tree;
-                if (e.Key == Key.Enter || _rows.Tree != t || SelectedNodes(t) is not List<int> nodes) return;
-                if (e.Key == Key.Delete)
+                if (_rows.Tree != t || SelectedNodes(t) is not List<int> nodes) return;
+                if (e.Key == Key.Enter)
                 {
-                    if (Keyboard.Modifiers == ModifierKeys.Shift) Actions.DeletePermanently(Owner, t, nodes);
-                    else Actions.Recycle(Owner, t, nodes);
+                    if (nodes.Count <= MostOpened && !nodes.Any(t.IsDir)) nodes.ForEach(OpenFile);
                 }
-                else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-                    Actions.CopyPath(PathCopy.Format(nodes.Select(t.GetPath),
-                        Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? PathCopy.Form.Quoted : PathCopy.Form.Full), Owner);
+                else if (Keyboard.Modifiers == ModifierKeys.Shift) Actions.DeletePermanently(Owner, t, nodes);
+                else Actions.Recycle(Owner, t, nodes);
                 return;
             }
+            var key = Reading.Along(e.Key);
             if (row.IsDetail)
             {
                 if (e.Key == Key.Enter) ActivateRow(row);
-                else if (e.Key == Key.Right && !row.IsExpanded && row.HasChildren) ToggleFolder(row);
-                else if (e.Key == Key.Left)
+                else if (key == Key.Right && !row.IsExpanded && row.HasChildren) ToggleFolder(row);
+                else if (key == Key.Left)
                 {
                     if (row.IsExpanded) ToggleFolder(row);
                     else
                     {
                         int i = TreeList.SelectedIndex;
-                        while (i > 0 && _rows.Rows.Entries[i].Depth >= row.Depth) i--;
+                        while (i > 0 && _rows.Rows.DepthAt(i) >= row.Depth) i--;
                         TreeList.SelectedIndex = i;
                     }
                 }
@@ -1408,7 +1500,7 @@ namespace Spacetide.UI.Views
                 e.Handled = true;
                 return;
             }
-            switch (e.Key)
+            switch (key)
             {
                 case Key.Right:
                     if (!row.IsExpanded && (row.HasChildren || S.Tree.LiveSession != null && S.Tree.IsDir(row.Node))) ToggleFolder(row);
@@ -1424,15 +1516,14 @@ namespace Spacetide.UI.Views
                     e.Handled = true;
                     break;
                 case Key.Delete:   // as in File Explorer: to the Recycle Bin, with Shift for good
-                    if (Keyboard.Modifiers == ModifierKeys.Shift) DeletePermanently(_rows.Tree, row.Node);
-                    else Recycle(_rows.Tree, row.Node);
+                    if (Keyboard.Modifiers == ModifierKeys.Shift) Actions.DeletePermanently(Owner, _rows.Tree, new[] { row.Node });
+                    else Actions.Recycle(Owner, _rows.Tree, new[] { row.Node });
                     e.Handled = true;
                     break;
             }
         }
 
-        // A right-click only opens the row's menu.  Picking the row would move the chart to it, which
-        // the menu's "Show in chart" is for.
+        // A right-click opens the row's menu without changing the chart or the selection.
         void TreeList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (ListSelection.ItemAt(TreeList, e) != null) e.Handled = true;
@@ -1456,17 +1547,10 @@ namespace Spacetide.UI.Views
                     e.Handled = true;
                     return;
                 }
-                var sameScan = FileStorageMenu.ScanGuard(t);
-                var batch = ListSelection.Menu(main, t, nodes, () =>
-                {
-                    if (!sameScan()) { main.Toast(Words.Get("The scan changed. Select the files again.")); return; }
-                    main.MoveFiles(t, nodes.Where(n => !t.IsDir(n)).ToList());
-                }, null);
-                batch.Style = (Style)FindResource("ExploreCommands");
-                TreeList.ContextMenu = batch;
+                TreeList.ContextMenu = ItemMenu.For(main, t, nodes);
                 return;
             }
-            var menu = BuildMenu(row.Node);
+            var menu = MenuOf(row.Node, keys: true);
             // the row keeps its hover shade while its menu is open, to show which one the menu is for
             if (item != null && !item.IsSelected && item.Template?.FindName("Bd", item) is Border shade)
             {
@@ -1496,122 +1580,35 @@ namespace Spacetide.UI.Views
             if (t.IsDir(node) && (t.ChildCount[node] > 0 || t.LiveSession != null && !t.Has(node, NodeFlags.Junction))) S.Navigate(node);
         }
 
-        void ChartContext(IFolderChart chart, int node, Point p)
+        void ChartContext(IFolderChart chart, int node, Point p, bool byKey = false)
         {
             if (S.Tree == null) return;
-            var menu = chart is TreemapChart map ? TreemapMenu(map, node, p) : BuildMenu(node);
+            var menu = chart is TreemapChart map ? TreemapMenu(map, node, p) : node < 0 ? new ContextMenu() : MenuOf(node, m => { });
+            if (!(chart is TreemapChart))
+            {
+                int into = ZoomFolder(node);
+                Controls.MapZoom.Add(menu, into >= 0 && into != S.Folder && S.Tree.ChildCount[into] > 0 ? () => WheelInto(into) : (Action)null, S.CanGoUp ? WheelOut : (Action)null);
+            }
             if (chart is FolderMapChart) menu.Items.Add(FolderMapMenu(_panels.Find(panel => panel.Chart == chart)));
             AddExportSubmenu(menu.Items);
-            menu.PlacementTarget = this;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            Controls.ChartKeys.Place(menu, (UIElement)chart, byKey ? p : (Point?)null);
             menu.IsOpen = true;
         }
 
         // ------------------------------------------------------------------ actions
 
-        ContextMenu ItemMenu() => new ContextMenu { Style = (Style)FindResource("ExploreCommands") };
-
-        ContextMenu BuildMenu(int node, ContextMenu menu = null)
+        /// <summary>The menu of one item, from the tree or from a chart.</summary>
+        internal ContextMenu MenuOf(int node, Action<PageMenu> own = null, bool keys = false)
         {
             var t = S.Tree;
-            string path = t.GetPath(node);
-            bool dir = t.IsDir(node);
-            bool real = !t.Has(node, NodeFlags.Virtual);
-            Safety.CanDelete(t, node, path, out string deleteReason);
-            var m = menu ?? ItemMenu();
-            MenuItem Item(string header, string icon, Action a, bool enabled = true, string reason = null)
-            {
-                var mi = new MenuItem { Header = header, IsEnabled = enabled };
-                if (reason != null)
-                {
-                    mi.ToolTip = reason;
-                    ToolTipService.SetShowOnDisabled(mi, true);
-                }
-                if (icon != null) mi.Icon = new System.Windows.Shapes.Path { Data = Visuals.Icon(icon), Width = 14, Height = 14, Stretch = Stretch.Uniform, Fill = Theme.Live("Text2") };
-                mi.Click += (s, e) => a();
-                m.Items.Add(mi);
-                return mi;
-            }
-            if (!dir) Item(Words.Get("Open"), "IcFile", () => ShellOps.Open(path), real);
-            Item(Words.Get("Open in Explorer"), "IcOpenExternal", () => ShellOps.ShowInExplorer(path), real);
-            Item(ShellOps.PowerShellLabel, "IcTerminal", () => ShellOps.OpenPowerShell(dir ? path : FileTree.FolderOf(path)), real);
-            if (dir && menu == null) Item(Words.Get("Show in chart"), "IcPie", () => { S.Select(node); S.Navigate(node); }, S.Selected != node || S.Folder != node);
-            PathCopy.Add(m, this, () => PathsOf(t, node), CopyPathLabel(t, node), shortcuts: menu == null,
-                canIgnore: real && !(t.IsSet && node == t.Root) && !t.Has(node, NodeFlags.Metadata));
-            if (dir) Item(Words.Get("Largest files in this folder"), "IcFile", () => LargestFilesRequested?.Invoke(node), real);
-            if (dir) Item(Words.Get("Kinds of files in this folder"), "IcTreemap", () => FileTypesRequested?.Invoke(node), real);
-            if (dir) Item(Words.Get("Find duplicates in this folder"), "IcFiles", () => FindDuplicatesRequested?.Invoke(node), real);
-            // new names, or sorted into sub folders: a folder's files, or this one file
-            var main = Application.Current.MainWindow as MainWindow;
-            if (main != null && real && !(t.IsSet && node == t.Root))
-            {
-                m.Items.Add(new Separator());
-                Item(Words.Get("Add to Copy / Move…"), "IcCopy", () => main.AddToCopy(t, new[] { node }));
-                Item(Words.Get("Add to Delete…"), "IcTrash", () => main.ReviewDeletion(t, new[] { node }), deleteReason == null, deleteReason);
-                if (dir)
-                {
-                    string renameReason = RenameView.FolderRestriction(t, node, path, RenameView.Protect().Folders);
-                    Item(Words.Get("Open folder in Rename"), "IcLabel", () => main.RenameFiles(t, new[] { node }), reason: renameReason);
-                    Item(Words.Get("Open its files in Rename"), "IcLabel", () => main.RenameFolder(path));
-                    Item(Words.Get("Sort the files in here..."), "IcFolderOpen", () => OrganizeDialog.ShowFolder(main, path));
-                }
-                else
-                {
-                    Item(Words.Get("Open in Rename"), "IcLabel", () => main.RenameFiles(t, new[] { node }));
-                    Item(Words.Get("Move..."), "IcFolderOpen", () => main.MoveFiles(t, new[] { node }));
-                }
-                FileStorageMenu.Add(m, main, t, new[] { node });
-            }
-            m.Items.Add(new Separator());
-            var app = S.Apps.Containing(node);
-            if (app != null)
-            {
-                // greyed out, with the reason, where only the app's launcher can remove it
-                var uninstall = Item("Uninstall " + Trim(app.Name, 40).Replace("_", "__") + "...", "IcApps", () => Uninstall(app), app.CanUninstall);
-                if (!app.CanUninstall)
-                {
-                    uninstall.ToolTip = app.WhyNotUninstall;
-                    ToolTipService.SetShowOnDisabled(uninstall, true);
-                }
-            }
-            Actions.AddDeleteItems(m, 1, () => Recycle(t, node), () => DeletePermanently(t, node), real && deleteReason == null);
-            m.Items.Add(new Separator());
-            PermissionsDialog.AddItem(m, main, t, node, path);
-            Item(Words.Get("Properties"), "IcInfo", () => ShellOps.ShowProperties(path), real);
-            return m;
+            var menu = ItemMenu.For(Application.Current.MainWindow as MainWindow, t, new[] { node }, own ?? (m => { }), keys: keys);
+            AddHiding(menu, t, node);
+            return menu;
         }
-
-        static string Trim(string s, int n) => s.Length <= n ? s : s.Substring(0, n - 1) + "...";
 
         /// <summary>The path to show or copy: for the top of a set, its drives and folders, one per line.</summary>
         static IEnumerable<string> PathsOf(FileTree t, int id) =>
             t.IsSet && id == t.Root ? t.Parts : new[] { t.GetPath(id) };
-
-        static string CopyPathLabel(FileTree t, int id) =>
-            t.IsSet && id == t.Root ? "Copy location paths" : "Copy path";
-
-        /// <summary>With the chart on the whole window or screen, one line under it says what is selected.</summary>
-        void UpdateFullInfo()
-        {
-            if (_room == ChartRoom.Page) return;
-            var t = S.Tree;
-            int id = S.Selected >= 0 ? S.Selected : S.Folder;
-            if (t == null || id < 0 || id >= t.Count)
-            {
-                FullInfo.Text = "";
-                return;
-            }
-            string name = id == t.Root ? ShortName(t.RootPath) : t.GetName(id);
-            string path = t.IsSet && id == t.Root ? string.Join(", ", t.Parts) : t.GetPath(id);
-            int parent = id == S.ExploreRoot || id == t.Root ? -1 : t.Parent[id];
-            var bits = new List<string> { name, Format.Bytes(t.MetricOf(id)) };
-            if (parent >= 0 && t.MetricOf(parent) > 0)
-                bits.Add(Format.Percent(t.MetricOf(id) / (double)t.MetricOf(parent)) + " of " + (parent == t.Root ? ShortName(t.RootPath) : t.GetName(parent)));
-            if (t.IsDir(id)) bits.Add(t.Files[id].ToString("N0") + " files");
-            if (t.Modified[id] > 0) bits.Add("last change " + Format.Age(t.Modified[id]));
-            if (path != name) bits.Add(path);   // a drive's name is its whole path ("C:\")
-            FullInfo.Text = string.Join(", ", bits);
-        }
 
         /// <summary>"DriverStore" for C:\Windows\System32\DriverStore; a drive keeps its letter ("C:\").</summary>
         internal static string ShortName(string path)
@@ -1620,59 +1617,5 @@ namespace Spacetide.UI.Views
             int cut = trimmed.LastIndexOf('\\');
             return cut < 0 || cut == trimmed.Length - 1 ? path : trimmed.Substring(cut + 1);
         }
-
-        public void Uninstall(InstalledApp app)
-        {
-            string size = app.Node >= 0 && S.Tree != null && app.EditionFolder.Length == 0 && !app.SharesFolder
-                ? " It currently uses " + Format.Bytes(S.Tree.Alloc[app.Node]) + "." : "";
-            if (!app.UninstallInLauncher && !Dialogs.Confirm(Owner, "Uninstall " + app.Name + "?",
-                    app.HowUninstalled + size + "\n\nFollow its steps - SpaceTide updates the charts when it is gone.",
-                    Words.Get("Start uninstaller"), danger: true))
-                return;
-            string err = InstalledApps.Uninstall(app);
-            if (err != null) Dialogs.Error(Owner, Words.Get("Could not uninstall"), err);
-            else
-            {
-                if (app.UninstallInLauncher) (Owner as MainWindow)?.Toast(app.HowUninstalled);
-                UninstallWatcher.Watch(app);
-            }
-        }
-
-        void Recycle(FileTree t, int node)
-        {
-            if (t != S.Tree) { (Owner as MainWindow)?.Toast(Words.Get("The scan changed. Select the item again.")); return; }
-            if (!Safety.CanDelete(t, node, out string reason))
-            {
-                Dialogs.Info(Owner, Words.Get("Protected item"), reason);
-                return;
-            }
-            var app = S.Apps.Containing(node);
-            string path = t.GetPath(node);
-            bool CurrentTarget() => S.Tree == t && t.IsAlive(node) && string.Equals(path, t.GetPath(node), StringComparison.OrdinalIgnoreCase);
-            string extra = app != null ? "\n\nThis belongs to the installed app \"" + app.Name + "\". Use its uninstaller to remove the app." : "";
-            string what = t.IsDir(node) ? $"{Format.Bytes(t.Alloc[node])}, {t.Files[node]:N0} files" : Format.Bytes(t.Alloc[node]);
-            if (t.IsDir(node) && t.Files[node] >= 20000)
-            {
-                // Windows' own Recycle Bin handling crawls through very large folders (and may refuse them anyway).
-                int choice = Dialogs.Choose(Owner, Words.Get("Move to Recycle Bin?"),
-                    $"\"{path}\" ({what}). Moving a folder this large to the Recycle Bin can take a while. " +
-                    "Windows may offer to delete it permanently if it won't fit.\n\n" +
-                    $"Permanent deletion skips the Recycle Bin and cannot be undone.{Actions.ErasedNote(new[] { t.GetPath(node) })}{extra}",
-                    new[] { Words.Get("Move to Recycle Bin"), Words.Get("Delete permanently"), Words.Get("Cancel") }, dangerIndex: 1, primaryIndex: 2);
-                // asked just now: done without a second question
-                if (!CurrentTarget()) return;
-                if (choice == 0) Actions.Recycle(Owner, t, new[] { node }, ask: false);
-                else if (choice == 1) Actions.DeletePermanently(Owner, t, new[] { node }, ask: false);
-                return;
-            }
-            if (!Dialogs.Confirm(Owner, Words.Get("Move to Recycle Bin?"),
-                    $"\"{path}\" ({what}) will be moved to the Recycle Bin.{extra}\n\nThe space is freed when you empty the Recycle Bin.",
-                    Words.Get("Move to Recycle Bin"), danger: true, review: true) || !CurrentTarget())
-                return;
-            Actions.Recycle(Owner, t, new[] { node }, ask: false);
-        }
-
-        /// <summary>For good, not into the Recycle Bin: asked about, shown and done as everywhere (Actions).</summary>
-        void DeletePermanently(FileTree t, int node) => Actions.DeletePermanently(Owner, t, new[] { node });
     }
 }

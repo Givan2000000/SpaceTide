@@ -8,16 +8,30 @@ namespace Spacetide.Core
     public static class Safety
     {
         static readonly HashSet<string> ProtectedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        static readonly HashSet<string> ProtectedRootNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "System Volume Information", "$Recycle.Bin", "Recovery", "Boot", "$WinREAgent", "Config.Msi", "Documents and Settings",
-            "pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr", "BOOTNXT", "$SysReset", "$Windows.~BT", "$Windows.~WS", "Windows.old",
-        };
 
-        public static readonly string WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        public static readonly string WindowsDir = InitWindowsDir();
+
+        static string InitWindowsDir() => Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+        static readonly List<(string Folder, string Why)> OrganizeNever;
 
         static Safety()
         {
+            var resolved = new Dictionary<Environment.SpecialFolder, string>();
+            void AddSpecial(Environment.SpecialFolder f)
+            {
+                try
+                {
+                    string p = f == Environment.SpecialFolder.Windows ? WindowsDir : Environment.GetFolderPath(f);
+                    if (!string.IsNullOrEmpty(p))
+                    {
+                        string trimmed = p.TrimEnd('\\');
+                        resolved[f] = trimmed;
+                        ProtectedFolders.Add(trimmed);
+                    }
+                }
+                catch { }
+            }
             foreach (Environment.SpecialFolder f in new[]
             {
                 Environment.SpecialFolder.Windows, Environment.SpecialFolder.System, Environment.SpecialFolder.SystemX86,
@@ -28,16 +42,11 @@ namespace Spacetide.Core
                 Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.MyPictures,
                 Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.StartMenu,
                 Environment.SpecialFolder.Programs, Environment.SpecialFolder.Startup, Environment.SpecialFolder.Fonts,
-            })
-            {
-                try
-                {
-                    string p = Environment.GetFolderPath(f);
-                    if (!string.IsNullOrEmpty(p)) ProtectedFolders.Add(p.TrimEnd('\\'));
-                }
-                catch { }
-            }
-            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            }) AddSpecial(f);
+
+            resolved.TryGetValue(Environment.SpecialFolder.UserProfile, out string profile);
+            var profileSubs = new[] { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "OneDrive" };
+            var profileRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(profile))
             {
                 string users = Path.GetDirectoryName(profile);
@@ -45,6 +54,7 @@ namespace Spacetide.Core
                 ProtectedFolders.Add(Path.Combine(profile, "Downloads"));
                 ProtectedFolders.Add(Path.Combine(profile, "AppData"));
                 ProtectedFolders.Add(Path.Combine(profile, "OneDrive"));
+                profileRoots.Add(profile);
             }
             // every account's profile, not only this one's: a copy started with another administrator's name ("Restart
             // as administrator" on a standard account) has that administrator's folders above, and the person's own
@@ -52,16 +62,83 @@ namespace Spacetide.Core
             foreach (string other in Profiles())
             {
                 ProtectedFolders.Add(other);
-                foreach (string sub in new[] { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "OneDrive" })
+                profileRoots.Add(other);
+                foreach (string sub in profileSubs)
                     ProtectedFolders.Add(Path.Combine(other, sub));
             }
+
+            OrganizeNever = MakeOrganizeNever(resolved, profile);
+
             // and each as its drive has it, where a link is on the way to it (Documents moved to another drive and
-            // linked back): a scan of that drive finds it under that path
+            // linked back): a scan of that drive finds it under that path.
+            // List each profile directory once to avoid probing eight mostly absent subfolders per account.
+            var resolvedByParent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string root in profileRoots)
+                ResolveProfileChildren(root, profileSubs, resolvedByParent);
             foreach (string p in new List<string>(ProtectedFolders))
             {
+                if (resolvedByParent.Contains(p)) continue;
                 string real = RealPath(p);
                 if (real != null) ProtectedFolders.Add(real.TrimEnd('\\'));
             }
+            SafetyFast.Ready = true;
+        }
+
+        static unsafe void ResolveProfileChildren(string root, string[] subs, HashSet<string> handled)
+        {
+            string realRoot = RealPath(root);
+            if (realRoot == null)
+            {
+                // Profile folder does not exist or is unreachable: mark its synthetic children handled.
+                handled.Add(root);
+                foreach (string sub in subs) handled.Add(Path.Combine(root, sub));
+                return;
+            }
+            realRoot = realRoot.TrimEnd('\\');
+            ProtectedFolders.Add(realRoot);
+            handled.Add(root);
+            if (Copy.CopyNative.OpenFolder(root, out IntPtr dir) != 0) return;
+            try
+            {
+                const int cap = 16384;
+                byte* buf = stackalloc byte[cap];
+                var found = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                byte restart = 1;
+                for (;;)
+                {
+                    int status = Native.NtQueryDirectoryFile(dir, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var io,
+                        buf, cap, Native.FileFullDirectoryInformation, 0, IntPtr.Zero, restart);
+                    restart = 0;
+                    if (status == Native.STATUS_NO_MORE_FILES || status == Native.STATUS_NO_SUCH_FILE) break;
+                    if (status != 0 || (long)io.Information == 0) return; // fall back to per-path RealPath
+                    for (byte* e = buf; ; )
+                    {
+                        uint next = *(uint*)e;
+                        uint attr = *(uint*)(e + 56);
+                        int chars = *(int*)(e + 60) / 2;
+                        if ((attr & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 && chars > 0)
+                            found[new string((char*)(e + 68), 0, chars)] = attr;
+                        if (next == 0) break;
+                        e += next;
+                    }
+                }
+                foreach (string sub in subs)
+                {
+                    string child = Path.Combine(root, sub);
+                    handled.Add(child);
+                    if (!found.TryGetValue(sub, out uint attr)) continue;
+                    if ((attr & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                    {
+                        string real = RealPath(child);
+                        if (real != null) ProtectedFolders.Add(real.TrimEnd('\\'));
+                    }
+                    else
+                    {
+                        ProtectedFolders.Add(Path.Combine(realRoot, sub));
+                    }
+                }
+            }
+            finally { Native.NtClose(dir); }
         }
 
 #if TESTS   // the developer copy only: its tests add a made-up profile folder, and take it out again
@@ -69,29 +146,7 @@ namespace Spacetide.Core
 #endif
 
         /// <summary>The profile folder of every account Windows keeps one for on this PC (ProfileList in HKLM).</summary>
-        internal static List<string> Profiles()
-        {
-            var list = new List<string>();
-            try
-            {
-                using (var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,
-                           Environment.Is64BitOperatingSystem ? Microsoft.Win32.RegistryView.Registry64 : Microsoft.Win32.RegistryView.Default))
-                using (var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"))
-                {
-                    if (key == null) return list;
-                    foreach (string account in key.GetSubKeyNames())
-                        try
-                        {
-                            using (var one = key.OpenSubKey(account))
-                                if (one?.GetValue("ProfileImagePath") is string path && path.Trim().Length > 3)
-                                    list.Add(Environment.ExpandEnvironmentVariables(path.Trim()).TrimEnd('\\'));
-                        }
-                        catch { }
-                }
-            }
-            catch { }
-            return list;
-        }
+        internal static List<string> Profiles() => SafetyFast.Profiles();
 
         // ------------------------------------------------------------------ one place under two paths
 
@@ -100,24 +155,7 @@ namespace Spacetide.Core
         /// the way followed.  Null when it is not there or cannot be asked - and for anything not on a drive of this
         /// PC, which is never opened to find out: a network may not answer, and a Linux distro would be started.
         /// </summary>
-        internal static string RealPath(string path)
-        {
-            try
-            {
-                if (string.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':' || path[2] != '\\' || Native.GetDriveTypeW(path.Substring(0, 3)) == 4) return null;
-                // opened for nothing but its name: a running distro's disk, or a file in use, stays as it is
-                using (var h = Native.CreateFileW(@"\\?\" + path, 0, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
-                {
-                    if (h.IsInvalid) return null;
-                    var sb = new System.Text.StringBuilder(1024);
-                    uint n = Native.GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
-                    if (n == 0 || n >= sb.Capacity) return null;
-                    string real = sb.ToString();
-                    return real.Length > 6 && real.StartsWith(@"\\?\", StringComparison.Ordinal) && real[5] == ':' ? real.Substring(4) : null;
-                }
-            }
-            catch { return null; }
-        }
+        internal static string RealPath(string path) => SafetyFast.RealPath(path);
 
         static readonly Dictionary<string, string> MappedRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static DateTime _mappedRootsAt;
@@ -145,9 +183,7 @@ namespace Spacetide.Core
                     {
                         using (var h = Native.CreateFileW(@"\\?\" + letter, 0, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
                         {
-                            var sb = new System.Text.StringBuilder(1024);
-                            uint n = h.IsInvalid ? 0 : Native.GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
-                            root = n == 0 || n >= sb.Capacity ? null : sb.ToString().TrimEnd('\\');
+                            root = h.IsInvalid ? null : Native.FinalPath(h)?.TrimEnd('\\');
                         }
                         MappedRoots[letter] = root;
                     }
@@ -200,30 +236,18 @@ namespace Spacetide.Core
 
         /// <summary>Whether a file or folder lies somewhere inside a folder (the folder itself does not).  Nothing is
         /// made to find out: the check before a delete asks it for every item picked.</summary>
-        internal static bool Holds(string folder, string inside)
-        {
-            int n = folder.Length;
-            while (n > 0 && folder[n - 1] == '\\') n--;
-            return n > 0 && inside.Length > n && inside[n] == '\\' && string.Compare(inside, 0, folder, 0, n, StringComparison.OrdinalIgnoreCase) == 0;
-        }
+        internal static bool Holds(string folder, string inside) => SafetyFast.Holds(folder, inside);
 
         // ------------------------------------------------------------------ renaming and moving (Organize)
 
-        /// <summary>The places the organize tools never touch, and why (made once, when the class is first used).</summary>
-        static readonly List<(string Folder, string Why)> OrganizeNever = MakeOrganizeNever();
-
-        static List<(string Folder, string Why)> MakeOrganizeNever()
+        static List<(string Folder, string Why)> MakeOrganizeNever(Dictionary<Environment.SpecialFolder, string> resolved, string profile)
         {
             var list = new List<(string Folder, string Why)>();
             void Never(string path, string why)
             {
                 if (!string.IsNullOrEmpty(path)) list.Add((path.TrimEnd('\\'), why));
             }
-            string Of(Environment.SpecialFolder f)
-            {
-                try { return Environment.GetFolderPath(f); }
-                catch { return null; }
-            }
+            string Of(Environment.SpecialFolder f) => resolved.TryGetValue(f, out string p) ? p : null;
             const string programs = "inside Program Files: programs expect their files where they put them";
             const string appData = "inside AppData, where programs keep their settings and data";
             Never(Of(Environment.SpecialFolder.ProgramFiles), programs);
@@ -231,7 +255,6 @@ namespace Spacetide.Core
             Never(Of(Environment.SpecialFolder.CommonApplicationData), "inside ProgramData, where programs keep their data");
             Never(Of(Environment.SpecialFolder.ApplicationData), appData);
             Never(Of(Environment.SpecialFolder.LocalApplicationData), appData);
-            string profile = Of(Environment.SpecialFolder.UserProfile);
             if (!string.IsNullOrEmpty(profile)) Never(Path.Combine(profile, "AppData"), appData);
             return list;
         }
@@ -250,8 +273,8 @@ namespace Spacetide.Core
                 if (IsUnder(path, folder)) return why;
             if (appFolders != null)
                 foreach (var (folder, name) in appFolders)
-                    if (!string.IsNullOrEmpty(folder) && Trimmed(folder) > 3 && IsUnder(path, folder))
-                        return "inside " + name + "'s folder: the program expects its files where they are";
+                    if (!string.IsNullOrEmpty(folder) && PathScope.Trimmed(folder) > 3 && IsUnder(path, folder))
+                        return string.Format(SafetyReasons.InsideApp, name);
             return null;
         }
 
@@ -264,13 +287,13 @@ namespace Spacetide.Core
             string linux = Wsl.WhyNotOrganized(path);
             if (linux != null) return linux;
             if (IsUnder(path, WindowsDir)) return "inside the Windows folder";
-            int rootLen = RootLength(path);
+            int rootLen = SafetyFast.RootLength(path);
             if (rootLen > 0 && path.Length > rootLen)
             {
                 int slash = path.IndexOf('\\', rootLen);
                 int topLen = (slash < 0 ? path.Length : slash) - rootLen;
-                if (topLen > 0 && MatchesProtectedRoot(path, rootLen, topLen))
-                    return "a place Windows manages (" + path.Substring(rootLen, topLen) + ")";
+                if (topLen > 0 && SafetyFast.MatchesProtectedRoot(path, rootLen, topLen))
+                    return string.Format(SafetyReasons.ManagedPlace, path.Substring(rootLen, topLen));
             }
             return null;
         }
@@ -290,56 +313,22 @@ namespace Spacetide.Core
             var kept = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (folder, name) in apps)
             {
-                if (string.IsNullOrEmpty(folder) || Trimmed(folder) <= 3) continue;
+                if (string.IsNullOrEmpty(folder) || PathScope.Trimmed(folder) <= 3) continue;
                 string path = folder.TrimEnd('\\');
-                kept[path] = "This is the installation folder for " + name + ".";
+                kept[path] = string.Format(SafetyReasons.Installation, name);
                 for (int i = path.LastIndexOf('\\'); i > 2; i = path.LastIndexOf('\\', i - 1))
                 {
                     string parent = path.Substring(0, i);
                     if (kept.ContainsKey(parent)) break;
-                    kept.Add(parent, "This folder contains " + name + "'s installation.");
+                    kept.Add(parent, string.Format(SafetyReasons.HoldsInstallation, name));
                 }
             }
             return path => CannotRenameFolder(path) ?? (kept.TryGetValue(path.TrimEnd('\\'), out string why) ? why : null);
         }
 
-        static int RootLength(string path)
-        {
-            if (path.Length >= 3 && (uint)((path[0] | 32) - 'a') <= 25 && path[1] == ':' && path[2] == '\\') return 3;
-            return Path.GetPathRoot(path)?.Length ?? 0;
-        }
-
-        static readonly string[] ProtectedRootList = new List<string>(ProtectedRootNames).ToArray();
-
-        static bool MatchesProtectedRoot(string path, int start, int length)
-        {
-            var list = ProtectedRootList;
-            for (int i = 0; i < list.Length; i++)
-            {
-                string item = list[i];
-                if (item.Length == length && string.Compare(path, start, item, 0, length, StringComparison.OrdinalIgnoreCase) == 0)
-                    return true;
-            }
-            return false;
-        }
-
         /// <summary>Whether a path is a folder or inside it (a trailing \ on the folder makes no difference).  Asked of
         /// every file a plan moves, for each installed app: no text is made for it.</summary>
-        public static bool IsUnder(string path, string folder)
-        {
-            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder)) return false;
-            int n = Trimmed(folder);
-            return path.Length >= n && string.Compare(path, 0, folder, 0, n, StringComparison.OrdinalIgnoreCase) == 0 &&
-                   (path.Length == n || path[n] == '\\');
-        }
-
-        /// <summary>The length of a folder's path without the \ at its end.</summary>
-        static int Trimmed(string folder)
-        {
-            int n = folder.Length;
-            while (n > 0 && folder[n - 1] == '\\') n--;
-            return n;
-        }
+        public static bool IsUnder(string path, string folder) => PathScope.IsUnder(path, folder);
 
         /// <summary>Whether the user may delete/recycle a node from the explorer views.</summary>
         public static bool CanDelete(FileTree t, int id, out string reason) => CanDelete(t, id, null, out reason);
@@ -366,6 +355,18 @@ namespace Spacetide.Core
             return reason == null;
         }
 
+        /// <summary>The Windows folder, or one of the files and folders Windows keeps at the top of a drive.</summary>
+        internal static bool IsSystem(string path)
+        {
+            path = path.TrimEnd('\\');
+            int start = SafetyFast.RootLength(path);
+            return string.Equals(path, WindowsDir, StringComparison.OrdinalIgnoreCase) || start > 0 && path.Length > start &&
+                path.IndexOf('\\', start) < 0 && SafetyFast.MatchesProtectedRoot(path, start, path.Length - start);
+        }
+
+        /// <summary>One of the folders of Windows or of a profile, such as Pictures.</summary>
+        internal static bool IsMainFolder(string path) => ProtectedFolders.Contains(path.TrimEnd('\\'));
+
         /// <summary>Why what is at a path must not be deleted; null when it may be.</summary>
         internal static string WhyKept(string path, bool folder)
         {
@@ -378,17 +379,361 @@ namespace Spacetide.Core
                        "Use the Cleanup page instead (temporary files, Windows Update cache, component store clean-up).";
             if (ProtectedFolders.Contains(path.TrimEnd('\\')))
                 return "SpaceTide protects this Windows or profile folder. Open it and select individual items inside.";
-            string root = Path.GetPathRoot(path);
-            int end = path.IndexOf('\\', root.Length);
-            if (ProtectedRootNames.Contains(path.Substring(root.Length, (end < 0 ? path.Length : end) - root.Length)))
+            int start = SafetyFast.RootLength(path);
+            int end = path.IndexOf('\\', start);
+            if (SafetyFast.MatchesProtectedRoot(path, start, (end < 0 ? path.Length : end) - start))
                 return "This item is managed by Windows. See the Cleanup page for safe ways to shrink it.";
             if (!folder) return null;
             // nor a folder with one of those somewhere in it - Documents moved to another drive, the Desktop of a work
             // OneDrive, a distro's disk: it would go with the folder, picked along with it or not
             foreach (string kept in ProtectedFolders)
                 if (Holds(path, kept))
-                    return "This folder holds a Windows system or profile folder (" + kept + "), which would go with it. Look inside the folder for what else is large.";
+                    return string.Format(SafetyReasons.HoldsKept, kept);
             return Wsl.WhyHolderLeftAlone(path);
+        }
+    }
+
+    // Separate class so reading Ready or running the zero-shell pre-check never
+    // triggers Safety's Known Folder inventory before directory listing starts.
+    internal static class SafetyFast
+    {
+        internal static volatile bool Ready;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetWindowsDirectoryW(System.Text.StringBuilder buffer, uint size);
+
+        static string GetWindowsDir()
+        {
+            var sb = new System.Text.StringBuilder(260);
+            uint n = GetWindowsDirectoryW(sb, (uint)sb.Capacity);
+            return n > 0 && n < sb.Capacity ? sb.ToString().TrimEnd('\\') : Environment.GetEnvironmentVariable("SystemRoot")?.TrimEnd('\\');
+        }
+
+        internal static List<string> Profiles()
+        {
+            var list = new List<string>();
+            try
+            {
+                using (var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,
+                           Environment.Is64BitOperatingSystem ? Microsoft.Win32.RegistryView.Registry64 : Microsoft.Win32.RegistryView.Default))
+                using (var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"))
+                {
+                    if (key == null) return list;
+                    foreach (string account in key.GetSubKeyNames())
+                        try
+                        {
+                            using (var one = key.OpenSubKey(account))
+                                if (one?.GetValue("ProfileImagePath") is string path && path.Trim().Length > 3)
+                                    list.Add(Environment.ExpandEnvironmentVariables(path.Trim()).TrimEnd('\\'));
+                        }
+                        catch { }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        // Zero-shell mirror of Safety's protected roots so cross-drive moves can start copying
+        // without blocking on shell32.dll load. Full SHGetKnownFolderPath verification still
+        // completes before any original is removed; any possible match falls back synchronously.
+        static readonly object FastGate = new object();
+        static string[] _neverUnder, _exactOrHeld;
+
+        static void LoadFastSets(out string[] neverUnder, out string[] exactOrHeld)
+        {
+            neverUnder = System.Threading.Volatile.Read(ref _neverUnder);
+            exactOrHeld = System.Threading.Volatile.Read(ref _exactOrHeld);
+            if (neverUnder != null && exactOrHeld != null) return;
+            lock (FastGate)
+            {
+                if (_neverUnder != null && _exactOrHeld != null) { neverUnder = _neverUnder; exactOrHeld = _exactOrHeld; return; }
+                var never = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                void Add(HashSet<string> set, string value)
+                {
+                    if (string.IsNullOrWhiteSpace(value)) return;
+                    string p = Environment.ExpandEnvironmentVariables(value.Trim()).TrimEnd('\\');
+                    if (p.Length >= 3) set.Add(p);
+                }
+                Add(never, GetWindowsDir());
+                foreach (string env in new[] { "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "CommonProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA" })
+                    Add(never, Environment.GetEnvironmentVariable(env));
+                string userProfile = Environment.GetEnvironmentVariable("USERPROFILE");
+                Add(exact, userProfile);
+                if (!string.IsNullOrEmpty(userProfile))
+                {
+                    Add(exact, Path.GetDirectoryName(userProfile.TrimEnd('\\')));
+                    Add(never, Path.Combine(userProfile.TrimEnd('\\'), "AppData"));
+                }
+                try
+                {
+                    using (var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine,
+                               Environment.Is64BitOperatingSystem ? Microsoft.Win32.RegistryView.Registry64 : Microsoft.Win32.RegistryView.Default))
+                    {
+                        using (var cv = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion"))
+                            if (cv != null)
+                                foreach (string name in new[] { "ProgramFilesDir", "ProgramFilesDir (x86)", "CommonFilesDir", "CommonFilesDir (x86)" })
+                                    if (cv.GetValue(name) is string v) Add(never, v);
+                        using (var common = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
+                            if (common != null)
+                                foreach (string name in common.GetValueNames())
+                                    if (common.GetValue(name) is string v)
+                                    {
+                                        Add(exact, v);
+                                        if (string.Equals(name, "Common AppData", StringComparison.OrdinalIgnoreCase)) Add(never, v);
+                                    }
+                    }
+                }
+                catch { }
+                try
+                {
+                    foreach (string subKey in new[]
+                    {
+                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"
+                    })
+                    using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKey))
+                        if (key != null)
+                            foreach (string name in key.GetValueNames())
+                                if (name.Length > 0 && name[0] != '!' && key.GetValue(name) is string v)
+                                {
+                                    Add(exact, v);
+                                    if (string.Equals(name, "AppData", StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(name, "Local AppData", StringComparison.OrdinalIgnoreCase))
+                                        Add(never, v);
+                                }
+                }
+                catch { }
+                var profileSubs = new[] { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "OneDrive" };
+                foreach (string profile in Profiles())
+                {
+                    Add(exact, profile);
+                    Add(exact, Path.GetDirectoryName(profile));
+                    Add(never, Path.Combine(profile, "AppData"));
+                    foreach (string sub in profileSubs) Add(exact, Path.Combine(profile, sub));
+                }
+                foreach (string p in never) exact.Add(p);
+                neverUnder = new string[never.Count]; never.CopyTo(neverUnder);
+                exactOrHeld = new string[exact.Count]; exact.CopyTo(exactOrHeld);
+                System.Threading.Volatile.Write(ref _neverUnder, neverUnder);
+                System.Threading.Volatile.Write(ref _exactOrHeld, exactOrHeld);
+            }
+        }
+
+        // Returns true only when every source is a verified non-reparse path disjoint from all
+        // known system, profile, shell-folder and WSL roots. Any possible match or WSL block
+        // returns false so CopyPlan.Make blocks or runs full Safety synchronously.
+        internal static bool PreCheckSafeToDefer(List<(string Path, bool Folder, bool VerifiedLocal)> items, out string immediateBlock)
+        {
+            immediateBlock = null;
+            LoadFastSets(out string[] neverUnder, out string[] exactOrHeld);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var (path, folder, local) = items[i];
+                if (IgnoredPaths.Current.Block(path, folder) is string ignored)
+                {
+                    immediateBlock = string.Format(SafetyReasons.NotMoved, ignored) + "\n" + path;
+                    return false;
+                }
+                if (Wsl.WhyNotOrganized(path) is string linux)
+                {
+                    immediateBlock = string.Format(SafetyReasons.NotMovedIt, linux) + "\n" + path;
+                    return false;
+                }
+                if (Wsl.WhyLeftAlone(path) != null || (folder && Wsl.WhyHolderLeftAlone(path) != null))
+                {
+                    immediateBlock = "This is not moved. Windows or a program needs it where it is" + (folder ? ", or something in it." : ".") + "\n" + path;
+                    return false;
+                }
+                if (!local) return false;
+                string trimmed = path.TrimEnd('\\');
+                for (int k = 0; k < neverUnder.Length; k++)
+                    if (PathScope.IsUnder(path, neverUnder[k])) return false;
+                for (int k = 0; k < exactOrHeld.Length; k++)
+                {
+                    string p = exactOrHeld[k];
+                    if (string.Equals(trimmed, p, StringComparison.OrdinalIgnoreCase) || (folder && Holds(path, p)))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        internal static string RealPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || path.Length < 3 || path[1] != ':' || path[2] != '\\' || Native.GetDriveTypeW(path.Substring(0, 3)) == 4) return null;
+                // opened for nothing but its name: a running distro's disk, or a file in use, stays as it is
+                using (var h = Native.CreateFileW(@"\\?\" + path, 0, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return null;
+                    string real = Native.FinalPath(h);
+                    return real != null && real.Length > 6 && real.StartsWith(@"\\?\", StringComparison.Ordinal) && real[5] == ':' ? real.Substring(4) : null;
+                }
+            }
+            catch { return null; }
+        }
+
+        internal static bool Holds(string folder, string inside)
+        {
+            int n = folder.Length;
+            while (n > 0 && folder[n - 1] == '\\') n--;
+            return n > 0 && inside.Length > n && inside[n] == '\\' && string.Compare(inside, 0, folder, 0, n, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        static readonly string[] ProtectedRootList =
+        {
+            "System Volume Information", "$Recycle.Bin", "Recovery", "Boot", "$WinREAgent", "Config.Msi", "Documents and Settings",
+            "pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr", "BOOTNXT", "$SysReset", "$Windows.~BT", "$Windows.~WS", "Windows.old",
+        };
+
+        internal static int RootLength(string path)
+        {
+            if (path.Length >= 3 && (uint)((path[0] | 32) - 'a') <= 25 && path[1] == ':' && path[2] == '\\') return 3;
+            return Path.GetPathRoot(path)?.Length ?? 0;
+        }
+
+        internal static bool MatchesProtectedRoot(string path, int start, int length)
+        {
+            var list = ProtectedRootList;
+            for (int i = 0; i < list.Length; i++)
+            {
+                string item = list[i];
+                if (item.Length == length && string.Compare(path, start, item, 0, length, StringComparison.OrdinalIgnoreCase) == 0)
+                    return true;
+            }
+            return false;
+        }
+
+        // Fast zero-shell check used while Safety and WSL initialize in the background.
+        // Avoids registry and filesystem probes on the main thread; callers still run full WhyNotMoved.
+        internal static string QuickMoveBlock(string path, bool folder)
+        {
+            if (string.IsNullOrEmpty(path)) return "It is no path.";
+            if (IgnoredPaths.Current.Block(path, folder) is string ignored) return ignored;
+            if (Wsl.TryParse(path, out string distro, out _))
+                return string.Format(SafetyReasons.InsideDistro, distro);
+            string win = Environment.GetEnvironmentVariable("SystemRoot");
+            if (!string.IsNullOrEmpty(win) && PathScope.IsUnder(path, win))
+                return "It is inside the Windows folder.";
+            int rootLen = RootLength(path);
+            if (rootLen > 0 && path.Length > rootLen)
+            {
+                int slash = path.IndexOf('\\', rootLen);
+                int topLen = (slash < 0 ? path.Length : slash) - rootLen;
+                if (topLen > 0 && MatchesProtectedRoot(path, rootLen, topLen))
+                    return string.Format(SafetyReasons.ItIsManagedPlace, path.Substring(rootLen, topLen));
+            }
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The reasons above in the reader's language, for the UI to show (Core stays in English: <c>Words</c> is the UI's).
+    /// Fixed reasons are looked up as they are; those with a name or a place in them by their template; a reason of
+    /// several lines line by line.  Apart from <see cref="Safety"/>, so that it never starts its folder inventory.
+    /// The UI adds the templates of the file tools' own reasons (copy, rename, move) to these.
+    /// </summary>
+    public static class SafetyReasons
+    {
+        internal const string InsideApp = "inside {0}'s folder: the program expects its files where they are";
+        internal const string ManagedPlace = "a place Windows manages ({0})";
+        internal const string Installation = "This is the installation folder for {0}.";
+        internal const string HoldsInstallation = "This folder contains {0}'s installation.";
+        internal const string HoldsKept = "This folder holds a Windows system or profile folder ({0}), which would go with it. Look inside the folder for what else is large.";
+        internal const string NotMovedIt = "This is not moved. It is {0}.";
+        internal const string NotMoved = "This is not moved. {0}";
+        internal const string InsideDistro = "It is inside the Linux distro {0}, where SpaceTide only looks.";
+        internal const string ItIsManagedPlace = "It is a place Windows manages ({0}).";
+        // a distro's name is {0} and, where it is said twice, {1} as well
+        internal const string InWslDistro = "This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.";
+        internal const string WholeWslDistro = "This file is the whole Linux distro {0} (WSL): every file in it is inside this one. To remove the distro, use \"wsl --unregister {1}\"; to see what is in it, use its card on Overview.";
+        internal const string InWsl1Distro = "This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.";
+        internal const string HoldsWslDistro = "This folder holds the Linux distro {0} (WSL), which would go with it. To remove the distro, use \"wsl --unregister {1}\". Look inside the folder for what else is large.";
+        internal const string NotVerified = "Could not verify the contents of {0}";
+        internal const string CouldNotRead = "Could not read {0}";
+
+        // (in this order: the longer start first; true where {0} is itself a reason to put into words)
+        static readonly (string Template, bool Nested)[] Templates =
+        {
+            (InsideApp, false), (ManagedPlace, false), (Installation, false), (HoldsInstallation, false), (HoldsKept, false),
+            (NotMovedIt, true), (NotMoved, true), (InsideDistro, false), (ItIsManagedPlace, false),
+            (InWslDistro, false), (WholeWslDistro, false), (InWsl1Distro, false), (HoldsWslDistro, false), (NotVerified, false), (CouldNotRead, false),
+        };
+
+        public static string Say(string reason, Func<string, string> say) => Say(reason, say, null);
+
+        /// <summary>The same, with more templates: {0} (and {1} after it) stand for what was put in; where Nested is
+        /// true, what was put in is itself a reason (or Windows' own words, which stay as they are).</summary>
+        internal static string Say(string reason, Func<string, string> say, (string Template, bool Nested)[] more)
+        {
+            if (string.IsNullOrEmpty(reason) || say == null) return reason;
+            if (reason.IndexOf('\n') >= 0)
+            {
+                var lines = reason.Split('\n');
+                for (int i = 0; i < lines.Length; i++) lines[i] = Say(lines[i], say, more);
+                return string.Join("\n", lines);
+            }
+            string fixedText = say(reason);
+            if (!ReferenceEquals(fixedText, reason) && fixedText != reason) return fixedText;
+            for (int list = 0; list < 2; list++)
+                foreach (var (template, nested) in list == 0 ? Templates : more ?? Array.Empty<(string Template, bool Nested)>())
+                {
+                    if (!Match(reason, template, out string first, out string second)) continue;
+                    if (nested)
+                    {
+                        first = Say(first, say, more);
+                        if (second != null) second = Say(second, say, more);
+                    }
+                    return string.Format(say(template), first, second);
+                }
+            return reason;
+        }
+
+        /// <summary>What was put into a reason made from this template; null when it is another one.</summary>
+        internal static string Within(string reason, string template) => reason != null && Match(reason, template, out string first, out _) ? first : null;
+
+        static bool Match(string text, string template, out string first, out string second)
+        {
+            first = second = null;
+            int a = template.IndexOf("{0}", StringComparison.Ordinal), b = template.IndexOf("{1}", StringComparison.Ordinal);
+            string head = template.Substring(0, a);
+            string middle = b < 0 ? null : template.Substring(a + 3, b - a - 3);
+            string tail = template.Substring((b < 0 ? a : b) + 3);
+            if (text.Length <= head.Length + tail.Length + (middle?.Length ?? 0) || !text.StartsWith(head, StringComparison.Ordinal) ||
+                !text.EndsWith(tail, StringComparison.Ordinal)) return false;
+            string inside = text.Substring(head.Length, text.Length - head.Length - tail.Length);
+            if (middle == null)
+            {
+                first = inside;
+                return true;
+            }
+            int at = inside.IndexOf(middle, StringComparison.Ordinal);
+            if (at <= 0 || at + middle.Length >= inside.Length) return false;
+            first = inside.Substring(0, at);
+            second = inside.Substring(at + middle.Length);
+            return true;
+        }
+    }
+
+    // A plain path comparison does not need the profile and protected-folder inventory.
+    internal static class PathScope
+    {
+        internal static bool IsUnder(string path, string folder)
+        {
+            if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(folder)) return false;
+            int n = Trimmed(folder);
+            return path.Length >= n && string.Compare(path, 0, folder, 0, n, StringComparison.OrdinalIgnoreCase) == 0 &&
+                   (path.Length == n || path[n] == '\\');
+        }
+
+        /// <summary>The length of a folder's path without the \ at its end.</summary>
+        internal static int Trimmed(string folder)
+        {
+            int n = folder.Length;
+            while (n > 0 && folder[n - 1] == '\\') n--;
+            return n;
         }
     }
 }

@@ -24,7 +24,6 @@ namespace Spacetide.UI.Views
             x.Length == 0 ? (y.Length == 0 ? 0 : 1) : y.Length == 0 ? -1 : StringComparer.CurrentCultureIgnoreCase.Compare(x, y));
 
         GridViewColumn[] _columnByKey;     // in the order of ColumnKeys
-        bool _arrangingColumns;
 
         GridViewColumnCollection TreeColumns => ((GridView)TreeList.View).Columns;
 
@@ -40,9 +39,10 @@ namespace Spacetide.UI.Views
                 .Add(LogicalColumn, "logical", max: 240, texts: Bytes(r => r.LogicalText))
                 .Add(FoldersColumn, "folders", max: 110,
                     texts: () => DriveList ? new[] { Format.Count(int.MaxValue) } : _rows.Rows.Select(r => r.FoldersText))
-                .Add(TypeColumn, "type", max: 180, texts: () => _rows.Rows.Select(r => r.TypeText))
+                .Add(TypeColumn, "type", max: 180, texts: () => KindsOpened().Concat(_rows.Rows.Select(r => r.TypeText)))
                 // the badge's own padding besides the cell's
                 .Add(AppColumn, "app", max: 200, pad: 40, texts: () => _rows.Rows.Select(r => r.AppName));
+            _rows.NewKind = () => _columns.Widen(TypeColumn);
             _sort
                 .Column(DiskColumn, "disk", descendingFirst: true)
                 .Column(LogicalColumn, "logical", descendingFirst: true)
@@ -52,17 +52,39 @@ namespace Spacetide.UI.Views
             // a header dragged to another place
             TreeColumns.CollectionChanged += (s, e) =>
             {
-                if (e.Action == NotifyCollectionChangedAction.Move && !_arrangingColumns) SaveColumnOrder();
+                if (e.Action == NotifyCollectionChangedAction.Move) SaveColumnOrder();
             };
             ApplyColumns();
         }
 
+        IEnumerable<string> KindsOpened()
+        {
+            for (int kind = 0; kind < (int)FileCategory.Folder; kind++)
+                if ((_rows.Kinds >> kind & 1) != 0) yield return TreeRow.KindText((FileCategory)kind);
+        }
+
+        static bool ScanningLocations => DriveList && S.Tree.LiveSession != null;   // (how each one's scan goes stands in the bars' column)
+
+        /// <summary>The bars went behind the rows, or into a column of their own.</summary>
+        internal void BarsMoved()
+        {
+            ApplyColumns();
+            TreeList.Items.Refresh();
+        }
+
+        /// <summary>The usual columns: all of them, as far as there is room (<see cref="FirstToGo"/>).  The proportion has a column
+        /// only where the bars do not stand behind the rows.</summary>
+        static IEnumerable<string> UsualColumns() => ColumnKeys.Where(key => key != "bar" || !ShareBars.BehindRows || ScanningLocations);
+
+        /// <summary>The usual columns that leave a list too narrow for all, the first one first: what most people look for stays.</summary>
+        static readonly string[] FirstToGo = { "app", "type", "totalPercent", "recent", "folders", "logical", "disk", "files", "changed", "ofFolder" };
+
         /// <summary>The user's columns in their order, with the required columns also added to older settings.</summary>
-        static List<string> ChosenColumns()
+        List<string> ChosenColumns()
         {
             var keys = new List<string>();
             string saved = Settings.Current.ExploreColumns;
-            foreach (string key in string.IsNullOrEmpty(saved) ? ColumnKeys : saved.Split(','))
+            foreach (string key in string.IsNullOrEmpty(saved) ? UsualColumns() : saved.Split(','))
                 if (Array.IndexOf(ColumnKeys, key) >= 0 && !keys.Contains(key)) keys.Add(key);
             if (!keys.Contains("name")) keys.Insert(0, "name");
             if (!keys.Contains("size")) InsertInPlace(keys, "size");
@@ -80,13 +102,13 @@ namespace Spacetide.UI.Views
             keys.Insert(0, key);
         }
 
-        /// <summary>The figure the measure column shows already: on disk or size, as the tree measures it.</summary>
-        bool TwinOfMeasure(string key)
+        /// <summary>The figure the measure column shows already: on disk or size, as the tree measures it, or the files.</summary>
+        static bool TwinOfMeasure(string key) => key == Settings.Current.ExploreMeasure switch
         {
-            if (Settings.Current.ExploreMeasure != TreeMeasure.Bytes) return false;
-            bool logical = S.Tree?.Metric == SizeMetric.Logical;
-            return key == "disk" ? !logical : key == "logical" && logical;
-        }
+            TreeMeasure.Files => "files",
+            TreeMeasure.Percentage => "ofFolder",
+            _ => S.Tree?.Metric == SizeMetric.Logical ? "logical" : "disk",
+        };
 
         /// <summary>The location has an installed app: otherwise the app column would be empty.</summary>
         static bool LocationHasApps()
@@ -107,21 +129,10 @@ namespace Spacetide.UI.Views
             var want = new List<GridViewColumn>();
             foreach (string key in ChosenColumns())
                 if (!TwinOfMeasure(key) && (key != "app" || hasApps)) want.Add(_columnByKey[Array.IndexOf(ColumnKeys, key)]);
-            var have = TreeColumns;
-            bool same = have.Count == want.Count;
-            for (int i = 0; same && i < want.Count; i++) same = have[i] == want[i];
-            if (same && !refit) return;
-            if (!same)
-            {
-                _arrangingColumns = true;
-                try
-                {
-                    have.Clear();
-                    foreach (var column in want) have.Add(column);
-                }
-                finally { _arrangingColumns = false; }
-            }
-            _columns.ContentChanged();
+            // the usual columns make room for the names in a narrow list; those the user chose stay, and the list scrolls sideways
+            var yields = string.IsNullOrEmpty(Settings.Current.ExploreColumns)
+                ? FirstToGo.Select(key => _columnByKey[Array.IndexOf(ColumnKeys, key)]) : Enumerable.Empty<GridViewColumn>();
+            _columns.Show(want, yields, refit);
         }
 
         void SaveColumns(List<string> keys)
@@ -179,7 +190,7 @@ namespace Spacetide.UI.Views
                 if (key == "size")
                 {
                     item.IsEnabled = false;
-                    item.Header = ColumnTitle(key) + " (what the tree measures)";
+                    item.Header = string.Format(Words.Get("{0} (what the tree measures)"), ColumnTitle(key));
                     item.ToolTip = Words.Get("Always shown. Choose what the tree measures with the button above it.");
                     ToolTipService.SetShowOnDisabled(item, true);
                 }
@@ -191,7 +202,8 @@ namespace Spacetide.UI.Views
                 items.Add(item);
             }
             items.Add(new Separator());
-            Choice(items, "Reset columns", ResetColumns).ToolTip = Words.Get("Show the usual columns at their usual widths");
+            _sort.AddChoices(new PageMenu(items).Sub(Words.Get("Sort by")), TreeColumns);
+            Choice(items, Words.Get("Reset columns"), ResetColumns).ToolTip = Words.Get("Show the usual columns at their usual widths");
         }
 
         internal ContextMenu ColumnsMenu()
@@ -200,8 +212,6 @@ namespace Spacetide.UI.Views
             AddColumnChoices(menu.Items);
             return menu;
         }
-
-        void Columns_Click(object sender, RoutedEventArgs e) => ToggleMenu(ColumnsButton, ColumnsMenu);
 
         /// <summary>A right-click on a header (or beside the last one): the columns, not a row's actions.</summary>
         void Header_ContextMenuOpening(object sender, ContextMenuEventArgs e)

@@ -8,14 +8,11 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using Spacetide.Core;
 using Spacetide.Core.Recover;
+using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    public sealed class RecoveryList : ListView
-    {
-        internal void SelectRows(IEnumerable<RecoverRow> rows) => SetSelectedItems(rows);
-    }
-
+    // Looking for deleted files: one drive or several at once, each with its line in the panel "Drives searched".
     public partial class RecoverView
     {
         RecoverySource[] _locations, _driveChoices;
@@ -25,10 +22,11 @@ namespace Spacetide.UI.Views
         string _resultDrive;
         bool OnResultDrive(RecoverySource source) => _resultDrive == null || source.Volume.Root == _resultDrive;
         CancellationTokenSource _scanStop;
-        // the Pause of the search for deleted files (its row in the footer): its readers wait before their next part of the drive
+        // the Pause of the search for deleted files: its readers wait before their next part of the drive
         WorkPause _searchPause;
         DriveSearch[] _runs;
         RecoverySource.OpenDrive _openDrive = DeletedSearch.Open;
+        TimeSpan? _searchTook, _binTook;
 
         void SetDriveChoices()
         {
@@ -39,7 +37,7 @@ namespace Spacetide.UI.Views
             DriveFilter.Choices.Clear();
             foreach (string root in new string[] { null }.Concat(sources.Select(s => s.Volume.Root)))
             {
-                var choice = new RadioButton { Content = root ?? "All drives", Tag = root, IsChecked = root == _resultDrive };
+                var choice = new RadioButton { Content = root ?? Words.Get("All drives"), Tag = root, IsChecked = root == _resultDrive };
                 DriveFilter.Choices.Add(choice);
                 choice.Checked += (s, e) => { _resultDrive = root; if (_ready) Rebuild(); };
             }
@@ -58,115 +56,107 @@ namespace Spacetide.UI.Views
             ChooseResultDrive(root);
         }
 
-        sealed class DriveSearch
+        // ------------------------------------------------------------------ the search
+
+        async void Find_Click(object sender, RoutedEventArgs e)
         {
-            internal readonly RecoverySource Source;
-            internal readonly DeletedSearchProgress Progress;
-            internal readonly TextBlock Phase, Latest;
-            internal readonly Button DriveButton;
-            readonly TextBlock _count, _percent;
-            readonly ProgressBar _bar;
-            readonly System.Windows.Shapes.Path _icon;
-            internal bool Done;
-            internal string Error;
-            internal int Version;
+            if (_demo || _sources.Length == 0 || _scanStop != null || !_work.IsCompleted || _switching) return;
+            if (!Elevation.IsAdministrator) { ShowDeleted.IsChecked = true; _main.RequestElevation(); return; }
+            if (!MayClear()) return;
+            ShowDeleted.IsChecked = true;
+            await (_work = FindFiles());
+            UpdateWriteHold();   // a search that ended while another page was shown lets go of its drives
+        }
 
-            internal DriveSearch(RecoverySource source, Grid table, Action<string> showFiles)
+        async void ClearList_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ClearList.IsEnabled || ShowDeleted.IsChecked != true || !MayClear(searchAgain: false)) return;
+            await ClearResults();
+        }
+
+        async Task ClearResults()
+        {
+            // Keep the selected locations, their Recycle Bin items and the write protection until leaving Recover.
+            _work = DropSearch();
+            if (!_work.IsCompleted) UpdateBar();
+            await _work;
+            if (_detached) return;
+            _sources = _locations ?? _sources;
+            _runs = null;
+            _searchedTarget = null;
+            _searchTook = null;
+            _saved = null;
+            _checkFilterDirty = false;
+            ShowDriveRows();
+            ClearFilters();
+        }
+
+        bool MayClear(bool searchAgain = true)
+        {
+            int found = _sources.Sum(source => source.Candidates.Count + source.Gone.Count + (source.Free?.Count ?? 0)), marked = _sources.Sum(source => source.Marked);
+            if (found == 0) return true;
+            string files = ToolList.Count(found, "file", "files");
+            return Dialogs.Confirm(Window.GetWindow(this), searchAgain
+                ? string.Format(Words.Get("Search {0} for deleted files again?"), Words.Label(_target)) : Words.Get("Clear list"),
+                (marked == 0 ? string.Format(Words.Get("The list of {0} will be cleared."), files)
+                    : string.Format(Words.Get("The list of {0} and your {1} will be cleared. Restore the marked files first if you still need them."), files, ToolList.Count(marked, "mark", "marks"))),
+                Words.Get(searchAgain ? "Search again" : "Clear list"));
+        }
+
+        async Task FindFiles()
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            _scanStop = stop;
+            _searchPause = new WorkPause();
+            _saved = null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using var turn = _main.ScheduleWork("recover", string.Format(Words.Get("Find deleted files in {0}"), Words.Label(_target)), stop.Token);
+            Locations.IsEnabled = false;
+            Work.Begin(Words.Get("Looking for deleted files"), StopSearchAndChecks, _searchPause);
+            UpdateRecoveryActivity();
+            UpdateFreeSpaceButton();
+            // before anything of SpaceTide's own is written (this search's own history entry included)
+            var held = _writeHold;
+            _heldRoots = (_locations ?? _sources).Where(source => source.Volume != null).Select(source => source.Volume.Root).ToList();
+            _writeHold = AppData.HoldWrites(_heldRoots);
+            Settings.Current.WaitForSave();
+            held?.Dispose();
+            using var history = new ScanHistory.BackgroundRun("Look for deleted files", _target);
+            try
             {
-                Source = source;
-                Progress = new DeletedSearchProgress(source.WholeDrive);
-                int row = table.RowDefinitions.Count;
-                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                void Cell(FrameworkElement element, int column)
-                {
-                    Grid.SetRow(element, row);
-                    Grid.SetColumn(element, column);
-                    table.Children.Add(element);
-                }
-
-                var drive = new DockPanel { MinHeight = 25 };
-                _icon = V.Icon("IcDrive", 13, V.Res("Text2"));
-                _icon.Margin = V.Space(right: 7);
-                drive.Children.Add(_icon);
-                var letter = V.Text(source.Volume.Root.TrimEnd('\\'), weight: FontWeights.SemiBold);
-                letter.VerticalAlignment = VerticalAlignment.Center;
-                drive.Children.Add(letter);
-                var label = V.Text(source.Volume.Label, brush: V.Res("Muted"));
-                label.Margin = V.Space(left: 6);
-                label.VerticalAlignment = VerticalAlignment.Center;
-                drive.Children.Add(label);
-                DriveButton = new Button
-                {
-                    Content = drive, Style = V.StyleOf("LinkButton"), Margin = V.Space(right: 10),
-                    HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "Show files from " + source.Volume.DisplayName,
-                };
-                System.Windows.Automation.AutomationProperties.SetName(DriveButton, (string)DriveButton.ToolTip);
-                DriveButton.Click += (s, e) => showFiles(source.Volume.Root);
-                Cell(DriveButton, 0);
-
-                Phase = V.Text("");
-                Phase.Margin = V.Space(right: 8);
-                Phase.VerticalAlignment = VerticalAlignment.Center;
-                Cell(Phase, 1);
-
-                var meter = new DockPanel { Margin = V.Space(right: 10), VerticalAlignment = VerticalAlignment.Center };
-                _percent = V.Text("", size: 12, brush: V.Res("Text2"));
-                _percent.Width = 38;
-                _percent.TextAlignment = TextAlignment.Right;
-                DockPanel.SetDock(_percent, Dock.Right);
-                meter.Children.Add(_percent);
-                _bar = new ProgressBar { Height = 4, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
-                meter.Children.Add(_bar);
-                Cell(meter, 2);
-
-                _count = V.Text("");
-                _count.TextAlignment = TextAlignment.Right;
-                _count.VerticalAlignment = VerticalAlignment.Center;
-                Cell(_count, 3);
-                Latest = V.Text("", brush: V.Res("Text2"));
-                Latest.Margin = V.Space(18, 3, 0, 3);
-                Latest.VerticalAlignment = VerticalAlignment.Center;
-                Cell(Latest, 4);
+                if (turn.Waiting) Work.Report(Words.Get("Waiting for other work to finish"), -1);
+                if (!await turn.Ready) { await history.FinishAsync("Stopped", "Removed from queue."); return; }
+                UpdateRecoveryActivity();
+                if (!_checkTask.IsCompleted) Work.Report(Words.Get("Finishing the current file check before searching…"), -1);
+                await DropSearch(stop.Token);
+                if (_detached) return;
+                if (stop.IsCancellationRequested) { await history.FinishAsync("Stopped", "Search stopped before it began"); return; }
+                await SearchDrives(_locations ?? _sources, stop);
+                int failed = _runs.Count(r => r.Error != null);
+                await history.FinishAsync(stop.IsCancellationRequested ? "Stopped" : failed == _runs.Length ? "Failed" : failed > 0 ? "Partial" : "Completed",
+                    string.Join(Environment.NewLine, _runs.Select(r => r.Source.Volume.Root + "  " +
+                        (r.Error ?? (r.Source.Search == null ? "Stopped" : $"{r.Source.Candidates.Count + r.Source.Gone.Count:N0} files")))));
             }
-
-            internal void Show()
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { await history.FinishAsync("Stopped", "Search stopped."); }
+            catch (Exception ex) { await history.FinishAsync("Failed", ex.Message); throw; }
+            finally
             {
-                var read = Progress.Read;
-                bool ready = Done && Source.Search != null;
-                int total = ready ? Source.Candidates.Count + Source.Gone.Count : 0;
-                bool checking = ready && !Source.CheckTask.IsCompleted;
-                Phase.Text = ready ? checking ? Words.Get("Checking files") : total > 0 && Source.CheckedCount == total ? Words.Get("Files checked") : Words.Get("Ready to browse")
-                                   : Done ? Error ?? "Stopped" : read.Phase;
-                Phase.TextWrapping = Error == null ? TextWrapping.NoWrap : TextWrapping.Wrap;
-                bool complete = ready && Source.CheckedCount == total && !checking;
-                Phase.Foreground = V.Res(complete ? "Success" : Error != null ? "Warning" : "Text");
-                Phase.ToolTip = ready ? $"{Source.CheckedCount:N0} of {total:N0} files checked. Click the drive to browse." : Phase.Text;
-                _icon.Data = Visuals.Icon(complete ? "IcCheck" : Error != null ? "IcAlert" : "IcDrive");
-                _icon.Fill = V.Res(complete ? "Success" : Error != null ? "Warning" : "Text2");
-
-                double fraction = checking && total > 0 ? Source.CheckedCount / (double)total : Progress.Fraction;
-                long folders = Interlocked.Read(ref read.Dirs);
-                _bar.Visibility = Done && !checking ? Visibility.Hidden : Visibility.Visible;
-                Loading.SetHeld(_bar, !checking && read.Pause?.Paused == true);
-                _bar.IsIndeterminate = !Done && fraction < 0;
-                _bar.Value = Math.Max(0, fraction);
-                _percent.Text = (Done && !checking) || fraction < 0 ? "" : fraction.ToString("P0");
-                _bar.ToolTip = checking ? Phase.ToolTip : folders > 0 ? $"{folders:N0} folders read" : Phase.Text;
-                if (!Done && read.Phase == DeletedSearchProgress.IndexPhase && fraction > 0 && fraction < 1)
+                // A check can still be returning from a drive read after discovery or its queue entry ends.
+                try { if (stop.IsCancellationRequested) await _checkTask; }
+                finally
                 {
-                    long bytes = Interlocked.Read(ref read.BytesRead);
-                    double elapsed = read.DriveElapsed.TotalSeconds;
-                    if (elapsed >= 2 && fraction >= .02 && read.Pause?.Paused != true)
+                    _searchTook = _searchPause.Without(clock.Elapsed);
+                    _scanStop = null;
+                    _searchPause = null;
+                    Work.End();
+                    UpdateRecoveryActivity();
+                    _scanResultsReady = false;
+                    if (!_detached)
                     {
-                        var left = TimeSpan.FromSeconds(elapsed * (1 - fraction) / fraction);
-                        Phase.Text = $"Index (about {Format.Duration(left)} left)";
+                        Locations.IsEnabled = true;
+                        _ = Dispatcher.BeginInvoke(new Action(() => { ShowEmpty(); UpdateBar(); }), DispatcherPriority.Background);
                     }
-                    Phase.ToolTip = _bar.ToolTip = $"Reading index records ({Format.Bytes(bytes)} of {Format.Bytes(Interlocked.Read(ref read.BytesToRead))}). " +
-                        "The estimate covers this step only. SpaceTide checks the files after reading the index.";
                 }
-                _count.Text = Interlocked.Read(ref read.Files).ToString("N0");
-                Latest.Text = Progress.LatestName ?? "—";
-                Latest.ToolTip = Latest.Text;
             }
         }
 
@@ -177,17 +167,19 @@ namespace Spacetide.UI.Views
             _sources = locations.ToArray();
             _searchedTarget = _target;
             _scanResultsReady = true;
-            DriveProgress.RowDefinitions.Clear();
-            DriveProgress.Children.Clear();
-            _runs = locations.Select(s => new DriveSearch(new RecoverySource(s.Volume, s.Paths), DriveProgress, ShowDriveFiles)).ToArray();
-            ScanPanel.Visibility = Visibility.Visible;
-            ScanDetails.IsEnabled = true;
-            ShowScanDetails(locations.Length <= 6);
+            _scanClosed = false;
+            _runs = locations.Select(s => new DriveSearch(new RecoverySource(s.Volume, s.Paths))).ToArray();
+            ShowDriveRows();
             Rebuild();
             RefreshScan();
             UpdateRecoveryActivity();
             var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
-            timer.Tick += (s, e) => { if (!_detached) RefreshScan(); };
+            timer.Tick += (s, e) =>
+            {
+                if (_detached) return;
+                RefreshScan();
+                UpdateRecoveryActivity();
+            };
             timer.Start();
             async Task One(int index)
             {
@@ -207,10 +199,10 @@ namespace Spacetide.UI.Views
             finally { timer.Stop(); }
             if (_detached) return;
             RefreshScan();
-            if (_runs.All(r => r.Source.Search != null)) ShowScanDetails(false);
         }
 
         bool _resultsChanged, _scanResultsReady;
+
         void RefreshScan()
         {
             foreach (var run in _runs)
@@ -219,22 +211,48 @@ namespace Spacetide.UI.Views
                 int version = Volatile.Read(ref run.Progress.Version);
                 if (version == run.Version) continue;
                 run.Version = version;
-                _resultsChanged |= OnResultDrive(run.Source) && _shown.Count < MaxRows;
+                _resultsChanged |= OnResultDrive(run.Source) && _shown.Count < Preview;
             }
-            int ready = _runs.Count(r => r.Done && r.Source.Search != null);
-            int finished = _runs.Count(r => r.Done);
-            int failed = _runs.Count(r => r.Error != null);
-            string drives = _runs.Length == 1 ? "drive" : "drives";
-            ScanHeading.Text = finished == _runs.Length ? Words.Get("Drive details") : _scanStop.IsCancellationRequested ? Words.Get("Stopping search")
-                : _searchPause?.Paused == true ? Words.Get("Search paused") : Words.Get("Searching for deleted files");
-            Loading.SetHeld(DiscoveryProgress, _searchPause?.Paused == true || _scanStop?.IsCancellationRequested == true);
-            DiscoveryProgress.Visibility = finished < _runs.Length ? Visibility.Visible : Visibility.Collapsed;
+            int ready = _runs.Count(r => r.Done && r.Source.Search != null), finished = _runs.Count(r => r.Done), failed = _runs.Count(r => r.Error != null);
+            bool one = _runs.Length == 1;
             ScanTotals.Text = finished == _runs.Length
-                ? $"{ready} of {_runs.Length} {drives} searched" + (failed > 0 ? $", {failed} failed" : "") +
-                  (finished > ready + failed ? $", {finished - ready - failed} stopped" : "")
-                : $"{finished} of {_runs.Length} {drives} finished";
-            if (_resultsChanged && ShowDeleted.IsChecked == true && _pageStarts.Count == 0) RefreshLiveRows();
+                ? (one ? string.Format(Words.Get("{0} of 1 drive searched"), ready) : string.Format(Words.Get("{0} of {1} drives searched"), ready, _runs.Length)) +
+                  (failed > 0 ? ", " + string.Format(Words.Get("{0} failed"), failed) : "") +
+                  (finished > ready + failed ? ", " + string.Format(Words.Get("{0} stopped"), finished - ready - failed) : "")
+                : one ? "" : string.Format(Words.Get("{0} of {1} drives finished"), finished, _runs.Length);
+            // (one drive that was searched says so in its own line)
+            _oneSearched = one && ready == 1;
+            ShowScanLine();
+            ScanTotals.SetResourceReference(TextBlock.ForegroundProperty, failed > 0 ? "Text" : "Text2");
+            ShowScanWork(finished);
+            ShowDriveNotes();
+            if (_resultsChanged && ShowDeleted.IsChecked == true) RefreshLiveRows();
             _resultsChanged = false;
+        }
+
+        bool _oneSearched;
+
+        void ShowScanLine()
+        {
+            if (_oneSearched && _runs?.Length == 1) ScanTotals.Text = !ScanFolded ? ""
+                : _runs[0].Source.Volume.DisplayNameIn(Words.Get) + ", " + string.Format(Words.Get("{0} records"), Interlocked.Read(ref _runs[0].Progress.Read.Files).ToString("N0"));
+        }
+
+        /// <summary>The same as one line at the foot of the page: how far all drives are together.</summary>
+        void ShowScanWork(int finished)
+        {
+            if (!Work.Running || _scanStop == null) return;
+            if (_scanStop.IsCancellationRequested) { Work.Stopping(); return; }
+            var (step, share, found) = Reached(finished);
+            Work.Report(step, share, found, _runs.Length == 1 && _runs[0].Progress.LatestName is string latest ? latest : null);
+        }
+
+        (string Step, double Share, string Found) Reached(int finished)
+        {
+            double share = _runs.Average(run => run.Done ? 1 : Math.Max(0, run.Progress.Fraction));
+            long records = _runs.Sum(run => Interlocked.Read(ref run.Progress.Read.Files));
+            return (_runs.Length == 1 ? _runs[0].Phase.Text : string.Format(Words.Get("{0} of {1} drives finished"), finished, _runs.Length),
+                share > 0 && _runs.All(run => run.Done || run.Progress.Fraction >= 0) ? share : -1, string.Format(Words.Get("{0} records found"), records.ToString("N0")));
         }
 
         void UpdateRecoveryActivity()
@@ -242,40 +260,12 @@ namespace Spacetide.UI.Views
             if (_detached) return;
             bool searching = _scanResultsReady && _runs != null;
             int remaining = searching ? _runs.Count(r => !r.Done) : 0;
-            string detail = null;
-            if (_scanStop != null && (!searching || remaining > 0))
-            {
-                detail = Words.Get("Searching for deleted files");
-                if (searching && _runs.Length > 1) detail += $" (search finished on {_runs.Length - remaining} of {_runs.Length} drives)";
-            }
+            string detail = _scanStop != null && (!searching || remaining > 0) ? Words.Get("Searching for deleted files") : null;
+            var (step, share, found) = searching ? Reached(_runs.Length - remaining) : (null, -1, null);
             _main.ShowToolActivity(this, "recover", detail, StopSearchAndChecks, _scanStop?.IsCancellationRequested == true,
-                recoveryDrives: remaining, stopLabel: StopSearchLabel, pause: detail != null ? _searchPause : null);
+                recoveryDrives: remaining, stopLabel: Words.Get(StopSearchLabel), pause: detail != null ? _searchPause : null,
+                fraction: share, done: found, now: step);
         }
-
-        void FitDriveDetails()
-        {
-            bool expanded = ScanTable.IsVisible && DriveProgress.RowDefinitions.Count > 1;
-            BrowseArea.EnableResize(expanded);
-            if (!expanded) return;
-            double chosen = BrowseArea.ChosenHeight(0);
-            double other = ((FrameworkElement)SearchTools.Content).DesiredSize.Height - DriveScroll.DesiredSize.Height;
-            double desired = chosen > 0 ? Math.Max(74, chosen - other) : Controls.ProgressListHeight.ForHeight(_main.ActualHeight);
-            // Keep the last drive in view when scrolled to the end. In a compact window the
-            // notice below the list can scroll with the panel.
-            double room = (chosen > 0 ? chosen : SearchTools.MaxHeight) - other + Notice.DesiredSize.Height;
-            DriveScroll.MaxHeight = Math.Min(desired, Math.Max(25, room));
-        }
-
-        void ShowScanDetails(bool expanded)
-        {
-            ScanTable.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-            ScanChevron.Data = Visuals.Icon(expanded ? "IcChevronDown" : "IcChevronRight");
-            string action = expanded ? Words.Get("Hide drive details") : Words.Get("Show drive details");
-            System.Windows.Automation.AutomationProperties.SetName(ScanDetails, action);
-            ScanDetails.ToolTip = action;
-        }
-
-        void ScanDetails_Click(object sender, RoutedEventArgs e) => ShowScanDetails(ScanTable.Visibility != Visibility.Visible);
 
         const string StopSearchLabel = "Stop search and checks";
 
@@ -283,67 +273,308 @@ namespace Spacetide.UI.Views
         {
             _scanStop?.Cancel();
             _searchPause?.Set(false);
+            if (Work.Running) Work.Stopping();
             PauseChecks();
             UpdateRecoveryActivity();
             if (_scanResultsReady) RefreshScan();
-            else ScanHeading.Text = Words.Get("Stopping search…");
         }
 
-        void AddPreviewRows(List<RecoverRow> rows, Func<string, bool> filter)
+        // ------------------------------------------------------------------ the panel "Drives searched"
+
+        const string SplitChoice = "recover.parts";     // beside the widths of the columns: the height of the panel
+        const double RowHeight = 27;
+        double _scanHeight;                             // as dragged; 0: as high as its lines
+        bool _scanClosed;
+        bool? _scanFolded;                              // as the user folded it; null: by the room there is
+
+        void LoadParts() => ColumnFit.Load(SplitChoice).TryGetValue("height", out _scanHeight);
+
+        void KeepParts()
         {
-            if (_runs == null || !Wanted(RecoverState.FoundRecord)) return;
-            foreach (var run in _runs)
+            var parts = new Dictionary<string, double>();
+            if (_scanHeight > 0) parts["height"] = _scanHeight;
+            ColumnFit.Save(SplitChoice, parts);
+        }
+
+        static readonly GridLength[] DriveColumns = { new GridLength(1.25, GridUnitType.Star), new GridLength(92), new GridLength(1.25, GridUnitType.Star), new GridLength(1.45, GridUnitType.Star), new GridLength(1.2, GridUnitType.Star) };
+
+        DriveSearch[] _driveRows = Array.Empty<DriveSearch>();
+
+        /// <summary>The lines of the panel: the drives of the search, or before one those it would read.</summary>
+        void ShowDriveRows()
+        {
+            ScanTitle.Text = Words.Get(_runs == null ? "Drives" : "Drives searched");
+            _driveRows = _runs ?? _sources.Select(source => new DriveSearch(source)).ToArray();
+            DriveProgress.RowDefinitions.Clear();
+            DriveProgress.Children.Clear();
+            foreach (var row in _driveRows)
             {
-                if (run.Done || !OnResultDrive(run.Source)) continue;
-                foreach (var file in run.Progress.Names())
+                row.AddTo(DriveProgress, ShowDriveFiles);
+                if (_runs == null) row.ShowIdle();
+            }
+            if (_runs == null) ScanTotals.Text = "";
+            ShowDriveNotes();
+            PlaceScan();
+        }
+
+        void ShowDriveNotes()
+        {
+            var notes = new List<(string Text, bool Warns)>();
+            if (_runs == null)
+            {
+                bool one = _sources.Length == 1;
+                if (_sources.Any(s => s.ErasesDeleted == false)) notes.Add((Words.Get("A hard disk keeps deleted data until something else is written over it."), false));
+                foreach (var source in _sources.Where(s => s.ErasesDeleted == true))
+                    notes.Add((one ? Words.Get("An SSD can erase deleted data within seconds.") : string.Format(Words.Get("An SSD such as {0} can erase deleted data within seconds."), source.Volume.Root), true));
+            }
+            else
+            {
+                // (the drives without one share a line: with many drives there would be as many lines that say nothing)
+                var without = _runs.Where(run => run.Error == null && run.Source.Volume.IsNtfs && run.Source.Search?.Points.Points.Count == 0).ToArray();
+                foreach (var run in _runs)
                 {
-                    if (rows.Count >= MaxRows) return;
-                    if (!InDateRange(file.Modified) || (filter != null && !filter(file.Name))) continue;
-                    var row = RowOf(file.Name, file.Bytes, file.Modified, null,
-                        file.Modified > 0 ? "Last changed " + DeletedFiles.Day(file.Modified, true) : null, run.Source.Volume.Root);
-                    row.Source = run.Source;
-                    row.PreviewRecord = file.Record;
-                    row.Set(RecoverState.FoundRecord, Words.Get("Found in the drive's records. Its folder and recovery information are being checked."));
-                    rows.Add(row);
+                    if (run.Error != null) notes.Add((string.Format(Words.Get("{0} could not be searched: {1} Check the drive, then look for deleted files again."), run.Source.Volume.Root, run.Error.TrimEnd('.') + "."), true));
+                    else if ((_runs.Length == 1 || !without.Contains(run)) && PointsNote(run.Source) is string points) notes.Add((_runs.Length == 1 ? points : run.Source.Volume.Root + "  " + points, false));
                 }
+                if (_runs.Length > 1 && without.Length > 0)
+                    notes.Add((string.Format(Words.Get("No restore points were found for {0}."), string.Join(", ", without.Select(run => run.Source.Volume.Root.TrimEnd('\\')))), false));
+            }
+            string all = string.Join("\n", notes.Select(note => note.Text));
+            if ((string)DriveNotes.Tag == all) return;
+            DriveNotes.Tag = all;
+            DriveNotes.Children.Clear();
+            foreach (var (text, warns) in notes)
+            {
+                var sign = V.Icon(warns ? "IcAlert" : "IcInfo", 13, V.Res(warns ? "Warning" : "Text2"));
+                sign.VerticalAlignment = VerticalAlignment.Top;
+                sign.Margin = V.Space(0, 2, 8, 0);
+                var words = V.Text(text, brush: V.Res("Text2"));
+                words.TextWrapping = TextWrapping.Wrap;
+                DockPanel.SetDock(sign, Dock.Left);
+                DriveNotes.Children.Add(new DockPanel { Margin = V.Space(0, 4, 0, 3), Children = { sign, words } });
+            }
+            PlaceScan();
+        }
+
+        // the panel is as high as its notes need, which is known once they are laid out
+        void DriveNotes_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (_scanHeight <= 0 && e.HeightChanged) PlaceScan();
+        }
+
+        void SideParts_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (_detailed != null && e.WidthChanged)
+            {
+                ShowFacts(_detailed);
+                PlaceDamage();
+            }
+            PlaceScan();
+        }
+
+        bool ScanFolded => _scanFolded ?? SideParts.ActualHeight < (PartView.Content != null && Details.Visibility == Visibility.Visible ? 700 : 400);
+
+        void PlaceScan()
+        {
+            double room = SideParts.ActualHeight, width = SideParts.ActualWidth;
+            bool shown = _driveRows.Length > 0 && !_scanClosed && room > 0;
+            bool folded = ScanFolded, open = shown && !folded;
+            ScanPanel.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            ScanTable.Visibility = folded ? Visibility.Collapsed : Visibility.Visible;
+            ScanSplitter.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            ScanHead.BorderThickness = new Thickness(0, open ? 0 : 1, 0, 0);
+            ScanChevron.Data = Visuals.Icon(folded ? "IcChevronRight" : "IcChevronDown");
+            string action = Words.Get(folded ? "Show drive details" : "Hide drive details");
+            System.Windows.Automation.AutomationProperties.SetName(ScanDetails, action);
+            ScanDetails.ToolTip = action;
+            PlaceCheckProgress();
+            ShowScanLine();
+            if (!open)
+            {
+                ScanRow.MinHeight = 0;
+                ScanRow.Height = GridLength.Auto;
+            }
+            else
+            {
+                double notes = 0;
+                foreach (FrameworkElement note in DriveNotes.Children) notes += Math.Max(24, note.ActualHeight + 7);
+                double lines = 34 + 26 + 10 + _driveRows.Length * RowHeight + notes;
+                // (no scroll bar where all of it fits: it would make the notes narrower and so longer, the panel higher for them,
+                // the bar go again, and so on without an end)
+                DriveScroll.VerticalScrollBarVisibility = _scanHeight <= 0 && lines <= room * 0.45 ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+                ScanRow.MinHeight = 34 + 26 + RowHeight;
+                ScanRow.Height = new GridLength(Math.Max(ScanRow.MinHeight, Math.Min(_scanHeight > 0 ? _scanHeight : lines, room * (_scanHeight > 0 ? 0.75 : 0.45))));
+            }
+            // in a narrow window the last columns give way
+            foreach (var grid in new[] { DriveHeadings, DriveProgress })
+            {
+                if (grid.ColumnDefinitions.Count == 0) foreach (var _ in DriveColumns) grid.ColumnDefinitions.Add(new ColumnDefinition());
+                // Keep room for the file count alongside the meter, within the space of a narrow pane.
+                grid.ColumnDefinitions[3].MinWidth = _runs == null ? 0 : Math.Min(232, width * 0.42);
+                for (int c = 0; c < DriveColumns.Length; c++)
+                    grid.ColumnDefinitions[c].Width = c == 4 && (width < 620 || _runs == null) || c == 3 && _runs == null ? new GridLength(0) : DriveColumns[c];
+            }
+            if (DriveHeadings.Children.Count > 0) return;
+            string[] heads = { "Drive", "Records found", "Current step", "Step progress", "Latest file" };
+            for (int c = 0; c < heads.Length; c++)
+            {
+                var head = V.Text(Words.Get(heads[c]), brush: V.Res("Text2"));
+                head.VerticalAlignment = VerticalAlignment.Center;
+                head.TextTrimming = TextTrimming.CharacterEllipsis;
+                if (c == 1) head.HorizontalAlignment = HorizontalAlignment.Right;
+                head.Margin = V.Space(left: c == 0 ? 21 : c == 1 ? 0 : 18);
+                Grid.SetColumn(head, c);
+                DriveHeadings.Children.Add(head);
             }
         }
 
-        // Record numbers are local to a drive. A preview and its finished row share the same identity.
-        static (string Drive, int Key) Identity(RecoverRow row) => (row.Source.Volume.Root,
-            row.PreviewRecord >= 0 ? row.PreviewRecord : row.File >= 0 ? row.Source.Search.Files.Record[row.File] : row.Key);
-
-        static ScrollViewer ListScroll(DependencyObject parent)
+        void ScanDetails_Click(object sender, RoutedEventArgs e)
         {
-            for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
-            {
-                var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
-                var viewer = child as ScrollViewer ?? ListScroll(child);
-                if (viewer != null) return viewer;
-            }
-            return null;
-        }
-
-        bool _updatingRows;
-
-        void RefreshLiveRows()
-        {
-            var scroll = ListScroll(List);
-            int top = (int)(scroll?.VerticalOffset ?? 0);
-            var anchor = top > 0 && top < _shown.Count ? _shown[top] : null;
-            var selected = new HashSet<(string, int)>(List.SelectedItems.Cast<RecoverRow>().Select(Identity));
-            _updatingRows = true;
-            try
-            {
-                Rebuild(true);
-                if (selected.Count > 0) List.SelectRows(_shown.Where(r => selected.Contains(Identity(r))));
-            }
-            finally { _updatingRows = false; }
+            _scanFolded = !ScanFolded;
+            PlaceScan();
             UpdateBar();
-            if (anchor == null) return;
-            var id = Identity(anchor);
-            int at = _shown.FindIndex(r => Identity(r) == id);
-            scroll?.ScrollToVerticalOffset(at >= 0 ? at : top);
+        }
+
+        void ScanClose_Click(object sender, RoutedEventArgs e)
+        {
+            _scanClosed = true;
+            PlaceScan();
+        }
+
+        void ScanSplitter_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => _scanHeight = ScanRow.ActualHeight;
+
+        void ScanSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => ScanDragged();
+
+        void ScanSplitter_KeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Up || e.Key == System.Windows.Input.Key.Down) ScanDragged();
+        }
+
+        void ScanDragged()
+        {
+            _scanHeight = ScanRow.ActualHeight;
+            KeepParts();
+        }
+
+        void ScanSplitter_DoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            _scanHeight = 0;
+            KeepParts();
+            PlaceScan();
+        }
+
+        sealed class DriveSearch
+        {
+            internal readonly RecoverySource Source;
+            internal readonly DeletedSearchProgress Progress;
+            internal readonly TextBlock Phase = Cell(), Latest = Cell(18);
+            internal Button DriveButton;
+            readonly TextBlock _count = Cell(0, "Text", FontWeights.SemiBold), _percent = Cell(10, "Text", FontWeights.SemiBold);
+            readonly ProgressBar _bar = new ProgressBar { Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+            readonly System.Windows.Shapes.Path _icon = V.Icon("IcDrive", 13, V.Res("Text2"));
+            internal bool Done;
+            internal string Error;
+            internal int Version;
+
+            static TextBlock Cell(int left = 18, string ink = "Text2", FontWeight? weight = null)
+            {
+                var text = V.Text("", brush: V.Res(ink), weight: weight);
+                text.VerticalAlignment = VerticalAlignment.Center;
+                text.TextTrimming = TextTrimming.CharacterEllipsis;
+                text.Margin = V.Space(left: left);
+                return text;
+            }
+
+            internal DriveSearch(RecoverySource source)
+            {
+                Source = source;
+                Progress = new DeletedSearchProgress(source.WholeDrive);
+            }
+
+            internal void AddTo(Grid table, Action<string> showFiles)
+            {
+                int row = table.RowDefinitions.Count;
+                table.RowDefinitions.Add(new RowDefinition { Height = new GridLength(RowHeight) });
+                void Put(FrameworkElement element, int column)
+                {
+                    Grid.SetRow(element, row);
+                    Grid.SetColumn(element, column);
+                    table.Children.Add(element);
+                }
+                _icon.Margin = V.Space(right: 8);
+                var name = V.Text(Source.Volume.DisplayNameIn(Words.Get), weight: FontWeights.SemiBold);
+                name.TextTrimming = TextTrimming.CharacterEllipsis;
+                name.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(_icon, Dock.Left);
+                DriveButton = new Button
+                {
+                    Content = new DockPanel { Children = { _icon, name } }, Style = V.StyleOf("LinkButton"), HorizontalContentAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Center, ToolTip = string.Format(Words.Get("Show files from {0}"), Source.Volume.DisplayNameIn(Words.Get)),
+                };
+                System.Windows.Automation.AutomationProperties.SetName(DriveButton, (string)DriveButton.ToolTip);
+                DriveButton.SetResourceReference(Control.ForegroundProperty, "Text");
+                DriveButton.Click += (s, e) => showFiles(Source.Volume.Root);
+                Put(DriveButton, 0);
+                _count.HorizontalAlignment = HorizontalAlignment.Right;
+                Put(_count, 1);
+                Put(Phase, 2);
+                // A wider count must never shorten the track and make the fill go backwards.
+                var step = new Grid { Margin = V.Space(left: 18), VerticalAlignment = VerticalAlignment.Center };
+                step.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 64 });
+                step.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star), MinWidth = 148 });
+                Grid.SetColumn(_percent, 1);
+                step.Children.Add(_bar);
+                step.Children.Add(_percent);
+                Put(step, 3);
+                Latest.FlowDirection = FlowDirection.LeftToRight;
+                Put(Latest, 4);
+            }
+
+            internal void ShowIdle()
+            {
+                _count.Text = Format.Unknown;
+                Phase.Text = Words.Get("Not searched yet");
+            }
+
+            internal void Show()
+            {
+                var read = Progress.Read;
+                bool ready = Done && Source.Search != null;
+                int total = ready ? Source.Candidates.Count + Source.Gone.Count : 0;
+                bool checking = ready && !Source.CheckTask.IsCompleted, complete = ready && Source.CheckedCount == total && !checking;
+                Phase.Text = ready ? checking ? Words.Get("Checking files") : complete && total > 0 ? Words.Get("Files checked") : Words.Get(total > 0 && Source.CheckedCount > 0 ? "File checks paused" : "Ready to browse")
+                                   : Done ? Words.Get(Error != null ? "Failed" : "Stopped") : Words.Get(read.Phase);
+                Phase.SetResourceReference(TextBlock.ForegroundProperty, complete ? "Success" : Error != null ? "Text" : "Text2");
+                Phase.ToolTip = ready ? string.Format(Words.Get("{0} of {1} files checked. Click the drive to browse."), Source.CheckedCount.ToString("N0"), total.ToString("N0")) : Error ?? Phase.Text;
+                _icon.Data = Visuals.Icon(complete ? "IcCheck" : Error != null ? "IcAlert" : "IcDrive");
+                _icon.Fill = V.Res(complete ? "Success" : Error != null ? "Warning" : "Text2");
+
+                double fraction = ready ? total > 0 ? Source.CheckedCount / (double)total : 1 : Progress.Fraction;
+                long folders = Interlocked.Read(ref read.Dirs);
+                _bar.Visibility = Done && !ready ? Visibility.Hidden : Visibility.Visible;
+                Loading.SetHeld(_bar, !checking && read.Pause?.Paused == true || ready && !checking);
+                _bar.IsIndeterminate = !Done && fraction < 0;
+                _bar.Value = Math.Max(0, fraction);
+                _percent.Text = ready ? string.Format(Words.Get("{0} of {1}"), Source.CheckedCount.ToString("N0"), total.ToString("N0")) : Done || fraction < 0 ? "" : Format.Percent(fraction, 0);
+                _bar.ToolTip = ready ? Phase.ToolTip : folders > 0 ? string.Format(Words.Get("{0} folders read"), folders.ToString("N0")) : Phase.Text;
+                if (!Done && read.Phase == DeletedSearchProgress.IndexPhase && fraction > 0 && fraction < 1)
+                {
+                    long bytes = Interlocked.Read(ref read.BytesRead);
+                    double elapsed = read.DriveElapsed.TotalSeconds;
+                    if (elapsed >= 2 && fraction >= .02 && read.Pause?.Paused != true)
+                    {
+                        var left = TimeSpan.FromSeconds(elapsed * (1 - fraction) / fraction);
+                        Phase.Text = string.Format(Words.Get("Index (about {0} left)"), Format.Duration(left));
+                    }
+                    Phase.ToolTip = _bar.ToolTip = string.Format(Words.Get("Reading index records ({0} of {1}). " +
+                        "The estimate covers this step only. SpaceTide checks the files after reading the index."), Format.Bytes(bytes), Format.Bytes(Interlocked.Read(ref read.BytesToRead)));
+                }
+                _percent.ToolTip = _bar.ToolTip;
+                _count.Text = Interlocked.Read(ref read.Files).ToString("N0");
+                Latest.Text = !ready ? Progress.LatestName ?? Format.Unknown
+                    : Source.LastChecked == -1 ? Format.Unknown : NameOf(Source, Source.LastChecked);
+                Latest.ToolTip = Latest.Text;
+            }
         }
     }
 }

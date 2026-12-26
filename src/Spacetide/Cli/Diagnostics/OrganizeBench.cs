@@ -12,9 +12,9 @@ using Spacetide.Core.Programs;
 namespace Spacetide.Cli
 {
     /// <summary>
-    /// --bench-organize: the "Move and sort files" dialog's plan worked out for files made for the purpose, with the
-    /// checks the dialog makes (the places Windows and installed programs keep, which drive a file is on and goes to,
-    /// names already taken) - what every change in the dialog costs.  Each plan is summed up as a number, so two builds
+    /// --bench-organize: the Copy / Move page's plan for a sorting move, worked out for files made for the purpose, with the
+    /// checks the page makes (the places Windows and installed programs keep, which drive a file is on and goes to,
+    /// names already taken) - what every change of the choices costs.  Each plan is summed up as a number, so two builds
     /// can be seen to plan the same.
     /// </summary>
     static class OrganizeBench
@@ -61,7 +61,7 @@ namespace Spacetide.Cli
                 Plan plan = null;
                 for (int round = 0; round < 5; round++)
                 {
-                    // a world as the dialog makes one for each plan
+                    // a world as the page makes one for each plan
                     var world = Organizer.World.Real(p => Safety.CannotOrganize(p, apps));
                     sw.Restart();
                     plan = Organizer.Move(sources, rule, ClashMode.AddNumber, world);
@@ -70,7 +70,7 @@ namespace Spacetide.Cli
                 sb.AppendLine($"  {what,-58} {best,8:N1} ms  {best * 1000 / files,6:N2} us a file   {plan.Ready:N0} ready   plan {Sum(plan):X16}");
                 ok &= plan.Ready > 0 && plan.Problem == null;
             }
-            // once, as the dialog opens with files of a scan: their sizes and dates as they are now
+            // once, as the page takes files of a scan: their sizes and dates as they are now
             double inTurn = double.MaxValue, atOnce = double.MaxValue;
             long sizes = 0, sizesAtOnce = 0;
             for (int round = 0; round < 5; round++)
@@ -93,7 +93,7 @@ namespace Spacetide.Cli
                 sizesAtOnce = sources.Sum(s => s.Size);
             }
             sb.AppendLine($"  {"their sizes and dates read again, one file after the other",-58} {inTurn,8:N1} ms");
-            sb.AppendLine($"  {"the same on all cores (as the dialog reads them)",-58} {atOnce,8:N1} ms   {(sizes == sizesAtOnce && sizes == 100L * files ? "the same sizes" : "NOT the same sizes")}");
+            sb.AppendLine($"  {"the same on all cores (as the page reads them)",-58} {atOnce,8:N1} ms   {(sizes == sizesAtOnce && sizes == 100L * files ? "the same sizes" : "NOT the same sizes")}");
             ok &= sizes == sizesAtOnce && sizes == 100L * files;
             try { Directory.Delete(root, true); } catch { }
             return ok;

@@ -13,34 +13,35 @@ namespace Spacetide.UI.Views
     {
         void AddScanning(Panel page)
         {
-            page.Children.Add(Section("IcBolt", "Scan method and performance",
-                Row("How drives are scanned", "Automatic uses Fast scan on supported NTFS, FAT and exFAT drives as administrator. Otherwise it reads folder by folder.",
+            page.Children.Add(Section("Speed",
+                Row("How drives are scanned", "Automatic takes the fastest way that works on each drive.",
                     Choice("scanwith", S.ScanWith, v => S.ScanWith = v,
                         (Words.Get("Automatic"), ScanMethod.Auto), (Words.Get("Fast scan"), ScanMethod.Mft), (Words.Get("Standard scan"), ScanMethod.Enumerate))),
-                Row("Scan priority", "Lower gives other apps more processor time. Scans may take longer.",
+                Row("Scan priority", "Lower keeps your PC responsive while a scan runs.",
                     Choice("scan-priority", S.ScanPriority, v => S.ScanPriority = v,
                         (Words.Get("Normal"), ScanPriority.Normal), (Words.Get("Lower"), ScanPriority.Low))),
                 Row("Folders read at once", WorkersText(),
                     Choice("threads", S.ScanThreads, v => S.ScanThreads = v,
                         (Words.Get("Automatic"), 0), ("4", 4), ("8", 8), ("16", 16), ("32", 32)))));
 
-            page.Children.Add(Section("IcRefresh", "Refreshing results",
-                Row("Refresh changed folders", "F5 uses the Windows change journal when available. Press Ctrl+F5 for a full scan.",
+            page.Children.Add(Section("Refreshing results",
+                Row("Refresh changed folders", "F5 always runs a full scan. Use the change journal for background updates.",
                     Toggle(S.JournalRefresh, v => S.JournalRefresh = v)),
                 Row("Track changes while SpaceTide is closed",
-                    "Start a helper at Windows sign-in to remember changed folders. This helps standard scans refresh after a long break.",
-                    Toggle(S.FollowChanges, v =>
+                    "Refreshing is faster after a break. A small helper starts with Windows.",
+                    Toggle(!Settings.Disabled && JournalFollower.Enabled, v =>
                     {
+                        if (Settings.Disabled) return;
                         string problem = JournalFollower.SetEnabled(v);
                         if (problem == null) S.FollowChanges = v;
-                        else { _main.Toast(problem); Dispatcher.BeginInvoke(new Action(Build)); }
+                        else { _main.Toast(Words.Get(problem), kind: NoteKind.Problem); Dispatcher.BeginInvoke(new Action(Build)); }
                     }))));
 
-            page.Children.Add(Section("IcShield", "Advanced scan options",
-                Row("Read duplicates directly from the drive",
-                    "Speed up duplicate searches as administrator. SpaceTide still compares files byte for byte before removal.",
+            page.Children.Add(Section("Advanced scan options",
+                Row("Faster duplicate search",
+                    "Works when SpaceTide runs as administrator.",
                     Toggle(S.DuplicatesFromDrive, v => S.DuplicatesFromDrive = v)),
-                Row("Look up permission account names", "Show names in NTFS permission reports. Turn this off to use security IDs without contacting a domain controller.",
+                Row("Names in permission reports", "Turn this off if reports are slow on a company network.",
                     Toggle(S.ResolvePermissionAccounts, v => S.ResolvePermissionAccounts = v))));
         }
 
@@ -54,9 +55,9 @@ namespace Spacetide.UI.Views
 
         string WorkersText()
         {
-            string text = Words.Get("For standard scans, Automatic chooses how many folders to read in parallel on each drive.");
+            string text = Words.Get("Automatic suits most drives.");
             _workersShown = ScanWorkers();
-            if (_workersShown > 0) text += $" The current scan used {_workersShown}.";
+            if (_workersShown > 0) text += " " + string.Format(Words.Get("The current scan used {0}."), _workersShown);
             return text;
         }
 
@@ -74,7 +75,7 @@ namespace Spacetide.UI.Views
             }
             var schedule = S.Schedule;
             scheduled.Add(Row("Frequency",
-                    "Check for changes while SpaceTide is open or in the tray. A missed check runs once when the app reopens.",
+                    "Scans run while SpaceTide is open or waiting by the clock.",
                     Choice("schedule", schedule.Kind, v =>
                     {
                         S.Schedule = new ScanSchedule { Kind = v, Hours = schedule.Hours, Minute = schedule.Minute, Days = schedule.Days, Day = schedule.Day };
@@ -83,7 +84,7 @@ namespace Spacetide.UI.Views
             // the time of day, typed: 02:00, 14.30, 730
             TextBox TimeBox()
             {
-                var box = new TextBox { Text = schedule.Time, Width = 86, TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = Words.Get("Use local time, for example 14:30. Press Enter to save.") };
+                var box = new TextBox { Text = Region.Unmarked(schedule.Clock), MinWidth = 96, TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = string.Format(Words.Get("Use local time, for example {0}. Press Enter to save."), Format.Clock(DateTime.Today.AddHours(14.5))) };
                 System.Windows.Automation.AutomationProperties.SetName(box, Words.Get("Scan time"));
                 void Take()
                 {
@@ -93,7 +94,7 @@ namespace Spacetide.UI.Views
                         schedule.Minute = minute;
                         ScheduleChanged();
                     }
-                    box.Text = schedule.Time;   // as it is kept, or - not a time - what it was
+                    box.Text = Region.Unmarked(schedule.Clock);   // as it is kept, or - not a time - what it was
                 }
                 box.LostFocus += (s, e) => Take();
                 box.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) Take(); };
@@ -105,23 +106,23 @@ namespace Spacetide.UI.Views
                 foreach (var p in parts) line.Children.Add(p);
                 return line;
             }
-            TextBlock Word(string text) => new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8, right: 8), Foreground = V.Res("Text2") };
+            TextBlock Word(string text) => new TextBlock { Text = Words.Get(text), VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8, right: 8), Foreground = V.Res("Text2") };
             if (schedule.Kind == ScheduleKind.Every)
-                scheduled.Add(Row("Time between checks", "The interval starts after each location's last scan or check.",
+                scheduled.Add(Row("Time between checks", null,
                     Choice("scheduleevery", schedule.Hours, v =>
                     {
                         schedule.Hours = v;
                         ScheduleChanged();
                     }, (Words.Get("1 hour"), 1), (Words.Get("6 hours"), 6), (Words.Get("12 hours"), 12), (Words.Get("24 hours"), 24))));
             else if (schedule.Kind == ScheduleKind.Daily)
-                scheduled.Add(Row("Scan time", "Use this PC's local time.", TimeBox()));
+                scheduled.Add(Row("Scan time", null, TimeBox()));
             else if (schedule.Kind == ScheduleKind.Weekly)
             {
                 var days = new WrapPanel();
-                for (int i = 0; i < 7; i++)
+                foreach (int i in ScanSchedule.Week)
                 {
                     int bit = 1 << i;
-                    var day = new CheckBox { Content = ScanSchedule.DayNames[i], IsChecked = (schedule.Days & bit) != 0, Margin = new Thickness(i == 0 ? 0 : 10, 5, 0, 5), VerticalAlignment = VerticalAlignment.Center };
+                    var day = new CheckBox { Content = Words.Get(ScanSchedule.DayNames[i]), IsChecked = (schedule.Days & bit) != 0, Margin = new Thickness(days.Children.Count == 0 ? 0 : 10, 5, 0, 5), VerticalAlignment = VerticalAlignment.Center };
                     day.Click += (s, e) =>
                     {
                         schedule.Days = day.IsChecked == true ? schedule.Days | bit : schedule.Days & ~bit;
@@ -130,7 +131,7 @@ namespace Spacetide.UI.Views
                     days.Children.Add(day);
                 }
                 days.VerticalAlignment = VerticalAlignment.Center;
-                scheduled.Add(Row("Days and time", schedule.Days == 0 ? "Choose at least one day to schedule a scan." : "Run on the selected days at this PC's local time.", Line(days, Line(Word("at"), TimeBox()))));
+                scheduled.Add(Row("Days and time", schedule.Days == 0 ? "Choose at least one day." : null, Line(days, Line(Word("at"), TimeBox()))));
             }
             else if (schedule.Kind == ScheduleKind.Monthly)
             {
@@ -147,12 +148,12 @@ namespace Spacetide.UI.Views
                 }
                 dayBox.LostFocus += (s, e) => TakeDay();
                 dayBox.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) TakeDay(); };
-                scheduled.Add(Row("Day and time", "In shorter months, use the last day of the month.", Line(Word("Day"), dayBox, Word("at"), TimeBox())));
+                scheduled.Add(Row("Day and time", "Shorter months use their last day.", Line(Word("Day"), dayBox, Word("at"), TimeBox())));
             }
             if (!schedule.IsOff)
             {
                 scheduled.Add(Row("Locations to check", S.ScheduleSelected ? "Selected drives" :
-                    "Check the last scan and saved groups from Overview. “Include all drives” also checks each drive separately.",
+                    null,
                     Choice("scheduleall", S.ScheduleSelected ? 2 : S.ScheduleAllDrives ? 1 : 0, v =>
                     {
                         S.ScheduleAllDrives = v == 1;
@@ -161,34 +162,25 @@ namespace Spacetide.UI.Views
                     }, (Words.Get("Saved locations"), 0), (Words.Get("Include all drives"), 1), (Words.Get("Selected drives"), 2))));
                 if (S.ScheduleSelected)
                     scheduled.Add(Wide("Selected drives", DriveChoices(() => ScheduleChanged())));
-                // The search already includes these controls from General and History.
-                if (!_searched)
-                    scheduled.Add(Row("Record every scan", "Save a snapshot of folder sizes after each scan so you can compare them on the Changes page.",
-                        Toggle(S.KeepHistory, v => S.KeepHistory = v)));
             }
-            if (!_searched)
-            {
-                scheduled.Add(TrayChoice());
-                scheduled.Add(SignInChoice());
-                scheduled.Add(Row("Scan history", "Scheduled scans", V.Button(Words.Get("Scan history"),
-                    async (s, e) => await ScanHistoryDialog.Toggle(_main, scheduledOnly: true), null, "IcHistory")));
-            }
+            scheduled.Add(Row("Scheduled scans so far", null, V.Button(Words.Get("Scan history"),
+                (s, e) => _main.ShowLog("scans", ScanSource.ScheduledKind), null, "IcHistory")));
             scheduled.Add(Row("System tray and alerts", S.TrayMode
-                ? string.Format(Words.Get("Checks can run with the window closed. The low space warning is set to {0}% free."), S.LowSpacePercent)
-                : "Closing the window stops scheduled checks. Turn on the system tray to keep checking and get low space warnings.",
+                ? "Scans run even with the window closed."
+                : "Closing the window stops the scans. Let SpaceTide stay by the clock to keep them going.",
                 V.Button(Words.Get("Tray settings"), (s, e) => ShowCard("general", "Background work"))));
-            if (!_searched && !schedule.IsOff)
-            {
-                var sample = ScheduleSample(schedule);
-                if (sample != null)
-                {
-                    var heading = V.Text(Words.Get("Upcoming scans in local time"), "H3");
-                    heading.Margin = V.Space(top: 10);
-                    page.Children.Add(heading);
-                    page.Children.Add(sample);
-                }
-            }
-            page.Children.Add(Section("IcCalendar", "Scan schedule", scheduled));
+            page.Children.Add(Section("Scan schedule", scheduled));
+        }
+
+        internal static bool SelectScheduledDrive(Dictionary<char, string> volumes, char letter, string id, bool selected)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            // The unavailable drive and its replacement can both have a box until the panel rebuilds.
+            if (selected) volumes[letter] = id;
+            else if (volumes.TryGetValue(letter, out string current) && string.Equals(current, id, StringComparison.OrdinalIgnoreCase))
+                volumes.Remove(letter);
+            else return false;
+            return true;
         }
 
         FrameworkElement DriveChoices(Action changed)
@@ -204,11 +196,11 @@ namespace Spacetide.UI.Views
                 {
 #if TESTS
                     if (HomeView.FakeDrives != null)
-                        found = HomeView.FakeDrives.Select(d => (d.Letter, d.DisplayName, "sample-" + d.Letter)).ToArray();
+                        found = HomeView.FakeDrives.Select(d => (d.Letter, d.DisplayNameIn(Words.Get), "sample-" + d.Letter)).ToArray();
                     else
 #endif
                         found = await Task.Run(() => ScanSet.LocalDrives().Select(d =>
-                            (d.Letter, d.DisplayName, VolumeInfo.VolumeName(d.Letter))).ToArray());
+                            (d.Letter, d.DisplayNameIn(Words.Get), VolumeInfo.VolumeName(d.Letter))).ToArray());
                 }
                 catch (Exception ex)
                 {
@@ -219,13 +211,12 @@ namespace Spacetide.UI.Views
                 if (!drives.IsLoaded || settings != S || drives.Children.Count > 0) return;
                 void Add(char letter, string label, string id, bool selected)
                 {
-                    var box = new CheckBox { Content = label, IsChecked = selected, IsEnabled = id != null,
+                    var box = new CheckBox { Content = label.Replace("_", "__"), IsChecked = selected, IsEnabled = id != null,
                         Margin = V.Space(top: 4, right: 18, bottom: 6) };
                     box.Click += (sender, args) =>
                     {
-                        if (box.IsChecked == true) settings.ScheduleVolumes[letter] = id;
-                        else settings.ScheduleVolumes.Remove(letter);
-                        changed();
+                        if (settings == S && SelectScheduledDrive(settings.ScheduleVolumes, letter, id, box.IsChecked == true))
+                            changed();
                     };
                     drives.Children.Add(box);
                 }
@@ -236,7 +227,7 @@ namespace Spacetide.UI.Views
                         string.Equals(id, disk.Id, StringComparison.OrdinalIgnoreCase));
                 foreach (var old in settings.ScheduleVolumes)
                     if (!found.Any(d => d.Letter == old.Key && string.Equals(d.Id, old.Value, StringComparison.OrdinalIgnoreCase)))
-                        Add(old.Key, old.Key + ": · " + Words.Get("Unavailable"), old.Value, true);
+                        Add(old.Key, old.Key + ": (" + Words.Get("Unavailable") + ")", old.Value, true);
             };
             return drives;
         }

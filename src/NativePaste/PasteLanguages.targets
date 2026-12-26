@@ -1,0 +1,53 @@
+<Project>
+  <!-- Use the compiler shipped with Visual Studio. Take all string literals, including
+       singular/plural forms and both arms of conditionals, from the helper's own sources. -->
+  <Import Project="..\Spacetide\Languages\Pack.targets" />
+  <UsingTask TaskName="PasteKeys" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Defines ParameterType="System.String[]" Required="true" />
+      <KeyFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Reference Include="$(MSBuildToolsPath32)\Roslyn\Microsoft.CodeAnalysis.dll" />
+      <Reference Include="$(MSBuildToolsPath32)\Roslyn\Microsoft.CodeAnalysis.CSharp.dll" />
+      <Reference Include="$(MSBuildToolsPath32)\Roslyn\System.Collections.Immutable.dll" />
+      <Reference Include="netstandard" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="Microsoft.CodeAnalysis.CSharp" />
+      <Using Namespace="Microsoft.CodeAnalysis.CSharp.Syntax" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var keys = new SortedSet<string>(StringComparer.Ordinal);
+        var options = new CSharpParseOptions(preprocessorSymbols: Defines);
+        foreach (var source in Sources)
+        {
+            var tree = CSharpSyntaxTree.ParseText(File.ReadAllText(source.ItemSpec), options);
+            if (tree.GetDiagnostics().Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error))
+                throw new InvalidDataException("Could not read Paste labels from " + source.ItemSpec);
+            foreach (var literal in tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>())
+                if (literal.Token.Value is string text && !text.Contains("\n") && !text.Contains("\r")) keys.Add(text);
+        }
+        File.WriteAllLines(KeyFile, keys);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PackPasteLanguages">
+    <PropertyGroup>
+      <PackDir>obj\$(Configuration)\Languages</PackDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(PackDir)" />
+    <!-- Parts of the engine that come along and never say anything in the paste window. -->
+    <ItemGroup>
+      <Worded Include="@(Compile)" Exclude="..\Spacetide\Core\Scanning\*.cs;..\Spacetide\Core\Rename\*.cs;
+                ..\Spacetide\Core\Drives\DriveHealth*.cs;..\Spacetide\Core\Drives\DriveAdvice.cs;..\Spacetide\Core\Drives\SpeedTest.cs;
+                ..\Spacetide\Core\FilePermissions.cs;..\Spacetide\Core\PermissionReport.cs;..\Spacetide\Core\FileTypes.cs;..\Spacetide\Core\FileErasure*.cs;
+                ..\Spacetide\Core\Organize\Organizer.cs;..\Spacetide\Core\Organize\OrganizeRun.cs;..\Spacetide\Core\Organize\OrganizeRun.Copy.cs;
+                ..\Spacetide\Core\Duplicates\DuplicateFinder.Passes.cs;..\Spacetide\Core\Drives\DriveReader.Eject.cs;
+                ..\Spacetide\Core\FileCompression.cs;..\Spacetide\Core\ItemFilter.cs;..\Spacetide\Core\Format.cs;
+                ..\Spacetide\Core\NameSearch*.cs;..\Spacetide\Core\Patterns.cs;..\Spacetide\Core\Scan*.cs;..\Spacetide\Core\BackgroundSchedule.cs" />
+    </ItemGroup>
+    <PasteKeys Sources="@(Worded)" Defines="$(DefineConstants)" KeyFile="$(PackDir)\keys.txt" />
+    <PackSpaceTideLanguages Sources="@(PasteTranslation)" Destination="$(PackDir)" KeyFile="$(PackDir)\keys.txt" />
+  </Target>
+</Project>

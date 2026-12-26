@@ -11,7 +11,7 @@ namespace Spacetide.UI
         sealed class Symbol
         {
             readonly string _outline, _pixel;
-            Geometry _original, _lineArt, _blocks;
+            readonly Geometry[] _drawn = new Geometry[(int)IconTheme.Pixel + 1];
             GeometryGroup _live;
             // Keep the first owner of the live shape independent of any view, as Theme.Live does for brushes.
             GeometryDrawing _holder;
@@ -20,10 +20,11 @@ namespace Spacetide.UI
 
             internal Geometry Get(string key, IconTheme theme)
             {
-                _original ??= (Geometry)Application.Current.FindResource(key);
-                if (theme == IconTheme.SpaceTide) return _original;
-                bool tool = key.StartsWith("Ic", System.StringComparison.Ordinal);
-                return theme == IconTheme.Outline ? _lineArt ??= Draw(_outline, true, tool) : _blocks ??= Draw(_pixel, false, tool);
+                ref var drawn = ref _drawn[(int)theme];
+                if (drawn != null) return drawn;
+                if (theme == IconTheme.SpaceTide) return drawn = (Geometry)Application.Current.FindResource(key);
+                var shape = Draw(theme == IconTheme.Pixel ? _pixel : _outline, theme, key.StartsWith("Ic", System.StringComparison.Ordinal));
+                return drawn = Reading.Points(key) ? Reading.Mirrored(shape) : shape;
             }
 
             internal Geometry Live(string key)
@@ -51,22 +52,30 @@ namespace Spacetide.UI
         static ResourceDictionary _current;
 
         // Draw once at the 16-unit size of a file symbol. Tool icons use a 24-unit canvas.
-        static Geometry Draw(string data, bool outline, bool tool)
+        static Geometry Draw(string data, IconTheme theme, bool tool)
         {
             Geometry shape = Geometry.Parse(data);
-            if (outline)
-                shape = shape.GetWidenedPathGeometry(new Pen(Brushes.Black, 1.45)
-                {
-                    LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round
-                });
-            if (tool)
+            if (theme != IconTheme.Pixel)   // one drawing of lines, with another pen in each
             {
-                if (shape.IsFrozen) shape = shape.Clone();
-                shape.Transform = new ScaleTransform(1.5, 1.5);
+                bool angular = theme == IconTheme.Square;
+                shape = shape.GetWidenedPathGeometry(new Pen(Brushes.Black, theme == IconTheme.Thin ? 1.05 : theme == IconTheme.Bold ? 2.1 : 1.45)
+                {
+                    LineJoin = angular ? PenLineJoin.Miter : PenLineJoin.Round, StartLineCap = angular ? PenLineCap.Square : PenLineCap.Round, EndLineCap = angular ? PenLineCap.Square : PenLineCap.Round
+                });
             }
-            shape.Freeze();
-            return shape;
+            // as wide as high about the middle of the drawing, as those of Icons.xaml are (see there)
+            var square = PathGeometry.CreateFromGeometry(shape);
+            var box = shape.Bounds;
+            var middle = new Point(box.X + box.Width / 2, box.Y + box.Height / 2);
+            var half = new Vector(1, 1) * System.Math.Max(box.Width, box.Height) / 2;
+            foreach (var corner in new[] { middle - half, middle + half })
+                square.Figures.Add(new PathFigure(corner, new[] { new LineSegment(corner, false) }, false));
+            if (tool) square.Transform = new ScaleTransform(1.5, 1.5);
+            square.Freeze();
+            return square;
         }
+
+        internal static IEnumerable<string> Keys => Symbols.Keys;   // (checks)
 
         internal static Geometry Sample(IconTheme theme, string key) => Symbols[key].Get(key, theme);
 
@@ -108,12 +117,26 @@ namespace Spacetide.UI
             ["IcSearch"] = new Symbol("M11.5 6.5A5 5 0 1 1 1.5 6.5A5 5 0 1 1 11.5 6.5 M10 10L14.5 14.5",
                 "M3 0H9V1H11V3H12V9H11V10H13V12H15V13H16V16H13V15H12V13H10V11H9V12H3V11H1V9H0V3H1V1H3Z M4 2H8V3H9V4H10V8H9V9H8V10H4V9H3V8H2V4H3V3H4Z"),
             ["IcFile"] = new Symbol(Document, PixelDocument),
+            ["IcShapes"] = new Symbol("M8 1.5L11.5 7H4.5Z M1.5 9H7V14.5H1.5Z M14.5 11.75A2.75 2.75 0 1 1 9 11.75A2.75 2.75 0 1 1 14.5 11.75",
+                "M7 0H9V2H10V4H11V6H12V7H4V6H5V4H6V2H7Z M0 9H7V16H0Z M11 9H14V10H15V11H16V14H15V15H14V16H11V15H10V14H9V11H10V10H11Z"),
             ["IcTreemap"] = new Symbol("M1 2H15V14H1Z M7 2V14 M7 8H15 M11 8V14",
                 "M0 1H6V15H0Z M8 1H16V7H8Z M8 9H11V15H8Z M13 9H16V15H13Z"),
             ["IcHistory"] = new Symbol("M1.5 6A6.5 6.5 0 1 1 2.5 11 M1 2.5V6H4.5 M8 4.5V8L11 10",
                 "M0 1H2V3H3V2H5V1H11V2H13V3H14V5H15V11H14V13H13V14H11V15H5V14H3V12H5V13H11V12H12V11H13V5H12V4H11V3H5V4H4V5H6V7H0Z M7 5H9V8H11V10H7Z"),
             ["IcLabel"] = new Symbol("M1.5 2H8L15 9L9 15L1.5 7.5Z M5 5H5.5",
                 "M1 1H9V3H11V5H13V7H15V11H13V13H11V15H7V13H5V11H3V9H1Z M3 3H6V6H3Z"),
+            ["IcSwap"] = new Symbol("M2 5H14 M11 2L14 5L11 8 M14 11H2 M5 8L2 11L5 14",
+                "M0 3H10V0H12V2H14V3H16V5H14V6H12V8H10V5H0Z M16 11H6V8H4V10H2V11H0V13H2V14H4V16H6V13H16Z"),
+            ["IcText"] = new Symbol("M2.5 4.5V2H13.5V4.5 M8 2V14 M5.5 14H10.5",
+                "M1 1H15V5H13V3H9V13H11V15H5V13H7V3H3V5H1Z"),
+            ["IcErase"] = new Symbol("M5 3H15V13H5L1 8Z M8 6L12 10 M12 6L8 10",
+                "M4 2H16V14H4V12H3V11H2V10H1V9H0V7H1V6H2V5H3V4H4Z M6 5V7H8V9H6V11H8V10H9V9H11V10H12V11H14V9H12V7H14V5H12V6H11V7H9V6H8V5Z"),
+            ["IcNumber"] = new Symbol("M6 1.5L4.5 14.5 M11.5 1.5L10 14.5 M2 5.5H14.5 M1.5 10.5H14",
+                "M4 0H6V4H10V0H12V4H16V6H12V10H16V12H12V16H10V12H6V16H4V12H0V10H4V6H0V4H4Z M6 6V10H10V6Z"),
+            ["IcCase"] = new Symbol("M1 13L5 3L9 13 M2.5 9.5H7.5 M15 8V13 M15 10.5A2.2 2.2 0 1 1 10.6 10.5A2.2 2.2 0 1 1 15 10.5",
+                "M3 2H6V5H7V8H8V14H6V11H3V14H1V8H2V5H3Z M4 6V9H5V6Z M10 7H15V14H10V13H9V11H10V10H13V9H10Z M11 11V12H13V11Z"),
+            ["IcTemplate"] = new Symbol("M9.5 4.5H1.5V11.5H9.5 M12 1.5V14.5 M10.5 1.5H13.5 M10.5 14.5H13.5",
+                "M0 4H9V6H2V10H9V12H0Z M10 0H15V2H14V14H15V16H10V14H11V2H10Z"),
             ["IcCopy"] = new Symbol("M5 5H14V15H5Z M2 11V1H11",
                 "M0 0H11V2H2V12H0Z M4 4H15V16H4Z M6 6H13V14H6Z"),
             ["IcTrash"] = new Symbol("M2 4H14 M6 4V1.5H10V4 M3.5 4L4.5 14.5H11.5L12.5 4 M6.6 7V11 M9.4 7V11",
@@ -130,6 +153,8 @@ namespace Spacetide.UI
                 "M0 7H3V4H4V1H7V5H8V9H9V12H10V8H11V6H16V9H13V12H12V15H8V13H7V10H6V7H5V10H0Z"),
             ["IcCog"] = new Symbol("M6 1H10L10.5 3L12 4L14 4L15 7L13.5 8.5L14.5 11L12 13L10 12.5L9 15H6L5 12.5L3 13L1 10L2.5 8L1 6L3 3L5 3.5Z M10.5 8A2.5 2.5 0 1 1 5.5 8A2.5 2.5 0 1 1 10.5 8",
                 "M6 0H10V2H12V1H14V2H15V4H14V6H16V10H14V12H15V14H14V15H12V14H10V16H6V14H4V15H2V14H1V12H2V10H0V6H2V4H1V2H2V1H4V2H6Z M6 5H10V6H11V10H10V11H6V10H5V6H6Z"),
+            ["IcEye"] = new Symbol("M1 8Q8 -1 15 8Q8 17 1 8Z M10.3 8A2.3 2.3 0 1 1 5.7 8A2.3 2.3 0 1 1 10.3 8",
+                "M5 3H11V4H13V5H14V6H15V7H16V9H15V10H14V11H13V12H11V13H5V12H3V11H2V10H1V9H0V7H1V6H2V5H3V4H5Z M6 5H10V6H11V10H10V11H6V10H5V6H6Z M7 7H9V9H7Z"),
             ["IcInfo"] = new Symbol("M15 8A7 7 0 1 1 1 8A7 7 0 1 1 15 8 M8 4.5V4.7 M7 7.5H8V11.5 M6.5 11.5H9.5",
                 "M4 0H12V1H14V2H15V4H16V12H15V14H14V15H12V16H4V15H2V14H1V12H0V4H1V2H2V1H4Z M7 3H9V5H7Z M6 7H9V11H10V13H6V11H7V9H6Z"),
             ["IcFolder"] = new Symbol(Folder, PixelFolder),
@@ -144,8 +169,16 @@ namespace Spacetide.UI
                 "M1 2H3V0H5V2H11V0H13V2H15V15H1Z M3 6H13V13H3Z M5 8H7V11H5Z M9 8H11V11H9Z"),
             ["IcSparkle"] = new Symbol("M8 1Q8.5 7.5 15 8Q8.5 8.5 8 15Q7.5 8.5 1 8Q7.5 7.5 8 1Z",
                 "M7 0H9V4H10V6H12V7H16V9H12V10H10V12H9V16H7V12H6V10H4V9H0V7H4V6H6V4H7Z"),
-            ["IcBolt"] = new Symbol("M10 1L2 9H7L6 15L14 7H9Z",
-                "M7 0H12V2H11V4H10V6H14V8H12V10H10V12H8V14H6V16H4V13H5V10H2V8H3V6H4V4H5V2H7Z"),
+            ["IcTimer"] = new Symbol("M14 9A6 6 0 1 1 2 9A6 6 0 1 1 14 9 M8 5.5V9 M6 1H10",
+                "M5 0H11V2H9V3H11V4H13V5H14V7H15V12H14V14H12V15H11V16H5V15H4V14H2V12H1V7H2V5H3V4H5V3H7V2H5Z M7 6H9V10H7Z"),
+            ["IcSpeed"] = new Symbol("M3.4 13.6A6.5 6.5 0 1 1 12.6 13.6 M8 9.5L11 6",
+                "M5 2H11V3H13V5H15V7H16V12H15V14H13V12H14V7H13V5H11V4H5V5H3V7H2V12H3V14H1V12H0V7H1V5H3V3H5Z M10 6H12V8H11V9H10V12H6V9H8V8H9V7H10Z"),
+            ["IcColumns"] = new Symbol("M2 2.5H14V13.5H2Z M6 2.5V13.5 M10 2.5V13.5",
+                "M1 2H5V14H1Z M6 2H10V14H6Z M11 2H15V14H11Z"),
+            ["IcOptions"] = new Symbol("M1.5 4.5H9 M13 4.5H14.5 M11 2.5V6.5 M1.5 11.5H3 M7 11.5H14.5 M5 9.5V13.5",
+                "M0 3H9V1H13V3H16V5H13V7H9V5H0Z M0 11H3V9H7V11H16V13H7V15H3V13H0Z"),
+            ["IcColor"] = new Symbol("M8 1.5Q3 7.5 3 10A5 5 0 0 0 13 10Q13 7.5 8 1.5Z",
+                "M7 0H9V2H10V4H11V6H12V8H13V12H12V14H10V15H6V14H4V12H3V8H4V6H5V4H6V2H7Z"),
             ["IcSizes"] = new Symbol("M1 14H15 M2 11V9H6V6H10V2H14V11 M6 9V11 M10 6V11",
                 "M0 14H16V16H0Z M1 9H5V12H1Z M6 5H10V12H6Z M11 1H15V12H11Z"),
             ["IcExpand"] = new Symbol("M1.5 6V1.5H6 M10 1.5H14.5V6 M14.5 10V14.5H10 M6 14.5H1.5V10",

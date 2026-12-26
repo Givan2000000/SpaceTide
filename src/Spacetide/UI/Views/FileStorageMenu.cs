@@ -27,9 +27,13 @@ namespace Spacetide.UI.Views
                 (tree == source || tree == ExploreScope.I.Tree) && version == tree.Version;
         }
 
-        internal static void Add(ContextMenu menu, MainWindow main, FileTree tree, IList<int> nodes)
+        static bool Applies(MainWindow main, FileTree tree, IList<int> nodes) =>
+            main != null && nodes.Count > 0 && !nodes.Any(n => (uint)n >= (uint)tree.Count || tree.Has(n, NodeFlags.Virtual | NodeFlags.Metadata));
+
+        /// <summary>How Windows stores the files: compressed, or without their stretches of zeros.</summary>
+        internal static void Add(ItemCollection menu, MainWindow main, FileTree tree, IList<int> nodes)
         {
-            if (main == null || nodes.Count == 0 || nodes.Any(n => (uint)n >= (uint)tree.Count || tree.Has(n, NodeFlags.Virtual | NodeFlags.Metadata))) return;
+            if (!Applies(main, tree, nodes)) return;
             var sameScan = ScanGuard(tree);
             bool Current()
             {
@@ -47,33 +51,51 @@ namespace Spacetide.UI.Views
             MenuItem Command(string title, string icon, string tip)
             {
                 var item = new MenuItem { Header = title, Icon = V.Icon(icon, 14, V.Res("Text2")),
-                    ToolTip = reason ?? tip, IsEnabled = reason == null };
+                    ToolTip = reason != null ? CopyStatus.Reason(reason) : tip, IsEnabled = reason == null };
                 ToolTipService.SetShowOnDisabled(item, true);
-                menu.Items.Add(item);
                 return item;
             }
-            var compress = Command(Words.Get("Compress"), "IcCompress", "Review how Windows stores the selected files on disk.");
+            var compress = Command(Words.Get("Compress"), "IcCompress", Words.Get("Review how Windows stores the selected files on disk."));
             foreach (var choice in Choices)
             {
                 if (choice.Mode == Mode.Remove) compress.Items.Add(new Separator());
                 var item = new MenuItem { Header = choice.Title + "…", InputGestureText = choice.Method, ToolTip = choice.Use };
+                item.IsEnabled = FileCompression.Supported(choice.Mode, OsVersion.Version.Major);
                 item.Click += (s, e) => Review(choice.Mode);
                 compress.Items.Add(item);
             }
-            var sparse = Command(Words.Get("Sparsify…"), "IcDrive", "Free disk space in large blocks of zeros. Keeps the file length and contents.");
+            compress.Items.Add(new Separator());
+            var sparse = Command(Words.Get("Sparsify…"), "IcDrive", Words.Get("Gives back the space of empty stretches inside files. What is in them stays the same."));
             sparse.Click += (s, e) => Review(Mode.Sparse);
+            compress.Items.Add(sparse);
+            menu.Add(compress);
+        }
 
-            var shell = new MenuItem { Header = Words.Get("Windows Explorer menu…"), Icon = V.Icon("IcFolderOpen", 14, V.Res("Text2")),
+        /// <summary>File Explorer's own menu for the same items, with what other programs put there.</summary>
+        internal static void AddExplorerMenu(ContextMenu menu, MainWindow main, FileTree tree, IList<int> nodes)
+        {
+            if (!Applies(main, tree, nodes)) return;
+            var sameScan = ScanGuard(tree);
+            bool Current()
+            {
+                if (sameScan() && nodes.All(tree.IsAlive)) return true;
+                main.Toast(Words.Get("The scan changed. Select the items again."));
+                return false;
+            }
+            var shell = new MenuItem { Header = Words.Get("File Explorer menu…"), Icon = V.Icon("IcFolderOpen", 14, V.Res("Text2")),
                 ToolTip = Words.Get("Show the commands Windows and installed apps provide for this selection.") };
             menu.Items.Add(shell);
+            // The Windows menu opens where this one did: at the right-click, not where its item was clicked.
+            (int X, int Y)? opened = null;
+            menu.Opened += (s, e) => opened = ExplorerMenu.Where(menu);
             int parent = tree.Parent[nodes[0]];
             if (nodes.All(n => tree.Parent[n] == parent))
             {
-                shell.Click += (s, e) => { if (Current()) ExplorerMenu.Show(main, nodes.Select(tree.GetPath).ToArray()); };
+                shell.Click += (s, e) => { if (Current()) ExplorerMenu.Show(main, nodes.Select(tree.GetPath).ToArray(), opened); };
                 return;
             }
             // Shell folders can supply different verbs. Never silently use just the first file.
-            shell.Header = Words.Get("Windows Explorer menu by folder");
+            shell.Header = Words.Get("File Explorer menu by folder");
             shell.Items.Add(new MenuItem { Header = Words.Get("Choose a folder"), IsEnabled = false });
             shell.SubmenuOpened += (s, e) =>
             {
@@ -84,7 +106,7 @@ namespace Spacetide.UI.Views
                     var paths = group.Select(tree.GetPath).ToArray();
                     string folder = FileTree.FolderOf(paths[0]);
                     var item = new MenuItem { Header = folder.Replace("_", "__"), InputGestureText = Format.Count(paths.Length) };
-                    item.Click += (sender, args) => { if (Current()) ExplorerMenu.Show(main, paths); };
+                    item.Click += (sender, args) => { if (Current()) ExplorerMenu.Show(main, paths, opened); };
                     shell.Items.Add(item);
                 }
             };

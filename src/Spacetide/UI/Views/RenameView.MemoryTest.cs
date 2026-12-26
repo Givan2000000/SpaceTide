@@ -56,7 +56,8 @@ namespace Spacetide.UI.Views
             await Settle();
             Report("Cleared");
             if (_list.Count != 0) throw new InvalidOperationException("Clear left rows in Rename.");
-            await Task.Delay(4000);
+            _main.EndUndo();   // (it holds the list)
+            await Task.Delay(1000);
             Report("Idle");
             GC.GetTotalMemory(true);
             Report("Collected");

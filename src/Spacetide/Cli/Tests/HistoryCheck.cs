@@ -307,7 +307,7 @@ namespace Spacetide.Cli
                         keys.RemoveAt(keys.Count - 1);
                     }
                 }
-                var d = new Snapshots.Data(state.Count)
+                var d = new Snapshots.Data
                 {
                     Info = new Snapshots.Info { RootPath = root, Taken = t0.AddHours(step), UsedBytes = 1L << 40, TotalAlloc = state[newKey].a, Files = state[newKey].f },
                 };

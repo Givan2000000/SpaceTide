@@ -15,6 +15,7 @@ namespace Spacetide.Core.Scanning
             public volatile DirectoryScanner Listing;
             public volatile FileTree Ready;
             public volatile bool Unavailable;
+            public volatile bool Silent;    // its drive gives no sign of life
             public bool Checking;
             public volatile ScanProgress Progress;
             // Folders on the same drive share progress counters and are enumerated in turn.
@@ -32,7 +33,7 @@ namespace Spacetide.Core.Scanning
                 {
                     var progress = Progress;
                     return Unavailable ? "Unavailable" : Ready != null ? "Ready" : progress == null ? "Queued"
-                        : progress.Pause?.Paused == true ? "Paused" : Checking ? "Checking" : "Scanning";
+                        : progress.Pause?.Paused == true ? "Paused" : Silent ? "No answer" : Checking ? "Checking" : "Scanning";
                 }
             }
         }
@@ -57,12 +58,25 @@ namespace Spacetide.Core.Scanning
         public Part For(string path) => string.IsNullOrEmpty(path) || ScanSet.IsSet(path) ? null
             : Parts.FirstOrDefault(p => ScanSet.Contains(p.Path, path));
 
+        internal readonly ScanEngine.DriveSelection Drives = new ScanEngine.DriveSelection();
+        HashSet<Part> _passed;
+
+        internal bool PassDrives(LiveScan next, ScanOptions options)
+        {
+            if (!Drives.Pass(next, options)) return false;
+            _passed = new HashSet<Part>(next.Parts);
+            foreach (var edit in _edits)
+                if (next.For(edit.Key) != null) next._edits[edit.Key] = edit.Value;
+            return true;
+        }
+
         internal void Clear()
         {
             FolderRequested = null;
             PartFinished = null;
             foreach (var p in Parts)
             {
+                if (_passed?.Contains(p) == true) continue;
                 p.Ready = null;
                 p.LastIndex = null;
                 p.Previous = null;
@@ -80,9 +94,11 @@ namespace Spacetide.Core.Scanning
         {
             internal readonly Dictionary<string, FileTree> Entries;
             internal readonly HashSet<string> Complete;
+            internal readonly bool Refreshed;
 
-            internal FolderListings(FolderListings previous = null)
+            internal FolderListings(FolderListings previous = null, bool refresh = false)
             {
+                Refreshed = refresh || previous?.Refreshed == true;
                 var comparer = StringComparer.OrdinalIgnoreCase;
                 Entries = previous == null ? new Dictionary<string, FileTree>(comparer) : new Dictionary<string, FileTree>(previous.Entries, comparer);
                 Complete = previous == null ? new HashSet<string>(comparer) : new HashSet<string>(previous.Complete, comparer);
@@ -106,12 +122,12 @@ namespace Spacetide.Core.Scanning
 
         // Readers keep their own snapshot of the dictionary. A slow read of an old selection never holds
         // a lock needed by a newer request or by the scan publishing its normal progress.
-        void ReadFolder(Part part, string path, CancellationToken token)
+        void ReadFolder(Part part, string path, CancellationToken token, bool refresh)
         {
             var listings = part.Listings;
-            if (listings.Complete.Contains(path)) return;
+            if (!refresh && listings.Complete.Contains(path)) return;
             var parents = new Stack<string>();
-            for (string p = path; p != null && !string.Equals(p, part.Path, StringComparison.OrdinalIgnoreCase); p = Path.GetDirectoryName(p))
+            for (string p = path; p != null && !string.Equals(p, part.Path, StringComparison.OrdinalIgnoreCase); p = FileTree.Above(p))
                 parents.Push(p);
             var additions = new List<(string Path, FileTree Listing, bool Complete)>();
             string folder = part.Path;
@@ -119,7 +135,7 @@ namespace Spacetide.Core.Scanning
             while (parents.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                string next = parents.Pop(), name = Path.GetFileName(next);
+                string next = parents.Pop(), name = FileTree.NameIn(next);
                 listings.Entries.TryGetValue(folder, out var parent);
                 int child = parent?.FindChild(parent.Root, name) ?? -1;
                 if (child < 0)
@@ -132,12 +148,13 @@ namespace Spacetide.Core.Scanning
                 if (child < 0 || !parent.IsDir(child) || parent.Has(child, NodeFlags.Junction)) return;
                 folder = next;
             }
-            var listed = part.Listing?.ReadListing(path) ?? BrowseOne(path, token);
+            // A file just opened from Explorer can be newer than both the preview and the scanner's listing.
+            var listed = (refresh ? null : part.Listing?.ReadListing(path)) ?? BrowseOne(path, token);
             additions.Add((path, listed, true));
             lock (part)
             {
                 token.ThrowIfCancellationRequested();
-                var updated = new FolderListings(part.Listings);
+                var updated = new FolderListings(part.Listings, refresh);
                 foreach (var entry in additions) updated.Add(entry.Path, entry.Listing, entry.Complete);
                 part.Listings = updated;
             }
@@ -196,19 +213,28 @@ namespace Spacetide.Core.Scanning
             finally { t.FullIndex.LiveSession = t.LiveSession = session; }
         }
 
-        internal FileTree Snapshot(SizeMetric metric, int days, string focus, CancellationToken token, bool shell = false)
+        internal FileTree Snapshot(SizeMetric metric, int days, string focus, CancellationToken token, bool shell = false, bool refresh = false)
         {
             var requested = For(focus);
-            if (!shell && requested != null && requested.Ready == null && !requested.Unavailable)
-                ReadFolder(requested, focus, token);
+            if (!shell && requested != null && (requested.Ready == null || refresh) && !requested.Unavailable)
+                ReadFolder(requested, focus, token, refresh);
             var pieces = new List<(FileTree Tree, int Node, string Path)>(Parts.Length);
             var recordsRead = new Dictionary<LiveRecords, FileTree>();
+            var held = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var part in Parts)
             {
                 token.ThrowIfCancellationRequested();
                 var t = shell ? null : part.Ready;
                 int node = t?.FindByPath(part.Path) ?? -1;
-                var listings = part.Listings.Entries;
+                if (node >= 0) held.Add(part.Path);
+                var folders = part.Listings;
+                var listings = folders.Entries;
+                // Another location may still be scanning. Keep newer names on subsequent previews.
+                if (node >= 0 && folders.Refreshed)
+                {
+                    var updated = WithListings(t, node, part, metric, days, listings);
+                    if (updated != t) { t = updated; node = t.Root; }
+                }
                 if (!shell && node < 0 && part.Previous != null && !part.Unavailable)
                 {
                     t = WithListings(part.Previous.FullIndex, part.PreviousRoot, part, metric, days, listings);
@@ -259,6 +285,7 @@ namespace Spacetide.Core.Scanning
                 : one.Node == one.Tree.Root && one.Tree != Parts[0].Ready && Parts[0].Previous == null ? one.Tree
                 : FileTree.FolderFromScan(one.Tree, one.Node, one.Path);
             tree.LiveSession = this;
+            tree.ReadyParts = held;
             foreach (var part in Parts)
             {
                 var v = part.Volume;
@@ -324,7 +351,7 @@ namespace Spacetide.Core.Scanning
                         }
                         if (t.IsDir(child))
                         {
-                            string path = Path.Combine(entry.Key, name);
+                            string path = FileTree.Join(entry.Key, name);
                             if (listings.ContainsKey(path)) folders[path] = id;
                         }
                     }

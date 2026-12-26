@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,8 +12,112 @@ namespace Spacetide.Cli
 {
     static class ColumnDragFixtures
     {
+        /// <summary>A line of controls that got too long, and is short again: what went to its menu comes back, and a text that has
+        /// no room but for its dots says nothing.</summary>
+        static void ShortLines(Action<bool, string> check)
+        {
+            Border Block(double width) => new Border { Width = width, Height = 20 };
+            Border filters = Block(80);
+            var group = new UI.Controls.OverflowGroup { Label = "Options" };
+            group.Items.Add(filters);
+            group.Items.Add(Block(80));
+            var line = new UI.Controls.OneLine { Children = { group } };
+            var host = new Border { Child = line };
+            host.Measure(new Size(200, 30));
+            host.Arrange(new Rect(0, 0, 200, 30));
+            bool Folded(double width) { filters.Width = width; host.UpdateLayout(); return group.More.Visibility == Visibility.Visible; }
+            bool usual = Folded(80), longer = Folded(140), again = Folded(80), twice = Folded(141), last = Folded(79);
+            check(!usual && longer && !again && twice && !last,
+                $"buttons that went to a menu while one of them was longer stand side by side again after it ({usual}, {longer}, {again}, {twice}, {last})");
+            var text = new TextBlock { Text = "A long line of words about the drive", FontSize = 12, Margin = new Thickness(0, 0, 12, 0) };
+            var fixedPart = Block(100);
+            var facts = new UI.Controls.OneLine { Children = { text, fixedPart } };
+            double Shown(double width) { facts.Measure(new Size(width, 30)); facts.Arrange(new Rect(0, 0, width, 30)); return text.DesiredSize.Width; }
+            double wide = Shown(400), cut = Shown(180), none = Shown(120);
+            check(wide > 120 && cut > 60 && cut <= 80 && none == 0, $"a text in a short line ends in dots, and goes where only the dots would be left ({wide:0}, {cut:0}, {none:0})");
+        }
+
+        /// <summary>A click on a heading changes the order and nothing else: every column stays as wide as it is, with the arrow in
+        /// its heading, and what comes first in the new order has its room.</summary>
+        static void Sorting(Action<bool, string> check)
+        {
+            const string name = "fixture-column-sort";
+            var grid = new GridView();
+            GridViewColumn Add(string label)
+            {
+                var column = new GridViewColumn { Header = label, Width = 60 };
+                grid.Columns.Add(column);
+                return column;
+            }
+            GridViewColumn first = Add("Name"), size = Add("Size"), when = Add("Last change");
+            var rows = Enumerable.Range(0, 4000).ToArray();
+            string Size(int row) => row > 3900 ? "1,023.99 KB" : "1 B";
+            string When(int row) => row == 3999 ? "11 months ago" : "now";
+            var list = new ListView { View = grid, ItemsSource = rows };
+            GridColumns columns = null;
+            int asked = 0;
+            var sort = new HeaderSort(list, (key, descending) =>
+            {
+                asked++;
+                list.ItemsSource = rows = (descending ? rows.OrderByDescending(row => row) : rows.OrderBy(row => row)).ToArray();
+                columns.ContentChanged();
+            }).Column(first, "name", false).Column(size, "size", true).Column(when, "when", true);
+            columns = new GridColumns(list, name).Add(first, "name", min: 100)
+                .Add(size, "size", min: 20, max: 200, texts: () => GridColumns.Sample(rows.Length).Select(i => Size(rows[i])))
+                .Add(when, "when", min: 20, max: 200, texts: () => GridColumns.Sample(rows.Length).Select(i => When(rows[i]))).Fill(first);
+            bool disabled = Settings.Disabled;
+            try
+            {
+                Settings.Disabled = true;
+                list.Measure(new Size(600, 240));
+                list.Arrange(new Rect(0, 0, 600, 240));
+                columns.ContentChanged();
+                double[] Widths() => grid.Columns.Select(column => column.Width).ToArray();
+                var before = Widths();
+                bool same = true;
+                foreach (string key in new[] { "size", "when", "name", "when" })
+                    foreach (bool down in new[] { true, false })
+                    {
+                        sort.Choose(key, down);
+                        same &= Widths().SequenceEqual(before) && grid.Columns.Count(column => ((string)column.Header).Length > HeaderSort.Title(column).Length) == 1;
+                    }
+                check(asked == 8 && same && before[1] > 80 && before[2] > 90,
+                    $"sorting by another column moves none, and the rows from the end of the list had their room before ({string.Join(", ", before)} and {string.Join(", ", Widths())})");
+                rows = Enumerable.Range(0, 3900).ToArray();
+                columns.ContentChanged(sameList: true);
+                check(Widths().SequenceEqual(before), "the columns of a list that rows were taken off stay as wide as they are");
+                rows = Enumerable.Range(0, 100).ToArray();
+                columns.ContentChanged();
+                check(size.Width < before[1] && GridColumns.Sample(1).SequenceEqual(new[] { 0 }) && !GridColumns.Sample(0).Any() &&
+                      GridColumns.Sample(4000).Last() == 3999 && GridColumns.Sample(4000).Count() == 150, "other rows have the columns fitted to them again");
+                columns.GiveWay(when);
+                ColumnFit.Save(name + ".columns", new Dictionary<string, double> { ["name"] = 100, ["when"] = 101 });
+                columns.Choose(sort, first, column => true);
+                check(grid.Columns.SequenceEqual(new[] { first, when }), "a table shows the columns that were chosen for it");
+                columns.Detach();
+                string late = null;
+                try
+                {
+                    columns.ContentChanged();
+                    list.Measure(new Size(900, 240));
+                    list.Arrange(new Rect(0, 0, 900, 240));
+                    list.UpdateLayout();
+                }
+                catch (Exception ex) { late = ex.Message; }
+                check(late == null, "a page that was let go of while it read still fills its list" + (late == null ? "" : " - " + late));
+            }
+            finally
+            {
+                columns.Detach();
+                Settings.Current.ColumnWidths.Remove(name + ".columns");
+                Settings.Disabled = disabled;
+            }
+        }
+
         public static void Run(Action<bool, string> check)
         {
+            ShortLines(check);
+            Sorting(check);
             const string name = "fixture-column-share";
             var grid = new GridView();
             GridViewColumn Add(string label, double width)

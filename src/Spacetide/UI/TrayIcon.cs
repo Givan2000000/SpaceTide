@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Media;
+using Spacetide.UI.Controls;
 
 namespace Spacetide.UI
 {
@@ -13,7 +13,7 @@ namespace Spacetide.UI
     /// </summary>
     sealed class TrayIcon : IDisposable
     {
-        const int WM_APP_TRAY = 0x8000 + 42, WM_CONTEXTMENU = 0x007B, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203;
+        const int WM_APP_TRAY = 0x8000 + 42, WM_CONTEXTMENU = 0x007B, WM_MOUSEMOVE = 0x0200, WM_LBUTTONUP = 0x0202, WM_LBUTTONDBLCLK = 0x0203;
         const int NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401, NIN_BALLOONUSERCLICK = 0x0405;
         const int NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
         const int NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
@@ -21,7 +21,7 @@ namespace Spacetide.UI
 
         readonly HwndSource _window;
         readonly int _taskbarCreated;
-        IntPtr _icon;
+        IntPtr _icon, _large;
         string _tip = "SpaceTide";
         bool _added;
 
@@ -29,8 +29,15 @@ namespace Spacetide.UI
         public event Action Clicked;
         /// <summary>Right click: where the menu should open, in screen pixels.</summary>
         public event Action<Point> MenuRequested;
+        /// <summary>The pointer moves over the icon.</summary>
+        public event Action Hovered;
         /// <summary>A click on the last notification.</summary>
         public event Action NotificationClicked;
+
+#if TESTS
+        internal IntPtr Handle => _window.Handle;
+        internal string Tip => _tip;
+#endif
 
         /// <summary>Windows accepted the icon.</summary>
         public bool Added => _added;
@@ -43,13 +50,13 @@ namespace Spacetide.UI
             _window = new HwndSource(new HwndSourceParameters("SpacetideTray") { Width = 0, Height = 0, WindowStyle = 0, ExtendedWindowStyle = 0x80 });
             _window.AddHook(Hook);
             _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
-            _icon = LoadSmallAppIcon();
+            _icon = LoadAppIcon(49);
             Add();
         }
 
         public void SetTip(string text)
         {
-            _tip = string.IsNullOrEmpty(text) ? "SpaceTide" : text.Length > 127 ? text.Substring(0, 124) + "..." : text;
+            _tip = string.IsNullOrEmpty(text) ? "SpaceTide" : text.Length > 127 ? text.Substring(0, NameText.Whole(text, 126, -1)) + "…" : text;
             var d = Data(NIF_TIP | NIF_SHOWTIP);
             Shell_NotifyIcon(NIM_MODIFY, ref d);
         }
@@ -58,18 +65,16 @@ namespace Spacetide.UI
         public void Notify(string title, string text)
         {
             var d = Data(NIF_INFO);
-            d.szInfoTitle = title.Length > 63 ? title.Substring(0, 63) : title;
-            d.szInfo = text.Length > 255 ? text.Substring(0, 252) + "..." : text;
+            d.szInfoTitle = title.Length > 63 ? title.Substring(0, NameText.Whole(title, 63, -1)) : title;
+            d.szInfo = text.Length > 255 ? text.Substring(0, NameText.Whole(text, 254, -1)) + "…" : text;
             d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON;
-            d.hBalloonIcon = _icon;
+            if (_large == IntPtr.Zero) _large = LoadAppIcon(11);
+            d.hBalloonIcon = _large;   // (the small one, made large, was all steps)
             Shell_NotifyIcon(NIM_MODIFY, ref d);
         }
 
-        /// <summary>The window that menus opened from the icon must belong to, so they close when the user clicks elsewhere.</summary>
-        public void BringMenuToFront(Visual popupContent)
-        {
-            if (PresentationSource.FromVisual(popupContent) is HwndSource src) SetForegroundWindow(src.Handle);
-        }
+        /// <summary>The icon's window, which nobody sees, is the one in use: before a menu opens from the icon.</summary>
+        public void ComeToFront() => SetForegroundWindow(_window.Handle);
 
         void Add()
         {
@@ -114,6 +119,9 @@ namespace Spacetide.UI
                     long w = (long)wParam;
                     MenuRequested?.Invoke(new Point((short)(w & 0xFFFF), (short)((w >> 16) & 0xFFFF)));
                     break;
+                case WM_MOUSEMOVE:
+                    Hovered?.Invoke();
+                    break;
                 case NIN_BALLOONUSERCLICK:
                     NotificationClicked?.Invoke();
                     break;
@@ -122,11 +130,12 @@ namespace Spacetide.UI
             return IntPtr.Zero;
         }
 
-        static IntPtr LoadSmallAppIcon()
+        /// <summary>The program's own icon as large as this screen has it.</summary>
+        /// <param name="size">SM_CXSMICON (49) for the notification area, SM_CXICON (11) for a notification; its height is the next.</param>
+        static IntPtr LoadAppIcon(int size)
         {
-            // the program's own icon at the size the notification area uses on this screen
             IntPtr module = GetModuleHandle(null);
-            int cx = GetSystemMetrics(49), cy = GetSystemMetrics(50);   // SM_CXSMICON, SM_CYSMICON
+            int cx = GetSystemMetrics(size), cy = GetSystemMetrics(size + 1);
             try
             {
                 foreach (int id in new[] { 32512, 1 })

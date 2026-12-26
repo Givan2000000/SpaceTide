@@ -13,6 +13,7 @@ namespace Spacetide.UI.Views
     public partial class RenameView
     {
         VariableSuggestions _suggestions;
+        TextBox _template;   // of the rule for the whole name that is open
 
         // Keep input and undo in the text box. The popup never takes keyboard focus.
         sealed class VariableSuggestions
@@ -29,17 +30,20 @@ namespace Spacetide.UI.Views
             internal ListBox Choices => _list;
 #endif
 
-            public VariableSuggestions(TextBox box)
+            readonly Action _closed;
+            readonly Border _card;
+
+            /// <param name="closed">The list is closed: the word was finished, or is left as it is.</param>
+            public VariableSuggestions(TextBox box, Action closed)
             {
                 _box = box;
+                _closed = closed;
                 ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled);
                 AutomationProperties.SetName(_list, Words.Get("Matching rename variables"));
                 _hint.Margin = V.Space(8, 6, 8, 3);
-                var card = new Border { Style = V.StyleOf("Card"), Padding = new Thickness(5), Width = 522,
-                    Child = new StackPanel { Children = { _list, _hint } } };
-                card.SetResourceReference(Border.BackgroundProperty, "Elevated");
-                _popup = new MenuPopup { PlacementTarget = box, AllowsTransparency = true,
-                    StaysOpen = true, Focusable = false, Child = new Border { Padding = new Thickness(0, ButtonMenu.Gap, 0, ButtonMenu.Gap), Child = card } };
+                _card = new Plate { Style = V.StyleOf("PopCard"), Padding = new Thickness(5), Child = new StackPanel { Children = { _list, _hint } } };
+                _popup = new MenuPopup { PlacementTarget = (UIElement)box.Parent, AllowsTransparency = true,
+                    StaysOpen = true, Focusable = false, Child = MenuPopup.Floating(_card) };
                 box.TextChanged += (s, e) => Schedule();
                 box.SelectionChanged += (s, e) => Schedule();
                 box.PreviewKeyDown += (s, e) =>
@@ -67,6 +71,12 @@ namespace Spacetide.UI.Views
 
             public void Close()
             {
+                Shut();
+                _closed();
+            }
+
+            void Shut()
+            {
                 _queued = false;
                 _popup.IsOpen = false;
                 if (_owner == null) return;
@@ -76,12 +86,14 @@ namespace Spacetide.UI.Views
                 _owner = null;
             }
 
+            /// <summary>The caret is in a variable whose list is open, or opens now.</summary>
+            public bool Writing => Open() >= 0;
+
             // An escaped {{ is literal, and the caret may be in the middle of a saved template.
-            void Refresh()
+            int Open()
             {
                 string text = _box.Text;
-                int caret = _box.CaretIndex;
-                int open = -1;
+                int caret = _box.CaretIndex, open = -1;
                 if (_box.IsKeyboardFocused && _box.IsVisible && _box.SelectionLength == 0)
                     for (int i = 0; i < caret; i++)
                     {
@@ -92,6 +104,13 @@ namespace Spacetide.UI.Views
                             else open = i;
                         }
                     }
+                return open;
+            }
+
+            void Refresh()
+            {
+                string text = _box.Text;
+                int caret = _box.CaretIndex, open = Open();
                 if (open < 0) { Close(); return; }
 
                 _start = open;
@@ -142,7 +161,7 @@ namespace Spacetide.UI.Views
                 }
                 bool any = _list.Items.Count > 0;
                 _hint.Text = any ? Words.Get("↑ ↓  Select      Tab or Enter  Insert      Esc  Close") :
-                    colon < 0 ? Words.Get("No matching variable. Try name, number or date.") : "No matching preset. You can finish your own format with }.";
+                    colon < 0 ? Words.Get("No matching variable. Try name, number or date.") : Words.Get("No matching preset. You can finish your own format with }.");
                 _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
                 if (any) _list.SelectedIndex = 0;
                 if (_owner == null && Window.GetWindow(_box) is Window owner)
@@ -152,19 +171,21 @@ namespace Spacetide.UI.Views
                     owner.LocationChanged += Dismiss;
                     owner.SizeChanged += Dismiss;
                 }
+                _card.Width = ((FrameworkElement)_box.Parent).ActualWidth;   // under the whole line, its caption too
                 _popup.IsOpen = true;
                 if (any) _list.ScrollIntoView(_list.SelectedItem);
             }
 
             void Add(string key, string label, string value)
             {
+                label = Words.Get(label);
                 string token = "{" + key + "}";
-                var sample = V.Text(value, brush: V.Res("Accent2"));
+                var sample = V.Text(value, brush: V.Res("Text"));
                 DockPanel.SetDock(sample, Dock.Right);
                 var name = V.Text(token, weight: FontWeights.SemiBold);
                 name.Margin = V.Space(right: 12);
                 var description = V.Text(label, "Caption");
-                description.Margin = V.Space(right: 8);
+                description.Margin = V.Space(top: 1, right: 8);   // (smaller words, on the line of the others)
                 var item = new ListBoxItem { Tag = token, Focusable = false, ToolTip = label.Length > 0 ? label : token,
                     Content = new DockPanel { Margin = V.Space(6, 4, 6, 4), Children = { sample, name, description } } };
                 AutomationProperties.SetName(item, token + " " + label + " " + value);
@@ -192,10 +213,11 @@ namespace Spacetide.UI.Views
 
             void Insert(string token)
             {
-                Close();
+                Shut();
                 _box.Select(_start, _end - _start);
                 _box.SelectedText = token;
                 _box.Select(_start + token.Length, 0);
+                _closed();
             }
         }
     }

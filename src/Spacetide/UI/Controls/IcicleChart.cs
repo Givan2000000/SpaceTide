@@ -16,7 +16,7 @@ namespace Spacetide.UI.Controls
         internal const int LevelCount = 7;
         internal int LevelsOverride;
         static uint BucketColor => Theme.BucketArgb;
-        int _levels = 5;
+        int _levels = 5, _deepest;
         double _colW;
 
         protected override void Layout(Size size, long now)
@@ -29,6 +29,13 @@ namespace Spacetide.UI.Controls
             _levels = LevelsOverride > 0 ? LevelsOverride :
                 Detail == 0 ? 2 : Detail == 2 ? LevelCount : Math.Max(3, Math.Min(6, (int)((w - RootW) / 96)));
             _colW = (w - RootW) / _levels;
+            _deepest = 0;
+            LayoutNode(Root, 0, 0, h, -1, now);
+            if (_deepest + 1 >= _levels) return;
+            // folders that go less deep have the whole width all the same
+            Cells.RemoveRange(1, Cells.Count - 1);
+            _levels = _deepest + 1;
+            _colW = (w - RootW) / _levels;
             LayoutNode(Root, 0, 0, h, -1, now);
         }
 
@@ -37,6 +44,7 @@ namespace Spacetide.UI.Controls
             if (depth >= _levels) return;
             long total = Tree.MetricOf(node);
             if (total <= 0) return;
+            _deepest = Math.Max(_deepest, depth);
             double span = y1 - y0;
             // The smallest block worth drawing grows with depth, so the right-hand columns stay calm instead of noisy.
             double min = depth == 0 ? 2 : depth == 1 ? 3 : 4;
@@ -95,18 +103,18 @@ namespace Spacetide.UI.Controls
                 }
                 if (budget <= 0) break;
                 if (!ShowNames || c.Box.Width < 40 || c.Box.Height < 13) continue;
-                bool light = IsLight(c.Color);
-                string name = c.Node >= 0 ? NameOf(c.Node) : $"{c.Count:N0} smaller";
-                var nameFt = Line(name, c.Box.Height < 17 ? 10.5 : 12, c.Node < 0 ? (light ? OnLightSoft : OnDarkSoft) : light ? OnLight : OnDark, c.Box.Width - 12, semibold: c.Node >= 0);
+                var ink = Theme.LettersOn(c.Color);
+                string name = c.Node >= 0 ? NameOf(c.Node) : string.Format(Words.Get("{0} smaller"), c.Count.ToString("N0"));
+                var nameFt = Line(name, c.Box.Height < 17 ? 11 : 12, ink, c.Box.Width - 12, semibold: c.Node >= 0);
                 if (nameFt.Width < 14) continue;
                 bool two = c.Box.Height >= 34;
-                double textH = nameFt.Height + (two ? 14 : 0);
+                double textH = nameFt.Height + (two ? 15 : 0);
                 double ty = c.Box.Y + (c.Box.Height - textH) / 2;
-                dc.DrawText(nameFt, new Point(c.Box.X + 6, ty));
+                dc.Write(nameFt, new Point(c.Box.X + 6, ty));
                 if (two)
                 {
-                    var sizeFt = Line(Format.Bytes(c.Bytes), 11, light ? OnLightSoft : OnDarkSoft, c.Box.Width - 12);
-                    dc.DrawText(sizeFt, new Point(c.Box.X + 6, ty + nameFt.Height - 1));
+                    var sizeFt = Line(Format.Bytes(c.Bytes), 12, ink, c.Box.Width - 12);
+                    dc.Write(sizeFt, new Point(c.Box.X + 6, ty + nameFt.Height - 1));
                 }
                 budget--;
             }
@@ -122,7 +130,7 @@ namespace Spacetide.UI.Controls
             var ft = Line(NameOf(Root) + "   " + Format.Bytes(c.Bytes), 12, Ink, Math.Max(20, c.Box.Height - top - 12));
             double mid = top + (c.Box.Height - top) / 2;
             dc.PushTransform(new RotateTransform(-90, cx, mid));
-            dc.DrawText(ft, new Point(cx - ft.Width / 2, mid - ft.Height / 2));
+            dc.Write(ft, new Point(cx - ft.Width / 2, mid - ft.Height / 2));
             dc.Pop();
         }
     }

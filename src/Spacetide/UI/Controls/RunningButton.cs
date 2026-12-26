@@ -10,8 +10,9 @@ namespace Spacetide.UI.Controls
     internal sealed class RunningButton : IDisposable
     {
         readonly Button _button;
-        readonly object _content, _tip;
+        readonly object _content, _tip, _label;
         readonly double _width;
+        readonly HorizontalAlignment _aligned;
         readonly Action _stop;
         readonly CancellationTokenRegistration _registration;
         bool _disposed;
@@ -23,8 +24,11 @@ namespace Spacetide.UI.Controls
             _tip = button.ToolTip;
             _width = button.Width;
             _stop = stop ?? source.Cancel;
+            _aligned = button.HorizontalContentAlignment;
             if (button.ActualWidth > 0) button.Width = button.ActualWidth;
-            button.Content = button.ToolTip = label;
+            // (at the right end of a line, without a plate, the shorter word stays at that end)
+            if (button.HorizontalAlignment == HorizontalAlignment.Right) button.HorizontalContentAlignment = HorizontalAlignment.Right;
+            button.Content = button.ToolTip = _label = label;
             button.IsEnabled = true;
             button.Click += Click;
             _registration = source.Token.Register(() =>
@@ -32,6 +36,14 @@ namespace Spacetide.UI.Controls
                 if (button.Dispatcher.CheckAccess()) Stopping();
                 else button.Dispatcher.BeginInvoke(new Action(Stopping));
             });
+        }
+
+        /// <summary>A question before anything runs is asked over the button as it was: there is nothing to stop yet.</summary>
+        internal bool Asked(Func<bool> question)
+        {
+            (_button.Content, _button.ToolTip) = (_content, _tip);
+            try { return question(); }
+            finally { if (!_disposed) _button.Content = _button.ToolTip = _label; }
         }
 
         void Click(object sender, RoutedEventArgs e) => _stop();
@@ -52,6 +64,7 @@ namespace Spacetide.UI.Controls
             _button.Content = _content;
             _button.ToolTip = _tip;
             _button.Width = _width;
+            _button.HorizontalContentAlignment = _aligned;
             // The pane owns eligibility when the job finishes (the location can have changed).
         }
     }

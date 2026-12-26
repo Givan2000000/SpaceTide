@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Spacetide.Core;
@@ -73,10 +74,15 @@ namespace Spacetide.UI
             // ---- the bars, a colour for each level
             settings.Bars = BarColoring.Levels;
             ShareBars.Repaint(explore);
+            var chosen = explore.TreeList.SelectedItem;
+            explore.TreeList.SelectedItem = null;   // (the chosen row has the color of what is chosen)
             await Idle();
-            var bars = Descendants<Controls.FolderShareBar>(explore.TreeList).Where(b => b.IsVisible).ToList();
-            Note(ShareBars.Fill(0) != ShareBars.Fill(1) && ShareBars.Key.Length > 0 && bars.Any(b => b.Depth == 0) && bars.Any(b => b.Depth > 0),
+            var bars = Descendants<Controls.RowBar>(explore.TreeList).Where(b => b.IsVisible && b.DataContext is TreeRow)
+                .Select(b => (b.Ink, ((TreeRow)b.DataContext).Depth)).ToList();
+            Note(ShareBars.Row(0, FileCategory.Folder) != ShareBars.Row(1, FileCategory.Folder) && ShareBars.Key.Length > 0 && bars.Any(b => b.Depth == 0) && bars.Any(b => b.Depth > 0) &&
+                bars.All(b => b.Ink == ShareBars.Row(b.Depth, FileCategory.Folder)),
                 $"the bars take a colour for each level ({bars.Count} on screen, levels {string.Join(", ", bars.Select(b => b.Depth).Distinct().OrderBy(d => d))})");
+            explore.TreeList.SelectedItem = chosen;
             await Capture(Path.Combine(dir, "explore-level-bars.png"));
 
             // ---- a filter: the largest folder of the location
@@ -99,7 +105,7 @@ namespace Spacetide.UI
                 $"the location adds up without {hidden} ({Format.Bytes(view.MetricOf(root))} of {Format.Bytes(scan.MetricOf(root))}, {view.FilteredFiles:N0} files hidden)");
             Note(rows.Count > 0 && rows.All(r => r.Node != largest), $"the folder list leaves it out ({rows.Count:N0} rows)");
             string chip = explore.FilterChipText;
-            Note(chip != null && chip.StartsWith("Filters hide", StringComparison.Ordinal), "the footer says what the filters hide: " + chip);
+            Note(chip != null && chip.StartsWith("Filtered: ", StringComparison.Ordinal) && chip.Contains(view.FilteredFiles.ToString("N0")), "the list says what the filters hide: " + chip);
             if (inside >= 0)
             {
                 int before = AppState.I.Selected;
@@ -143,12 +149,51 @@ namespace Spacetide.UI
             f.Paused = true;
             scope.FiltersChanged();
             await Idle();
-            Note(scope.Tree == scan && explore.FilterChipText == "Filters paused" &&
+            Note(scope.Tree == scan && explore.FilterChipText == "Filters paused: every file is shown" &&
                  explore.TreeList.Items.OfType<TreeRow>().Any(r => r.Node == largest), "paused, Explore shows the whole scan again");
             f.Paused = false;
             scope.FiltersChanged();
             await Idle();
             Note(scope.Tree != scan && scope.Tree.FilteredFiles == scan.Files[largest], "resumed, the filter is back");
+            int picked = Enumerable.Range(0, scope.Tree.Count).First(i => scan.Parent[i] == root && i != largest && scope.Tree.IsAlive(i));
+            scope.Select(picked);
+            await Idle();
+            ItemMenu.All(SelectionMenu(explore.TreeList)).Single(i => Equals(i.Header, "Add to Copy / Move…")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Idle();
+            Note(CurrentPage == "copy" && !GetView<CopyView>("copy").EmptyList, "with a filter on, what is chosen still goes to Copy / Move (" + CurrentPage + ")");
+            ShowView("explore");
+            await Idle();
+
+            // ---- the menus: what is shown stands in the words, and what is called like an item is left out from its own menu
+            f.Clear();
+            scope.FiltersChanged();
+            MenuItem Entry(ItemsControl menu, params string[] names) => names.Aggregate((MenuItem)null, (at, name) =>
+                (at ?? menu).Items.OfType<MenuItem>().Single(m => ((string)m.Header).StartsWith(name, StringComparison.Ordinal)));
+            async Task<string> Choose(ItemsControl menu, params string[] names)
+            {
+                Entry(menu, names).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await Idle();
+                return string.Join(" | ", explore.TreeFilters.ChipsForTest.Children.OfType<FrameworkElement>().SelectMany(Descendants<TextBlock>).Select(t => t.Text));
+            }
+            ContextMenu Menu()
+            {
+                explore.FiltersButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var menu = explore.FiltersButton.ContextMenu;
+                menu.IsOpen = false;
+                return menu;
+            }
+            Note(Entry(Menu(), "Show hidden items").IsChecked && Entry(Menu(), "Show system items").IsChecked && Entry(Menu(), "Size", "Any size").IsChecked &&
+                Entry(Menu(), "Last change", "Any time").IsChecked, "nothing filtered: every kind is marked as shown, any size and any time");
+            string sized = await Choose(Menu(), "Size", "1 MB or more"), aged = await Choose(Menu(), "Last change", "Older than 1 year"), seen = await Choose(Menu(), "Show hidden items");
+            Note(sized.Contains("1 MB or more") && aged.Contains("Older than 1 year") && seen.Contains("Without hidden items") && !Entry(Menu(), "Show hidden items").IsChecked &&
+                Entry(Menu(), "Size (1 MB or more)", "1 MB or more").IsChecked && f.SizeValue == 1 && f.SizeUnit == 2 && f.AgeDays == 365 && f.AgeNewer && f.HideHidden,
+                "a size, a time and hidden items: the menu and the line over the list say what is shown (" + seen + ")");
+            f.Clear();
+            scope.FiltersChanged();
+            string without = await Choose(explore.MenuOf(largest), "Hide in Explore", "The folder ");
+            Note(f.HideFolders == hidden && without.Contains("Without " + hidden) && scope.Tree.FilteredFiles == scan.Files[largest], "the menu of a folder leaves it out of Explore");
+            f.HideFolders = "";
+            scope.FiltersChanged();
 
             // ---- the treemap's light
             var kindBefore = settings.Chart;
@@ -174,7 +219,7 @@ namespace Spacetide.UI
                  explore.TreeList.Items.OfType<TreeRow>().Any(r => r.Node == largest), "cleared, Explore shows the whole scan");
             var exclusions = settings.Exclusions;
             var menu = explore.TreemapMenu(largest, new Point());
-            var ignore = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Add to ignore list"));
+            var ignore = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Add to ignore list")));
             ignore.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Idle();
             Note(settings.Exclusions.Hides(hidden) && AppState.I.Tree.FindByPath(hidden) < 0 &&
@@ -185,16 +230,23 @@ namespace Spacetide.UI
             preferences.ShowCategory("ignore");
             await Idle();
             var paths = Descendants<ListBox>(preferences.Scroller).Single(l => l.IsVisible);
-            paths.SelectedItem = hidden;
+            paths.SelectedItem = paths.Items.Cast<object>().Single(item => item.ToString() == hidden);
             await Task.Delay(150); // let the page finish fading in for the picture
             await Capture(Path.Combine(dir, "settings-ignore-selected.png"));
-            Descendants<Button>(preferences.Scroller).Single(b => Equals(b.Content, "Remove selected"))
+            uint Ink(System.Windows.Media.Color c) => (uint)(c.R << 16 | c.G << 8 | c.B);
+            uint under = Ink(((SolidColorBrush)FindResource("SelectionBg")).Color);
+            var words = Descendants<TextBlock>((ListBoxItem)paths.ItemContainerGenerator.ContainerFromItem(paths.SelectedItem)).Where(t => t.IsVisible && t.Text.Length > 0).ToArray();
+            string left = Format.Bytes(scan.Alloc[largest]);
+            Note(words.Any(t => t.Text == left) && words.All(t => Theme.Contrast(Ink(((SolidColorBrush)t.Foreground).Color), under) >= 4.5),
+                "every word of a chosen path can be read (" + string.Join(", ", words.Select(t => t.Text + " " + Theme.Contrast(Ink(((SolidColorBrush)t.Foreground).Color), under).ToString("0.0"))) + ")");
+            Note(Descendants<TextBlock>(preferences).Any(t => t.IsVisible && t.Text == left && !words.Contains(t)), "the picture over the list says how much it leaves out: " + left);
+            Descendants<Button>(paths).Single(b => b.DataContext == paths.SelectedItem)
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Idle();
             Note(!settings.Exclusions.Hides(hidden) && AppState.I.Tree == scan && scan.FindByPath(hidden) == largest,
                 "removing the path in Settings restores the same scan without reading the disk");
             var input = Descendants<TextBox>(preferences.Scroller).Single(box => box.IsVisible);
-            var add = Descendants<Button>(preferences.Scroller).Single(b => Equals(b.Content, "Add path"));
+            var add = Descendants<Button>(preferences.Scroller).Single(b => Equals(b.Content, Words.Get("Add path")));
             input.Text = "\"" + hidden + "\"";
             add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             input.Text = hidden.ToUpperInvariant();

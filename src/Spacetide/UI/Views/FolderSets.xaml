@@ -1,0 +1,59 @@
+<UserControl x:Class="Spacetide.UI.Views.FolderSets"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <UserControl.Resources>
+        <Style x:Key="Count" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}"><Setter Property="HorizontalAlignment" Value="Right" /></Style>
+    </UserControl.Resources>
+    <Grid>
+        <ListView x:Name="List" SelectionMode="Single" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_MouseDoubleClick" KeyDown="List_KeyDown" ContextMenuOpening="List_ContextMenuOpening"
+                  AutomationProperties.Name="{ui:Tr 'Folders that hold the same files'}">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource BarRow}">
+                    <Setter Property="Height" Value="48" />
+                    <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn x:Name="FoldersColumn" Header="{ui:Tr 'Folders'}" Width="360">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <Button Style="{StaticResource IconButton}" Width="22" Height="22" Padding="0" Focusable="False" Click="More_Click" Visibility="{Binding MoreVisibility, Mode=OneWay}" VerticalAlignment="Center"
+                                            ToolTip="{ui:Tr 'The other folders of this set'}">
+                                        <Path x:Name="Chevron" Style="{StaticResource Icon}" Width="8" Height="8" Data="{Binding Chevron, Mode=OneWay}" />
+                                    </Button>
+                                    <c:ItemIcon Symbol="{Binding Icon, Mode=OneWay}" Margin="4,0,8,0" VerticalAlignment="Top" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <c:PathText Path="{Binding First, Mode=OneWay}" Margin="0,0,0,5" />
+                                        <DockPanel HorizontalAlignment="Left">
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding More, Mode=OneWay}" ToolTip="{Binding MoreTip, Mode=OneWay}" Foreground="{DynamicResource Text2}" Margin="4,0,0,0" />
+                                            <c:PathText Path="{Binding Second, Mode=OneWay}" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="FreesColumn" Header="{ui:Tr 'Frees'}" ui:GridColumns.Right="True" Width="86">
+                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Frees, Mode=OneWay}" Style="{StaticResource Count}" FontWeight="SemiBold" /></DataTemplate></GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="AlikeColumn" Header="{ui:Tr 'Alike'}" ui:GridColumns.Right="True" Width="66">
+                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Alike, Mode=OneWay}" Style="{StaticResource Count}" FontWeight="SemiBold" /></DataTemplate></GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="SameColumn" Header="{ui:Tr 'Same files'}" ui:GridColumns.Right="True" Width="86">
+                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Same, Mode=OneWay}" Style="{StaticResource Count}" /></DataTemplate></GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Changed'}" ui:GridColumns.Right="True" Width="78">
+                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Changed, Mode=OneWay}" Style="{StaticResource Count}" ui:Visuals.Ink="{Binding ChangedInk, Mode=OneWay}" /></DataTemplate></GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="OnlyColumn" Header="{ui:Tr 'Only in one'}" ui:GridColumns.Right="True" Width="90">
+                        <GridViewColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Only, Mode=OneWay}" Style="{StaticResource Count}" ui:Visuals.Ink="{Binding OnlyInk, Mode=OneWay}" /></DataTemplate></GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+        <c:NoMatches x:Name="Note" Sign="{DynamicResource IcFolder}" />
+    </Grid>
+</UserControl>

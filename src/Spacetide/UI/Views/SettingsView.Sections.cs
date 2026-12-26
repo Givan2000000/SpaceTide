@@ -1,13 +1,20 @@
+using System;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace Spacetide.UI.Views
 {
     public sealed partial class SettingsView
     {
         Settings _builtSettings;
-        int _revision;
-        bool _shellShortcut, _transferShortcuts;
-        bool CurrentControls => ReferenceEquals(S, _builtSettings) && _revision == S.Revision;
+        int _revision, _formats;
+        Core.ShellIntegration.MenuState _scanShortcuts;
+        PasteMode _transferShortcuts;
+        bool _legacyTransfers, _pasteStartupDisabled;
+        bool PasteCommandsCurrent =>
+            _transferShortcuts == ExplorerPaste.Status && _legacyTransfers == Core.ShellIntegration.HasLegacyTransfers &&
+            _pasteStartupDisabled == (ExplorerPaste.Enabled(_transferShortcuts) && ExplorerPaste.StartupDisabled);
+        bool CurrentControls => ReferenceEquals(S, _builtSettings) && _revision == S.Revision && _formats == Core.Region.Changes;
 
         void Build()
         {
@@ -19,19 +26,24 @@ namespace Spacetide.UI.Views
             (c.Key != "scanning" || _workersShown == ScanWorkers()) &&
             (c.Key != "schedule" || S.Schedule.IsOff) &&
             (c.Key != "charts" || EditorKind() == _shownEditor) &&
-            (c.Key != "general" || _shellShortcut == Core.ShellIntegration.IsEnabled &&
-                _transferShortcuts == Core.ShellIntegration.TransfersEnabled);
+            (c.Key != "general" || _scanShortcuts == Core.ShellIntegration.ScanStatus) &&
+            (c.Key != "transfers" || PasteCommandsCurrent);
 
         void Discard(Category c)
         {
             if (c.Group == null) return;
             c.Slot.Child = null;
             c.Group = null;
-            c.PageTitle = c.SearchTitle = c.GroupCount = null;
+            c.SearchTitle = c.GroupCount = null;
             c.Cards.Clear();
-            if (c.Key == "charts") { _preview = null; _refreshChartEditor = null; }
-            if (c.Key == "appearance") _zoomShown = null;
+            if (c.Key == "charts") _refreshChartEditor = null;
+            if (c.Key == "text") _zoomShown = null;
             if (c.Key == "explore") { _filterState = null; _clearFilters = null; }
+            if (c.Key == "ignore" && _ignoreList != null)
+            {
+                _ignoreList.ItemsSource = null;   // (its rows are not kept)
+                _ignoreList = null;
+            }
             if (c.Key == "data") ForgetUsage();
         }
 
@@ -39,37 +51,36 @@ namespace Spacetide.UI.Views
         {
             if (!CanReuse(c))
             {
-                Discard(c);
-                c.Group = new StackPanel();
-                _building = c;
-                c.Add(c.Group);
-                _building = null;
+                Make(c);
                 if (c.Key == "data") UpdateUsage();
             }
-            if (_searched)
-            {
-                if (c.SearchTitle == null) c.Group.Children.Insert(0, c.SearchTitle = GroupHeading(c));
-                Show(c.SearchTitle, true);
-                if (c.PageTitle != null) Show(c.PageTitle, false);
-            }
-            else
-            {
-                if (c.PageTitle == null) c.Group.Children.Insert(0, c.PageTitle = PageHeading(c));
-                Show(c.PageTitle, true);
-                if (c.SearchTitle != null) Show(c.SearchTitle, false);
-            }
-            // Samples illustrate a group of settings. A search only needs the individual controls.
-            foreach (var card in c.Cards)
-            {
-                if (card.Example == null) continue;
-                if (!_searched && card.Sample == null)
-                {
-                    card.Sample = card.Example();
-                    ((StackPanel)card.Card.Child).Children.Insert(1, card.Sample);
-                }
-                if (card.Sample != null) Show(card.Sample, !_searched);
-            }
+            if (_searched && c.SearchTitle == null) c.Group.Children.Insert(0, c.SearchTitle = GroupHeading(c));
+            if (c.SearchTitle != null) Show(c.SearchTitle, _searched);
             _cards.AddRange(c.Cards);
+        }
+
+        void Make(Category c)
+        {
+            Discard(c);
+            c.Group = new StackPanel();
+            _building = c;
+            c.Add(c.Group);
+            _building = null;
+        }
+
+        /// <summary>The keyboard is in the search box: what a search needs of each section is made one at a time while nothing
+        /// else is to be done, so that the first letter does not wait for all of them.</summary>
+        void BuildAhead()
+        {
+            int build = _builds, at = 0;
+            void Next()
+            {
+                while (at < _categories.Length && (!_categories[at].Reusable || _categories[at].Group != null)) at++;
+                if (at == _categories.Length || build != _builds || !CurrentControls || !IsLoaded) return;
+                Make(_categories[at++]);
+                Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Next));
+            }
+            if (!_searched) Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Next));
         }
 
         void SetSearchMode()
@@ -84,10 +95,13 @@ namespace Spacetide.UI.Views
             }
             _builtSettings = S;
             _revision = S.Revision;
+            _formats = Core.Region.Changes;
             _cards.Clear();
+            ForgetPreview();
+            _title.Text = _where.Text = _searched ? Words.Get("Search results") : Shown.Name;
+            _summary.Text = Words.Get("Changes save automatically.");
             if (_searched)
             {
-                if (_summary == null) _body.Children.Insert(0, SearchSummary());
                 foreach (var c in _categories) PrepareSection(c);
                 _shownGroups = 0;
                 Filter();
@@ -96,10 +110,10 @@ namespace Spacetide.UI.Views
             }
 
             _marking++;
-            if (_summary != null) Show(_summary, false);
             if (_nothing != null) Show(_nothing, false);
             var shown = Shown;
             PrepareSection(shown);
+            PlacePreview();
             foreach (var c in _categories)
                 foreach (var card in c.Cards)
                     foreach (var (row, _) in card.Rows)

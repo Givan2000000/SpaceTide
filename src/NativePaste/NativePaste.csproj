@@ -1,0 +1,91 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional Explorer helper. The desktop build also runs without it. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>SpaceTideHelper</AssemblyName>
+    <!-- Native AOT carries the intermediate assembly's version resource into the EXE. -->
+    <TargetExt>.exe</TargetExt>
+    <Product>SpaceTide</Product>
+    <Company>Zitah LLC</Company>
+    <Copyright>Copyright © 2026 Zitah LLC. FSL-1.1-MIT License.</Copyright>
+    <Version>1.5.0</Version>
+    <AssemblyTitle Condition="'$(Configuration)'=='Tests'">SpaceTideHelper.Tests</AssemblyTitle>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <Optimize>true</Optimize>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <!-- Every paste starts this program anew, and a short one ends within a few milliseconds. So its tables are stored as they
+         are used, not packed to be unpacked at each start, and no thread is made for a background collection. -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- Release shows the exception message. Keep stack traces in the diagnostic build. -->
+    <StackTraceSupport Condition="'$(Configuration)'=='Release'">false</StackTraceSupport>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>..\Spacetide\app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Spacetide\Assets\app.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);NATIVE_PASTE</DefineConstants>
+    <DefineConstants Condition="'$(Configuration)'=='Tests'">$(DefineConstants);TESTS</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Launcher)' == 'true'">
+    <OutputType>Library</OutputType>
+    <NativeLib>Shared</NativeLib>
+    <AssemblyName>SpaceTide.Transfer</AssemblyName>
+    <TargetExt>.dll</TargetExt>
+    <ApplicationIcon />
+    <ApplicationManifest />
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Launcher\Transfer.cs" Condition="'$(Launcher)' == 'true'" />
+    <!-- Reuse the actual engine. The desktop updater uses reflection and WinTrust
+         marshalling that are not part of the native transfer helper. -->
+    <Compile Include="..\Spacetide\Core\*.cs;..\Spacetide\Core\Copy\*.cs;..\Spacetide\Core\Organize\*.cs;
+                      ..\Spacetide\Core\Duplicates\*.cs;..\Spacetide\Core\Rename\*.cs;..\Spacetide\Core\Scanning\*.cs;
+                      ..\Spacetide\Core\Drives\Drive*.cs;..\Spacetide\Core\Drives\SpeedTest.cs;..\Spacetide\Core\Recover\FoundMeta.cs"
+             Exclude="..\Spacetide\Core\Snapshots*.cs;..\Spacetide\Core\FileHistory.cs;..\Spacetide\Core\ActionLog.cs;..\Spacetide\Core\ShellOps*.cs;
+                      ..\Spacetide\Core\UpdateCheck.cs;..\Spacetide\Core\UpdateDownload.cs;
+                      ..\Spacetide\Core\Scanning\NtfsMftScanner.Deleted.cs" />
+    <Compile Include="..\Spacetide\Cli\Tests\CopyFixtures.cs;..\Spacetide\Cli\Tests\StallFixtures.cs;..\Spacetide\Cli\Tests\DropFixtures.cs;..\Spacetide\Cli\Tests\FixtureWorkspace.cs" Condition="'$(Configuration)'=='Tests'" />
+    <Compile Include="..\Spacetide\UI\PasteConflict.cs;..\Spacetide\UI\ProgressEstimate.cs;..\Spacetide\UI\CopyStatus.cs;..\Spacetide\UI\Words.cs;..\Spacetide\UI\Views\ToolList.cs;..\Spacetide\UI\Settings.Transfer.cs;..\Spacetide\UI\TransferRows.cs" />
+    <PasteTranslation Include="..\Spacetide\Languages\*.tsv" />
+    <EmbeddedResource Include="obj\$(Configuration)\Languages\en.pack;@(PasteTranslation->'obj\$(Configuration)\Languages\%(Filename).pack')">
+      <WithCulture>false</WithCulture>
+      <LogicalName>Languages.%(Filename)</LogicalName>
+    </EmbeddedResource>
+    <DirectPInvoke Include="PasteWindow" />
+    <!-- First, so that the runtime's questions at start go to QuickStart.cpp, and COM's other names to combase.dll: see combase.def. -->
+    <NativeLibrary Include="obj\$(Configuration)\QuickStart.obj" />
+    <NativeLibrary Include="obj\$(Configuration)\combase.lib" />
+    <NativeLibrary Include="obj\$(Configuration)\PasteWindow.obj" />
+    <NativeLibrary Include="obj\$(Configuration)\CopyData.obj" />
+    <NativeLibrary Include="obj\$(Configuration)\Compare512.obj" />
+    <NativeLibrary Include="obj\$(Configuration)\Features.obj;obj\$(Configuration)\Xxh3.obj;obj\$(Configuration)\Xxh3Wide.obj;obj\$(Configuration)\ChainHash.obj" />
+    <NativeLibrary Include="user32.lib" />
+    <NativeLibrary Include="gdi32.lib" />
+    <NativeLibrary Include="comctl32.lib" />
+    <!-- The window system, the controls' library and COM load when a window, the clipboard or a message first
+         needs them, not ahead of the program's first instruction: a copy that ends before its window is
+         due, from items handed over on the command line, never loads them at all. -->
+    <NativeLibrary Include="delayimp.lib" />
+    <!-- Keep the symbol file name for crash analysis without disclosing the build directory. -->
+    <LinkerArg Include="/PDBALTPATH:$(AssemblyName).pdb" Condition="'$(Configuration)' == 'Release'" />
+    <LinkerArg Include="/DELAYLOAD:COMCTL32.dll" />
+    <LinkerArg Include="/DELAYLOAD:USER32.dll" />
+    <LinkerArg Include="/DELAYLOAD:GDI32.dll" />
+    <LinkerArg Include="/DELAYLOAD:combase.dll" />
+    <LinkerArg Include="/DELAYLOAD:ADVAPI32.dll" />
+  </ItemGroup>
+  <!-- The runtime's own COM calls then bind to QuickStart.cpp and combase.dll too, and its random numbers to QuickStart.cpp.
+       A name only ole32.dll or bcrypt.dll has fails the link. The C library is linked in as a whole (/MT, as the C++ files
+       are built): the part of it in ucrtbase.dll would be one more library to load. -->
+  <Target Name="BindComToCombase" BeforeTargets="LinkNative">
+    <ItemGroup>
+      <LinkerArg Remove="&quot;ole32.lib&quot;" />
+      <LinkerArg Remove="&quot;bcrypt.lib&quot;" />
+      <LinkerArg Remove="/NODEFAULTLIB:libucrt.lib;/DEFAULTLIB:ucrt.lib" />
+    </ItemGroup>
+  </Target>
+  <Import Project="PasteLanguages.targets" Condition="'$(PasteLanguageBuild)' == 'true'" />
+</Project>

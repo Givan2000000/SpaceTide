@@ -27,7 +27,9 @@ namespace Spacetide.Core.Scanning
         const string MutexName = @"Local\Spacetide.Follower";
         const string StopEventName = @"Local\Spacetide.Follower.Stop";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string Approval = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         const string RunValue = "SpacetideFollower";
+        const string RegistrationError = "Could not register the background helper with Windows.";
         const string Magic = "SCFOLLOW1";
         const int MaxFolders = 3_000_000;
 
@@ -174,7 +176,7 @@ namespace Spacetide.Core.Scanning
             if (string.IsNullOrEmpty(volumeRoot)) return null;
             var s = Load(volumeRoot);
             if (s == null || s.JournalId != journalId || since < s.StartUsn || since > s.EndUsn) return null;
-            var live = UsnJournal.ReadSince(volumeRoot, journalId, s.EndUsn, s.OpenFiles, out string why);
+            var live = UsnJournal.ReadSince(volumeRoot, journalId, s.EndUsn, s.OpenFiles, out string why, collectWritten: true);
             if (live == null)
             {
                 whyNot = "the background record of changes has a gap (" + why + ")";
@@ -257,31 +259,117 @@ namespace Spacetide.Core.Scanning
             }
         }
 
-        /// <summary>
-        /// Switches the follower on or off for this user: registers (or removes) its start with Windows, and starts or
-        /// stops it now.  Returns a message when something did not work, otherwise null.
-        /// </summary>
+        // Missing and malformed values have different meanings. In particular an expandable string
+        // with the same text is not a command we wrote.
+        static string Command(RegistryKey key)
+        {
+            if (key == null) return null;
+            object value = key.GetValue(RunValue, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (value == null && !key.GetValueNames().Contains(RunValue, StringComparer.OrdinalIgnoreCase)) return null;
+            return value is string text && key.GetValueKind(RunValue) == RegistryValueKind.String ? text : "";
+        }
+
+        static bool Approved(RegistryKey user)
+        {
+            using var key = user.OpenSubKey(Approval);
+            if (key == null) return true;
+            object state = key.GetValue(RunValue, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (state == null) return !key.GetValueNames().Contains(RunValue, StringComparer.OrdinalIgnoreCase);
+            if (!(state is byte[] bytes) || bytes.Length < 4 || key.GetValueKind(RunValue) != RegistryValueKind.Binary) return false;
+            uint flag = BitConverter.ToUInt32(bytes, 0);
+            return flag == 2 || flag == 6;
+        }
+
+        static string StartCommand(string exe) => ShellIntegration.QuoteArg(exe) + " --follow";
+
+        static bool OtherCopy(string command)
+        {
+            const string suffix = "\" --follow";
+            if (!command.StartsWith("\"", StringComparison.Ordinal) ||
+                !command.EndsWith("\\SpaceTide.exe" + suffix, StringComparison.OrdinalIgnoreCase)) return false;
+            string path = command.Substring(1, command.Length - suffix.Length - 1);
+            return path.IndexOf(':', 2) < 0 && path.IndexOfAny(new[] { '*', '?' }) < 0 &&
+                ShellIntegration.TransferPath(path) == path;
+        }
+
+        internal static bool Registered(RegistryKey user, string exe)
+        {
+            using var key = user.OpenSubKey(RunKey);
+            return string.Equals(Command(key), StartCommand(exe), StringComparison.OrdinalIgnoreCase) && Approved(user);
+        }
+
+        static bool Isolated => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SPACETIDE_DATA"));
+
+        internal static bool Enabled
+        {
+            get
+            {
+                try { return !Isolated && Registered(Registry.CurrentUser, ShellIntegration.ExePath); }
+                catch { return false; }
+            }
+        }
+
+        static void Start(string exe)
+        {
+            if (IsRunning) return;
+            using var helper = Process.Start(new ProcessStartInfo(exe, "--follow") { UseShellExecute = false, CreateNoWindow = true });
+            if (helper == null) throw new IOException();
+        }
+
+        // A settings file can outlive an opt-out in Windows, or belong to another portable copy.
+        // Opening the app must never create, move or repair a sign-in entry.
+        internal static void ResumeIfRegistered()
+        {
+            try
+            {
+                if (Isolated || IsRunning) return;
+                string exe = ShellIntegration.ExePath;
+                if (Registered(Registry.CurrentUser, exe)) Start(exe);
+            }
+            catch { /* Leave a disabled or inaccessible helper alone. */ }
+        }
+
+        internal static string ChangeRegistration(RegistryKey user, string exe, bool on, Action<bool> change)
+        {
+            if (on && !Approved(user)) return "Check Startup apps in Windows Settings. The background helper is disabled.";
+            using var key = on ? user.CreateSubKey(RunKey) : user.OpenSubKey(RunKey, writable: true);
+            if (key == null) return on ? RegistrationError : null;
+            string previous = Command(key), ours = StartCommand(exe);
+            bool same = string.Equals(previous, ours, StringComparison.OrdinalIgnoreCase);
+            if (previous != null && !same && !OtherCopy(previous)) return on ? RegistrationError : null;
+            if (!on)
+            {
+                if (previous != null) key.DeleteValue(RunValue, false);
+                change(false);
+                return null;
+            }
+            if (!same) key.SetValue(RunValue, ours);
+            try { change(true); }
+            catch
+            {
+                if (!same && Command(key) == ours)
+                {
+                    if (previous == null) key.DeleteValue(RunValue, false);
+                    else key.SetValue(RunValue, previous);
+                }
+                throw;
+            }
+            return null;
+        }
+
+        /// <summary>Only an explicit choice in Settings can move the command to this copy.</summary>
         public static string SetEnabled(bool on)
         {
             try
             {
-                string exe = Process.GetCurrentProcess().MainModule.FileName;
-                using (var key = Registry.CurrentUser.CreateSubKey(RunKey))
+                if (Isolated) return on ? RegistrationError : null;
+                string exe = ShellIntegration.ExePath;
+                return ChangeRegistration(Registry.CurrentUser, exe, on, start =>
                 {
-                    if (key == null) return "Could not register the background helper with Windows.";
-                    if (on) key.SetValue(RunValue, "\"" + exe + "\" --follow");
-                    else key.DeleteValue(RunValue, false);
-                }
-                if (on)
-                {
-                    if (!IsRunning) Process.Start(new ProcessStartInfo(exe, "--follow") { UseShellExecute = false, CreateNoWindow = true });
-                }
-                else if (EventWaitHandle.TryOpenExisting(StopEventName, out EventWaitHandle stop))
-                {
-                    stop.Set();
-                    stop.Dispose();
-                }
-                return null;
+                    if (start) Start(exe);
+                    else if (EventWaitHandle.TryOpenExisting(StopEventName, out EventWaitHandle stop))
+                        using (stop) stop.Set();
+                });
             }
             catch (Exception ex)
             {

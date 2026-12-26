@@ -44,9 +44,10 @@ namespace Spacetide.UI.Views
             b.Alloc[nested] = b.Size[nested] = 350L << 20;
             var tree = FileTree.Build(b, root, @"T:\");
             AppState.I.SetTree(tree);
-            var menu = new ContextMenu { Style = (Style)main.FindResource("ExploreCommands") };
-            FileStorageMenu.Add(menu, main, tree, new[] { folder });
-            Test(menu.Items.Count == 3 && ((MenuItem)menu.Items[0]).Items.OfType<MenuItem>().Count() == 6,
+            var menu = new ContextMenu();
+            FileStorageMenu.Add(menu.Items, main, tree, new[] { folder });
+            FileStorageMenu.AddExplorerMenu(menu, main, tree, new[] { folder });
+            Test(menu.Items.Count == 2 && ((MenuItem)menu.Items[0]).Items.OfType<MenuItem>().Count() == 7,
                 "Compression presets, sparse files and the Windows menu on a real tree entry");
             async Task Open(ContextMenu parent, MenuItem item)
             {
@@ -64,9 +65,10 @@ namespace Spacetide.UI.Views
             if (PresentationSource.FromVisual(presets[0])?.RootVisual is FrameworkElement popup) Picture(popup, "presets");
             menu.IsOpen = false;
             var many = new ContextMenu();
-            FileStorageMenu.Add(many, main, tree, new[] { file, nested });
-            Test(many.Items.Count == 3 && ((MenuItem)many.Items[2]).HasItems, "Shell commands split mixed selections by folder");
-            var folders = (MenuItem)many.Items[2];
+            FileStorageMenu.Add(many.Items, main, tree, new[] { file, nested });
+            FileStorageMenu.AddExplorerMenu(many, main, tree, new[] { file, nested });
+            Test(many.Items.Count == 2 && ((MenuItem)many.Items[1]).HasItems, "Shell commands split mixed selections by folder");
+            var folders = (MenuItem)many.Items[1];
             await Open(many, folders);
             Test(folders.Items.Count == 2 && folders.Items.OfType<MenuItem>().All(row => row.IsVisible),
                 "Both containing folders are available in the Windows menu");
@@ -89,6 +91,14 @@ namespace Spacetide.UI.Views
                     {
                         foreach (RadioButton option in view.Methods.Children) option.IsChecked = true;
                         Test(view._mode == Mode.Remove && Equals(view.Apply.Content, "Decompress"), "Every preset leads to its corresponding action");
+                        view._ntfs.IsChecked = true;
+                        view.OfferNtfs(false);
+                        view.ShowPlan();
+                        Test(!view._ntfs.IsEnabled && !view.Apply.IsEnabled && view.Count.Text == Unavailable,
+                            "LZNT1 is disabled when the volume cannot use it");
+                        view.Methods.Children.OfType<RadioButton>().Last().IsChecked = true;
+                        Test(view._mode == Mode.Remove && view.Apply.IsEnabled && view.Count.Text != Unavailable,
+                            "removing compression stays available on the same volume");
                     }
                 }
                 finally { view._window.Close(); }

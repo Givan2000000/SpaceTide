@@ -38,31 +38,30 @@ namespace Spacetide.UI.Views
                 second.Bin.Items.Add(new RecycleBinList.Item { Original = @"Y:\Other\not-in-scope.txt", Present = true });
                 ShowBin.IsChecked = true;
                 Rebuild();
-                bool bins = _shown.Count == 3 && _shown.Any(r => r.Source == second && r.BinItem.Original == path)
-                    && _shown.All(r => r.BinItem.Original != @"Y:\Other\not-in-scope.txt");
-                MaxRows = 2;
+                bool bins = _shown.Count == 3 && Rows().Any(r => r.Source == second && r.BinItem.Original == path)
+                    && Rows().All(r => r.BinItem.Original != @"Y:\Other\not-in-scope.txt");
+                // a mark is of the item: it outlasts a filter, a new list and a sort, and goes with Clear marks
+                Rows().Single(r => r.Source == second).Marked = true;
+                Search.Text = "no such name";
+                _searchDelay.Stop();
                 Rebuild();
-                var firstBinPage = _shown.Select(r => r.BinItem.Original).ToArray();
-                bool binPaging = firstBinPage.Length == 2 && !Pages.Previous.IsEnabled && Pages.Next.IsEnabled;
-                Pages.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                binPaging &= _shown.Count == 1 && !firstBinPage.Contains(_shown[0].BinItem.Original) &&
-                    Pages.Previous.IsEnabled && !Pages.Next.IsEnabled;
-                Pages.Previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                binPaging &= _shown.Select(r => r.BinItem.Original).SequenceEqual(firstBinPage);
+                bool binMarks = _shown.Count == 0 && AllMarked().Files == 1 && RestoreBtn.IsEnabled && RowsToRestore().Single().BinItem.Original == path;
+                Search.Text = "";
+                _searchDelay.Stop();
+                Rebuild();
+                binMarks &= Rows().Single(r => r.Marked).BinItem.Original == path;
+                ClearMarks();
+                binMarks &= !Rows().Any(r => r.Marked) && RowsToRestore().Count == 3;
                 ShowDeleted.IsChecked = true;
                 Search.Text = "tiny.txt";
                 _searchDelay.Stop();
-                MaxRows = 1;
                 Rebuild();
-                var one = _shown.Single();
-                Pages.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var two = _shown.Single();
-                bool paging = one.Source != two.Source && one.Key == two.Key && !Pages.Next.IsEnabled;
-                Pages.Previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                paging &= _shown.Single().Source == one.Source;
-                MaxRows = 20000;
-                Rebuild();
-                var both = _shown.ToList();
+                var both = Rows();
+                var (one, two) = (both[0], both[1]);
+                bool sameKeys = one.Source != two.Source && one.Key == two.Key;
+                one.Marked = true;
+                sameKeys &= one.Source.Marked == 1 && two.Source.Marked == 0 && !two.Marked && RowsToRestore().Single() == one;
+                ClearMarks();
                 StartCheck(both);
                 await _checkTask;
                 bool checkedBoth = both.Count == 2 && both.All(r => r.State == RecoverState.Whole && r.Source.HasOutcome(r.Key));
@@ -79,8 +78,8 @@ namespace Spacetide.UI.Views
                 Search.Text = "";
                 _searchDelay.Stop();
                 Rebuild();
-                report.Add($"Two volumes with identical file IDs: merged bins {bins}, Recycle Bin paging {binPaging}, cross-drive paging {paging}, folder boundaries {folders}, both checked {checkedBoth}, source drives protected {destinations}, both restored byte for byte {bytes}.");
-                return bins && binPaging && paging && folders && checkedBoth && destinations && bytes;
+                report.Add($"Two volumes with identical file IDs: merged bins {bins}, Recycle Bin marks {binMarks}, marks by drive {sameKeys}, folder boundaries {folders}, both checked {checkedBoth}, source drives protected {destinations}, both restored byte for byte {bytes}.");
+                return bins && binMarks && sameKeys && folders && checkedBoth && destinations && bytes;
             }
             finally
             {

@@ -21,6 +21,8 @@ namespace Spacetide.UI.Controls
         /// <summary>Fewer items than columns share the whole width (tiles of one row).  Off, items keep the columns'
         /// width, so the rows of two panels with the same settings line up (cards).</summary>
         public bool ShareRow { get; set; }
+        /// <summary>Rather a few columns less than a last row that is not full, where the number of items allows it (many tiles).</summary>
+        public bool Even { get; set; }
         /// <summary>No item is narrower than the widest one wants to be: for items whose text must not be cut.</summary>
         public bool FitContent { get; set; }
 
@@ -37,6 +39,19 @@ namespace Spacetide.UI.Controls
                 columns = (items + rows - 1) / rows;
             }
             itemWidth = Math.Max(0, Math.Min(maxItem, (width - gap * (columns - 1)) / columns));
+            return columns;
+        }
+
+        int Fit(double width, int items, out double itemWidth)
+        {
+            int columns = Columns(width, items, _least, MaxItemWidth, Gap, ShareRow, out itemWidth), most = Columns(width, items, _least, MaxItemWidth, Gap, false, out _);
+            if (!Even || items <= most) return columns;
+            for (int fewer = most; fewer > 2 && fewer * 2 >= most; fewer--)
+                if (items % fewer == 0)
+                {
+                    itemWidth = Math.Min(MaxItemWidth, (width - Gap * (fewer - 1)) / fewer);
+                    return fewer;
+                }
             return columns;
         }
 
@@ -63,7 +78,7 @@ namespace Spacetide.UI.Controls
                 }
             // (asked how wide it would like to be with no limit: its items side by side at their least)
             double width = double.IsInfinity(available.Width) ? Math.Max(1, count) * _least + Gap * Math.Max(0, count - 1) : available.Width;
-            int columns = Columns(width, count, _least, MaxItemWidth, Gap, ShareRow, out double itemWidth);
+            int columns = Fit(width, count, out double itemWidth);
             double height = 0, row = 0;
             int at = 0;
             foreach (UIElement c in InternalChildren)
@@ -84,7 +99,7 @@ namespace Spacetide.UI.Controls
         protected override Size ArrangeOverride(Size final)
         {
             int count = Shown();
-            int columns = Columns(final.Width, count, _least, MaxItemWidth, Gap, ShareRow, out double itemWidth);
+            int columns = Fit(final.Width, count, out double itemWidth);
             var shown = new UIElement[count];
             int n = 0;
             foreach (UIElement c in InternalChildren)

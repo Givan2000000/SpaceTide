@@ -24,6 +24,13 @@ namespace Spacetide.Core
             public long Files, Bytes, Dirs;
             public int Errors;
             internal Action<string, long> Removed;
+            /// <summary>What of it is at work now.</summary>
+            internal string Now;
+            /// <summary>Overwriting: the bytes written and read back so far, and which pass it is (the one after the last reads back).</summary>
+            internal long Written;
+            internal int Pass;
+            /// <summary>A file whose contents were already being overwritten, and that is still there.</summary>
+            internal Action<string, long> Damaged;
         }
 
         public sealed class Result
@@ -33,6 +40,8 @@ namespace Spacetide.Core
             public bool RootRemoved;
             public bool Cancelled;
             public readonly List<string> ErrorSamples = new List<string>();
+            /// <summary>What stayed and why: the first thousand.</summary>
+            internal readonly List<(string Path, string Why)> Stayed = new List<(string, string)>();
 
             internal void Error(string msg)
             {
@@ -40,8 +49,16 @@ namespace Spacetide.Core
                 lock (ErrorSamples)
                     if (ErrorSamples.Count < 12) ErrorSamples.Add(msg);
             }
+
+            internal void Error(string path, string why)
+            {
+                Error(path + ": " + why);
+                lock (Stayed)
+                    if (Stayed.Count < 1000) Stayed.Add((path, why));
+            }
         }
 
+#if TESTS
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
         struct WIN32_FIND_DATA
         {
@@ -79,6 +96,7 @@ namespace Spacetide.Core
         static string Long(string p) => p.StartsWith(@"\\?\") ? p : p.StartsWith(@"\\") ? @"\\?\UNC\" + p.Substring(2) : @"\\?\" + p;
 
         static string Win32Message(int code) => new System.ComponentModel.Win32Exception(code).Message;
+#endif
 
         public static int DefaultThreads(string path)
         {
@@ -92,6 +110,7 @@ namespace Spacetide.Core
             return Math.Max(2, Math.Min(Environment.ProcessorCount, 8));
         }
 
+#if TESTS
         /// <summary>Deletes a file or folder tree permanently.</summary>
         public static Result Delete(string path, int threads, Progress progress, CancellationToken ct)
         {
@@ -308,5 +327,6 @@ namespace Spacetide.Core
             r.Error(dir + ": " + Win32Message(err));
             return false;
         }
+#endif
     }
 }

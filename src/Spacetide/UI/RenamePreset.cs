@@ -17,6 +17,16 @@ namespace Spacetide.UI
         internal int Count => _rules.Length;
         internal Rule[] CopyRules() => _rules.Select(r => r.Copy()).ToArray();
 
+        // A template can contain a literal path even though presets never store the file list.
+        internal bool LocalOnly
+        {
+            get
+            {
+                bool PathText(string text) => text.Contains(@":\") || text.Contains(":/") || text.Contains(@"\\") || text.Contains("//");
+                return PathText(Name) || _rules.Any(r => PathText(r.Text) || PathText(r.With) || PathText(r.FromExtensions));
+            }
+        }
+
         // One stable, case-insensitive key per name lets Settings merge edits from other windows.
         internal RenamePreset(string name, Rule[] rules)
         {

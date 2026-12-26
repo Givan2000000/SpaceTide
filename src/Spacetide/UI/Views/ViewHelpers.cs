@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Spacetide.Core;
@@ -14,6 +18,96 @@ namespace Spacetide.UI.Views
         public static Brush Res(string key) => Theme.Live(key);   // follows theme switches (see Theme.Live)
         public static Style StyleOf(string key) => (Style)Application.Current.FindResource(key);
 
+        /// <summary>The first list on show in here that can be used, or null.</summary>
+        internal static ListBox FirstList(DependencyObject within)
+        {
+            if (within is UIElement { IsVisible: false } || within is ListBox { IsEnabled: false }) return null;
+            if (within is ListBox { Focusable: true } list) return list;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(within); i++)
+                if (FirstList(VisualTreeHelper.GetChild(within, i)) is ListBox found) return found;
+            return null;
+        }
+
+        /// <summary>Everything of a kind that can be seen in there, in the order of the page.</summary>
+        internal static IEnumerable<T> All<T>(DependencyObject within) where T : UIElement
+        {
+            for (int i = 0; within != null && i < VisualTreeHelper.GetChildrenCount(within); i++)
+            {
+                var child = VisualTreeHelper.GetChild(within, i);
+                if (child is UIElement { IsVisible: false }) continue;
+                if (child is T found) yield return found;
+                foreach (var inner in All<T>(child)) yield return inner;
+            }
+        }
+
+        /// <summary>What a click or the pointer is on, as something drawn: for a piece of a text, the text it is in.</summary>
+        internal static Visual Seen(object hit)
+        {
+            var at = hit as DependencyObject;
+            while (at is ContentElement) at = LogicalTreeHelper.GetParent(at);
+            return at as Visual;
+        }
+
+        /// <summary>What of this kind it is in; null for none.</summary>
+        internal static T Above<T>(DependencyObject part) where T : DependencyObject
+        {
+            for (; part != null; part = VisualTreeHelper.GetParent(part))
+                if (part is T found) return found;
+            return null;
+        }
+
+        /// <summary>The keyboard goes to the row at this place, which is chosen by it.</summary>
+        internal static void GoTo(ListBox list, int place)
+        {
+            var rows = list?.ItemsSource as System.Collections.IList ?? list?.Items;
+            if (rows == null || rows.Count == 0) return;
+            place = Math.Min(place, rows.Count - 1);
+            list.SelectedIndex = place;
+            list.ScrollIntoView(rows[place]);
+            list.UpdateLayout();
+            (list.ItemContainerGenerator.ContainerFromIndex(place) as UIElement)?.Focus();
+        }
+
+        static readonly object NoTip = new object();
+        static readonly DependencyProperty UsualTipProperty = DependencyProperty.RegisterAttached("UsualTip", typeof(object), typeof(V));
+
+        /// <summary>Greys a control while something is at work, with the reason in its tip where there is one (null: its own tip again).</summary>
+        internal static void Hold(FrameworkElement control, bool busy, string why)
+        {
+            control.IsEnabled = !busy && why == null;
+            if (why != null)
+            {
+                if (control.GetValue(UsualTipProperty) == null)
+                {
+                    var own = control.ReadLocalValue(FrameworkElement.ToolTipProperty);
+                    control.SetValue(UsualTipProperty, own == DependencyProperty.UnsetValue ? NoTip : own);   // (to set "unset" would set nothing)
+                }
+                control.ToolTip = why;
+                ToolTipService.SetShowOnDisabled(control, true);
+            }
+            else if (control.GetValue(UsualTipProperty) is object usual)
+            {
+                if (usual == NoTip) control.ClearValue(FrameworkElement.ToolTipProperty);
+                else control.SetValue(FrameworkElement.ToolTipProperty, usual);
+                control.ClearValue(UsualTipProperty);
+            }
+        }
+
+        static (string Name, string Text) _pressed;
+
+        /// <summary>
+        /// The second press of a double click counts only for the button the first one was made on. Where Stop, "Back to the
+        /// list" or Undo gives its place to another button, or a button takes another meaning, a double click would press that too.
+        /// (By name and text: the crosses of a list are one button, and can be pressed quickly one after the other.)
+        /// </summary>
+        internal static void OneButtonAClick(object sender, MouseButtonEventArgs e)
+        {
+            var button = (Button)sender;
+            var pressed = (button.Name, button.Content as string);
+            if (e.ClickCount == 1) _pressed = pressed;
+            else if (pressed != _pressed) e.Handled = true;
+        }
+
         public static string[] ClipboardPaths(bool typing)
         {
             try
@@ -23,9 +117,15 @@ namespace Spacetide.UI.Views
             catch { return null; }   // another program can hold the clipboard
         }
 
+        public static string ClipboardText()
+        {
+            try { return Clipboard.GetText(); }
+            catch { return null; }
+        }
+
         internal static string[] ClipboardPaths(IDataObject data, bool typing)
         {
-            if (data?.GetData(DataFormats.FileDrop) is string[] paths) return paths;
+            if (FileDrop.Read(data) is string[] paths) return paths;
             if (typing || !(data?.GetData(DataFormats.UnicodeText) is string pathText)) return null;
             return pathText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => line.Trim().Trim('"')).Where(line => line.Length > 3 && System.IO.Path.IsPathRooted(line)).ToArray();
@@ -53,8 +153,19 @@ namespace Spacetide.UI.Views
             return tb;
         }
 
+        /// <summary>An icon.  Beside words it stands one unit under the middle of their line, where the middle of the letters is:
+        /// 1 above it and -1 below in its margin, as the styles have it.</summary>
         public static Path Icon(string key, double size, Brush fill) =>
             new Path { Data = Visuals.Icon(key), Width = size, Height = size, Stretch = Stretch.Uniform, Fill = fill, VerticalAlignment = VerticalAlignment.Center };
+
+        /// <summary>The sign or arrow on a button: in the ink of its words, whatever the button is showing, and quieter than they are.</summary>
+        internal static Path SignOn(System.Windows.Controls.Primitives.ButtonBase button, string key, double size)
+        {
+            var sign = Icon(key, size, null);
+            sign.Opacity = 0.7;
+            sign.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { Source = button });
+            return sign;
+        }
 
         public static Button Button(string text, RoutedEventHandler click, string style = null, string icon = null)
         {
@@ -67,46 +178,19 @@ namespace Spacetide.UI.Views
                 var ic = Icon(icon, 13, null);
                 ic.SetBinding(Shape.FillProperty, new System.Windows.Data.Binding("Foreground") { Source = b });
                 sp.Children.Add(ic);
-                var label = new TextBlock { Text = text, Margin = V.Space(left: 7) };
-                label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = b });
-                sp.Children.Add(label);
+                if (text != null)   // (without one, whoever makes it names it for a screen reader)
+                {
+                    ic.Margin = Space(top: 1, bottom: -1);
+                    var label = new TextBlock { Text = text, Margin = V.Space(left: 7) };
+                    label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = b });
+                    sp.Children.Add(label);
+                    AutomationProperties.SetName(b, text);
+                }
                 b.Content = sp;
             }
             else b.Content = text;
             b.Click += click;
             return b;
-        }
-
-        public static Border Chip(string text, Brush bg, Brush fg)
-        {
-            return new LayoutBorder(8)
-            {
-                Background = bg,
-                Padding = V.Space(7, 2, 7, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = text, FontSize = 11, Foreground = fg, FontWeight = FontWeights.SemiBold },
-            };
-        }
-
-        /// <summary>How wide a scrolling page of cards grows (Overview, Cleanup, Changes, Drive health): the same for
-        /// all of them, so their edges stay where they are from one page to the next.</summary>
-        public const double WidePage = 1280;
-        /// <summary>How wide a page that is mostly sentences grows (Settings, About).</summary>
-        public const double ReadingPage = 900;
-
-        /// <summary>
-        /// The frame of every scrolling page: the same margin on every page, and content that stops growing at
-        /// <paramref name="maxWidth"/>, so lines of text stay readable on a very wide window.  Beyond that width the
-        /// content stands in the middle, the room left over shared between its two sides - at the left edge, a
-        /// maximized window was a column of cards and an empty half.
-        /// </summary>
-        public static ScrollViewer Page(FrameworkElement content, double maxWidth)
-        {
-            var g = new Grid();
-            g.SetResourceReference(FrameworkElement.MarginProperty, "PageMargin");
-            content.MaxWidth = maxWidth;   // (stretched and no wider than this: WPF puts such an element in the middle)
-            g.Children.Add(content);
-            return new ScrollViewer { Content = g, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         }
 
         /// <summary>
@@ -135,7 +219,7 @@ namespace Spacetide.UI.Views
                 if (i == 0 || i == parts.Count - 1)
                     seg.SetResourceReference(Border.CornerRadiusProperty, parts.Count == 1 ? "Radius9" : i == 0 ? "BarStartCorners" : "BarEndCorners");
                 var click = p.Click;
-                if (click != null) seg.MouseLeftButtonUp += (s, e) => click();
+                if (click != null) OnClick(seg, click);
                 Grid.SetColumn(seg, i);
                 bar.Children.Add(seg);
 
@@ -146,40 +230,52 @@ namespace Spacetide.UI.Views
                 if (click != null)
                 {
                     item.Cursor = System.Windows.Input.Cursors.Hand;
-                    item.MouseLeftButtonUp += (s, e) => click();
+                    OnClick(item, click);
                 }
                 legend.Children.Add(item);
             }
         }
 
-        /// <summary>Shown by views that need scan data.</summary>
-        public static FrameworkElement NeedScan(MainWindow main, string title, string text, string view = null)
+        /// <summary>A click on a part that is no button: pressed and let go on it.  A press somewhere else that is let go over it is none.</summary>
+        public static void OnClick(UIElement part, Action click)
         {
-            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 460 };
-            var ic = new LayoutBorder(18) { Width = 64, Height = 64, Background = Res("AccentSoft"), HorizontalAlignment = HorizontalAlignment.Center };
-            ic.Child = Icon("IcPie", 28, Res("AccentHover"));
-            sp.Children.Add(ic);
-            var t = Text(title, "H2");
-            t.HorizontalAlignment = HorizontalAlignment.Center;
-            t.Margin = V.Space(top: 18, bottom: 6);
-            sp.Children.Add(t);
-            var s = new TextBlock { Text = text, Style = StyleOf("Sub"), TextAlignment = TextAlignment.Center };
-            sp.Children.Add(s);
-            var b = Button(view == null ? Words.Get("Choose a drive to scan") : Words.Get("Choose locations"), (o, e) =>
+            bool pressed = false;
+            part.MouseLeftButtonDown += (s, e) => pressed = true;
+            part.MouseLeave += (s, e) => pressed = false;
+            part.MouseLeftButtonUp += (s, e) =>
             {
-                if (view == null) main.ShowView("home");
-                else main.ChooseLocations(view, null);
-            }, "Primary");
-            b.HorizontalAlignment = HorizontalAlignment.Center;
-            b.Margin = V.Space(top: 18);
-            sp.Children.Add(b);
+                if (!pressed || e.Handled) return;
+                pressed = false;
+                e.Handled = true;
+                click();
+            };
+        }
+
+        /// <summary>Shown by views that need scan data.</summary>
+        public static FrameworkElement NeedScan(MainWindow main, string icon, string title, string text, string view)
+        {
+            var sp = Nothing(icon, title, text);
+            var b = Button(Words.Get("Choose locations"), (o, e) => main.ChooseLocations(view, null), "Primary");
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = V.Space(top: 18), Children = { b } };
             if (view == "explore")
             {
-                var pc = Button(Words.Get("This PC"), (o, e) => main.OpenThisPc(), null, "IcDrive");
-                pc.HorizontalAlignment = HorizontalAlignment.Center;
-                pc.Margin = V.Space(top: 8);
-                sp.Children.Add(pc);
+                var pc = Button(Words.Get("Scan This PC"), (o, e) => main.OpenThisPc(), null, "IcDrive");
+                pc.Margin = V.Space(left: 8);
+                buttons.Children.Add(pc);
             }
+            sp.Children.Add(buttons);
+            return sp;
+        }
+
+        /// <summary>What stands in an empty list: a sign, a heading and, where it helps, a line on what will be there.</summary>
+        internal static Controls.EmptyState Nothing(string icon, string title, string text = null)
+        {
+            var sp = new Controls.EmptyState();
+            var sign = new ContentControl { Style = StyleOf("EmptySign") };
+            sign.SetResourceReference(FrameworkElement.TagProperty, icon);
+            sp.Children.Add(sign);
+            sp.Children.Add(Text(title, "EmptyTitle"));
+            if (text != null) sp.Children.Add(Text(text, "EmptyText"));
             return sp;
         }
 
@@ -204,8 +300,8 @@ namespace Spacetide.UI.Views
             if (OpenAllFolds) open = true;
 #endif
             var panel = new StackPanel();
-            var chevron = Icon(open ? "IcChevronDown" : "IcChevronRight", 10, Res("Accent2"));
-            var label = new TextBlock { Text = open ? fewer : more, Margin = V.Space(left: 7), Foreground = Res("Accent2"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            var chevron = Icon(open ? "IcChevronDown" : "IcChevronRight", 10, Res("Text2"));
+            var label = new TextBlock { Text = open ? fewer : more, Margin = V.Space(left: 7), Foreground = Res("Text"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
             var link = new Button
             {
                 Style = StyleOf("LinkButton"),
@@ -228,34 +324,55 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>An active filter, as a chip: what it keeps, and an x that takes it off.</summary>
-        public static Border FilterChip(string text, Action remove, string details = null)
+        public static Border FilterChip(string text, Action remove, string details = null, Controls.Picker from = null)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new TextBlock { Text = text, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = details ?? text, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(bottom: 2),
-                FontSize = 12.5, Foreground = Res("Text") });
+            var words = new TextBlock { Text = text, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = details ?? text, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(8, 0, 8, 1),
+                FontSize = 12.5, Foreground = Res("OnPick") };
+            row.Children.Add(from == null ? (UIElement)words : ChipChoices(words, from));
+            row.Children.Add(new Border { Width = 1, Background = Res("PickEdge"), Opacity = 0.55 });
             var x = new Button
             {
                 Style = StyleOf("IconButton"),
-                Width = 20,
-                Height = 20,
-                Padding = new Thickness(5),
-                Margin = V.Space(left: 6, right: -4),
+                Width = 22,
+                Height = 22,
+                Padding = new Thickness(6),
                 ToolTip = Words.Get("Remove this filter"),
-                Content = Icon("IcClose", 9, Res("Text2")),
+                Content = Icon("IcClose", 8, Res("OnPick")),
             };
-            System.Windows.Automation.AutomationProperties.SetName(x, "Remove " + text + " filter");
+            System.Windows.Automation.AutomationProperties.SetName(x, string.Format(Words.Get("Remove {0} filter"), text));
             x.Click += (s, e) => remove();
             row.Children.Add(x);
-            return new LayoutBorder(14)
+            return new LayoutBorder(6)
             {
-                Background = Res("AccentSoft"),
-                BorderBrush = Res("SelectionBg"),
+                Background = Res("PickBar"),
+                BorderBrush = Res("PickEdge"),
                 BorderThickness = new Thickness(1),
-                Padding = V.Space(11, 3, 6, 3),
-                Margin = V.Space(right: 8),
+                Margin = V.Space(0, 2, 6, 3),
                 Child = row,
             };
+        }
+
+        /// <summary>The words of a chip as a button: what it filters by, what is chosen, and a click offers the other choices.</summary>
+        static Button ChipChoices(TextBlock chosen, Controls.Picker from)
+        {
+            chosen.FontWeight = FontWeights.SemiBold;
+            chosen.Margin = Space(left: 5, bottom: 1);
+            var what = new TextBlock { Text = from.Caption, FontSize = 12.5, Foreground = Res("OnPick"), Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center, Margin = Space(bottom: 1) };
+            var choose = new Button
+            {
+                Style = StyleOf("IconButton"), Width = double.NaN, Height = 22, Padding = Space(8, 0, 8), ClickMode = ClickMode.Press, ToolTip = chosen.ToolTip,
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { what, chosen, new Path { Style = StyleOf("DropdownChevron"), Fill = Res("OnPick") } } },
+            };
+            System.Windows.Automation.AutomationProperties.SetName(choose, from.Caption + " " + chosen.Text);
+            choose.Click += (s, e) => ButtonMenu.Toggle(choose, () =>
+            {
+                var menu = new ContextMenu();
+                from.AddTo(menu.Items);
+                return menu;
+            });
+            return choose;
         }
 
         /// <summary>
@@ -265,7 +382,7 @@ namespace Spacetide.UI.Views
         public static Border Segments<T>(string group, T current, Action<T> set, params (string Label, T Value)[] options)
         {
             var host = new Border { Style = StyleOf("SegmentHost"), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Style = StyleOf("SegmentRow") };
             foreach (var o in options)
             {
                 // a value that is not one of the offered choices (edited by hand) simply shows nothing selected
@@ -278,17 +395,21 @@ namespace Spacetide.UI.Views
             return host;
         }
 
-        public static Grid Bar(double fraction, double width, Brush fill = null)
+        /// <summary>Choices side by side, or where they have no room a menu of them that says which one is chosen.</summary>
+        internal static Controls.OverflowGroup Folding(Panel choices, UIElement row)
         {
-            var g = new Grid { Width = width, Height = 6, VerticalAlignment = VerticalAlignment.Center };
-            g.Children.Add(new LayoutBorder(3) { Background = Res("Track") });
-            g.Children.Add(new LayoutBorder(3)
+            var group = new Controls.OverflowGroup { HorizontalAlignment = HorizontalAlignment.Left, Items = { row } };
+            var options = choices.Children;
+            void Say() => group.Label = options.OfType<RadioButton>().FirstOrDefault(o => o.IsChecked == true)?.Content as string;
+            choices.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler((s, e) => Say()));
+            group.Loaded += (s, e) => Say();
+            group.FillMenu = items =>
             {
-                Width = Math.Max(0, Math.Min(1, fraction)) * width,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Background = fill ?? Theme.Live("AccentGradientH"),
-            });
-            return g;
+                foreach (RadioButton option in options)
+                    new PageMenu(items).Choice((string)option.Content, option.IsChecked == true, () => option.IsChecked = true);
+            };
+            return group;
         }
+
     }
 }

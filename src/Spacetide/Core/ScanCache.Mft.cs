@@ -35,7 +35,7 @@ namespace Spacetide.Core
                 if (!File.Exists(path)) continue;
                 try
                 {
-                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, Others))
                     using (var r = new BinaryReader(fs))
                     {
                         if (fs.Length < 16) continue;

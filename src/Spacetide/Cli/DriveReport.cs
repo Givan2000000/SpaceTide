@@ -20,7 +20,7 @@ namespace Spacetide.Cli
             List<DriveHealth> drives;
             try { drives = DriveReader.ReadAll(wake); }
             catch (Exception ex) { run.Finish("Failed", ex.Message); throw; }
-            run.Finish(drives.Count > 0 ? "Completed" : "Failed", $"{drives.Count:N0} drives read.");
+            run.Finish(drives.Count > 0 ? "Completed" : "Failed", $"{drives.Count:N0} drives");
             double ms = sw.Elapsed.TotalMilliseconds;
             var history = SpeedHistory.Load();
             bool? sends = TrimStatus.WindowsSendsTrim();
@@ -33,14 +33,14 @@ namespace Spacetide.Cli
                 foreach (var a in advice) sb.AppendLine($"  {(a.Level == AdviceLevel.Urgent ? "!!" : a.Level == AdviceLevel.Watch ? "! " : "- ")} {a.Text}");
                 sb.AppendLine();
             }
-            sb.AppendLine($"{drives.Count} drive{(drives.Count == 1 ? "" : "s")} read in {ms:N0} ms (each: {string.Join(", ", drives.Select(d => $"{d.Number} {d.ReadMs:N0} ms"))})");
+            sb.AppendLine($"{drives.Count} drive{(drives.Count == 1 ? "" : "s")} read in {ms:N0} ms (each: {string.Join(", ", drives.Select(d => $"{d.NumberText} {d.ReadMs:N0} ms"))})");
             return drives.Count > 0;
         }
 
         static void Describe(StringBuilder sb, DriveHealth d, bool? ntfsTrim)
         {
             string letters = string.Join(" ", d.Volumes.Select(v => v.Info.Letter + ":"));
-            sb.AppendLine($"Drive {d.Number}: {d.Model}  -  {d.Kind}, {DriveHealth.MakerBytes(d.Bytes)}{(letters.Length > 0 ? ", " + letters : "")}");
+            sb.AppendLine($"Drive {d.NumberText}: {d.Model}  -  {d.Kind}, {DriveHealth.MakerBytes(d.Bytes)}{(letters.Length > 0 ? ", " + letters : "")}");
             sb.AppendLine($"  Health: {d.VerdictText}" + (d.Reasons.Count > 0 ? " - " + d.ReasonText : ""));
             var parts = new List<string>();
             if (d.TempC is int t) parts.Add($"{t} °C (warning at {d.WarnAt} °C{(d.TempCritC is int c ? $", critical {c} °C" : "")})");
@@ -70,8 +70,15 @@ namespace Spacetide.Cli
             if (d.Ssd == true && d.Volumes.Any(v => v.Info.IsNtfs))
                 parts.Add("Windows TRIM setting (NTFS): " + (ntfsTrim == true ? "On" : ntfsTrim == false ? "Off" : "Unknown"));
             if (d.Firmware.Length > 0) parts.Add("firmware " + d.Firmware);
+            if (d.Standard.Length > 0) parts.Add("standard " + d.Standard);
+            if (d.Features.Length > 0) parts.Add("features " + d.Features);
+            if (d.HostReads is long hr && d.HostWrites is long hw) parts.Add($"{hr:N0} read and {hw:N0} write commands");
+            if (d.BusyMinutes is long bm) parts.Add($"busy {bm:N0} min");
+            if (d.SensorsC != null) parts.Add("sensors " + string.Join(", ", d.SensorsC.Select(c => c + " °C")));
+            if (d.ThrottleCount > 0 || d.HeavyThrottleCount > 0)
+                parts.Add($"slowed to cool off {d.ThrottleCount:N0} times ({d.ThrottleSeconds:N0} s), heavily {d.HeavyThrottleCount:N0} times ({d.HeavyThrottleSeconds:N0} s)");
             if (d.Asleep) parts.Add("resting: not woken to be read (--wake reads it)");
-            if (!d.HasHealth && !d.Asleep) parts.Add("does not report its health to Windows");
+            if (!d.HasHealth && !d.Asleep && !d.Silent) parts.Add("does not report its health to Windows");
             if (parts.Count > 0) sb.AppendLine("  " + string.Join(", ", parts));
             foreach (var v in d.Volumes)
             {
@@ -99,6 +106,7 @@ namespace Spacetide.Cli
             if (!v.IsReady) { sb.AppendLine(letter + ": is not there."); return false; }
             long size = SpeedTest.SizeFor(v.FreeBytes, megabytes << 20);
             if (size == 0) { sb.AppendLine($"{letter}: has too little free space for the test ({Format.Bytes(v.FreeBytes)})."); return false; }
+            var volume = DriveVolume.Capture(v);
             var drives = DriveReader.ReadAll();
             var d = drives.FirstOrDefault(x => x.Volumes.Any(dv => dv.Info.Letter == letter));
             sb.AppendLine($"Speed test of {letter}: ({(d != null ? d.Model + ", " + d.Kind + (d.Link.Length > 0 ? ", " + d.Link : "") : v.DeviceDescription)}), " +
@@ -106,7 +114,7 @@ namespace Spacetide.Cli
             var sw = Stopwatch.StartNew();
             using var run = new ScanHistory("Drive speed test", letter + @":\");
             SpeedResult r;
-            try { r = SpeedTest.Run(letter, size, seconds, (i, what) => sb.AppendLine($"  {sw.Elapsed.TotalSeconds,5:0.0} s  {what}"), CancellationToken.None); }
+            try { r = SpeedTest.RunConfirmed(volume, size, seconds, (i, what, bytes) => sb.AppendLine($"  {sw.Elapsed.TotalSeconds,5:0.0} s  {what}"), CancellationToken.None); }
             catch (Exception ex) { run.Finish("Failed", ex.Message); throw; }
             run.Finish(r.Error == null ? "Completed" : "Failed", r.Error ?? Speeds(r));
             if (r.Error != null) { sb.AppendLine("Not finished: " + r.Error); return false; }

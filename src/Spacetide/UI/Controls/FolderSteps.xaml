@@ -1,0 +1,47 @@
+﻿<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Controls.FolderSteps"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls"
+             Focusable="True" IsTabStop="False" FocusVisualStyle="{x:Null}" PreviewKeyDown="Any_KeyDown">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Height="32">
+            <Button x:Name="Above" Style="{StaticResource IconButton}" ToolTip="{ui:Tr 'Up'}" Click="Above_Click" VerticalAlignment="Center">
+                <Path Data="{StaticResource IcArrowUp}" Style="{StaticResource Icon}" Width="13" Height="13" />
+            </Button>
+            <Button x:Name="Make" DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="{ui:Tr 'New folder'}" Click="Make_Click" VerticalAlignment="Center">
+                <Path Data="{StaticResource IcFolderPlus}" Style="{StaticResource Icon}" Width="14" Height="14" />
+            </Button>
+            <c:PathTrail x:Name="Way" />
+        </DockPanel>
+        <Border Background="{DynamicResource CardBg}">
+            <Grid>
+                <ListView x:Name="List" ItemContainerStyle="{StaticResource BarRow}" SelectionMode="Single" AutomationProperties.Name="{ui:Tr 'Folders inside'}"
+                          MouseLeftButtonUp="List_Click">
+                    <ListView.View>
+                        <GridView AllowsColumnReorder="False">
+                            <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="160">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DockPanel>
+                                            <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                                            <c:NameText NameOfItem="{Binding Name}" ToolTip="{Binding Path}" />
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="78">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+                <TextBlock x:Name="Nothing" Style="{StaticResource Sub}" TextWrapping="Wrap" TextTrimming="None" TextAlignment="Center" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" Margin="16,24,16,0" IsHitTestVisible="False" />
+            </Grid>
+        </Border>
+    </DockPanel>
+</UserControl>

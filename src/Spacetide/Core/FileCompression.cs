@@ -17,6 +17,16 @@ namespace Spacetide.Core
     {
         internal enum Mode { Ntfs, Xpress4K, Xpress8K, Xpress16K, Lzx, Remove, Sparse }
 
+        internal static bool Supported(Mode mode, int windowsMajor) =>
+            mode == Mode.Ntfs || mode == Mode.Remove || mode == Mode.Sparse || windowsMajor >= 10;
+
+        const uint FileCompressionFlag = 0x10; // FILE_FILE_COMPRESSION, independent of WOF and sparse files
+        internal const string NtfsUnavailable = "LZNT1 unavailable";
+
+        // A set may span several volumes. The pinned file's own volume has the final say.
+        internal static bool OffersNtfs(string root) => string.IsNullOrEmpty(root) ||
+            !Native.GetVolumeInformationW(root, null, 0, out _, out _, out uint flags, null, 0) || (flags & FileCompressionFlag) != 0;
+
         internal sealed class Plan
         {
             internal readonly FileTree Tree;
@@ -98,6 +108,7 @@ namespace Spacetide.Core
             internal long CheckedBytes;
             internal long Released;
             internal bool Stopped, Touched;
+            internal readonly HashSet<string> ChangedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             internal volatile string Current;
             internal readonly List<string> Notes = new List<string>();
 
@@ -110,6 +121,12 @@ namespace Spacetide.Core
         // Use a single sequential stream for sparse reads. Windows does the compression on the file handle.
         internal static void Run(Plan plan, Mode mode, Result result, CancellationToken token)
         {
+            if (!Supported(mode, OsVersion.Version.Major))
+            {
+                result.Skipped = plan.Files.Count;
+                result.Notes.Add("XPRESS and LZX require Windows 10 or later.");
+                return;
+            }
             var tree = plan.Tree;
             byte[] buffer = null;
             foreach (int node in plan.Files)
@@ -148,7 +165,7 @@ namespace Spacetide.Core
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool GetVolumeInformationByHandleW(SafeFileHandle h, IntPtr label, uint length, IntPtr serial,
-            IntPtr maxName, IntPtr flags, StringBuilder fileSystem, uint capacity);
+            IntPtr maxName, out uint flags, StringBuilder fileSystem, uint capacity);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int kind, void* data, uint length);
@@ -175,8 +192,19 @@ namespace Spacetide.Core
             return info[0];
         }
 
-        static bool FileBacked(SafeFileHandle h)
+        // A volume without an attached backing provider rejects the control itself.
+        // Accept this only for a plain local NTFS file, on both handles. An unrecognized
+        // reparse point or sparse placeholder must never be opened for a data write.
+        internal static bool NoBacking(int error, uint attributes) =>
+            error == 342 || // ERROR_OBJECT_NOT_EXTERNALLY_BACKED
+            error == 1 && (attributes & (UnsafeAttributes | Native.FILE_ATTRIBUTE_REPARSE_POINT |
+                                         Native.FILE_ATTRIBUTE_SPARSE_FILE)) == 0; // ERROR_INVALID_FUNCTION
+
+        static bool FileBacked(SafeFileHandle h, uint attributes)
         {
+            // WOF arrived with Windows 8.1 Update. Earlier systems still reject
+            // reparse points in Apply, and support ordinary NTFS compression.
+            if (OsVersion.Build < 9600) return false;
             uint* info = stackalloc uint[16];
             if (Native.DeviceIoControl(h, GetBacking, null, 0, info, 64, out uint returned, IntPtr.Zero))
             {
@@ -184,7 +212,7 @@ namespace Spacetide.Core
                 return true;
             }
             int error = Marshal.GetLastWin32Error();
-            if (error == 342) return false; // ERROR_OBJECT_NOT_EXTERNALLY_BACKED
+            if (NoBacking(error, attributes)) return false;
             throw new Win32Exception(error);
         }
 
@@ -207,9 +235,10 @@ namespace Spacetide.Core
             if (info.Links != 1 || (info.Attributes & UnsafeAttributes) != 0) return "Protected, linked or unavailable file.";
             ScannedDelete.CheckLocation(tree, node, path, pin, exactLocation: true);
             var fs = new StringBuilder(32);
-            if (!GetVolumeInformationByHandleW(pin, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, fs, 32)) throw new Win32Exception();
+            if (!GetVolumeInformationByHandleW(pin, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint flags, fs, 32)) throw new Win32Exception();
             if (!string.Equals(fs.ToString(), "NTFS", StringComparison.OrdinalIgnoreCase)) return "Requires NTFS.";
-            bool wof = FileBacked(pin);
+            if (mode == Mode.Ntfs && (flags & FileCompressionFlag) == 0) return NtfsUnavailable;
+            bool wof = FileBacked(pin, info.Attributes);
             if ((info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !wof) return "Reparse point.";
             bool ntfs = (info.Attributes & Native.FILE_ATTRIBUTE_COMPRESSED) != 0;
             if (mode == Mode.Remove && !wof && !ntfs) return "Already uncompressed.";
@@ -220,7 +249,7 @@ namespace Spacetide.Core
                 Native.FILE_FLAG_OPEN_REPARSE_POINT | Native.FILE_FLAG_SEQUENTIAL_SCAN);
             if (h.IsInvalid || !RawFiles.GetFileInformationByHandle(h, out var current)) throw new Win32Exception();
             if (!new ScannedDelete.Stamp(info).Matches(new ScannedDelete.Stamp(current)) ||
-                current.Links != 1 || current.Attributes != info.Attributes || wof != FileBacked(h))
+                current.Links != 1 || current.Attributes != info.Attributes || wof != FileBacked(h, current.Attributes))
                 throw new IOException("The file changed during review.");
             long before = Allocation(h);
             token.ThrowIfCancellationRequested();
@@ -246,6 +275,7 @@ namespace Spacetide.Core
                 if (hr < 0) Marshal.ThrowExceptionForHR(hr);
             }
             result.Touched = true;
+            result.ChangedFolders.Add(FileTree.FolderOf(result.Current));
             h.Dispose();
             result.Released += before - Allocation(pin);
             return null;
@@ -274,7 +304,12 @@ namespace Spacetide.Core
                         while (end < size && Empty((ulong*)(data + end), block / 8)) end += block;
                         if (end > start)
                         {
-                            if (!sparse) { Control(h, SetSparse); sparse = result.Touched = true; }
+                            if (!sparse)
+                            {
+                                Control(h, SetSparse);
+                                sparse = result.Touched = true;
+                                result.ChangedFolders.Add(FileTree.FolderOf(result.Current));
+                            }
                             range[0] = at + start;
                             range[1] = at + end;
                             Control(h, SetZeroData, range, 16);

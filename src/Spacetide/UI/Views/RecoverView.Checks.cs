@@ -23,7 +23,7 @@ namespace Spacetide.UI.Views
         static int CheckSlots => Math.Max(2, DeletedSearch.Checkers);
         readonly SemaphoreSlim _checkSlots = new SemaphoreSlim(CheckSlots);
         readonly DispatcherTimer _checkRefresh = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
-        readonly Dictionary<(RecoverySource, int), RecoverRow> _listedChecks = new Dictionary<(RecoverySource, int), RecoverRow>();
+        readonly Dictionary<(RecoverySource, int), RecoverRow> _listedRows = new Dictionary<(RecoverySource, int), RecoverRow>();
 
         void Check_Click(object sender, RoutedEventArgs e)
         {
@@ -79,7 +79,7 @@ namespace Spacetide.UI.Views
                 if (_checkPause != null) _checkPause.Changed -= CheckPauseChanged;
                 _checkPause = new WorkPause();
                 _checkPause.Changed += CheckPauseChanged;
-                _checkTurn = _main.ScheduleWork("recover", "Check deleted files", _checking.Token, "file-checks");
+                _checkTurn = _main.ScheduleWork("recover", Words.Get("Check deleted files"), _checking.Token, "file-checks");
             }
             source.CheckTask = CheckSource(source, _checking.Token);
             _checkTask = Task.WhenAll(_sources.Select(s => s.CheckTask));
@@ -90,7 +90,7 @@ namespace Spacetide.UI.Views
         void CheckPauseChanged() => Dispatcher.BeginInvoke(new Action(() => { if (!_detached) UpdateBar(); }));
 
         // Only the dispatcher owns cursors, selections and results. Workers receive a bounded batch
-        // of record numbers, never a page or a list of every file on the drive.
+        // of record numbers, never a list of every file on the drive.
         bool NextCheck(RecoverySource source, out int key)
         {
             int files = source.Candidates.Count;
@@ -103,7 +103,9 @@ namespace Spacetide.UI.Views
                     key = pos < files ? source.Candidates[pos] : -2 - source.Gone[pos - files];
                 }
                 else { key = 0; return false; }
-                if (!source.HasOutcome(key) && source.Checking.Add(key)) return true;
+                if (source.HasOutcome(key) || !source.Checking.Add(key)) continue;
+                source.SetState(key, RecoverState.Checking);
+                return true;
             }
         }
 
@@ -134,7 +136,7 @@ namespace Spacetide.UI.Views
                         while (!token.IsCancellationRequested && count < keys.Length && NextCheck(source, out int key))
                         {
                             keys[count++] = key;
-                            if (_listedChecks.TryGetValue((source, key), out var row)) row.Set(RecoverState.Checking);
+                            if (_listedRows.TryGetValue((source, key), out var row)) row.Set(RecoverState.Checking);
                             if (key < 0 || files.Data[key] == DeletedFiles.Clusters) break;
                         }
                         if (count == 0) return;
@@ -162,17 +164,18 @@ namespace Spacetide.UI.Views
                     finally
                     {
                         _checkSlots.Release();
-                        bool filtered = ShowDeleted.IsChecked == true && StateAll.IsChecked != true && OnResultDrive(source);
+                        bool filtered = ShowDeleted.IsChecked == true && OrderedByState && OnResultDrive(source);
                         for (int i = 0; i < count; i++)
                         {
                             int key = keys[i];
                             source.Checking.Remove(key);
-                            _listedChecks.TryGetValue((source, key), out var row);
+                            _listedRows.TryGetValue((source, key), out var row);
                             var result = results[i];
                             if (result == null)
                             {
                                 // A stop can interrupt any lane. Resume from the earliest unfinished batch.
                                 source.CheckPosition = Math.Min(source.CheckPosition, start);
+                                source.SetState(key, RecoverState.NotChecked);
                                 row?.Set(RecoverState.NotChecked);
                                 continue;
                             }
@@ -181,7 +184,7 @@ namespace Spacetide.UI.Views
                             if (row != null) Said(row, result);
                             if (filtered && !_checkFilterDirty &&
                                 (row != null || (InDateRange(key < 0 ? files.Journal.Time[-2 - key] : files.DeletedOrModified(key)) &&
-                                                 Wanted(key < 0 ? GoneState(result) : StateOf(result)))))
+                                                 Wanted(source.StateOf(key)))))
                                 _checkFilterDirty = true;
                         }
                     }
@@ -201,10 +204,13 @@ namespace Spacetide.UI.Views
             catch (Exception ex) { await history.FinishAsync("Failed", ex.Message); throw; }
             finally
             {
-                await history.FinishAsync(token.IsCancellationRequested ? "Stopped" : "Completed", $"{source.CheckedCount - previous:N0} files checked.");
+                await history.FinishAsync(token.IsCancellationRequested ? "Stopped" : "Completed", $"{source.CheckedCount - previous:N0} files");
                 if (!_detached) _ = Dispatcher.BeginInvoke(new Action(RefreshChecks), DispatcherPriority.Background);
             }
         }
+
+        /// <summary>What a check finds can change which files are listed, or where they stand.</summary>
+        bool OrderedByState => StateAll.IsChecked != true || _sort.Key == "state";
 
         void RefreshChecks()
         {
@@ -221,13 +227,13 @@ namespace Spacetide.UI.Views
                     if (run.Done && run.Source.Search != null) run.Show();
             }
             long now = _filterRefreshClock.ElapsedMilliseconds;
-            if (_checkFilterDirty && ShowDeleted.IsChecked == true && StateAll.IsChecked != true &&
+            if (_checkFilterDirty && ShowDeleted.IsChecked == true && OrderedByState &&
                 (_checkTask.IsCompleted || now >= _nextFilterRefresh))
             {
                 _checkFilterDirty = false;
                 RefreshLiveRows();
                 long finished = _filterRefreshClock.ElapsedMilliseconds;
-                // Leave time for input even when finding a page of rare matches is expensive.
+                // Leave time for input even when going through all files is expensive.
                 _nextFilterRefresh = finished + Math.Max(1000, 9 * (finished - now));
             }
             else UpdateBar();
@@ -236,33 +242,44 @@ namespace Spacetide.UI.Views
         readonly ProgressEstimate _checkEstimate = new ProgressEstimate();
         int _estimatedChecks;
 
+        bool _checksToSay, _checksMove;
+
+        void PlaceCheckProgress()
+        {
+            bool said = _checksToSay && (_runs?.Length > 1 || ScanFolded);
+            CheckCounts.Visibility = said ? Visibility.Visible : Visibility.Collapsed;
+            CheckProgress.Visibility = said && _checksMove ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        /// <summary>How far the checks are, in the head of the panel; one drive says it in its own line while that is open.</summary>
         void ShowCheckProgress(bool checking, bool resume, int checkedFiles, int total)
         {
             bool searching = _runs != null && _runs.Any(run => !run.Done);
-            bool show = (_scanStop == null || _scanResultsReady) && _runs != null && (checking || resume || (total > 0 && !searching));
-            CheckPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            CheckPauseBtn.Visibility = show && (checking || resume) ? Visibility.Visible : Visibility.Collapsed;
-            if (!show) return;
+            bool show = (_scanStop == null || _scanResultsReady) && _runs != null && (checking || resume || total > 0 && !searching);
             bool stopping = checking && _checking?.IsCancellationRequested == true;
             bool held = checking && !stopping && _checkPause?.Paused == true;
-            CheckHeading.Text = stopping ? "Pausing file checks…" : held ? "File checks paused" : checking
-                ? _automaticChecks ? "Checking files across all pages" : "Checking selected files"
-                : resume ? "File checks paused" : "File checks complete";
+            CheckPauseBtn.Visibility = show && (checking || resume) ? Visibility.Visible : Visibility.Collapsed;
+            (_checksToSay, _checksMove) = (show && total > 0, checking && !stopping);
+            PlaceCheckProgress();
             double fraction = total > 0 ? checkedFiles / (double)total : 0;
-            CheckCounts.Text = total == 0 ? "" : $"{checkedFiles:N0} of {total:N0} checked{(searching ? " on ready drives" : "")} ({Math.Floor(100 * fraction):0}%)";
-            CheckProgress.Visibility = checking && !stopping ? Visibility.Visible : Visibility.Collapsed;
+            string done = checkedFiles.ToString("N0"), all = total.ToString("N0");
+            CheckCounts.Text = stopping ? Words.Get("Pausing file checks…")
+                : held || !checking && resume ? string.Format(Words.Get("File checks paused, {0} of {1} done"), done, all)
+                : checking ? string.Format(Words.Get(searching ? "{0} of {1} files checked on ready drives" : "{0} of {1} files checked"), done, all) : Words.Get("All files checked");
             CheckProgress.IsIndeterminate = checkedFiles == 0 && !held;
             CheckProgress.Value = fraction;
             Loading.SetHeld(CheckProgress, held || stopping);
             if (_estimatedChecks != total) _checkEstimate.Reset();
             _estimatedChecks = total;
             string time = _checkEstimate.Update(fraction, held || stopping || !checking);
-            if (time.Length != 0) CheckCounts.Text += " · " + time;
+            if (time.Length != 0) CheckCounts.Text += ", " + time;
             CheckPauseBtn.IsEnabled = !stopping && (checking || CanStartCheck);
-            CheckPauseBtn.Content = stopping ? "Pausing…" : held ? "Resume file checks" : checking ? PauseChecksLabel : "Resume file checks";
-            CheckPauseBtn.ToolTip = held ? "Continue checking files from where they were paused."
-                : checking ? "Pause file checks. Any drive searches will continue."
-                : "Continue checking the remaining files on searched drives.";
+            bool carryOn = held || !checking;
+            CheckPauseBtn.Tag = Visuals.Icon(carryOn && !stopping ? "IcTaskPlay" : "IcTaskPause");
+            CheckPauseBtn.Content = Words.Get(stopping ? "Pausing…" : carryOn ? "Resume file checks" : PauseChecksLabel);
+            CheckPauseBtn.ToolTip = held ? Words.Get("Continue checking files from where they were paused.")
+                : checking ? Words.Get("Pause file checks. Any drive searches will continue.")
+                : Words.Get("Continue checking the remaining files on searched drives.");
         }
     }
 }

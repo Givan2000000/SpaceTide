@@ -137,19 +137,14 @@ namespace Spacetide.Core.Scanning
             return @"\??\" + path;
         }
 
-        static bool DeviceLost(int status) => (uint)status is
-            0x8000001C or 0xC0000012 or 0xC0000013 or // media changed, wrong volume, no media
-            0xC000000E or 0xC00000C0 or               // device missing or no longer present
-            0xC000009D or 0xC00000A3 or               // device disconnected or not ready
-            0xC000026E or 0xC00002B6;                 // volume dismounted or device removed
-
         bool StopIfDeviceLost(int status)
         {
-            if (!DeviceLost(status))
+            if (!Native.DeviceGone(status))
             {
                 // Removing a drive mapping can produce an ordinary missing-path error. A missing
                 // child is routine, so check the scan root on the first such error and occasionally after.
-                if ((uint)status is not (0xC0000034 or 0xC000003A) ||
+                // (A folder can lead to a server of its own that is gone, and the rest is there.)
+                if ((uint)status is not (0xC0000034 or 0xC000003A) && !Native.ServerGone(status) ||
                     (Interlocked.Increment(ref _missingPaths) & 63) != 1 || Directory.Exists(_rootPath)) return false;
             }
             lock (_q)
@@ -176,7 +171,7 @@ namespace Spacetide.Core.Scanning
             // That reading (tens of megabytes on a busy drive) runs alongside the listing, as it does for Fast scan.
             // A private Delete review is never refreshed from the change journal.
             var journalAt = !requireCompleteListing && ntfs && vol.IsLocal ? UsnJournal.Query(vol.Root) : default(UsnJournal.Position);
-            var history = journalAt.IsValid ? System.Threading.Tasks.Task.Run(() => UsnJournal.History(vol.Root)) : null;
+            var history = journalAt.IsValid ? System.Threading.Tasks.Task.Run(() => UsnJournal.OpenFilesForScan(vol, journalAt)) : null;
             var b = new TreeBuilder(1 << 16, 1 << 21, trackFileIds: ntfs);
             try
             {
@@ -191,8 +186,8 @@ namespace Spacetide.Core.Scanning
                     _shareWideParent = threads > 1 && ntfs && vol.Kind == DriveKind.Fixed && vol.BusType == "NVMe" && vol.SeekPenalty == false,
                 };
                 int open = OpenByPathStatus(rootPath, out IntPtr rootHandle);
-                if (DeviceLost(open)) throw ScanUnavailableException.ForPath(rootPath);
-                if (open != 0) throw new ScanException("Could not open " + rootPath + " (access denied or not found).");
+                if (Native.DeviceGone(open)) throw ScanUnavailableException.ForPath(rootPath);
+                if (open != 0) throw new ScanException(string.Format(ScanException.NotOpened, rootPath));
                 if (b.FileId != null) b.FileId[root] = Native.FileIdOf(rootHandle);
                 s._stack.Push(new Work { Id = root, Handle = rootHandle });
                 var live = progress.Live?.TrackFolders == true ? progress.Live.For(rootPath) : null;
@@ -202,48 +197,7 @@ namespace Spacetide.Core.Scanning
                     progress.Records = new LiveRecords(b, root, rootPath, directoryRanges: s.PublishedRanges);
                     live.Listing = s;
                 }
-                threads = Math.Max(1, Math.Min(threads, 64));
-                try
-                {
-                    using (ct.Register(() => { lock (s._q) { s._done = true; Monitor.PulseAll(s._q); } }))
-                    {
-                        var list = new Thread[threads];
-                        int started = 0;
-                        try
-                        {
-                            for (; started < list.Length; started++)
-                            {
-                                list[started] = new Thread(s.WorkerLoop) { IsBackground = true, Name = "scan-" + started, Priority = progress.WorkerPriority };
-                                list[started].Start();
-                            }
-                        }
-                        finally
-                        {
-                            // The shared directory handle must outlive every worker, even if starting a later one failed.
-                            for (int i = 0; i < started; i++) list[i].Join();
-                        }
-                    }
-                }
-                finally
-                {
-                    if (live != null)
-                    {
-                        lock (s._q) s._listed = null; // stop copying entries before hard-link resolution changes them
-                        progress.Records.Close();
-                        progress.Records = null;
-                        live.Listing = null;
-                        while (s._priority.Count > 0) s._stack.Push(s._priority.Pop());
-                    }
-                    int wideN = Math.Min(s._wideCount, MaxWideParents);
-                    for (int i = 0; i < wideN; i++)
-                        if (s._wides[i] != null) Native.NtClose(s._wides[i].Handle);
-                    // after a cancel, close folders that were opened ahead of time but never listed
-                    while (s._stack.Count > 0)
-                    {
-                        var w = s._stack.Pop();
-                        if (w.Handle != IntPtr.Zero) Native.NtClose(w.Handle);
-                    }
-                }
+                RunWorkers(s, threads, progress, live, ct);
                 ct.ThrowIfCancellationRequested();
                 if (s._sourceLost) throw ScanUnavailableException.ForPath(rootPath);
                 if (requireCompleteListing && Volatile.Read(ref progress.Errors) != 0)
@@ -273,15 +227,7 @@ namespace Spacetide.Core.Scanning
                 tree.VolumeRoot = vol.Root;
                 tree.VolumeTotalBytes = vol.TotalBytes;
                 tree.VolumeFreeBytes = vol.FreeBytes;
-                UsnJournal.Changes h = null;
-                try { h = history?.Result; } catch { }
-                // without Windows' record of changes the scan stands as it is; it just cannot be refreshed
-                if (h != null && h.End.JournalId == journalAt.JournalId)
-                {
-                    tree.JournalId = journalAt.JournalId;
-                    tree.JournalUsn = journalAt.Usn;
-                    tree.OpenFiles = h.OpenFiles;
-                }
+                if (history != null) tree.ReadJournalLater(journalAt, history);
                 // used space is read now, at the end, so that what was written during the scan is on both sides
                 if (IsVolumeRoot(rootPath, vol) && UsedBytesNow(vol, out long usedNow))
                     tree.GapAtFullScan = usedNow - tree.Alloc[tree.Root];
@@ -293,6 +239,52 @@ namespace Spacetide.Core.Scanning
             finally
             {
                 b?.Dispose();
+            }
+        }
+
+        static void RunWorkers(DirectoryScanner s, int threads, ScanProgress progress, LiveScan.Part live, CancellationToken ct)
+        {
+            threads = Math.Max(1, Math.Min(threads, 64));
+            try
+            {
+                using (ct.Register(() => { lock (s._q) { s._done = true; Monitor.PulseAll(s._q); } }))
+                {
+                    var list = new Thread[threads];
+                    int started = 0;
+                    try
+                    {
+                        for (; started < list.Length; started++)
+                        {
+                            list[started] = new Thread(StuckCalls.Shared(s.WorkerLoop)) { IsBackground = true, Name = "scan-" + started, Priority = progress.WorkerPriority };
+                            list[started].Start();
+                        }
+                    }
+                    finally
+                    {
+                        // The shared directory handle must outlive every worker, even if starting a later one failed.
+                        for (int i = 0; i < started; i++) list[i].Join();
+                    }
+                }
+            }
+            finally
+            {
+                if (live != null)
+                {
+                    lock (s._q) s._listed = null; // stop copying entries before hard-link resolution changes them
+                    progress.Records.Close();
+                    progress.Records = null;
+                    live.Listing = null;
+                    while (s._priority.Count > 0) s._stack.Push(s._priority.Pop());
+                }
+                int wideN = Math.Min(s._wideCount, MaxWideParents);
+                for (int i = 0; i < wideN; i++)
+                    if (s._wides[i] != null) Native.NtClose(s._wides[i].Handle);
+                // after a cancel, close folders that were opened ahead of time but never listed
+                while (s._stack.Count > 0)
+                {
+                    var w = s._stack.Pop();
+                    if (w.Handle != IntPtr.Zero) Native.NtClose(w.Handle);
+                }
             }
         }
 
@@ -345,7 +337,7 @@ namespace Spacetide.Core.Scanning
 
                     lock (_q)
                     {
-                        if (_listed != null && !_sourceLost) PublishFolder(item.Id, w, local.Count);
+                        if (_listed != null && !_sourceLost && !_ct.IsCancellationRequested) PublishFolder(item.Id, w, local.Count);
                         var queue = InPreferredFolder(item.Id) ? _priority : _stack;
                         for (int i = 0; i < local.Count; i++)
                         {
@@ -461,7 +453,10 @@ namespace Spacetide.Core.Scanning
             byte restart = 1;
             while (true)
             {
-                if (subdirs == null || _requireCompleteListing) _ct.ThrowIfCancellationRequested();
+                // One large directory can require thousands of reads before the next
+                // work item. Honor Pause and Stop between batches, outside the queue lock.
+                if (restart == 0) _p.WaitWhilePaused(_ct);
+                _ct.ThrowIfCancellationRequested();
                 int cls = Volatile.Read(ref _infoClass);
 #if TESTS
                 long queryFrom = Stopwatch.GetTimestamp();
@@ -798,83 +793,101 @@ namespace Spacetide.Core.Scanning
             var flags = b.Flags;
             const NodeFlags FileMask = NodeFlags.Exists | NodeFlags.Directory;
             var dsw = Stopwatch.StartNew();
+            LastDedupeInfo = "";
 
-            // 1. Which ids occur more than once?  The low 48 bits of an NTFS file id are the MFT record number, which is
-            //    dense, so two small bitmaps indexed by it answer that with no hashing (and stay inside the CPU cache).
+            // A repeated bit is only a hint. Bound the filter by the number of nodes,
+            // even for a tiny folder on a large volume or a sparse set of inode numbers.
+            const int SmallWords = 128;
+            int mask = SmallWords * 64 - 1;
+
+            // A sample affects capacity only. Sparse IDs benefit from a wider
+            // filter, but a single high record must not set the allocation size.
+            long sample = 0;
+            for (int i = 0; i < Math.Min(128, n); i++) sample |= ids[i];
+            long limit = Math.Min(n * 16L, (1 << 25) - 1);
+            long target = Math.Max(n, Math.Min(limit, sample & 0xFFFFFFFFFFFFL));
+            while (mask < target && mask < 0x3fffffff) mask = (mask << 1) | 1;
+            int words = (mask >> 6) + 1;
             long maxRec = -1;
-            int candidates = 0;
-            for (int i = 0; i < n; i++)
+            int candidates = 0, hits = 0, prior = 0, groupCount = 0;
+            bool confirmed = false;
+            const NodeFlags WasLinked = NodeFlags.HardLink | NodeFlags.LinkDuplicate;
+            LinkGroup[] all;
+            List<int>[] more = null;
+            using (var maps = new NativeScratch<ulong>(words == SmallWords ? 0 : 2 * words))
             {
-                if ((flags[i] & FileMask) != NodeFlags.Exists) continue;
-                long id = ids[i];
-                if (id == 0 || id == -1) continue;
-                long rec = id & 0xFFFFFFFFFFFFL;
-                if (rec > maxRec) maxRec = rec;
-                candidates++;
-            }
-            if (candidates < 2) return 0;
-            Dictionary<long, List<int>> groups;
-            if (maxRec < (1L << 31))
-            {
-                int words = (int)(maxRec >> 6) + 1;
-                using (var seen = new NativeScratch<ulong>(words, preferFileBacked: true))
-                using (var multi = new NativeScratch<ulong>(words, preferFileBacked: true))
+                ulong* seen = maps.Ptr;
+                if (words == SmallWords)
                 {
-                    ulong* seenPtr = seen.Ptr, multiPtr = multi.Ptr;
-                    bool any = false;
-                    for (int i = 0; i < n; i++)
-                    {
-                        if ((flags[i] & FileMask) != NodeFlags.Exists) continue;
-                        long id = ids[i];
-                        if (id == 0 || id == -1) continue;
-                        long rec = id & 0xFFFFFFFFFFFFL;
-                        int w = (int)(rec >> 6);
-                        ulong bit = 1UL << (int)(rec & 63);
-                        if ((seenPtr[w] & bit) != 0) { multiPtr[w] |= bit; any = true; }
-                        else seenPtr[w] |= bit;
-                    }
-                    if (!any && !restore) return 0;
-                    groups = new Dictionary<long, List<int>>();
-                    for (int i = 0; i < n; i++)
-                    {
-                        if ((flags[i] & FileMask) != NodeFlags.Exists) continue;
-                        long id = ids[i];
-                        if (id == 0 || id == -1) continue;
-                        long rec = id & 0xFFFFFFFFFFFFL;
-                        bool repeated = (multiPtr[rec >> 6] & (1UL << (int)(rec & 63))) != 0;
-                        if (!repeated)
-                        {
-                            // a name that used to be one of several and is now the only one left: it is the file again
-                            if (restore && (flags[i] & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) != 0) AddTo(groups, id, i);
-                            continue;
-                        }
-                        AddTo(groups, id, i);
-                    }
+                    ulong* small = stackalloc ulong[2 * SmallWords];
+                    seen = small;
+                    for (int j = 0; j < 2 * SmallWords; j++) seen[j] = 0;
                 }
-            }
-            else
-            {
-                // ids that are not small record numbers (not expected on NTFS): group with a dictionary
-                var first = new Dictionary<long, int>(candidates);
-                groups = new Dictionary<long, List<int>>();
+                ulong* multi = seen + words;
                 for (int i = 0; i < n; i++)
                 {
-                    if ((flags[i] & FileMask) != NodeFlags.Exists) continue;
+                    var f = flags[i];
+                    if ((f & FileMask) != NodeFlags.Exists) continue;
                     long id = ids[i];
                     if (id == 0 || id == -1) continue;
-                    if (first.TryGetValue(id, out int f))
+                    long rec = id & 0xFFFFFFFFFFFFL;
+                    if (rec > maxRec) maxRec = rec;
+                    candidates++;
+                    if (restore && (f & WasLinked) != 0) prior++;
+                    // Fold the two halves of the record number for widely spaced IDs.
+                    int key = (int)(id ^ (id >> 24)) & mask;
+                    int w = key >> 6;
+                    ulong bit = 1UL << (key & 63);
+                    if ((seen[w] & bit) != 0) { multi[w] |= bit; hits++; }
+                    else seen[w] |= bit;
+                }
+                if (hits == 0 && prior == 0) return 0;
+
+                // A pair normally takes one slot. More aliases or collisions
+                // only affect capacity. Compare the full ID before grouping.
+                int capacity = Math.Max(hits, prior);
+                int bits = 4;
+                while (bits < 30 && (1 << bits) < capacity) bits++;
+                var heads = new int[1 << bits];
+                all = new LinkGroup[capacity];
+                for (int i = 0; i < n; i++)
+                {
+                    // Most IDs are unique. Only revisit the flags for possible
+                    // matches and for names that may need their size restored.
+                    long id = ids[i];
+                    int key = (int)(id ^ (id >> 24)) & mask;
+                    if ((multi[key >> 6] & (1UL << (key & 63))) == 0 &&
+                        (!restore || (flags[i] & WasLinked) == 0)) continue;
+                    if (id == 0 || id == -1 || (flags[i] & FileMask) != NodeFlags.Exists) continue;
+
+                    // Compare every bit, including the sequence number. One-based
+                    // chain indices allow node zero and all valid 64-bit identities.
+                    int slot = (int)(unchecked((ulong)id * 11400714819323198485UL) >> (64 - bits));
+                    int entry = heads[slot];
+                    while (entry != 0 && ids[all[entry - 1].First] != id) entry = all[entry - 1].Collision;
+                    if (entry == 0)
                     {
-                        if (!groups.TryGetValue(id, out var list)) groups[id] = list = new List<int>(2) { f };
-                        list.Add(i);
+                        if (groupCount == all.Length)
+                        {
+                            Array.Resize(ref all, groupCount + Math.Min(n - groupCount, groupCount));
+                            if (more != null) Array.Resize(ref more, all.Length);
+                        }
+                        all[groupCount] = new LinkGroup { First = i, Second = -1, Collision = heads[slot] };
+                        heads[slot] = ++groupCount;
                     }
                     else
                     {
-                        first[id] = i;
-                        if (restore && (flags[i] & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) != 0) groups[id] = new List<int>(2) { i };
+                        ref var group = ref all[entry - 1];
+                        if (group.Second < 0) { group.Second = i; confirmed = true; }
+                        else
+                        {
+                            more ??= new List<int>[all.Length];
+                            (more[entry - 1] ??= new List<int>()).Add(i);
+                        }
                     }
                 }
             }
-            if (groups.Count == 0) return 0;
+            if (!confirmed && prior == 0) return 0;
             long groupMs = dsw.ElapsedMilliseconds;
             int ties = 0;
 
@@ -885,61 +898,92 @@ namespace Spacetide.Core.Scanning
                 long dupTotal = 0;
                 // Groups are independent of each other (each touches only its own entries), so they are resolved on all
                 // cores: the work is dominated by memory look-ups along each name's folder chain.
-                var all = new List<int>[groups.Count];
-                groups.Values.CopyTo(all, 0);
-                System.Threading.Tasks.Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, all.Length, 512), range =>
+                void Resolve(int start, int end)
                 {
                     byte* memo = (byte*)memoInt;
-                    char[] bufA = new char[512], bufB = new char[512];
+                    char[] bufA = Array.Empty<char>(), bufB = Array.Empty<char>();
                     long dup = 0;
                     int localLinked = 0, localTies = 0;
-                    for (int gi = range.Item1; gi < range.Item2; gi++)
-                        if (ResolveGroup(b, all[gi], root, rootPath, restore, memo, ref bufA, ref bufB, ref dup, ref localTies)) localLinked++;
+                    for (int gi = start; gi < end; gi++)
+                    {
+                        if (all[gi].Second < 0 && (!restore || (flags[all[gi].First] & WasLinked) == 0)) continue;
+                        if (ResolveGroup(b, all[gi], more?[gi], root, rootPath, restore, memo,
+                            ref bufA, ref bufB, ref dup, ref localTies)) localLinked++;
+                    }
                     Interlocked.Add(ref dupTotal, dup);
                     Interlocked.Add(ref linked, localLinked);
                     Interlocked.Add(ref ties, localTies);
-                });
+                }
+                if (groupCount <= 512) Resolve(0, groupCount);
+                else System.Threading.Tasks.Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, groupCount, 512),
+                    range => Resolve(range.Item1, range.Item2));
                 duplicateBytes = dupTotal;
-                LastDedupeInfo = $"{candidates:N0} files, highest record {maxRec:N0}, {groups.Count:N0} groups ({ties:N0} tie-breaks), grouping {groupMs} ms, resolving {dsw.ElapsedMilliseconds - groupMs} ms";
+                LastDedupeInfo = $"{candidates:N0} files, highest record {maxRec:N0}, {linked:N0} groups ({ties:N0} tie-breaks), grouping {groupMs} ms, resolving {dsw.ElapsedMilliseconds - groupMs} ms";
                 return linked;
             }
         }
 
+        struct LinkGroup
+        {
+            public int First, Second, Collision;
+            public int At(int i, List<int> more) => i == 0 ? First : i == 1 ? Second : more[i - 2];
+        }
+
         /// <summary>Decides which name of one multi-name file carries its size. True when the file really has several names.</summary>
-        static bool ResolveGroup(TreeBuilder b, List<int> g, int root, string rootPath, bool restore, byte* sxsMemo,
+        static bool ResolveGroup(TreeBuilder b, LinkGroup g, List<int> more, int root, string rootPath, bool restore, byte* sxsMemo,
             ref char[] bufA, ref char[] bufB, ref long duplicateBytes, ref int ties)
         {
             var flags = b.Flags;
+            int count = g.Second < 0 ? 1 : 2 + (more?.Count ?? 0);
             if (restore)
             {
                 // Undo the earlier pass.  A duplicate name was zeroed; give it the size its file had (kept at the
                 // earlier primary name), or failing that the largest size any freshly listed name reports.
                 long size = 0, alloc = 0;
                 bool fromPrimary = false, anySource = false;
-                foreach (int id in g)
-                    if ((flags[id] & NodeFlags.LinkDuplicate) == 0) { anySource = true; break; }
+                for (int j = 0; j < count; j++)
+                    if ((flags[g.At(j, more)] & NodeFlags.LinkDuplicate) == 0) { anySource = true; break; }
                 // every remaining name was a zeroed duplicate (the name that carried the size is gone): ask the file
-                if (!anySource) Native.QueryFileSize(b.PathOf(g[0], root, rootPath), out size, out alloc);
-                foreach (int id in g)
+                if (!anySource) Native.QueryFileSize(b.PathOf(g.First, root, rootPath), out size, out alloc);
+                for (int j = 0; j < count; j++)
                 {
+                    int id = g.At(j, more);
                     if ((flags[id] & NodeFlags.LinkDuplicate) != 0) continue;
                     bool primary = (flags[id] & NodeFlags.HardLink) != 0;
                     if (primary && !fromPrimary) { size = b.Size[id]; alloc = b.Alloc[id]; fromPrimary = true; }
                     else if (!fromPrimary && b.Alloc[id] >= alloc) { size = b.Size[id]; alloc = b.Alloc[id]; }
                 }
-                foreach (int id in g)
+                for (int j = 0; j < count; j++)
                 {
+                    int id = g.At(j, more);
                     if ((flags[id] & NodeFlags.LinkDuplicate) != 0) { b.Size[id] = size; b.Alloc[id] = alloc; }
                     flags[id] &= ~(NodeFlags.HardLink | NodeFlags.LinkDuplicate);
                 }
             }
-            if (g.Count < 2) return false;
+            if (count < 2) return false;
+            // Windows keeps a size and a date with each name and only brings up to date the one a program wrote through:
+            // where the names disagree, the file is asked.
+            for (int j = 1; j < count; j++)
+            {
+                int other = g.At(j, more);
+                if (b.Size[other] == b.Size[g.First] && b.Alloc[other] == b.Alloc[g.First] && b.Modified[other] == b.Modified[g.First]) continue;
+                if (Native.QueryFile(b.PathOf(g.First, root, rootPath), out long size, out long alloc, out long modified))
+                    for (int k = 0; k < count; k++)
+                    {
+                        int id = g.At(k, more);
+                        b.Size[id] = size;
+                        b.Alloc[id] = alloc;
+                        b.Modified[id] = modified;
+                    }
+                break;
+            }
 
             int best = -1;
             bool bestSxs = true;
             bool tie = false;
-            foreach (int id in g)
+            for (int j = 0; j < count; j++)
             {
+                int id = g.At(j, more);
                 bool sxs = UnderWinSxS(b, id, root, sxsMemo);
                 if (best < 0 || (bestSxs && !sxs)) { best = id; bestSxs = sxs; tie = false; }
                 else if (sxs == bestSxs) tie = true;
@@ -949,8 +993,9 @@ namespace Spacetide.Core.Scanning
                 ties++;
                 best = -1;
                 int bestLen = 0;
-                foreach (int id in g)
+                for (int j = 0; j < count; j++)
                 {
+                    int id = g.At(j, more);
                     if (UnderWinSxS(b, id, root, sxsMemo) != bestSxs) continue;
                     int len = RelativePath(b, id, root, ref bufB);
                     if (best < 0 || ComparePaths(bufB, len, bufA, bestLen) < 0)
@@ -961,8 +1006,9 @@ namespace Spacetide.Core.Scanning
                     }
                 }
             }
-            foreach (int id in g)
+            for (int j = 0; j < count; j++)
             {
+                int id = g.At(j, more);
                 if (id == best) flags[id] |= NodeFlags.HardLink;
                 else
                 {
@@ -975,18 +1021,12 @@ namespace Spacetide.Core.Scanning
             return true;
         }
 
-        static void AddTo(Dictionary<long, List<int>> groups, long id, int node)
-        {
-            if (!groups.TryGetValue(id, out var list)) groups[id] = list = new List<int>(2);
-            list.Add(node);
-        }
-
         /// <summary>Writes the path of <paramref name="id"/> below the scan root into <paramref name="buf"/> (no allocation once warm).</summary>
         static int RelativePath(TreeBuilder b, int id, int root, ref char[] buf)
         {
             int len = 0, guard = 0;
             for (int v = id; v != root && v >= 0 && guard < 4096; v = b.Parent[v], guard++) len += b.NameLen[v] + 1;
-            if (buf.Length < len) buf = new char[Math.Max(len, buf.Length * 2)];
+            if (buf.Length < len) buf = new char[Math.Max(len, buf.Length == 0 ? 512 : buf.Length * 2)];
             int pos = len;
             guard = 0;
             for (int v = id; v != root && v >= 0 && guard < 4096; v = b.Parent[v], guard++)

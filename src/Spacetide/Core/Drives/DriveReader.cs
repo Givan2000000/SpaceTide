@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading.Tasks;
+using System.Threading;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
@@ -16,81 +16,205 @@ namespace Spacetide.Core.Drives
     /// drive for every user.  An NVMe SSD gives its health log; a SATA drive its SMART attributes (handed over with
     /// Windows' failure prediction), its IDENTIFY data and its device statistics.  All drives are read at once.
     /// A hard disk that has spun down to rest is not woken unless asked (<c>wake</c>): reading it would spin it up.
+    /// Each is read by a thread of its own, and one that does not answer keeps nobody from the others: it is listed as that,
+    /// and its thread is left to end when Windows gives up on it.
     /// </summary>
     public static unsafe partial class DriveReader
     {
-        public static List<DriveHealth> ReadAll(bool wake = false, System.Threading.CancellationToken token = default)
+        static readonly HashSet<string> _silent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);     // those that did not answer last time
+
+        /// <param name="early">Where one takes longer, the others are given to this meanwhile, and the ones that are waited for.</param>
+        public static List<DriveHealth> ReadAll(bool wake = false, CancellationToken token = default, Action<List<DriveHealth>, List<DriveHealth>> early = null)
         {
-            var disks = Disks();
-            var result = new DriveHealth[disks.Count];
-            Parallel.For(0, disks.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, disks.Count), CancellationToken = token }, i =>
+            WorkPause.Point(token);
+            var paths = DriveQuestion<List<string>>.Ask("disk interfaces", _ => N.DiskInterfaces()).InTime(Early, token);
+            var result = paths?.Count > 0 ? ReadPaths(paths, wake, token, early) : Array.Empty<DriveHealth>();
+            if (result.Length == 0)   // Windows could not list the devices: try the numbered paths
+                result = ReadPaths(Enumerable.Range(0, 32).Select(Physical).ToList(), wake, token, early, numbered: true);
+            WorkPause.Point(token);
+            return WithVolumes(result, Array.Exists(result, d => d.Silent) ? Early : Limit, token);
+        }
+
+        static string Physical(int number) => @"\\.\PhysicalDrive" + number;
+        static string Key(string path, bool wake) => (wake ? "wake " : "read ") + path;
+
+        // Opening the device and asking for its number can stall just as long as asking for its health.
+        // Both belong to that drive's own thread and deadline, including on a refresh.
+        static DriveHealth[] ReadPaths(List<string> paths, bool wake, CancellationToken token,
+            Action<List<DriveHealth>, List<DriveHealth>> early, bool numbered = false)
+        {
+            bool knownSilent;
+            lock (_silent) knownSilent = paths.Exists(_silent.Contains);
+            var seen = new HashSet<int>();
+            var result = Each(Enumerable.Repeat(-1, paths.Count).ToArray(), (i, drive) =>
+                Read(drive, paths[i], wake, numbered ? i : -1, seen),
+                wake ? WakeLimit : knownSilent ? Again : Limit, token, early == null ? null : (some, slow) =>
+                {
+                    var ready = Present(some);
+                    if (ready.Length > 0) early(WithVolumes(ready, Early, token), slow.ToList());
+                }, i => Key(paths[i], wake));
+            WorkPause.Point(token);
+            lock (_silent)
+                for (int i = 0; i < paths.Count; i++)
+                    if (result[i].Silent) _silent.Add(paths[i]);
+                    else _silent.Remove(paths[i]);
+            return Present(result);
+        }
+
+        // Ignore paths that disappeared or alias another device. A drive still waiting for its number
+        // can be listed, but cannot own any volumes or be chosen for a speed test.
+        internal static DriveHealth[] Present(DriveHealth[] drives)
+        {
+            var seen = new HashSet<int>();
+            return Array.FindAll(drives, d => d.Number < 0 ? d.Silent : seen.Add(d.Number));
+        }
+
+        static List<DriveHealth> WithVolumes(DriveHealth[] drives, int limit, CancellationToken token)
+        {
+            var byNumber = drives.Where(d => d.Number >= 0).ToDictionary(d => d.Number);
+            // The lookup below depends on which drives answered and which must be left asleep.
+            string scope = (limit == Early ? "early " : "full ") + string.Join(",", drives.Select(d =>
+                d.Number + (d.Silent ? "?" : d.Asleep ? "-" : "+")));
+            foreach (var (numbers, volume) in Volumes(VolumeInfo.LocalLetters(), DisksOf, (letter, numbers) =>
             {
-                WorkPause.Point(token);
-                token.ThrowIfCancellationRequested();
-                result[i] = Read(disks[i].Path, disks[i].Number, disks[i].InstanceId, wake);
-            });
-            var byNumber = result.ToDictionary(d => d.Number);
-            foreach (var v in VolumeInfo.GetAll())
-            {
-                WorkPause.Point(token);
-                token.ThrowIfCancellationRequested();
-                if (v.Letter == '\0' || !v.IsLocal) continue;
-                var numbers = DisksOf(v.Letter);
-                if (numbers.Count == 0) continue;
-                var dv = new DriveVolume { Info = v };
-                Optimization(v.Letter, dv);
+                // (a volume on a drive that did not answer would not either)
+                if (numbers.Any(n => byNumber.TryGetValue(n, out var disk) && disk.Silent)) return Unknown(letter);
+                if (limit == Early && !numbers.All(byNumber.ContainsKey)) return null;
+                var v = VolumeInfo.Query(letter + @":\");
+                if (!v.IsReady) return null;
+                var dv = DriveVolume.Capture(v);
+                Optimization(dv);
                 // Querying a spanned volume can touch any of its disks.
                 if (v.IsNtfs && numbers.All(n => byNumber.TryGetValue(n, out var disk) && !disk.Asleep))
                     v.ReadChangeJournal();
+                return dv;
+            }, limit, token, scope))
                 foreach (int n in numbers)
-                    if (byNumber.TryGetValue(n, out var disk)) disk.Volumes.Add(dv);
+                    if (byNumber.TryGetValue(n, out var disk)) disk.Volumes.Add(volume);
+            return drives.OrderBy(d => d.Volumes.Count > 0 ? d.Volumes[0].Info.Letter : 'Z').ThenBy(d => d.Number).ToList();
+        }
+
+        // Read in milliseconds where all is well. A disk in a USB case can take several seconds for its first answer,
+        // and one that has to spin up longer.
+        const int Limit = 12_000, Again = 4_000, WakeLimit = 60_000;
+        internal const int Early = 1500;    // from here on the drives that answered are not held back by one that has not
+
+        static DriveVolume Unknown(char letter) => new DriveVolume { Info = new VolumeInfo { Root = letter + @":\", Letter = letter, Kind = DriveKind.Fixed } };
+
+        /// <summary>Reads all drives at the same time. One that has not answered when the time is up comes back as Silent, with
+        /// what is known of it by then.</summary>
+        internal static DriveHealth[] Each(int[] numbers, Action<int, DriveHealth> read, int limit, CancellationToken token,
+            Action<DriveHealth[], DriveHealth[]> early = null, Func<int, string> key = null)
+        {
+            token.ThrowIfCancellationRequested();
+            var reads = numbers.Select((n, i) => DriveQuestion<DriveHealth>.Ask(key?.Invoke(i), known =>
+            {
+                var drive = new DriveHealth { Number = n };
+                known(drive);
+                read(i, drive);
+                return drive;
+            })).ToArray();
+
+            DriveHealth[] Results(int until)
+            {
+                // A refresh shares a pending read and its original deadline. Each list gets its own volumes.
+                foreach (var question in reads) question.InTime(until, token);
+                return reads.Select((q, i) =>
+                {
+                    var drive = q.InTime(out bool answered, 0, token);
+                    return answered ? drive.Copy() : (drive ?? new DriveHealth { Number = numbers[i] }).Unanswered();
+                }).ToArray();
             }
-            return result.OrderBy(d => d.Volumes.Count > 0 ? d.Volumes[0].Info.Letter : 'Z').ThenBy(d => d.Number).ToList();
+            if (early != null && limit > Early)
+            {
+                var first = Results(Early);
+                var slow = Array.FindAll(first, d => d.Silent);
+                if (slow.Length == 0) return first;
+                if (slow.Length < first.Length) early(Array.FindAll(first, d => !d.Silent), slow);
+            }
+            return Results(limit);
+        }
+
+        sealed class VolumeRead
+        {
+            internal List<int> Numbers;
+            internal DriveVolume Volume;
+        }
+
+        /// <summary>The volumes and the drives each lies on, read at the same time. A refresh can use a pending
+        /// answer for the same list of drives, even before more than the disk numbers are known.</summary>
+        internal static List<(List<int> Numbers, DriveVolume Volume)> Volumes(IList<char> letters, Func<char, List<int>> disksOf,
+            Func<char, List<int>, DriveVolume> read, int limit, CancellationToken token, string scope = null)
+        {
+            token.ThrowIfCancellationRequested();
+            var reads = letters.Select(letter => DriveQuestion<VolumeRead>.Ask(scope == null ? null : scope + letter, known =>
+            {
+                var result = new VolumeRead { Numbers = disksOf(letter) };
+                if (result.Numbers.Count > 0)
+                {
+                    known(result);
+                    result.Volume = read(letter, result.Numbers);
+                }
+                return result;
+            })).ToArray();
+            foreach (var question in reads) question.InTime(limit, token);
+            var list = new List<(List<int>, DriveVolume)>();
+            for (int i = 0; i < reads.Length; i++)
+            {
+                var result = reads[i].InTime(out bool answered, 0, token);
+                if (result == null || result.Numbers.Count == 0) continue;
+                var volume = answered ? result.Volume : Unknown(letters[i]);
+                if (volume != null) list.Add((result.Numbers, volume));
+            }
+            return list;
         }
 
         /// <summary>One drive again (after "Wake and read"), with its volumes as they were.</summary>
         public static DriveHealth ReadOne(DriveHealth was, bool wake)
         {
-            var disk = Disks().FirstOrDefault(x => x.Number == was.Number);
-            var d = Read(disk.Path ?? @"\\.\PhysicalDrive" + was.Number, was.Number, disk.InstanceId, wake);
+            if (was.Number < 0) return was.Unanswered();
+            string path = was.DevicePath ?? Physical(was.Number);
+            var d = Each(new[] { was.Number }, (_, drive) => Read(drive, path, wake, was.Number, null),
+                wake ? WakeLimit : Limit, default, key: _ => Key(path, wake))[0];
+            if (d.Number != was.Number || !d.Silent && !string.IsNullOrEmpty(was.Serial) && was.Serial != d.Serial) return was.Unanswered();
             d.Volumes.AddRange(was.Volumes);
-            if (was.Asleep && !d.Asleep)
-                foreach (var v in d.Volumes)
-                    if (v.Info.IsNtfs && DisksOf(v.Info.Letter).SequenceEqual(new[] { d.Number })) v.Info.ReadChangeJournal();
+            if (was.Asleep && !d.Asleep && !d.Silent) AfterWake(d);
             return d;
         }
 
-        struct Disk { public string Path, InstanceId; public int Number; }
-
-        /// <summary>The drives Windows has, from its list of disk devices; where that list cannot be had, the
-        /// numbers \\.\PhysicalDrive0 to 31 are tried.</summary>
-        static List<Disk> Disks()
+        // The drive may have answered and a volume still be stuck. Ask them together and keep late
+        // answers separate from the readings already on screen.
+        static void AfterWake(DriveHealth drive)
         {
-            var list = new List<Disk>();
-            var seen = new HashSet<int>();
-            foreach (string path in N.DiskInterfaces())
+            var requests = drive.Volumes.Where(v => v.Info.IsNtfs).Select(v =>
             {
-                int number = DeviceNumber(path);
-                if (number < 0 || !seen.Add(number)) continue;
-                list.Add(new Disk { Path = path, Number = number, InstanceId = N.InstanceId(path) });
-            }
-            if (list.Count == 0)
-                for (int i = 0; i < 32; i++)
+                char letter = v.Info.Letter;
+                string key = "journal " + drive.Number + letter + v.VolumeName;
+                return (v.Info, Query: DriveQuestion<VolumeInfo>.Ask(key, _ =>
                 {
-                    string path = @"\\.\PhysicalDrive" + i;
-                    if (DeviceNumber(path) == i) list.Add(new Disk { Path = path, Number = i });
-                }
-            return list;
+                    var numbers = DisksOf(letter);
+                    if (numbers.Count != 1 || numbers[0] != drive.Number ||
+                        v.VolumeName != null && !string.Equals(v.VolumeName, VolumeInfo.VolumeName(letter), StringComparison.OrdinalIgnoreCase)) return null;
+                    var info = new VolumeInfo { Letter = letter, Root = v.Info.Root };
+                    info.ReadChangeJournal();
+                    return info;
+                }));
+            }).ToArray();
+            foreach (var (info, query) in requests)
+                if (query.InTime() is VolumeInfo answer)
+                    (info.JournalActive, info.JournalTargetBytes, info.JournalVolumeName) =
+                        (answer.JournalActive, answer.JournalTargetBytes, answer.JournalVolumeName);
         }
 
         static int DeviceNumber(string path)
         {
-            using (var h = Open(path))
-            {
-                if (h.IsInvalid) return -1;
-                uint* sdn = stackalloc uint[3];
-                return Native.DeviceIoControl(h, N.IOCTL_STORAGE_GET_DEVICE_NUMBER, null, 0, sdn, 12, out uint ret, IntPtr.Zero) && ret >= 8 ? (int)sdn[1] : -1;
-            }
+            using (var h = Open(path)) return h.IsInvalid ? -1 : DeviceNumber(h);
+        }
+
+        static int DeviceNumber(SafeFileHandle h)
+        {
+            uint* sdn = stackalloc uint[3];
+            return Native.DeviceIoControl(h, N.IOCTL_STORAGE_GET_DEVICE_NUMBER, null, 0, sdn, 12, out uint ret, IntPtr.Zero) && ret >= 8 ? (int)sdn[1] : -1;
         }
 
         static SafeFileHandle Open(string path) =>
@@ -116,11 +240,10 @@ namespace Spacetide.Core.Drives
         }
 
         /// <summary>What "Optimize Drives" keeps of its last run on a volume (in the registry, readable by anyone).</summary>
-        static void Optimization(char letter, DriveVolume dv)
+        static void Optimization(DriveVolume dv)
         {
-            var name = new StringBuilder(64);
-            if (!N.GetVolumeNameForVolumeMountPointW(letter + @":\", name, 64)) return;
-            string id = name.ToString().TrimEnd('\\');
+            string id = dv.VolumeName;
+            if (id == null) return;
             int at = id.IndexOf("Volume{", StringComparison.OrdinalIgnoreCase);
             if (at < 0) return;
             try
@@ -153,14 +276,23 @@ namespace Spacetide.Core.Drives
             return sb.ToString().Trim().TrimEnd('.');
         }
 
-        static DriveHealth Read(string path, int number, string instanceId, bool wake)
+        static void Read(DriveHealth d, string path, bool wake, int expected, HashSet<int> seen)
         {
             var sw = Stopwatch.StartNew();
-            var d = new DriveHealth { Number = number };
+            d.DevicePath = path;
             using (var h = Open(path))
             {
-                if (h.IsInvalid) { d.Judge(); return d; }
+                int number = h.IsInvalid ? -1 : DeviceNumber(h);
+                if (number < 0 || expected >= 0 && number != expected) { d.Number = -1; return; }
+#if TESTS
+                // One that is not to be asked again and again by every program a round of tests starts.
+                if (Environment.GetEnvironmentVariable("SPACETIDE_LEAVE_DISK") == number.ToString()) { d.Number = -1; return; }
+#endif
+                if (seen != null)
+                    lock (seen) if (!seen.Add(number)) return;
+                d.Number = number;
                 byte* buf = stackalloc byte[4096];
+                int sector = 512;       // what it counts in: 4,096 bytes on a drive without 512-byte sectors
                 if (Query(h, 0, buf, 4096, out uint ret) && ret >= 36)     // StorageDeviceProperty
                 {
                     d.Removable = buf[10] != 0;
@@ -171,19 +303,24 @@ namespace Spacetide.Core.Drives
                     d.Bus = *(int*)(buf + 28) switch
                     {
                         1 => "SCSI", 3 => "ATA", 7 => "USB", 8 => "RAID", 10 => "SAS", 11 => "SATA", 12 => "SD", 13 => "MMC",
-                        14 => "Virtual", 15 => "Storage Spaces", 17 => "NVMe", 18 => "SCM", 19 => "UFS", _ => "",
+                        14 => "Virtual", 15 => "Virtual", 16 => "Storage Spaces", 17 => "NVMe", 18 => "SCM", 19 => "UFS", _ => "",     // (15: a disk image that is mounted)
                     };
                 }
                 if (Query(h, 7, buf, 4096, out ret) && ret >= 9) d.Ssd = buf[8] == 0;     // seek penalty
                 if (Query(h, 8, buf, 4096, out ret) && ret >= 9) d.Trim = buf[8] != 0;
-                if (Native.DeviceIoControl(h, N.IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, null, 0, buf, 4096, out ret, IntPtr.Zero) && ret >= 32) d.Bytes = *(long*)(buf + 24);
+                if (Native.DeviceIoControl(h, N.IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, null, 0, buf, 4096, out ret, IntPtr.Zero) && ret >= 32)
+                {
+                    d.Bytes = *(long*)(buf + 24);
+                    int bytes = *(int*)(buf + 20);
+                    if (bytes >= 512 && bytes <= 1 << 16) sector = bytes;
+                }
                 if (Query(h, 4, buf, 4096, out ret) && ret >= 27)      // write cache
                 {
                     int enabled = *(int*)(buf + 12);
                     if (enabled == 1 || enabled == 2) d.WriteCache = enabled == 2;
                     d.FlushOff = buf[25] != 0;
                 }
-                if (d.IsNvme && instanceId != null) N.PcieLink(instanceId, d);
+                if (d.IsNvme && N.InstanceId(path) is string instanceId) N.PcieLink(instanceId, d);
 
                 // what follows asks the drive itself: a hard disk at rest would spin up for it
                 if (!wake && N.GetDevicePowerState(h, out bool on) && !on)
@@ -191,26 +328,26 @@ namespace Spacetide.Core.Drives
                     d.Asleep = true;
                     d.ReadMs = sw.Elapsed.TotalMilliseconds;
                     d.Judge();
-                    return d;
+                    return;
                 }
                 if (Query(h, 52, buf, 4096, out ret)) DriveParse.Temperature(Copy(buf, ret), (int)ret, d);
                 if (d.IsNvme) DriveParse.NvmeHealth(Protocol(h, 3, 2, 2, 0), d);       // NVMe, log page, health information
                 else
                 {
                     DriveParse.AtaIdentify(Protocol(h, 2, 1, 0, 0), d);                  // ATA, IDENTIFY DEVICE
-                    DriveParse.AtaDeviceStatistics(Protocol(h, 2, 2, 0x04, 1), d);       // ATA, log 4 (device statistics), page 1
+                    DriveParse.AtaDeviceStatistics(Protocol(h, 2, 2, 0x04, 1), d, sector);       // ATA, log 4 (device statistics), page 1
+                    if (d.Ssd == true) DriveParse.AtaWear(Protocol(h, 2, 2, 0x04, 7), d);        // and page 7, about SSDs
                     if (Native.DeviceIoControl(h, N.IOCTL_STORAGE_PREDICT_FAILURE, null, 0, buf, 516, out ret, IntPtr.Zero) && ret >= 516)
                     {
                         d.FailurePredicted = *(uint*)buf != 0;
                         var smart = new byte[512];
                         Marshal.Copy((IntPtr)(buf + 4), smart, 0, 512);
-                        DriveParse.AtaAttributes(smart, d);
+                        DriveParse.AtaAttributes(smart, d, sector);
                     }
                 }
             }
             d.ReadMs = sw.Elapsed.TotalMilliseconds;
             d.Judge();
-            return d;
         }
 
         static byte[] Copy(byte* buf, uint len)
@@ -257,9 +394,6 @@ namespace Spacetide.Core.Drives
 
             [DllImport("kernel32.dll", SetLastError = true)]
             public static extern bool GetDevicePowerState(SafeFileHandle device, out bool on);
-
-            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-            public static extern bool GetVolumeNameForVolumeMountPointW(string mountPoint, StringBuilder name, uint chars);
 
             [StructLayout(LayoutKind.Sequential)]
             struct DEVPROPKEY { public Guid Fmtid; public uint Pid; }

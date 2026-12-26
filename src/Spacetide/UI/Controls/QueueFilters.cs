@@ -1,69 +1,85 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Windows;
-using System.Windows.Controls;
+using System.Threading;
 using Spacetide.Core;
+using Spacetide.Core.Organize;
 using Spacetide.UI.Views;
 
 namespace Spacetide.UI.Controls
 {
-    /// <summary>The name and size filters for lists of picked items in Copy / Move and Delete.</summary>
-    public sealed class QueueFilters : Grid
+    /// <summary>The name and size filters of a list of picked items (Copy / Move, Delete), and its order.</summary>
+    internal sealed class QueueFilters
     {
         internal readonly SearchBox Names = new SearchBox { Style = V.StyleOf("ListedNames") };
-        internal readonly SizePicker Sizes = new SizePicker { Margin = V.Space(left: 8) };
+        internal readonly SizePicker Sizes = new SizePicker();
         internal event Action Changed;
-        internal string Problem { get; private set; }
 
-        public QueueFilters()
+        internal QueueFilters()
         {
-            Margin = V.Space(left: 12);
-            ColumnDefinitions.Add(new ColumnDefinition());
-            ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            SetColumn(Sizes, 1);
-            Children.Add(Names);
-            Children.Add(Sizes);
+            Names.Answers = NameSearch.RowFacts.File;
+            Sizes.MakeQuiet();
             Names.FilterChanged += (s, e) => Changed?.Invoke();
             Sizes.Changed += (s, e) => Changed?.Invoke();
         }
 
-        internal List<T> Apply<T>(IEnumerable<T> items, HeaderSort sort, Func<T, string> name, Func<T, long> bytes)
-        {
-            var filter = Names.ReadFilter(allWords: true, wildcards: true);
-            Problem = Sizes.TryRange(out long min, out long max) ? filter.Problem : SizePicker.InvalidSize;
-            if (Problem != null) return new List<T>();
+        internal bool ByName => !string.IsNullOrWhiteSpace(Names.Text);
+        internal bool Any => ByName || Sizes.FilterLabel != null;
 
-            bool byName = !string.IsNullOrWhiteSpace(Names.Text), bySize = Sizes.FilterLabel != null;
-            List<T> rows;
-            if (!byName && !bySize) rows = items as List<T> ?? items.ToList();
-            else
+        /// <summary>What is chosen here and at the list's headers, taken once: a long list is gone through off the window's thread.</summary>
+        internal sealed class Choice
+        {
+            internal NameSearch.Query Filter;
+            internal bool ByName, BySize, Descending;
+            internal long Min, Max;
+            internal string Key, Problem;
+        }
+
+        internal Choice Read(HeaderSort sort)
+        {
+            var filter = Names.ReadQuery();
+            string problem = Sizes.TryRange(out long min, out long max) ? filter.Problem : Words.Get(SizePicker.InvalidSize);
+            return new Choice { Filter = filter, ByName = ByName, BySize = Sizes.FilterLabel != null, Min = min, Max = max, Key = sort.Key, Descending = sort.Descending, Problem = problem };
+        }
+
+        /// <summary>The numbers of the items the filters let through, in the list's order.</summary>
+        /// <param name="order">All items in that order where it is known already: nothing is sorted then.  Without a filter it is what is returned.</param>
+        internal static int[] Apply(PickedItems items, Choice choice, int[] order = null, CancellationToken stop = default)
+        {
+            if (choice.Problem != null) return Array.Empty<int>();
+            var (filter, bySize, min, max) = (choice.Filter, choice.BySize, choice.Min, choice.Max);
+            bool known = filter.HasFilters, inFolders = (filter.Asked & NameSearch.RowFacts.Path) != 0;
+            bool all = !choice.ByName && !bySize;
+            int[] shown = all ? order ?? ParallelSort.Positions(items.Count) : NameSearch.Matching(filter, items.Count, (i, regex) =>
             {
-                rows = new List<T>();
-                foreach (var item in items)
-                {
-                    // A folder without a measured size (-1) stays listed until a size is requested.
-                    if (bySize)
-                    {
-                        long length = bytes(item);
-                        if (length < min || length > max) continue;
-                    }
-                    if (!byName || filter.Matches(name(item))) rows.Add(item);
-                    if (filter.Problem == null) continue;
-                    Problem = filter.Problem;
-                    return new List<T>();
-                }
+                if (order != null) i = order[i];
+                // A folder without a measured size (-1) stays listed until a size is requested.
+                long length = bySize || known ? items.Bytes(i) : -1;
+                if (bySize && (length < min || length > max)) return false;
+                if (!choice.ByName) return true;
+                var row = new NameSearch.Row { Name = items.Name(i), Size = length };
+                if (known) (row.Modified, row.IsFolder) = (items.Modified(i), items.IsFolder(i));
+                if (inFolders) row.Folder = items.Folder(i);
+                return NameSearch.Matches(row, filter, regex);
+            }, stop);
+            if ((choice.Problem = filter.Problem) != null) return Array.Empty<int>();
+            if (order != null)
+            {
+                if (!all) for (int i = 0; i < shown.Length; i++) shown[i] = order[shown[i]];
+                return shown;
             }
-            if (sort.Key == null || rows.Count < 2) return rows;
-            var order = Enumerable.Range(0, rows.Count).ToArray();
-            bool size = sort.Key == "size", descending = sort.Descending;
-            ParallelSort.Sort(order, (a, b) =>
+            return choice.Key != null && shown.Length > 1 ? Sort(items, shown, choice.Key, choice.Descending, stop) : shown;
+        }
+
+        static int[] Sort(PickedItems items, int[] shown, string key, bool descending, CancellationToken stop)
+        {
+            // Read each item's key once. Comparisons then use the arrays alone, on all cores.
+            if (key == "name" || key == "folder")
             {
-                int cmp = size ? bytes(rows[a]).CompareTo(bytes(rows[b])) :
-                    Core.Organize.Organizer.LogicalComparer.Instance.Compare(name(rows[a]), name(rows[b]));
-                return cmp == 0 ? a.CompareTo(b) : descending ? -cmp : cmp;
-            });
-            return order.Select(i => rows[i]).ToList();
+                var texts = Array.ConvertAll(shown, i => key == "name" ? items.Name(i) : items.Folder(i));
+                return ParallelSort.SortBy(shown, texts, Organizer.LogicalComparer.Instance, descending, stop);
+            }
+            var numbers = Array.ConvertAll(shown, i => key == "size" ? items.Bytes(i) : key == "files" ? items.Files(i) : items.Modified(i));
+            return ParallelSort.SortBy(shown, numbers, Comparer<long>.Default, descending, stop);
         }
     }
 }

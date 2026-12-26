@@ -3,94 +3,111 @@
              xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:Spacetide.UI.Controls">
     <UserControl.Resources>
-        <Style x:Key="ScanSetupLink" TargetType="Button" BasedOn="{StaticResource LinkButton}">
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="Margin" Value="0,2,0,0" />
-            <Setter Property="ContentTemplate">
+        <!-- a drive, a Linux distribution or a group in the list: the whole box is marked, the line with its name the most -->
+        <Style x:Key="PlaceBox" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusMark}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
                 <Setter.Value>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" Style="{StaticResource Caption}" TextWrapping="Wrap"
-                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                    </DataTemplate>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,0,0,2">
+                            <Border x:Name="Box" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+                                <Grid>
+                                    <Border x:Name="Over" Background="{DynamicResource HoverOverlay}" Visibility="Collapsed" />
+                                    <ContentPresenter />
+                                </Grid>
+                            </Border>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Over" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource PickTint}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource PickEdge}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="PlaceName" TargetType="Border">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="19,0,7,0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, FallbackValue=False}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SelectionBg}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PlaceNameText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, FallbackValue=False}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource OnPick}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <!-- a setting of a drive -->
+        <Style x:Key="PlaceLink" TargetType="Button" BasedOn="{StaticResource RowChip}">
+            <Setter Property="Margin" Value="0,0,8,6" />
+            <Setter Property="Focusable" Value="True" />
+        </Style>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <!-- as wide as the window allows up to the width every wide page stops at (V.WidePage), and in the middle beyond it -->
-        <c:SectionGrid Section="home" Labels="Scan|Disk usage|Drives|Linux|Recent scan groups|Tools" FillIndex="-1"
-                       Margin="{DynamicResource PageMargin}" MaxWidth="1280">
-            <!-- hero: one sentence, one line of help, one way to start -->
-            <!-- full size before the first scan; smaller once there are results to show below it -->
-            <Border x:Name="Hero" CornerRadius="{DynamicResource Radius18}" Padding="{DynamicResource HeroPadding}" Background="{DynamicResource HeroGradient}" BorderBrush="{DynamicResource HeroBorder}" BorderThickness="1">
-                <StackPanel>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="HeroTitle" Text="{ui:Tr 'See what uses space on your drives.'}" FontSize="26" FontWeight="SemiBold" />
-                        <TextBlock x:Name="HeroSub" Style="{StaticResource Sub}" Margin="0,6,0,0" FontSize="13.5"
-                                   Text="{ui:Tr 'Choose drives or folders to scan, or open a drive below.'}" />
-                    </StackPanel>
-                    <WrapPanel Margin="0,10,0,0">
-                        <Button Content="{ui:Tr 'Scan locations…'}" Click="ScanFolder_Click" Padding="16,9" Margin="0,0,8,0" />
-                        <Button x:Name="ScanAllButton" Padding="16,9" Margin="0,0,10,0" Click="ScanAll_Click" Visibility="Collapsed"
-                                    ToolTip="{ui:Tr 'Scan all drives together'}">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{DynamicResource IcDrive}" Width="14" Height="14" Stretch="Uniform" Fill="{DynamicResource Text2}" />
-                                    <TextBlock Text="{ui:Tr 'Scan This PC'}" Margin="8,0,0,0" />
-                                </StackPanel>
-                            </Button>
-                        <Button x:Name="ExportScan" Padding="16,9" Content="{ui:Tr 'Export full scan to CSV…'}" Click="ExportScan_Click" Visibility="Collapsed"
-                                ToolTip="{ui:Tr 'Save every file and folder in all scanned locations, regardless of the view or filters.'}" />
-                    </WrapPanel>
+    <DockPanel>
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <DockPanel>
+                <Button x:Name="ExploreBtn" Style="{StaticResource Primary}" DockPanel.Dock="Right" Content="{ui:Tr 'Show in Explore'}" Click="OpenExplore_Click" VerticalAlignment="Center" Margin="10,0,0,0"
+                        ToolTip="{ui:Tr 'See which folders use the most space.'}" ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="ScanAll" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Scan This PC'}" Click="ScanAll_Click" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <c:ChosenCard x:Name="Chosen" Margin="0,0,12,0" />
+            </DockPanel>
+        </Border>
+
+        <Grid>
+            <!-- before the first scan: the drives side by side, filled as far as they are used -->
+            <ScrollViewer x:Name="First" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" SizeChanged="First_SizeChanged">
+                <StackPanel Margin="14,14,14,14">
+                    <TextBlock Text="{ui:Tr 'See what uses space on your drives.'}" FontSize="25" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,16" />
+                    <c:FillPanel x:Name="Tiles" ShareRow="True" MaxItemWidth="720" Gap="14" />
+                    <TextBlock x:Name="FirstGroupsHead" Text="{ui:Tr 'Recent scan groups'}" Style="{StaticResource H2}" Margin="0,22,0,10" />
+                    <c:FillPanel x:Name="FirstGroups" MinItemWidth="380" MaxItemWidth="720" Gap="14" />
                 </StackPanel>
-            </Border>
+            </ScrollViewer>
 
-            <!-- what the current scan found, as a picture -->
-            <Border x:Name="UsageCard" Style="{StaticResource Card}" Padding="{DynamicResource UsagePadding}" Visibility="Collapsed">
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock x:Name="UsageTitle" Style="{StaticResource H3}" VerticalAlignment="Center" />
-                            <TextBlock x:Name="UsageTotal" Style="{StaticResource Caption}" Margin="10,1,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Style="{StaticResource Primary}" Content="{ui:Tr 'Explore'}" Click="OpenExplore_Click" />
-                    </Grid>
-                    <Border Height="18" CornerRadius="{DynamicResource Radius9}" Margin="0,14,0,0" ClipToBounds="True" Background="{DynamicResource Track}">
-                        <Grid x:Name="UsageBar" />
-                    </Border>
-                    <WrapPanel x:Name="UsageLegend" Margin="0,12,0,-6" />
-                </StackPanel>
-            </Border>
-
-            <StackPanel>
-                <TextBlock Text="{ui:Tr 'Drives'}" Style="{StaticResource H2}" Margin="2,10,0,12" />
-            <!-- the cards of each kind fill their rows, in the same columns: a card under another has its edges -->
-                <c:FillPanel x:Name="DriveCards" MinItemWidth="318" Gap="16" />
-            </StackPanel>
-
-            <!-- Linux distros (WSL), when there are any: what each takes on the Windows drive, and a way to look inside -->
-            <StackPanel x:Name="LinuxSection" Visibility="Collapsed">
-                <TextBlock Text="{ui:Tr 'Linux (WSL)'}" Style="{StaticResource H2}" Margin="2,10,0,12" />
-                <c:FillPanel x:Name="LinuxCards" MinItemWidth="318" Gap="16" Margin="0,0,0,16" Grid.IsSharedSizeScope="True" />
-            </StackPanel>
-
-            <!-- drives and folders the user scans together, to keep an eye on them as one -->
-            <StackPanel x:Name="SetsSection" Visibility="Collapsed">
-                <TextBlock Text="{ui:Tr 'Recent scan groups'}" Style="{StaticResource H2}" Margin="2,10,0,4" />
-                <TextBlock Text="{ui:Tr 'Open saved results or scan the group again.'}"
-                           Style="{StaticResource Sub}" Margin="2,0,0,12" />
-                <c:FillPanel x:Name="SetCards" MinItemWidth="318" Gap="16" Margin="0,0,0,16" />
-            </StackPanel>
-
-            <!-- left out in the simple view: its short list of tools already says what there is to do -->
-            <StackPanel x:Name="TilesSection">
-                <TextBlock Text="{ui:Tr 'What you can do'}" Style="{StaticResource H2}" Margin="2,10,0,12" />
-                <!-- (each tile keeps room after it: the last one's is given back, so the row ends where the cards do) -->
-                <UniformGrid Columns="5" x:Name="Tiles" Margin="0,0,-14,0" />
-            </StackPanel>
-        </c:SectionGrid>
-    </ScrollViewer>
+            <c:TwoPanes x:Name="Panes" Key="home" Labels="Drives|Charts" Usual="0.4" LeastList="400" SidePlain="True">
+                <c:TwoPanes.List>
+                    <DockPanel>
+                        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                            <c:OneLine />
+                        </c:ListTop>
+                        <c:ListFoot>
+                            <c:OneLine><TextBlock x:Name="Summary" Style="{StaticResource ListFact}" /></c:OneLine>
+                        </c:ListFoot>
+                        <ListBox x:Name="Places" Background="Transparent" BorderThickness="0" Padding="0" SelectionMode="Single" SelectionChanged="Places_SelectionChanged"
+                                 MouseDoubleClick="Places_MouseDoubleClick" KeyDown="Places_KeyDown" ContextMenuOpening="Places_ContextMenuOpening"
+                                 ScrollViewer.CanContentScroll="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled" KeyboardNavigation.TabNavigation="Continue">
+                            <ListBox.ContextMenu>
+                                <ContextMenu />
+                            </ListBox.ContextMenu>
+                        </ListBox>
+                    </DockPanel>
+                </c:TwoPanes.List>
+                <c:TwoPanes.Side>
+                    <DockPanel>
+                        <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
+                        <c:Pane>
+                            <Grid>
+                                <c:MapPane x:Name="Map" Page="home" />
+                                <ContentControl x:Name="NoMap" Focusable="False" />
+                            </Grid>
+                        </c:Pane>
+                    </DockPanel>
+                </c:TwoPanes.Side>
+            </c:TwoPanes>
+        </Grid>
+    </DockPanel>
 </UserControl>

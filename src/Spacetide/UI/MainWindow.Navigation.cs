@@ -1,54 +1,31 @@
-using System.Collections.Generic;
 using System.Windows;
-using Spacetide.UI.Views;
 
 namespace Spacetide.UI
 {
     public partial class MainWindow
     {
-        readonly List<string> _previousPanes = new List<string>();
-
-        void RememberPane(string key)
-        {
-            if (_previousPanes.Count == 64) _previousPanes.RemoveAt(0);
-            _previousPanes.Add(key);
-        }
-
-        (BrowseScope Scope, int Parent, int Previous, bool Shared) FolderNavigation()
-        {
-            var state = AppState.I;
-            var tree = state.Tree;
-            if (tree == null) return (null, -1, -1, false);
-            var view = ViewHost.Content;
-            var scope = view switch
-            {
-                SearchView search => search.LocationScope,
-                LargestFilesView files => files.LocationScope,
-                FileTypesView types => types.LocationScope,
-                _ => null
-            };
-            if (scope == null && !(view is ExploreView or GrowthView or HomeView))
-                return (null, -1, -1, false);
-
-            int folder = scope?.Resolve(tree) ?? state.Folder;
-            if (scope?.UsesOwnFolder != true)
-                return (scope, folder < 0 || folder == state.ExploreRoot ? -1 : tree.Parent[folder], -1, true);
-
-            int parent = folder == state.ExploreRoot || folder == tree.Root ? -1 : tree.Parent[folder];
-            return (scope, parent, scope.Previous(tree), false);
-        }
+        /// <summary>The page shows the open folder: they share one, so the path stays as it is from page to page, and Up, Back and a
+        /// folder of the path lead all of them.</summary>
+        bool ShowsFolder => AppState.I.Tree != null && AppState.ShowsFolder(_current);
 
         internal void UpdateNavigation()
         {
             var state = AppState.I;
-            var folder = FolderNavigation();
-            var live = ViewHost.Content as LiveScanView;
-            bool folderBack = live?.CanGoBack ?? (folder.Previous >= 0 || folder.Shared && state.CanGoBack);
-            BackBtn.IsEnabled = folderBack || _previousPanes.Count > 0;
-            BackBtn.ToolTip = folderBack ? Words.Get("Back to the previous folder (Alt+Left)") : Words.Get("Back to the previous pane (Alt+Left)");
-            UpBtn.IsEnabled = live?.CanGoUp ?? folder.Parent >= 0;
+            bool folder = ShowsFolder;
+            BackBtn.IsEnabled = _sheet != null || state.CanGoBack;
+            BackBtn.ToolTip = state.PageBack == _current ? Words.Get("Back to the previous folder (Alt+Left)") : Words.Get("Back to the previous page (Alt+Left)");
+            ForwardBtn.IsEnabled = state.CanGoForward;
+            UpBtn.IsEnabled = folder && state.ExploreRoot >= 0 && state.ExploreRoot != state.Tree.Root;
 
-            RefreshBtn.IsEnabled = state.Tree != null || state.IsScanning;
+            // what the page shows is what Refresh reads again: its own list or readings, else the scan
+            var overview = InUse as Views.HomeView;
+            bool scan = overview != null || PageLocation.Content != null;
+            string target = overview != null ? overview.LocalTarget : folder ? state.BrowseTarget : state.Tree?.Target;
+            var tool = InUse as IRefreshable;
+            RefreshBtn.IsEnabled = tool?.CanRefresh ?? (scan && (target != null || state.IsScanning));
+            RefreshBtn.ToolTip = Words.Keyed(tool?.RefreshTip) ?? (!scan ? Words.Get("Nothing on this page needs a refresh.") : state.IsScanning ? Words.Get("Stop or restart the scan (F5).")
+                : target == null ? Words.Get("Nothing is scanned yet.")
+                : string.Format(Words.Get("Refresh the scan of {0} (F5)."), Controls.LocationButton.Label(target)) + "\n" + Words.Get("Ctrl+F5 scans everything again."));
         }
 
         void Back_Click(object sender, RoutedEventArgs e) => NavigateBack();
@@ -57,51 +34,63 @@ namespace Spacetide.UI
         protected override void OnPreviewMouseDown(System.Windows.Input.MouseButtonEventArgs e)
         {
             base.OnPreviewMouseDown(e);
-            if (e.ChangedButton != System.Windows.Input.MouseButton.XButton1 || !BackBtn.IsEnabled || BusyOverlay.IsVisible) return;
-            NavigateBack();
+            EndTips();
+            // what floats over the page closes with a click beside it, as menus do; the list of tasks alone stays while there is one in it
+            if (_start?.IsMouseOver == false && !SearchField.IsMouseOver) CloseStart();
+            if (_tasksOpen && !Settings.Current.KeepTasksOpen && TaskSummary.Length == 0 && !TasksPane.IsMouseOver && !StatusBar.IsMouseOver) CloseTasks();
+            if (BusyOverlay.IsVisible) return;
+            if (e.ChangedButton == System.Windows.Input.MouseButton.XButton1 && BackBtn.IsEnabled) NavigateBack();
+            else if (e.ChangedButton == System.Windows.Input.MouseButton.XButton2 && ForwardBtn.IsEnabled) NavigateForward();
+            else return;
             e.Handled = true;
         }
 
         void NavigateBack()
         {
-            var state = AppState.I;
-            var folder = FolderNavigation();
-            if (ViewHost.Content is LiveScanView live && live.CanGoBack) live.Back();
-            else if (folder.Previous >= 0) folder.Scope.GoBack(state.Tree, folder.Previous);
-            else if (folder.Shared && state.CanGoBack) state.GoBack();
-            else if (_previousPanes.Count > 0)
-            {
-                int last = _previousPanes.Count - 1;
-                string pane = _previousPanes[last];
-                _previousPanes.RemoveAt(last);
-                ShowView(pane, rememberPane: false);
-                return;
-            }
-            if (folder.Scope != null) ((IActivatable)ViewHost.Content).Activated();
-            UpdateNavigation();
+            if (_sheet != null) CloseSheet();   // (from a log to the page under it)
+            else ShowPlace(AppState.I.GoBack());
+        }
+
+        void Forward_Click(object sender, RoutedEventArgs e) => NavigateForward();
+
+        /// <summary>Back can be taken back until one goes another way: another folder, or another page.</summary>
+        void NavigateForward() => ShowPlace(AppState.I.GoForward());
+
+        void ShowPlace(string page)
+        {
+            if (page != null && page != _current) ShowView(page, rememberPane: false);
+            else UpdateNavigation();
         }
 
         void Up_Click(object sender, RoutedEventArgs e) => NavigateUp();
 
         void NavigateUp()
         {
-            if (ViewHost.Content is LiveScanView live)
-            {
-                live.GoUp();
-                return;
-            }
-            var folder = FolderNavigation();
-            if (folder.Parent < 0) return;
-            if (!folder.Shared) ((IFolderTarget)ViewHost.Content).SetFolder(folder.Parent);
-            else
-            {
-                var state = AppState.I;
-                state.GoUp();
-                state.Select(state.Folder);
-                if (folder.Scope != null) ((IActivatable)ViewHost.Content).Activated();
-            }
+            if (!ShowsFolder) return;
+            AppState.I.GoUp();
         }
 
-        void Refresh_Click(object sender, RoutedEventArgs e) => Rescan();
+        void Refresh_Click(object sender, RoutedEventArgs e)
+        {
+            if (InUse is IRefreshable tool) { if (tool.CanRefresh) tool.Refresh(); }
+            else RefreshScan(full: false);
+        }
+
+        // Overview always describes this PC, even when the open scan covers just one folder.
+        internal async void RefreshScan(bool full)
+        {
+            if (InUse is Views.HomeView home && !AppState.I.IsScanning && !_refreshing)
+            {
+                string target = home.LocalTarget;
+                if (target == null) return;
+                if (!string.Equals(AppState.I.Tree?.Target, target, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    if (full) await StartScanAsync(target, forceFull: true, resultView: "home");
+                    else ScanOverview(target);
+                    return;
+                }
+            }
+            Rescan(full);
+        }
     }
 }

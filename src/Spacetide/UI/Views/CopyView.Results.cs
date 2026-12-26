@@ -1,8 +1,12 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Spacetide.Core;
+using Spacetide.Core.Organize;
 using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
@@ -12,17 +16,33 @@ namespace Spacetide.UI.Views
         // An explicit Move is its own batch. Never silently move things that were waiting to be copied.
         internal bool OpenMove(FileTree tree, IList<int> nodes)
         {
-            if (_adding || _stop != null) { _main.Toast(Words.Get("Wait for Copy / Move to finish before adding more.")); return false; }
+            if (Busy()) return false;
             int version = tree.Version;
-            if (Picked.Total > 0 && !Dialogs.Confirm(_main, Words.Get("Start a new move?"),
-                $"Replace the {Picked.Total:N0} items on the Copy / Move list with these files? This only changes the list.",
-                Words.Get("Replace list"), review: true)) return false;
+            if (!NewMove()) return false;
             if (tree != AppState.I.Tree || tree.Version != version)
             {
                 _main.Toast(Words.Get("The scan changed. Select the files again."));
                 return false;
             }
-            Picked.Results = null;
+            Picked.Scanned = new ScanFiles(tree, nodes, _queue);
+            Picked.Refresh();
+            return true;
+        }
+
+        bool Busy()
+        {
+            bool busy = _adding || _stop != null;
+            if (busy) _main.Toast(Words.Get("Wait for Copy / Move to finish before adding more."));
+            return busy;
+        }
+
+        // An empty list, and every choice of a move as it starts out; false when what is listed is to stay.
+        bool NewMove()
+        {
+            if (Picked.Total > 0 && !Dialogs.Confirm(_main, Words.Get("Start a new move?"),
+                string.Format(Words.Get("Replace the Copy / Move list ({0}) with these files? This only changes the list."), ToolList.Count(Picked.Total, "item", "items")),
+                Words.Get("Replace list"), review: true)) return false;
+            Picked.Scanned = null;
             _queue.Clear();
             Picked.ResetFilters();
             To.Clear();
@@ -30,19 +50,58 @@ namespace Spacetide.UI.Views
             SortInto.Choices[0].IsChecked = true;
             InPlace.IsChecked = KeepFolders.IsChecked = false;
             MoveClash.Choices[1].IsChecked = true;
-            Picked.Results = new ScanFiles(tree, nodes, _queue);
-            Picked.Refresh();
             return true;
         }
 
-        // The ranking belongs to the results page. Keep its integers, resolve paths only as rows come
-        // into view or the move reads its next group. Negative keys refer to items added afterwards.
-        sealed class ScanFiles : QueueList.IResults
+        /// <summary>Lists the files of a folder (or several, as a set of locations), to be sorted into subfolders where they are.
+        /// The folders inside it can be added, whose files are then sorted in the same way.</summary>
+        internal async void SortFolder(string folder)
+        {
+            if (Busy()) return;
+            _adding = true;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            List<Item> files = null;
+            var inside = new List<string>();
+            string problem = null;
+            try
+            {
+                using var loading = Loading.Begin(this, Words.Get("Listing source files"), delayBar: true);
+                await Task.Run(() =>
+                {
+                    string[] parts = ScanSet.Parts(folder);
+                    files = Organizer.FilesIn(parts, false, new NameSearch.Query(""), int.MaxValue, out _, CancellationToken.None,
+                        (path, e) => new Item(path, false, e.Size, modified: e.Modified), inside);
+                });
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { problem = ex.Message; }
+            finally { _adding = false; }
+            if (_main.IsClosed) return;
+            if (problem != null)
+            {
+                Dialogs.Info(_main, Words.Get("Move and sort files"), string.Format(Words.Get("Could not list it: {0}"), CopyStatus.Reason(problem)));
+                return;
+            }
+            if (!NewMove()) return;
+            InPlace.IsChecked = true;
+            _adding = true;
+            var rules = IgnoredPaths.Current;
+            try { await Picked.Grow(files, () => { foreach (var file in files) Add(file); }, watch, findFirst: false); }
+            finally { FinishAdding(rules); }
+            if (_main.IsClosed) return;
+            if (inside.Count > 0)
+                Picked.Missing.Show(string.Format(Words.Get(inside.Count == 1 ? "{0} subfolder is not listed" : "{0} subfolders are not listed"), inside.Count.ToString("N0")),
+                    new List<(string, bool, string)>(), 0, Words.Get("Add to the list"), () => _ = AddPaths(inside.ToArray()));
+            else if (files.Count == 0) _main.Toast(Words.Get("No files found."));
+        }
+
+        // The ranking belongs to the results page. Keep its integers, resolve paths only as rows come into view or the move
+        // reads its next group.  What was added by path afterwards comes after them.
+        sealed class ScanFiles : QueueList.Results
         {
             internal readonly FileTree Tree;
             readonly int _version;
             readonly Dictionary<string, Item> _added;
-            readonly Dictionary<int, Item> _visible = new Dictionary<int, Item>();
+            Item[] _more = Array.Empty<Item>();
             List<int> _nodes;
             BitArray _included;
 
@@ -54,11 +113,41 @@ namespace Spacetide.UI.Views
                 _added = added;
             }
 
-            public int Count => _nodes.Count;
+            internal override int Count => _nodes.Count + _more.Length;
+            internal override bool Empty => _nodes.Count == 0;
+            internal override int FromScan => _nodes.Count;
+            internal override PickedItems Now()
+            {
+                _more = _added.Values.ToArray();
+                return (PickedItems)MemberwiseClone();   // (its lists are replaced, never changed)
+            }
+
+            /// <summary>The file of the scan behind a number; -1 for what was added by path.</summary>
+            internal int Node(int i) => i < _nodes.Count ? _nodes[i] : -1;
+            Item More(int i) => _more[i - _nodes.Count];
+
+            internal override IPickedItem this[int i]
+            {
+                get
+                {
+                    int node = Node(i);
+                    return node < 0 ? More(i) : new Item(Tree.GetPath(node), false, Tree.Size[node], modified: Tree.Modified[node]) { Node = node };
+                }
+            }
+            internal override string Path(int i) => Node(i) < 0 ? More(i).Path : Tree.GetPath(Node(i));
+            internal override string Name(int i) => Node(i) < 0 ? More(i).Name : Tree.GetName(Node(i));
+            internal override string Folder(int i) => FileTree.FolderOf(Path(i));
+            internal override bool IsFolder(int i) => Node(i) < 0 && More(i).IsFolder;
+            internal override long Bytes(int i) => Node(i) < 0 ? More(i).Bytes : Tree.Size[Node(i)];
+            internal override long Files(int i) => Node(i) < 0 ? More(i).FileCount : 1;
+            internal override bool Gone(int i) => Node(i) < 0 && More(i).Gone;
+            internal override long Modified(int i) => Node(i) < 0 ? More(i).Modified : Tree.Modified[Node(i)];
+
+            internal override bool SizesUnchanged => Current && Tree.LiveSession == null;
             internal bool Current => _version == Tree.Version;
             internal void Check()
             {
-                if (_version != Tree.Version) throw new System.IO.IOException(Words.Get("The scan changed. Open the matching files again."));
+                if (_version != Tree.Version) throw new IOException(Words.Get("The scan changed. Open the matching files again."));
             }
 
             internal bool ContainsPath(string path)
@@ -81,13 +170,12 @@ namespace Spacetide.UI.Views
                 if (filtered == Tree) return;
                 _nodes = _nodes.Where(n => filtered.Has(n, NodeFlags.Exists)).ToList();
                 _included = null;
-                _visible.Clear();
             }
 
-            public void Remove(IList selected)
+            internal override void Remove(IEnumerable<IPickedItem> items)
             {
                 var removed = new BitArray(Tree.Count);
-                foreach (Item item in selected)
+                foreach (Item item in items)
                     if (item.Node < 0) _added.Remove(item.Path);
                     else removed[item.Node] = true;
                 Remove(removed);
@@ -95,87 +183,9 @@ namespace Spacetide.UI.Views
 
             internal void Remove(BitArray removed)
             {
-                var kept = new List<int>();
-                foreach (int n in _nodes)
-                    if (!removed[n]) kept.Add(n);
-                _nodes = kept;
+                _nodes = _nodes.Where(n => !removed[n]).ToList();
                 _included = null;
-                _visible.Clear();
             }
-
-            internal Item Row(int node)
-            {
-                if (!_visible.TryGetValue(node, out var row))
-                    _visible[node] = row = new Item(Tree.GetPath(node), false, Tree.Size[node]) { Node = node };
-                return row;
-            }
-
-            public IList Filter(QueueFilters filters, HeaderSort sort, out int folders, out long bytes, out bool unknown)
-            {
-                var added = _added.Values.ToArray();
-                IEnumerable<int> keys = added.Length == 0 ? _nodes : _nodes.Concat(Enumerable.Range(0, added.Length).Select(i => ~i));
-                string Name(int n) => n < 0 ? added[~n].Name : Tree.GetName(n);
-                long Size(int n) => n < 0 ? added[~n].Bytes : Tree.Size[n];
-                var shown = filters.Apply(keys, sort, Name, Size);
-                folders = 0;
-                bytes = 0;
-                unknown = false;
-                foreach (int n in shown)
-                {
-                    if (n < 0 && added[~n].IsFolder) folders++;
-                    long size = Size(n);
-                    if (size < 0) unknown = true;
-                    else bytes += size;
-                }
-                return new ScanRows(this, shown, added);
-            }
-        }
-
-        sealed class ScanRows : IList
-        {
-            readonly ScanFiles _files;
-            readonly List<int> _nodes;
-            readonly Item[] _added;
-
-            internal ScanRows(ScanFiles files, List<int> nodes, Item[] added)
-            {
-                _files = files;
-                _nodes = nodes;
-                _added = added;
-            }
-
-            public int Count => _nodes.Count;
-            internal int Node(int index) => _nodes[index];
-            public object this[int index]
-            {
-                get => Node(index) < 0 ? _added[~Node(index)] : _files.Row(Node(index));
-                set => throw new NotSupportedException();
-            }
-            public int IndexOf(object value)
-            {
-                if (value is not Item item) return -1;
-                if (item.Node >= 0) return _nodes.IndexOf(item.Node);
-                int at = Array.IndexOf(_added, item);
-                return at < 0 ? -1 : _nodes.IndexOf(~at);
-            }
-            public bool Contains(object value) => IndexOf(value) >= 0;
-            public IEnumerator GetEnumerator()
-            {
-                for (int i = 0; i < Count; i++) yield return this[i];
-            }
-            public void CopyTo(Array array, int index)
-            {
-                for (int i = 0; i < Count; i++) array.SetValue(this[i], index + i);
-            }
-            public bool IsFixedSize => true;
-            public bool IsReadOnly => true;
-            public bool IsSynchronized => false;
-            public object SyncRoot => this;
-            public int Add(object value) => throw new NotSupportedException();
-            public void Clear() => throw new NotSupportedException();
-            public void Insert(int index, object value) => throw new NotSupportedException();
-            public void Remove(object value) => throw new NotSupportedException();
-            public void RemoveAt(int index) => throw new NotSupportedException();
         }
     }
 }

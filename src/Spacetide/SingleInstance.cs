@@ -22,25 +22,34 @@ namespace Spacetide
         {
             using var user = WindowsIdentity.GetCurrent();
             _name = @"Local\Spacetide.Window." + user.User.Value;
+            // a copy with a data folder of its own (SPACETIDE_DATA) opens beside the SpaceTide in use, not in its window
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA")))
+                _name += "." + AppData.Dir.ToUpperInvariant().GetHashCode().ToString("X8");
         }
 
+        /// <summary>The claim belongs to the thread that makes it.  A program that was ended while a drive does not answer is kept
+        /// by Windows until it does, with all it has open: its thread is gone, and so is its claim.</summary>
         internal static Mutex TryClaim(string name)
         {
             try
             {
-                var mutex = new Mutex(false, name, out bool first);
+                var mutex = new Mutex(true, name, out bool first);
                 if (first) return mutex;
+                try { if (mutex.WaitOne(0)) mutex.ReleaseMutex(); }   // (an older version runs, which only has it open)
+                catch (AbandonedMutexException) { return mutex; }
                 mutex.Dispose();
             }
             catch (UnauthorizedAccessException) { } // An elevated owner can deny write access to its mutex.
             return null;
         }
 
+        internal bool Claim() => (_lifetime ??= TryClaim(_name)) != null;
+
         // Only the elected process creates a window or tray icon. Windows drops its claim even after a crash.
-        internal bool StartOrActivate(string[] args, bool tray)
+        internal bool StartOrActivate(string[] args, bool tray, string explorerItem = null)
         {
             var wait = Stopwatch.StartNew();
-            while ((_lifetime = TryClaim(_name)) == null)
+            while (!Claim())
             {
                 if (tray) return false;
                 var window = FindWindowEx(MessageOnly, IntPtr.Zero, null, _name);
@@ -48,12 +57,12 @@ namespace Spacetide
                 {
                     GetWindowThreadProcessId(window, out int pid);
                     AllowSetForegroundWindow(pid);
-                    string scan = MainWindow.ScanArgument(args);
+                    string scan = explorerItem ?? MainWindow.ScanArgument(args);
                     if (string.IsNullOrEmpty(scan))
                     {
                         if (PostMessage(window, ShowWindow, IntPtr.Zero, IntPtr.Zero)) return false;
                     }
-                    else if (ForwardScan(window, scan, args)) return false;
+                    else if (ForwardScan(window, scan, args, explorerItem != null)) return false;
                 }
                 if (wait.Elapsed > TimeSpan.FromSeconds(30))
                     throw new TimeoutException("SpaceTide is already starting. Try opening it again in a moment.");
@@ -62,12 +71,12 @@ namespace Spacetide
             return true;
         }
 
-        static bool ForwardScan(IntPtr window, string scan, string[] args)
+        static bool ForwardScan(IntPtr window, string scan, string[] args, bool item)
         {
             // Resolve relative folders in the launching process's working directory.
-            string target = ScanSet.Canonical(scan);
+            string target = item ? scan : ScanSet.Canonical(scan);
             if (target.Length == 0) throw new ArgumentException("The scan location is invalid.");
-            var data = new ScanData { Bytes = target.Length * 2, Path = target };
+            var data = new ScanData { Tag = item ? ItemTag : IntPtr.Zero, Bytes = target.Length * 2, Path = target };
             var sent = SendMessageTimeout(window, CopyData, IntPtr.Zero, ref data, 2, 5000, out var accepted);
             if (sent != IntPtr.Zero) return accepted != IntPtr.Zero;
             int error = Marshal.GetLastWin32Error();
@@ -77,7 +86,7 @@ namespace Spacetide
                 // Windows blocks paths sent to an elevated window. Only the plain show message crosses that boundary.
                 PostMessage(window, ShowWindow, IntPtr.Zero, IntPtr.Zero);
                 if (!Array.Exists(args, a => a.Equals("--no-elevate", StringComparison.OrdinalIgnoreCase)) &&
-                    !Elevation.IsAdministrator && Elevation.RelaunchElevated("--scan " + MainWindow.QuoteArg(target))) return true;
+                    !Elevation.IsAdministrator && Elevation.RelaunchElevated((item ? ShellIntegration.FileArg + " " : "--scan ") + MainWindow.QuoteArg(target))) return true;
                 throw new InvalidOperationException("Open the folder from the running SpaceTide window to scan it.");
             }
             throw new InvalidOperationException("The running SpaceTide window could not accept the scan. Try again when it responds.");
@@ -90,6 +99,7 @@ namespace Spacetide
             ChangeWindowMessageFilterEx(_receiver.Handle, ShowWindow, 1, IntPtr.Zero);
         }
 
+        static readonly IntPtr ItemTag = new IntPtr(0x535449);
         IntPtr Receive(IntPtr window, int message, IntPtr sender, IntPtr data, ref bool handled)
         {
             if (message != ShowWindow && message != CopyData) return IntPtr.Zero;
@@ -103,6 +113,14 @@ namespace Spacetide
                 if (scan.Path == IntPtr.Zero || scan.Bytes <= 0 || scan.Bytes > 65534 || (scan.Bytes & 1) != 0) return IntPtr.Zero;
                 target = Marshal.PtrToStringUni(scan.Path, scan.Bytes / 2);
                 if (target.IndexOf('\0') >= 0) return IntPtr.Zero;
+                if (scan.Tag == ItemTag)
+                {
+                    string item = ShellIntegration.TransferPath(target);
+                    if (item == null) return IntPtr.Zero;
+                    _receiver.Dispatcher.BeginInvoke(new Action(() => BackgroundTasks.ShowMain(explorerItem: item)));
+                    return new IntPtr(1);
+                }
+                if (scan.Tag != IntPtr.Zero) return IntPtr.Zero;
             }
             _receiver.Dispatcher.BeginInvoke(new Action(() => BackgroundTasks.ShowMain(scanTarget: target)));
             return new IntPtr(1);

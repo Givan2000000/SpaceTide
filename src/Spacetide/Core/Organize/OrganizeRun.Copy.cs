@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -39,7 +40,8 @@ namespace Spacetide.Core.Organize
         /// <summary>Copies to a temporary name next to the target, compares, renames, then removes the original.  Returns
         /// null when all of that worked, or a note when the copy is in place but the original could not be removed.</summary>
         static string CopyAcross(Step st, Progress progress, CopyStaging staging, CancellationToken ct,
-            Action prepareFolders, Action<Organizer.BY_HANDLE_FILE_INFORMATION> record, out string error)
+            Action prepareFolders, Action<Organizer.BY_HANDLE_FILE_INFORMATION> record, out string error,
+            Func<SafeFileHandle, Organizer.BY_HANDLE_FILE_INFORMATION, bool> guard = null)
         {
             error = null;
             ct.ThrowIfCancellationRequested();
@@ -60,13 +62,13 @@ namespace Spacetide.Core.Organize
                 return null;
             }
             const uint systemFile = Native.FILE_ATTRIBUTE_HIDDEN | Native.FILE_ATTRIBUTE_SYSTEM;
-            if ((info.Attributes & systemFile) == systemFile)
+            if (guard == null && (info.Attributes & systemFile) == systemFile)   // (Undo puts one back that Copy / Move moved)
             {
                 error = "it is now a hidden system file";
                 return null;
             }
             long size = ((long)info.SizeHigh << 32) | info.SizeLow;
-            if (size != st.From.Size || st.From.FileId != 0 && st.From.FileId != (((long)info.IndexHigh << 32) | info.IndexLow) ||
+            if (guard != null && !guard(original, info) || size != st.From.Size || st.From.FileId != 0 && st.From.FileId != (((long)info.IndexHigh << 32) | info.IndexLow) ||
                 st.From.Created > 0 && st.From.Created != info.CreationTime || st.From.Modified > 0 && info.LastWriteTime != st.From.Modified)
             {
                 error = "the original changed since the preview";
@@ -154,16 +156,32 @@ namespace Spacetide.Core.Organize
                     error = "the copy could not be given its name: " + Message(Marshal.GetLastWin32Error());
                     return null;
                 }
-                // a name another file just left can hand its creation time to the next file that takes it (see
-                // RenameRun.KeepCreated): the copy gets the original's again, the one its undo record holds
-                if (Organizer.GetFileInformationByHandle(copy, out var named) && named.CreationTime != copied.CreationTime)
-                    SetFileTime(copy, ref info.CreationTime, IntPtr.Zero, ref info.LastWriteTime);
+                if (Organizer.GetFileInformationByHandle(copy, out var named))
+                {
+                    // a name another file just left can hand its creation time to the next file that takes it (see
+                    // RenameRun.KeepCreated): the copy gets the original's again, the one its undo record holds
+                    if (named.CreationTime != copied.CreationTime)
+                        SetFileTime(copy, ref info.CreationTime, IntPtr.Zero, ref info.LastWriteTime);
+                    // on FAT and exFAT its id changed with its folder: Undo knows it by the one it has now
+                    copied.IndexHigh = named.IndexHigh;
+                    copied.IndexLow = named.IndexLow;
+                }
                 published = true;
 #if TESTS
                 BeforeCopyRecordForTests?.Invoke();
 #endif
-                record?.Invoke(copied);
-                if (ScannedDelete.Unlink(original, (FileAttributes)info.Attributes, out string reason)) return null;
+                try { record?.Invoke(copied); }
+                catch (UndoLog.NotWritten)
+                {
+                    ScannedDelete.Unlink(copy, (FileAttributes)copied.Attributes, out _);   // the original is still there
+                    throw;
+                }
+                string reason;
+#if TESTS
+                if (RetainCopyForTests) reason = "simulated removal failure";
+                else
+#endif
+                if (ScannedDelete.Unlink(original, (FileAttributes)info.Attributes, out reason)) return null;
                 return "copied, but the original could not be removed (" + reason + ") - both are there";
             }
             finally
@@ -227,7 +245,7 @@ namespace Spacetide.Core.Organize
         /// note - as a copy Windows itself makes there does; every browser download has one.  Any other stream such a
         /// copy lacks is data of the file's own: <paramref name="lost"/> names it, and the copy does not count.</para>
         /// </summary>
-        internal static bool SameContents(string source, string copy, CancellationToken ct, bool streamsOnly, bool dropMarks, out string lost)
+        internal static bool SameContents(string source, string copy, CancellationToken ct, bool streamsOnly, bool dropMarks, out string lost, DuplicateFinder.CopyVerifier held = null)
         {
             lost = null;
             ct.ThrowIfCancellationRequested();
@@ -246,6 +264,11 @@ namespace Spacetide.Core.Organize
                 {
                     if (data.Name == "::$DATA") continue;
                     ct.ThrowIfCancellationRequested();
+                    if (held != null)
+                    {
+                        if (!held.CompareStream(source + data.Name, copy + data.Name, data.Size, ct)) return false;
+                        continue;
+                    }
                     using var a = ReadStream(source + data.Name);
                     using var b = ReadStream(copy + data.Name);
                     if (b == null && a != null && dropMarks && !HoldsStreams(copy))
@@ -294,6 +317,56 @@ namespace Spacetide.Core.Organize
             var root = new System.Text.StringBuilder(1024);
             if (!Native.GetVolumePathNameW(path, root, root.Capacity)) return true;
             return !Native.GetVolumeInformationW(root.ToString(), null, 0, out _, out _, out uint flags, null, 0) || (flags & FILE_NAMED_STREAMS) != 0;
+        }
+
+        // CopyFileEx opens files by name. Hold the source and each named stream against
+        // replacement or writes for the duration of that copy, including verification.
+        internal sealed class CopySource : IDisposable
+        {
+            readonly List<SafeFileHandle> _held = new List<SafeFileHandle>();
+            internal IntPtr Handle => _held[0].DangerousGetHandle();
+
+            void Hold(string path)
+            {
+                var handle = Native.CreateFileW(path, Native.FILE_READ_DATA, Native.FILE_SHARE_READ, IntPtr.Zero,
+                    Native.OPEN_EXISTING, 0, IntPtr.Zero);
+                if (handle.IsInvalid)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    handle.Dispose();
+                    throw new Win32Exception(error);
+                }
+                _held.Add(handle);
+            }
+
+            internal void Open(string path, bool namedStreams)
+            {
+                Hold(path);
+                if (!namedStreams) return;
+                IntPtr streams = FindFirstStreamW(path, 0, out var data, 0);
+                if (streams == new IntPtr(-1))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == ErrorHandleEof || error == ErrorInvalidParameter) return;
+                    throw new Win32Exception(error);
+                }
+                try
+                {
+                    do
+                    {
+                        if (data.Name != "::$DATA") Hold(path + data.Name);
+                    }
+                    while (FindNextStreamW(streams, out data));
+                    int error = Marshal.GetLastWin32Error();
+                    if (error != ErrorHandleEof) throw new Win32Exception(error);
+                }
+                finally { FindClose(streams); }
+            }
+
+            public void Dispose()
+            {
+                foreach (var handle in _held) handle.Dispose();
+            }
         }
 
         static FileStream ReadStream(string path)

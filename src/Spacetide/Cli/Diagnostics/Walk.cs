@@ -1,0 +1,234 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Spacetide.Cli
+{
+    /// <summary>
+    /// --walk &lt;folder&gt;: the program as it is, for a tester on a desktop nobody sees.  Clicks, keys and the wheel come as window
+    /// messages from another program; Windows only counts those of real devices, so where the pointer is and what is held
+    /// down is taken from the messages.  A file &lt;name&gt;.want in the folder asks for a picture of all its windows, &lt;name&gt;.png; end.want ends it.
+    /// It starts no other program: one would open on the screen of whoever is at the PC, or fail there with an error box of
+    /// Windows.  What it would have started is a line in held.log.
+    /// </summary>
+    static class Walk
+    {
+        [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+        [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+        [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Spot at);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+        [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr window);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+        [DllImport("kernel32.dll")] static extern bool VirtualProtect(IntPtr at, UIntPtr bytes, uint protect, out uint was);
+        [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+
+        delegate int CursorPosition(IntPtr at);
+        static readonly CursorPosition Answer = at => { Marshal.WriteInt32(at, _at.X); Marshal.WriteInt32(at, 4, _at.Y); return 1; };
+        static Spot _at;
+        static DispatcherTimer _timer;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string name);
+        [DllImport("kernel32.dll")] static extern void SetLastError(int error);
+        delegate int OpenAny(IntPtr info);
+        delegate int StartAny(IntPtr program, IntPtr command, IntPtr a, IntPtr b, int inherit, uint flags, IntPtr variables, IntPtr folder, IntPtr startup, IntPtr made);
+        static string _held;
+        static void Note(string what) { try { File.AppendAllText(_held, what + Environment.NewLine); } catch (IOException) { } }
+        // (SHELLEXECUTEINFO: the verb at 24, the file at 32, its arguments at 40; it says that it was opened)
+        static readonly OpenAny Opened = info =>
+        {
+            string Text(int at) => Marshal.PtrToStringUni(Marshal.ReadIntPtr(info, at));
+            Note("open: " + string.Join(" ", new[] { Text(24), Text(32), Text(40) }.Where(part => !string.IsNullOrEmpty(part))));
+            return 1;
+        };
+        static readonly StartAny Started = (program, command, a, b, inherit, flags, variables, folder, startup, made) =>
+        {
+            Note("start: " + (Marshal.PtrToStringUni(command) ?? Marshal.PtrToStringUni(program)));
+            SetLastError(5);
+            return 0;
+        };
+
+        static void Instead(string module, string function, Delegate answer)
+        {
+            var jump = new byte[] { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 };
+            BitConverter.GetBytes(Marshal.GetFunctionPointerForDelegate(answer).ToInt64()).CopyTo(jump, 2);
+            Instead(module, function, jump);
+        }
+
+        static void Instead(string module, string function, byte[] code)
+        {
+            IntPtr real = GetProcAddress(LoadLibrary(module), function);
+            if (!VirtualProtect(real, (UIntPtr)code.Length, 0x40, out uint was)) throw new InvalidOperationException(function + " could not be held");
+            Marshal.Copy(code, 0, real, code.Length);
+            VirtualProtect(real, (UIntPtr)code.Length, was, out _);
+        }
+
+        /// <summary>The pointer is where it was last seen: Windows says nothing of it on a desktop that is not on the screen, and no menu can be used without.</summary>
+        internal static void PointerAnswers()
+        {
+            Instead("user32.dll", "GetCursorPos", Answer);
+            Instead("user32.dll", "GetAsyncKeyState", Pressed);
+            Instead("user32.dll", "GetMessagePos", Sent);
+        }
+
+        delegate int SentFrom();
+        static Spot _sent;   // where the pointer was with the last message read
+        static readonly SentFrom Sent = () => (_sent.X & 0xFFFF) | (_sent.Y << 16);
+        delegate short KeyDown(int key);
+        static int _pressed = -1;   // (as the messages say, unless a check says it)
+        static readonly KeyDown Pressed = key => (short)((key == 1 && _pressed >= 0 ? _pressed == 1 : key < 256 && Keys[key & 255] >= 0x80) ? -0x8000 : 0);
+        static byte[] Keys { get { var keys = new byte[256]; GetKeyboardState(keys); return keys; } }
+
+        /// <summary>For a check of quick hands: where the pointer is by now and whether the button is held, whatever messages still wait to be read.</summary>
+        internal static void Now(Point screen, bool held)
+        {
+            _ahead = true;
+            _at = new Spot { X = (int)Math.Round(screen.X), Y = (int)Math.Round(screen.Y) };
+            _pressed = held ? 1 : 0;
+        }
+        static bool _ahead;
+
+        /// <summary>Only the keys of the messages sent here count: on the screen in use, Windows also tells of the Shift and Ctrl the person
+        /// holds in another window.</summary>
+        internal static void KeysOfMessages() => Instead("user32.dll", "GetKeyState", Sender);
+        static readonly byte[] SentKeys = new byte[256];
+        static readonly KeyDown Sender = key => (short)(SentKeys[key & 255] >= 0x80 ? -0x8000 : 0);
+
+        /// <summary>... and what is held down, for a film (Film).</summary>
+        internal static void PointerOfMessages()
+        {
+            PointerAnswers();
+            ComponentDispatcher.ThreadFilterMessage += Read;
+        }
+
+        // Windows names no window in front on a desktop that is not on the screen: it is the one in use here, until "away.want" says that the
+        // person went to another program ("front.want": they are back).
+        delegate IntPtr FrontWindow();
+        static bool _away;
+        static readonly FrontWindow Front = () => _away ? IntPtr.Zero : GetActiveWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+        static void Leave(bool away)
+        {
+            _away = away;
+            foreach (Window w in Application.Current.Windows.Cast<Window>().Where(w => w.IsVisible && (away ? w.IsActive : w == Application.Current.MainWindow)).ToList())
+            {
+                IntPtr handle = new WindowInteropHelper(w).Handle;
+                SendMessage(handle, 0x001C, (IntPtr)(away ? 0 : 1), IntPtr.Zero);   // WM_ACTIVATEAPP, then WM_ACTIVATE
+                SendMessage(handle, 0x0006, (IntPtr)(away ? 0 : 1), IntPtr.Zero);
+            }
+        }
+
+        public static void Begin(string folder)
+        {
+            Instead("user32.dll", "GetForegroundWindow", Front);
+            _held = Path.Combine(folder, "held.log");
+            PointerAnswers();
+            Instead("shell32.dll", "ShellExecuteExW", Opened);
+            // The person's clipboard and pointer are left alone: what would be put on the one, or hang from the other, is noted.
+            void Held(string what) => File.AppendAllText(_held, "HELD BACK " + what + Environment.NewLine);
+            UI.FilesOut.Given = (paths, cut) => Held((cut ? "cut: " : "copy: ") + string.Join(" | ", paths));
+            UI.FileDrag.Dragged = (files, movable) => Held((movable ? "drag: " : "drag (to copy only): ") + string.Join(" | ", files.Paths));
+            UI.PasteHere.Started = (order, folder) => Held((order ?? "paste") + " -> " + folder);
+            Core.ShellOps.Picked = paths => Held("File Explorer with these picked: " + string.Join(" | ", paths));
+            Instead("kernel32.dll", "CreateProcessW", Started);
+            // Windows' own error boxes come up on the screen in use whatever desktop the program is on: each counts as read (OK).
+            // (in machine code: they also come while the program ends, when nothing of its own answers any more)
+            Instead("ntdll.dll", "NtRaiseHardError", new byte[] { 0x48, 0x8B, 0x44, 0x24, 0x30, 0x48, 0x85, 0xC0, 0x74, 0x06, 0xC7, 0, 6, 0, 0, 0, 0x31, 0xC0, 0xC3 });
+            ComponentDispatcher.ThreadFilterMessage += Read;
+            _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Send, (s, e) => Pictures(folder), Dispatcher.CurrentDispatcher);
+        }
+
+        static void Read(ref MSG m, ref bool handled)
+        {
+            if (m.message >= 0x200 && m.message <= 0x209)   // the pointer and its buttons
+            {
+                int at = unchecked((int)m.lParam.ToInt64());
+                var spot = new Spot { X = (short)at, Y = (short)(at >> 16) };
+                ClientToScreen(m.hwnd, ref spot);
+                _sent = spot;
+                if (!_ahead) _at = spot;
+                if (m.message == 0x201 || m.message == 0x203) Hold(1, true);
+                else if (m.message == 0x202) Hold(1, false);
+                else if (m.message == 0x204 || m.message == 0x206) Hold(2, true);
+                else if (m.message == 0x205) Hold(2, false);
+            }
+            else if (m.message == 0x100 || m.message == 0x104) Hold((int)m.wParam, true);
+            else if (m.message == 0x101 || m.message == 0x105) Hold((int)m.wParam, false);
+        }
+
+        static void Hold(int key, bool down)
+        {
+            var keys = new byte[256];
+            GetKeyboardState(keys);
+            keys[key & 255] = (byte)(down ? 0x80 : 0);
+            int left = key == 0x10 ? 0xA0 : key == 0x11 ? 0xA2 : key == 0x12 ? 0xA4 : 0;   // (Shift, Ctrl, Alt: the left one)
+            if (left != 0) keys[left] = keys[key];
+            SentKeys[key & 255] = keys[key & 255];
+            if (left != 0) SentKeys[left] = keys[left];
+            SetKeyboardState(keys);
+        }
+
+        static void Pictures(string folder)
+        {
+            foreach (string want in Directory.GetFiles(folder, "*.want"))
+            {
+                File.Delete(want);
+                if (Path.GetFileName(want) == "end.want")
+                {
+                    Application.Current.Shutdown();
+                    return;
+                }
+                string name = Path.GetFileNameWithoutExtension(want);
+                if (name == "away" || name == "front")
+                {
+                    Leave(name == "away");
+                    continue;
+                }
+                string file = Path.ChangeExtension(want, ".png");
+                Save(file + ".part");
+                File.Delete(file);
+                File.Move(file + ".part", file);
+            }
+        }
+
+        static void Save(string file)
+        {
+            var sources = PresentationSource.CurrentSources.OfType<HwndSource>().Where(s => s.RootVisual is UIElement { IsVisible: true }).ToDictionary(s => s.Handle);
+            var windows = new List<(HwndSource Source, Rect Area)>();
+            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))   // from the front to the back
+                if (sources.TryGetValue(h, out var source) && GetWindowRect(h, out var box))
+                    windows.Add((source, new Rect(box.Left, box.Top, box.Right - box.Left, box.Bottom - box.Top)));
+            if (windows.Count == 0) { File.WriteAllText(file, ""); return; }
+            var all = windows.Select(w => w.Area).Aggregate(Rect.Union);
+            var drawing = new DrawingVisual();
+            using (var dc = drawing.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.DimGray, null, new Rect(all.Size));
+                foreach (var (source, area) in Enumerable.Reverse(windows))
+                {
+                    var dpi = source.CompositionTarget.TransformToDevice;
+                    var picture = new RenderTargetBitmap((int)area.Width, (int)area.Height, 96 * dpi.M11, 96 * dpi.M22, PixelFormats.Pbgra32);
+                    picture.Render(source.RootVisual);
+                    dc.DrawImage(picture, new Rect(area.X - all.X, area.Y - all.Y, area.Width, area.Height));
+                }
+                dc.DrawEllipse(null, new Pen(Brushes.Magenta, 2), new Point(_at.X - all.X, _at.Y - all.Y), 5, 5);
+            }
+            var whole = new RenderTargetBitmap((int)all.Width, (int)all.Height, 96, 96, PixelFormats.Pbgra32);
+            whole.Render(drawing);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(whole));
+            using var to = File.Create(file);
+            png.Save(to);
+        }
+    }
+}

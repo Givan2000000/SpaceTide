@@ -17,7 +17,6 @@ namespace Spacetide.UI.Views
 {
     internal partial class PermissionReportDialog : UserControl
     {
-        readonly int PageSize = Settings.Current.PageSize(PagedList.Permissions);
         readonly Window _window;
         readonly FileTree _tree;
         readonly int[] _nodes;
@@ -25,7 +24,6 @@ namespace Spacetide.UI.Views
         PermissionReport.MatchesView _matches;
         CancellationTokenSource _read, _lookup, _filter, _export;
         readonly TypingPace _pace = new TypingPace(150);
-        int _page;
         DateTime _readAt;
         bool _clearing;
 
@@ -40,16 +38,20 @@ namespace Spacetide.UI.Views
         {
             var w = Dialogs.NewWindow(owner, Words.Get("Permission report"));
             double scale = MainWindow.UiScale;
+            var screen = MainWindow.RoomOnScreen(owner);
             var view = new PermissionReportDialog(w, tree, nodes);
             w.SizeToContent = SizeToContent.Manual;
             w.ResizeMode = ResizeMode.CanResizeWithGrip;
-            w.Width = Math.Min(1016 * scale, SystemParameters.WorkArea.Width);
-            w.Height = Math.Min(635 * scale, SystemParameters.WorkArea.Height);
+            w.Width = Math.Min(1200 * scale, screen.Width);
+            w.Height = Math.Min(660 * scale, screen.Height);
             w.MinWidth = Math.Min(705 * scale, w.Width);
             w.MinHeight = Math.Min(500 * scale, w.Height);
-            w.Content = Dialogs.Shadowed(new Border { Style = V.StyleOf("Card"), Padding = new Thickness(18),
-                Margin = new Thickness(16), LayoutTransform = new ScaleTransform(scale, scale), Child = view });
-            w.KeyDown += (s, e) => { if (e.Key == Key.Escape) w.Close(); };
+            Dialogs.Card(w, view, panes: true);
+            w.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape) w.Close();
+                else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) view.OwnerSearch.Focus();
+            };
             w.Closed += (s, e) => { view._read?.Cancel(); view._lookup?.Cancel(); view._filter?.Cancel(); view._export?.Cancel(); };
             return view;
         }
@@ -58,26 +60,27 @@ namespace Spacetide.UI.Views
         {
             _window = window; _tree = tree; _nodes = nodes;
             InitializeComponent();
-            Pages.Turn += direction => { _page += direction; ShowPage(); };
+            new GridColumns(Results, "permissions").Add(NameColumn, "name", min: 120).Add(NoteColumn, "rules", min: 90).Fill(NameColumn, NoteColumn);
             PathCopy.Attach<Row>(Results, row => row.Path, ignored: () => Apply(false));
             HeaderHost.Content = Dialogs.Header(window.Title, window.Close);
-            Location.Text = nodes.Length == 1 ? tree.GetPath(nodes[0]) : $"{nodes.Length:N0} selected items";
-            Location.ToolTip = Location.Text;
+            if (nodes.Length == 1) Location.ShowPath(tree.GetPath(nodes[0]));
+            else Location.Show(null, string.Format(Words.Get("{0} selected items"), nodes.Length.ToString("N0")));
             bool folder = nodes.Length == 1 && tree.IsDir(nodes[0]) && !tree.Has(nodes[0], NodeFlags.Junction);
             (folder ? Children : Selected).IsChecked = true;
             ScopePicker.IsEnabled = folder;
             foreach (var choice in ScopePicker.Choices) choice.Checked += (s, e) => Read();
             Account.FilterChanged += (s, e) => Apply(true);
             OwnerSearch.FilterChanged += (s, e) => Apply(true);
+            foreach (var box in new[] { OwnerSearch, Account })
+            {
+                box.Answers = NameSearch.RowFacts.Text;
+                box.LeadsTo(Results, () => _filter != null);
+            }
             foreach (var picker in new[] { Origin, Access, Rights, State })
                 foreach (var choice in picker.Choices) choice.Checked += (s, e) => Apply(false);
         }
 
         static int Index(Picker p) => p.Choices.IndexOf(p.Choices.First(c => c.IsChecked == true));
-        void Filters_Click(object sender, RoutedEventArgs e)
-        {
-            FilterPanel.Visibility = FilterPanel.IsVisible ? Visibility.Collapsed : Visibility.Visible;
-        }
 
         void ResetFilters()
         {
@@ -117,19 +120,19 @@ namespace Spacetide.UI.Views
                 if (total > 0)
                 {
                     string time = reading.Report(done / (double)total);
-                    Status.Text = $"Read {done:N0} of {total:N0}" + (time.Length > 0 ? " · " + time : "");
+                    Status.Text = string.Format(Words.Get("Read {0} of {1}"), done.ToString("N0"), total.ToString("N0")) + (time.Length > 0 ? ", " + time : "");
                 }
             };
             _matches = null; _report = null; Results.ItemsSource = null;
-            Count.Text = ""; Pages.Visibility = Visibility.Collapsed; DetailPane.Visibility = Visibility.Hidden;
-            Status.Text = Words.Get("Reading permissions…"); Message.Text = "";
-            Save.IsEnabled = Inspect.IsEnabled = Pages.IsEnabled = false;
+            DetailPane.Visibility = Visibility.Hidden;
+            Status.Text = Words.Get("Reading permissions…"); Message.Show(false);
+            Save.IsEnabled = Inspect.IsEnabled = false;
             Stop.Visibility = Visibility.Visible;
             timer.Start();
             try
             {
                 bool names = Settings.Current.ResolvePermissionAccounts;
-                var data = await Task.Run(() => PermissionReport.Read(_tree, _nodes, scope, false, progress, current.Token));
+                var data = await Task.Run(() => PermissionReport.Read(_tree, _nodes, scope, false, progress, current.Token, Words.Get));
                 if (current.IsCancellationRequested) return;
                 _report = data;
                 _readAt = DateTime.Now;
@@ -137,7 +140,7 @@ namespace Spacetide.UI.Views
                 if (names) Resolve(data);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!current.IsCancellationRequested) { Status.Text = ""; Message.Text = ex.GetBaseException().Message; } }
+            catch (Exception ex) { if (!current.IsCancellationRequested) { Status.Text = ""; Message.Say(CopyStatus.Reason(ex.GetBaseException().Message)); } }
             finally
             {
                 timer.Stop();
@@ -180,92 +183,111 @@ namespace Spacetide.UI.Views
             if (report == null) return;
             using var current = new CancellationTokenSource();
             _filter = current;
-            int previousPage = preservePosition ? _page : 0;
             int selectedNode = preservePosition && Results.SelectedItem is Row selectedRow ? selectedRow.Node : -1;
-            _matches = null; Save.IsEnabled = Inspect.IsEnabled = Pages.IsEnabled = false;
+            _matches = null; Save.IsEnabled = Inspect.IsEnabled = false;
             var f = new PermissionReport.Filter
             {
-                OwnerFilter = OwnerSearch.ReadFilter(), AccountFilter = Account.ReadFilter(),
+                OwnerFilter = OwnerSearch.ReadQuery(), AccountFilter = Account.ReadQuery(),
                 Owner = OwnerSearch.Text.Trim(), Account = Account.Text.Trim(), Origin = (PermissionReport.Source)Index(Origin),
                 Access = Index(Access) switch { 1 => AceQualifier.AccessAllowed, 2 => AceQualifier.AccessDenied, _ => (AceQualifier?)null },
                 Permission = (PermissionReport.Right)Index(Rights), ProtectedOnly = Index(State) == 1, ErrorsOnly = Index(State) == 2,
             };
-            int active = (f.Owner.Length > 0 ? 1 : 0) + (f.Origin != PermissionReport.Source.All ? 1 : 0)
-                + (f.Access.HasValue ? 1 : 0) + (f.Permission != PermissionReport.Right.Any ? 1 : 0) + (Index(State) != 0 ? 1 : 0);
-            FilterButton.Content = active == 0 ? Words.Get("Filters") : $"Filters ({active})";
+            FilterMenu.Light(Choices.More, Index(Origin) + Index(Access) + Index(Rights) + Index(State) > 0);
             ActiveFilters.Show(ResetFilters, ActiveChoice(Origin), ActiveChoice(Access), ActiveChoice(Rights), ActiveChoice(State),
-                (f.Owner.Length == 0 ? null : "Owner: " + f.Owner, OwnerSearch.Clear, null),
-                (f.Account.Length == 0 ? null : "Account: " + f.Account, Account.Clear, null));
+                (f.Owner.Length == 0 ? null : string.Format(Words.Get("Owner: {0}"), f.Owner), OwnerSearch.Clear, null),
+                (f.Account.Length == 0 ? null : string.Format(Words.Get("Account: {0}"), f.Account), Account.Clear, null));
+            bool Refused()
+            {
+                string problem = f.OwnerFilter.Problem ?? f.AccountFilter.Problem;
+                if (problem == null) return false;
+                Results.ItemsSource = null;
+                Message.Show(true, problem);
+                Count(0);
+                Status.Text = "";
+                return true;
+            }
             try
             {
-                if ((f.OwnerFilter.Problem ?? f.AccountFilter.Problem) is string invalid) throw new FormatException(invalid);
+                if (Refused()) return;
                 if (typing) await _pace.Pause(current.Token);
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 using var filtering = Loading.Begin(this, Words.Get("Filtering permissions"), report: false, delayBar: true);
                 var found = await Task.Run(() => report.Find(f, current.Token), current.Token);
                 _pace.Took(clock.ElapsedMilliseconds, finished: !current.IsCancellationRequested);
                 if (current.IsCancellationRequested) return;
-                if ((f.OwnerFilter.Problem ?? f.AccountFilter.Problem) is string problem) throw new FormatException(problem);
-                _matches = found; _page = Math.Min(previousPage, Math.Max(0, found.Rows.Count - 1) / PageSize);
-                ShowPage();
-                if (selectedNode >= 0 && Results.Items.OfType<Row>().FirstOrDefault(r => r.Node == selectedNode) is Row keep)
-                    Results.SelectedItem = keep;
+                if (Refused()) return;   // (it took too long)
+                _matches = found;
+                ShowRows(selectedNode);
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
                 if (current.IsCancellationRequested) return;
                 Results.ItemsSource = null;
-                Count.Text = "0";
-                Pages.Visibility = Visibility.Collapsed;
-                Message.Text = ex.Message;
+                Message.Say(CopyStatus.Reason(ex.Message));
                 Status.Text = "";
             }
             finally { if (_filter == current) _filter = null; }
         }
 
-        sealed class Row
+        sealed class Row : FixedRow
         {
+            internal int Place;
             public int Node { get; set; }
+            public ItemSymbol Icon { get; set; }
+            public Thickness Indent { get; set; }
             public string Name { get; set; }
+            public override string ToString() => Name;
             public string Path { get; set; }
             public string Owner { get; set; }
             public string Own { get; set; }
             public string Inherited { get; set; }
             public string State { get; set; }
-            public bool Folder { get; set; }
             public bool Problem { get; set; }
             public string Note { get; set; }
             public string Description => Name + ", " + Note;
             internal PermissionReport.Profile Profile;
-            public string Detail => Path + "\n" + State + (string.IsNullOrEmpty(Own) ? "" : "\nExplicit: " + Own)
-                + (string.IsNullOrEmpty(Inherited) ? "" : "\nInherited: " + Inherited);
+            public string Detail => Path + "\n" + State + (string.IsNullOrEmpty(Own) ? "" : "\n" + string.Format(Words.Get("Explicit: {0}"), Own))
+                + (string.IsNullOrEmpty(Inherited) ? "" : "\n" + string.Format(Words.Get("Inherited: {0}"), Inherited));
         }
-        void ShowPage()
+        /// <param name="selected">The item to stay on, where it is still listed; -1 for the first.</param>
+        void ShowRows(int selected = -1)
         {
-            int start = _page * PageSize, total = _matches.Rows.Count;
-            var rows = new Row[Math.Min(PageSize, total - start)];
-            for (int i = 0; i < rows.Length; i++)
+            var (report, matches) = (_report, _matches);
+            int total = matches.Rows.Count;
+            Row Make(int i)
             {
-                var item = _report.Items[_matches.Rows[start + i]];
-                var summary = _matches.Summaries[item.Profile];
-                string note = summary.ExplicitCount > 0 ? $"{summary.ExplicitCount:N0} explicit" : "";
-                if (summary.InheritedCount > 0) note += (note.Length > 0 ? ", " : "") + $"{summary.InheritedCount:N0} inherited";
-                if (summary.DeniedCount > 0) note += $" ({summary.DeniedCount:N0} deny " + (summary.DeniedCount == 1 ? "rule)" : "rules)");
+                var item = report.Items[matches.Rows[i]];
+                var summary = matches.Summaries[item.Profile];
+                string note = summary.ExplicitCount > 0 ? string.Format(Words.Get("{0} explicit"), summary.ExplicitCount.ToString("N0")) : "";
+                if (summary.InheritedCount > 0) note += (note.Length > 0 ? ", " : "") + string.Format(Words.Get("{0} inherited"), summary.InheritedCount.ToString("N0"));
+                if (summary.DeniedCount > 0) note += " " + (summary.DeniedCount == 1 ? Words.Get("(1 deny rule)")
+                    : string.Format(Words.Get("({0} deny rules)"), summary.DeniedCount.ToString("N0")));
                 if (note.Length == 0) note = summary.State;
-                rows[i] = new Row { Node = item.Node, Name = ExploreView.ShortName(_tree.GetName(item.Node)), Path = _tree.GetPath(item.Node), Owner = summary.Owner, Own = summary.Own,
-                    Inherited = summary.Inherited, State = summary.State, Folder = _tree.IsDir(item.Node), Note = note, Profile = item.Profile,
+                string name = _tree.GetName(item.Node), path = _tree.GetPath(item.Node);
+                bool inside = _nodes.Length == 1 && item.Node != _nodes[0];   // said by its way from the folder asked about
+                return new Row { Place = i, Node = item.Node, Icon = ItemSymbol.For(_tree, item.Node, name), Indent = V.Space(left: inside ? 16 : 0),
+                    Name = inside ? path.Substring(_tree.GetPath(_nodes[0]).Length).TrimStart('\\') : ExploreView.ShortName(name),
+                    Path = path, Owner = summary.Owner, Own = summary.Own,
+                    Inherited = summary.Inherited, State = summary.State, Note = note, Profile = item.Profile,
                     Problem = item.Profile.Error != null || summary.DeniedCount > 0 };
             }
-            Results.ItemsSource = rows;
-            if (rows.Length > 0) { Results.SelectedIndex = 0; Results.ScrollIntoView(rows[0]); }
-            Count.Text = total.ToString("N0");
-            Pages.IsEnabled = true;
-            Pages.Update(start, PageSize, total);
+            Results.ItemsSource = new LazyRows<Row>(total, Make, row => row.Place);
+            if (total > 0)
+            {
+                int at = selected < 0 ? 0 : Math.Max(0, matches.Rows.FindIndex(row => report.Items[row].Node == selected));
+                Results.SelectedIndex = at;
+                Results.ScrollIntoView(Results.SelectedItem);
+            }
             Save.IsEnabled = total > 0 && _export == null;
-            Status.Text = total == _report.Items.Length ? $"Permissions read at {_readAt:t}" : $"{total:N0} of {_report.Items.Length:N0} items match";
-            Message.Text = total == 0 ? Words.Get("No items match these filters.") : "";
+            Count(total);
+            Status.Text = ToolList.Count(report.Items.Length, "item", "items") + "    " + string.Format(Words.Get("Permissions read at {0}"), Format.Clock(_readAt));
+            Message.Show(total == 0);
         }
+
+        void Count(int shown) => ActiveFilters.Say(shown, _report.Items.Length,
+            OwnerSearch.PatternNotice ?? Account.PatternNotice, "{0} of {1} items shown");
+
         void Selection_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (DetailPane == null) return;
@@ -277,16 +299,15 @@ namespace Spacetide.UI.Views
             }
             DetailPane.Visibility = Visibility.Visible;
             Inspect.IsEnabled = true;
-            ItemName.Text = row.Name; ItemName.ToolTip = row.Name;
-            ItemPath.Text = row.Path; ItemPath.ToolTip = row.Path;
+            ItemPath.ShowPath(row.Path);
             var acl = row.Profile.Acl;
-            DetailOwner.Text = string.IsNullOrEmpty(row.Owner) ? Words.Get("Unavailable") : row.Owner;
+            DetailOwner.Text = string.Format(Words.Get("Owner: {0}"), string.IsNullOrEmpty(row.Owner) ? Words.Get("Unavailable") : row.Owner);
             DetailOwner.ToolTip = acl?.Owner?.Value;
-            DetailState.Text = acl == null ? Words.Get("Unavailable") : acl.InheritanceEnabled ? Words.Get("Enabled") : Words.Get("Disabled");
+            DetailState.Text = acl == null ? "" : acl.InheritanceEnabled ? Words.Get("Inheritance enabled") : Words.Get("Inheritance disabled");
             var rules = acl?.Entries.Where(rule => _report.Matches(rule, _matches.Filter)).ToArray() ?? Array.Empty<FilePermissions.Entry>();
             foreach (var rule in rules) if (rule.Identity != null) rule.SetAccount(_report.Name(rule.Identity));
-            RulesTitle.Text = (_matches.Filter.HasRuleFilter ? "Matching rules" : "Access rules") + $" ({rules.Length:N0})";
-            RuleMessage.Text = row.Profile.Error ?? acl?.EmptyMessage ?? "";
+            RulesTitle.Text = string.Format(Words.Get(_matches.Filter.HasRuleFilter ? "Matching rules ({0})" : "Access rules ({0})"), rules.Length.ToString("N0"));
+            RuleMessage.Text = CopyStatus.Reason(row.Profile.Error ?? acl?.EmptyMessage ?? "");
             RuleMessage.Visibility = RuleMessage.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             Preview.ItemsSource = rules;
         }
@@ -302,28 +323,29 @@ namespace Spacetide.UI.Views
             var matches = _matches;
             if (data == null || matches == null || _export != null) return;
             var dialog = new SaveFileDialog { Title = Words.Get("Export matching permission entries"), FileName = "SpaceTide permissions",
-                Filter = "Excel workbook (*.xlsx)|*.xlsx|CSV (*.csv)|*.csv|HTML (*.html)|*.html|Text (*.txt)|*.txt", AddExtension = true, OverwritePrompt = true };
+                Filter = Words.Get("Excel workbook") + " (*.xlsx)|*.xlsx|CSV (*.csv)|*.csv|HTML (*.html)|*.html|" + Words.Get("Text") + " (*.txt)|*.txt",
+                AddExtension = true, OverwritePrompt = true };
             if (dialog.ShowDialog(_window) != true) return;
             string file = dialog.FileName;
             using var current = new CancellationTokenSource();
             _export = current;
-            Refresh.IsEnabled = ScopePicker.IsEnabled = Account.IsEnabled = FilterButton.IsEnabled = Filters.IsEnabled = Save.IsEnabled = false;
+            Refresh.IsEnabled = ScopePicker.IsEnabled = Filters.IsEnabled = Save.IsEnabled = false;
             Stop.Visibility = Visibility.Visible;
             Status.Text = Words.Get("Writing permission report…");
             try
             {
                 using var exporting = Loading.Begin(this, Words.Get("Exporting permissions"), report: false);
                 await Task.Run(() => PermissionExport.Write(file, data, matches, current.Token));
-                Status.Text = "Saved " + Path.GetFileName(file);
+                Status.Text = string.Format(Words.Get("Saved {0}"), Path.GetFileName(file));
             }
             catch (OperationCanceledException) { Status.Text = Words.Get("Export stopped."); }
-            catch (Exception ex) { if (_window.IsVisible) Dialogs.Info(_window, Words.Get("Could not export permissions"), ex.Message); }
+            catch (Exception ex) { if (_window.IsVisible) Dialogs.Info(_window, Words.Get("Could not export permissions"), CopyStatus.Reason(ex.Message)); }
             finally
             {
                 _export = null;
                 Stop.Visibility = Visibility.Collapsed;
                 ScopePicker.IsEnabled = _nodes.Length == 1 && _tree.IsDir(_nodes[0]) && !_tree.Has(_nodes[0], NodeFlags.Junction);
-                Account.IsEnabled = FilterButton.IsEnabled = Save.IsEnabled = Filters.IsEnabled = Refresh.IsEnabled = true;
+                Save.IsEnabled = Filters.IsEnabled = Refresh.IsEnabled = true;
                 if (_report != data && _window.IsVisible) Apply(false);
             }
         }

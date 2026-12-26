@@ -11,7 +11,7 @@ using Spacetide.Core.Organize;
 namespace Spacetide.Core.Rename
 {
     /// <summary>
-    /// Carries a <see cref="RenamePlan"/> out, as fast as Windows renames (measurements: docs/how-it-works.md).
+    /// Carries a <see cref="RenamePlan"/> out, as fast as Windows renames.
     /// <list type="bullet">
     /// <item>Each folder is opened once; its files are then opened by their names alone, relative to it, and renamed
     /// in place - no path is walked down from the drive for every file.</item>
@@ -19,8 +19,7 @@ namespace Spacetide.Core.Rename
     /// is answered by the rename itself: opening the file fails when it is gone, its size is read from the open
     /// file, and Windows refuses a name that is taken (nothing is ever replaced).  Nothing can change between the
     /// check and the rename.</item>
-    /// <item>Folders do not wait for each other: up to four are worked on at once.  (Several threads in one folder
-    /// gain nothing: Windows changes a folder one rename at a time.)</item>
+    /// <item>Independent folders can run together. In one large folder on local NVMe, independent files can too.</item>
     /// <item>Every file renamed is written to the run's log right away, in the format of
     /// <see cref="OrganizeRun"/>, whose Undo puts the names back.</item>
     /// </list>
@@ -33,40 +32,75 @@ namespace Spacetide.Core.Rename
 
         /// <summary>Tests: every rename the plain way (MoveFileEx), as on a file system that does not rename through a folder.</summary>
         internal static bool PlainOnlyForTests = false;
+#if TESTS
+        /// <summary>Tests: told after each name how many are done, to stop a run at one.</summary>
+        internal static Action<int> DoneForTests;
+#endif
+
+        /// <summary>What a run of the plan has not renamed, in its order: what it did not come to and, if asked for, what was refused.</summary>
+        internal static int[][] Left(RenamePlan plan, bool refused)
+        {
+            var left = new int[plan.Order.Length][];
+            for (int f = 0; f < left.Length; f++)
+            {
+                if (plan.Order[f] == null) continue;
+                var names = Array.FindAll(plan.Order[f], i => RenamePlan.WillRename(plan.State[i]) || refused && plan.State[i] == FileState.Failed);
+                if (names.Length > 0) left[f] = names;
+            }
+            return left;
+        }
+
+        /// <summary>Takes up names that were refused once more: another <see cref="Apply"/> of the plan does these and what it had not come to.</summary>
+        internal static void Again(RenamePlan plan, int[][] names)
+        {
+            foreach (var folder in names)
+                foreach (int i in folder ?? Array.Empty<int>())
+                {
+                    if (plan.State[i] != FileState.Failed) continue;
+                    plan.State[i] = FileState.Ready;
+                    plan.Note[i] = null;
+                }
+        }
 
         /// <summary>Renames the files of the plan; returns the log written (null when nothing was renamed).  Each
         /// file's state becomes Renamed or Failed (with the reason in its note).</summary>
-        public static string Apply(RenamePlan plan, string title, OrganizeRun.Progress progress, CancellationToken ct)
+        /// <param name="protect">Why a folder keeps its name, also a program's; asked where a folder really is, when it is listed through a link.</param>
+        public static string Apply(RenamePlan plan, string title, OrganizeRun.Progress progress, CancellationToken ct, Func<string, string> protect = null)
         {
             if (!plan.CanApply || ct.IsCancellationRequested) return null;
             var list = plan.List;
+            if (plan.Edits != list.Edits) throw new InvalidOperationException("The list changed after these names were worked out.");
             var folders = new List<int>();
             for (int f = 0; f < plan.Order.Length; f++)
                 if (plan.Order[f] != null) folders.Add(f);
             if (folders.Count == 0) return null;
-            Directory.CreateDirectory(OrganizeRun.LogFolder);
-            string file = OrganizeRun.NewLogFile(DateTime.Now);
-            int written = 0;
-            var utf8 = new UTF8Encoding(false);
-            // no buffer of its own: a line reaches Windows as soon as its file is renamed, as OrganizeRun's do
-            using (var log = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1))
+            using (var log = new UndoLog(title, UndoLog.Renames))
             {
-                var head = utf8.GetBytes("# " + title.Replace('\n', ' ') + "\r\n");
-                log.Write(head, 0, head.Length);
-                void InOneFolder(int f)
+                bool ended = false;   // the record cannot be written any more: no other name is changed
+                void InRange(int f, int first, int end)
                 {
                     var folder = list.Folders[f];
                     using var open = new OpenFolder();
-                    foreach (int i in plan.Order[f])
+                    byte[] buffer = null;
+                    string real = null;   // where the folder is without links, once it is asked for
+                    string Kept(string name, string newName)
                     {
+                        real ??= Safety.RealPath(folder.Path) ?? folder.Path;
+                        if (protect == null || string.Equals(real, folder.Path, StringComparison.OrdinalIgnoreCase)) return null;
+                        return protect(Copy.CopyPlan.Join(real, name)) ?? protect(Copy.CopyPlan.Join(real, newName));
+                    }
+                    for (int at = first; at < end; at++)
+                    {
+                        int i = plan.Order[f][at];
                         WorkPause.Point(ct);   // between files
-                        if (ct.IsCancellationRequested) return;
+                        if (ct.IsCancellationRequested || Volatile.Read(ref ended)) return;
                         if (!RenamePlan.WillRename(plan.State[i])) continue;
                         string from = folder.PathOf(list.Name[i]), to = folder.PathOf(plan.NewName[i]);
                         progress.Current = from;
                         bool directory = list.IsDirectory(i);
                         var rules = IgnoredPaths.Current;
-                        if (rules.Active && (rules.Block(from, directory) ?? rules.Block(to, directory)) is string reason)
+                        if (((rules.Active ? rules.Block(from, directory) ?? rules.Block(to, directory) : null) ??
+                            (directory ? Kept(list.Name[i], plan.NewName[i]) : null)) is string reason)
                         {
                             plan.State[i] = FileState.Failed;
                             plan.Note[i] = reason;
@@ -81,15 +115,25 @@ namespace Spacetide.Core.Rename
                         if (outcome == Outcome.NotThisWay) outcome = Plain(from, to, size, modified, created, fileId, out error, directory);
                         if (outcome == Outcome.Done)
                         {
-                            var line = utf8.GetBytes("move\t" + from + "\t" + to + "\t" + size + "\t" + modified + "\t" + created + "\t" + fileId +
-                                (directory ? DirectoryMarker : "") + "\r\n");
-                            lock (log)
+                            int bytes = JournalLine(ref buffer, from, to, size, modified, created, fileId, directory);
+                            try { lock (log) log.Write(buffer, bytes); }
+                            catch (UndoLog.NotWritten ex)
                             {
-                                log.Write(line, 0, line.Length);
-                                written++;
+                                Volatile.Write(ref ended, true);
+                                if (Plain(to, from, size, modified, created, fileId, out _, directory) == Outcome.Done)
+                                {
+                                    plan.State[i] = FileState.Failed;
+                                    plan.Note[i] = ex.Message;
+                                    Interlocked.Increment(ref progress.Failed);
+                                    return;
+                                }
+                                plan.Note[i] = string.Format(UndoLog.NoWayBack, ex.Message);
                             }
                             plan.State[i] = FileState.Renamed;
                             Interlocked.Increment(ref progress.Done);
+#if TESTS
+                            DoneForTests?.Invoke(progress.Done);
+#endif
                         }
                         else
                         {
@@ -99,9 +143,33 @@ namespace Spacetide.Core.Rename
                         }
                     }
                 }
-                var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) };
-                if (folders.Count == 1) InOneFolder(folders[0]);
-                else if (plan.DirectoriesReady == 0) Parallel.ForEach(folders, parallel, InOneFolder);
+                void InOneFolder(int f) => InRange(f, 0, plan.Order[f].Length);
+                var parallel = new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = plan.DirectoriesReady == 0
+                        ? OrganizeRun.RenameWorkers(folders.Select(f => list.Folders[f].Path), folders.Count, plan.Ready, ct)
+                        : Math.Min(4, Environment.ProcessorCount)
+                };
+                int split = SplitAt(plan.Ready, folders.Count, parallel.MaxDegreeOfParallelism);
+                void InFileFolder(int f)
+                {
+                    if (plan.Order[f].Length < split) InOneFolder(f);
+                    else InRanges(f);
+                }
+                void InRanges(int f)
+                {
+                    var order = plan.Order[f];
+                    RunRanges(list.Folders[f].Path, order.Length, ct, (block, at) =>
+                    {
+                        int i = order[at];
+                        string from = list.Name[i], to = plan.NewName[i];
+                        return block.AddId(list.FileId[i]) && block.AddName(from, 0, from?.Length ?? 0) &&
+                            block.AddName(to, 0, to?.Length ?? 0);
+                    }, (first, end) => InRange(f, first, end));
+                }
+                if (folders.Count == 1 && plan.DirectoriesReady == 0) InRanges(folders[0]);
+                else if (folders.Count == 1) InOneFolder(folders[0]);
+                else if (plan.DirectoriesReady == 0) Parallel.ForEach(folders, parallel, InFileFolder);
                 else
                 {
                     // Undo reads the journal backwards. Finish descendants before moving their containing directories.
@@ -111,14 +179,148 @@ namespace Spacetide.Core.Rename
                         Parallel.ForEach(level, parallel, InOneFolder);
                     }
                 }
+                int left = plan.Ready - progress.Done;
+                return log.Finish(stopped: left > 0 && ct.IsCancellationRequested, left);
             }
-            if (written == 0)
+        }
+
+        // Reuse the row buffer, including its constant prefix. The common case needs no
+        // number strings. Retain the current culture's sign for negative values (e.g. file IDs).
+        internal static int JournalLine(ref byte[] row, string from, string to, long size, long modified, long created, long fileId, bool directory)
+        {
+            var utf8 = UndoLog.Utf8;
+            string signed = (size | modified | created | fileId) < 0 ? $"\t{size}\t{modified}\t{created}\t{fileId}" : null;
+            int extra = directory ? DirectoryMarker.Length : 0;
+            const int numbers = 4 * 20; // separator and up to 19 digits each
+            // The prefix, the tab between names and CRLF take eight bytes.
+            int capacity = 8 + utf8.GetMaxByteCount(from.Length + to.Length + (signed?.Length ?? 0)) + numbers + extra;
+            if (row == null || row.Length < capacity)
             {
-                try { File.Delete(file); } catch { }
-                return null;
+                row = new byte[Math.Max(1024, capacity)];
+                utf8.GetBytes("move\t", 0, 5, row, 0);
             }
-            OrganizeRun.TrimHistory();
-            return file;
+            int bytes = 5;
+            bytes += utf8.GetBytes(from, 0, from.Length, row, bytes);
+            row[bytes++] = (byte)'\t';
+            bytes += utf8.GetBytes(to, 0, to.Length, row, bytes);
+            if (signed != null) bytes += utf8.GetBytes(signed, 0, signed.Length, row, bytes);
+            else
+            {
+                int end = bytes + numbers, at = end;
+                Put(row, ref at, (ulong)fileId);
+                Put(row, ref at, (ulong)created);
+                Put(row, ref at, (ulong)modified);
+                Put(row, ref at, (ulong)size);
+                Buffer.BlockCopy(row, at, row, bytes, end - at);
+                bytes += end - at;
+            }
+            if (directory) bytes += utf8.GetBytes(DirectoryMarker, 0, extra, row, bytes);
+            row[bytes++] = (byte)'\r';
+            row[bytes++] = (byte)'\n';
+            return bytes;
+
+            static void Put(byte[] line, ref int at, ulong value)
+            {
+                do { line[--at] = (byte)('0' + (int)(value % 10)); value /= 10; } while (value != 0);
+                line[--at] = (byte)'\t';
+            }
+        }
+
+        const int MinimumBlock = 256;
+        const int LargeBlock = 1024;
+        static int RangeWorkers(int count) => count >= LargeBlock ? 8 : 4;
+
+        // At most one folder can hold a majority. Its existing worker takes one
+        // range. Leave enough processors for all other active folders.
+        internal static int SplitAt(int count, int folders, int workers) =>
+            Environment.ProcessorCount >= Math.Min(folders, workers) + RangeWorkers(count) - 1
+                ? Math.Max(MinimumBlock, count / 2 + 1) : int.MaxValue;
+
+        // Finish each block before inspecting the next. This bounds memory and preserves dependencies
+        // across blocks. Within a block even one shared name or file identity keeps the original order.
+        internal static void RunRanges(string folder, int count, CancellationToken ct,
+            Func<RangeCheck, int, bool> entry, Action<int, int> run)
+        {
+            const int Block = 2048;
+            // For a long run in one directory, extra workers wait on the same
+            // directory index. Two still overlap the file checks during Rename and Undo.
+            int workers = Math.Min(count >= 8 * Block ? 2 : RangeWorkers(count), Environment.ProcessorCount);
+            if (count < MinimumBlock || workers < 2 || !OrganizeRun.LocalNvme(new[] { folder }, ct))
+            {
+                run(0, count);
+                return;
+            }
+
+            var check = new RangeCheck(Math.Min(count, Block));
+            for (int first = 0; first < count && !ct.IsCancellationRequested;)
+            {
+                int length = Math.Min(Block, count - first);
+                if (first > 0) check.Clear();
+                bool independent = length >= MinimumBlock;
+                for (int i = first; independent && i < first + length; i++)
+                    independent = entry(check, i);
+                if (independent)
+                    Parallel.For(0, workers, w => run(first + length * w / workers, first + length * (w + 1) / workers));
+                else run(first, first + length);
+                first += length;
+            }
+        }
+
+        // These tables can only reject parallel work. A repeated key (even a
+        // hash collision) sends the whole block through the ordered path.
+        internal sealed class RangeCheck
+        {
+            readonly ulong[] _names, _ids;
+
+            public RangeCheck(int capacity)
+            {
+                _names = new ulong[capacity * 4];
+                _ids = new ulong[capacity * 2];
+            }
+
+            public void Clear()
+            {
+                Array.Clear(_names, 0, _names.Length);
+                Array.Clear(_ids, 0, _ids.Length);
+            }
+
+            public bool AddId(long id) => Add(_ids, unchecked((ulong)id));
+
+            // Work directly on journal fields. Reject short-name aliases,
+            // path components and differences between volume case tables.
+            public bool AddName(string text, int start, int end)
+            {
+                if (end <= start || text[end - 1] == '.' || text[end - 1] == ' ') return false;
+                ulong hash = 14695981039346656037UL;
+                for (int i = start; i < end; i++)
+                {
+                    char c = text[i];
+                    if (c < ' ' || c >= 127 || c == '~' || c == ':' || c == '\\' || c == '/') return false;
+                    hash = unchecked((hash ^ NameComparer.Fold(c)) * 1099511628211UL);
+                }
+                return Add(_names, hash);
+            }
+
+            static bool Add(ulong[] table, ulong key)
+            {
+                if (key == 0) return false;
+                // Nearby NTFS file IDs can share many low bits. Spread the
+                // full key by multiplication before selecting a slot.
+                uint hash = (uint)(unchecked(key * 11400714819323198485UL) >> 32);
+                int at = (int)(((ulong)hash * (uint)table.Length) >> 32);
+                // Fall back to ordered work for pathological clusters too.
+                for (int n = 0; n < 64; n++)
+                {
+                    if (table[at] == 0)
+                    {
+                        table[at] = key;
+                        return true;
+                    }
+                    if (table[at] == key) return false;
+                    if (++at == table.Length) at = 0;
+                }
+                return false;
+            }
         }
 
         /// <summary>Why a file was not renamed, in the words the preview uses.</summary>
@@ -135,49 +337,64 @@ namespace Spacetide.Core.Rename
         }
 
         /// <summary>
-        /// The folders being renamed in, kept open from one file to the next.  A run works on one folder per thread;
-        /// its log, read backwards by Undo, has the lines of up to four folders in turns - so the last few stay open
-        /// rather than one being opened again for every line.
+        /// Keeps the current folder open. Only mixed undo logs need the other seven slots.
         /// </summary>
         internal sealed class OpenFolder : IDisposable
         {
-            const int Most = 8;
-            readonly Dictionary<string, IntPtr> _open = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
-            readonly Queue<string> _oldest = new Queue<string>();
+            bool _tryStat = OsVersion.Build >= 22000;
+            string _path;
+            IntPtr _handle;
+            (string Path, IntPtr Handle)[] _others;
+            int _next;
 
-            /// <summary><see cref="InFolder"/> in <paramref name="folder"/>; <see cref="Outcome.NotThisWay"/> also when the folder cannot be opened.</summary>
+            void Select(string folder)
+            {
+                if (string.Equals(_path, folder, StringComparison.OrdinalIgnoreCase)) return;
+                if (_path != null)
+                {
+                    _others ??= new (string, IntPtr)[7];
+                    for (int i = 0; i < _others.Length; i++)
+                    {
+                        var slot = _others[i];
+                        if (!string.Equals(slot.Path, folder, StringComparison.OrdinalIgnoreCase)) continue;
+                        _others[i] = (_path, _handle);
+                        _path = slot.Path;
+                        _handle = slot.Handle;
+                        return;
+                    }
+                    if (_others[_next].Handle != IntPtr.Zero) Native.NtClose(_others[_next].Handle);
+                    _others[_next] = (_path, _handle);
+                    _next = (_next + 1) % _others.Length;
+                }
+                _path = folder;
+                _handle = IntPtr.Zero;
+                if (!PlainOnlyForTests) _handle = FolderListing.Open(folder);
+            }
+
             public Outcome Rename(string folder, string name, string newName, long size, long modified, long created, long fileId, out int win32Error)
             {
                 win32Error = 0;
-                if (!_open.TryGetValue(folder, out IntPtr handle))
-                {
-                    if (_oldest.Count >= Most)
-                    {
-                        string gone = _oldest.Dequeue();
-                        if (_open[gone] != IntPtr.Zero) Native.NtClose(_open[gone]);
-                        _open.Remove(gone);
-                    }
-                    handle = PlainOnlyForTests ? IntPtr.Zero : FolderListing.Open(folder);
-                    _open[folder] = handle;
-                    _oldest.Enqueue(folder);
-                }
-                if (handle == IntPtr.Zero) return Outcome.NotThisWay;
-                var outcome = InFolder(handle, name, newName, size, modified, created, fileId, out win32Error);
+                Select(folder);
+                if (_handle == IntPtr.Zero) return Outcome.NotThisWay;
+                var outcome = InFolder(_handle, name, newName, size, modified, created, fileId, ref _tryStat, out win32Error);
                 if (outcome == Outcome.NotThisWay)
                 {
-                    // this file system does not rename like that: the rest of the folder goes the plain way at once
-                    Native.NtClose(handle);
-                    _open[folder] = IntPtr.Zero;
+                    Native.NtClose(_handle);
+                    _handle = IntPtr.Zero;
                 }
                 return outcome;
             }
 
             public void Dispose()
             {
-                foreach (var handle in _open.Values)
-                    if (handle != IntPtr.Zero) Native.NtClose(handle);
-                _open.Clear();
-                _oldest.Clear();
+                if (_handle != IntPtr.Zero) Native.NtClose(_handle);
+                if (_others != null)
+                    foreach (var slot in _others)
+                        if (slot.Handle != IntPtr.Zero) Native.NtClose(slot.Handle);
+                _others = null;
+                _path = null;
+                _handle = IntPtr.Zero;
+                _next = 0;
             }
         }
 
@@ -203,7 +420,7 @@ namespace Spacetide.Core.Rename
         /// <paramref name="size"/> (below 0: any), renamed without replacing anything, closed.
         /// <see cref="Outcome.NotThisWay"/> when this file system does not rename like that (then: <see cref="Plain"/>).
         /// </summary>
-        internal static Outcome InFolder(IntPtr folder, string name, string newName, long size, long modified, long created, long fileId, out int win32Error)
+        static Outcome InFolder(IntPtr folder, string name, string newName, long size, long modified, long created, long fileId, ref bool tryStat, out int win32Error)
         {
             win32Error = 0;
             IntPtr h = IntPtr.Zero;
@@ -211,8 +428,9 @@ namespace Spacetide.Core.Rename
             // opened to set its times as well, to keep its creation time (KeepCreated); where that is not allowed, to
             // rename it alone
             bool keep = true;
-            foreach (uint access in new[] { DELETE | Native.SYNCHRONIZE | Native.FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, DELETE | Native.SYNCHRONIZE | Native.FILE_READ_ATTRIBUTES })
+            while (true)
             {
+                uint access = DELETE | Native.SYNCHRONIZE | Native.FILE_READ_ATTRIBUTES | (keep ? FILE_WRITE_ATTRIBUTES : 0);
                 fixed (char* p = name)
                 {
                     var us = new Native.UNICODE_STRING { Length = (ushort)(name.Length * 2), MaximumLength = (ushort)(name.Length * 2), Buffer = (IntPtr)p };
@@ -227,21 +445,36 @@ namespace Spacetide.Core.Rename
             if (status != 0) return Of(status, out win32Error);
             try
             {
-                long* info = stackalloc long[7];   // creation/access/write/change times, allocation, file size and attributes
-                status = Native.NtQueryInformationFile(h, out _, info, 56, FileNetworkOpenInformation);
+                // FILE_STAT_BASIC_INFORMATION starts with the file ID followed by the
+                // same dates, allocation and length as FILE_NETWORK_OPEN_INFORMATION.
+                long* stat = stackalloc long[13];
+                long* info = stat + 1;
+                bool combined = false;
+                if (tryStat && size >= 0 && fileId != 0)
+                {
+                    // Some network providers reject this information class. Pay for
+                    // the failed probe once per folder worker, never once per file.
+                    tryStat = combined = Native.NtQueryInformationFile(h, out var result, stat, 104, 77 /* FileStatBasicInformation */) == 0 &&
+                        (long)result.Information >= 56 && stat[0] != 0;
+                }
+                if (!combined) status = Native.NtQueryInformationFile(h, out _, info, 56, FileNetworkOpenInformation);
                 if (size >= 0)
                 {
                     if (status != 0) return Of(status, out win32Error);
-                    if (fileId != 0 && Native.FileIdOf(h) != fileId || info[5] != size || modified > 0 && info[2] != modified || created > 0 && info[0] != created) return Outcome.Changed;
+                    if (fileId != 0 && (combined ? stat[0] : Native.FileIdOf(h)) != fileId || info[5] != size ||
+                        modified > 0 && info[2] != modified || created > 0 && info[0] != created) return Outcome.Changed;
                 }
                 long createdBefore = status == 0 ? info[0] : 0;
                 // FILE_RENAME_INFORMATION: replace (no), a folder to move to (none: it stays), then the name alone
                 int nameAt = IntPtr.Size == 8 ? 20 : 12, bytes = newName.Length * 2;
-                byte* rename = stackalloc byte[nameAt + bytes];
+                // never shorter than the structure itself, which holds one character and is padded to a pointer:
+                // Windows refuses a one-letter name given in fewer bytes (STATUS_INFO_LENGTH_MISMATCH)
+                int length = Math.Max(nameAt + bytes, (nameAt + 2 + IntPtr.Size - 1) & ~(IntPtr.Size - 1));
+                byte* rename = stackalloc byte[length];
                 for (int k = 0; k < nameAt; k++) rename[k] = 0;
                 *(int*)(rename + nameAt - 4) = bytes;
                 fixed (char* to = newName) Buffer.MemoryCopy(to, rename + nameAt, bytes, bytes);
-                status = NtSetInformationFile(h, out _, rename, (uint)(nameAt + bytes), FileRenameInformation);
+                status = NtSetInformationFile(h, out _, rename, (uint)length, FileRenameInformation);
                 if (status != 0) return Of(status, out win32Error);
                 // only where the new name brought another file's date with it: otherwise the file is left untouched
                 if (keep && createdBefore > 0 && Native.NtQueryInformationFile(h, out _, info, 56, FileNetworkOpenInformation) == 0 && info[0] != createdBefore)
@@ -342,10 +575,18 @@ namespace Spacetide.Core.Rename
                     if ((info.Attributes & (Native.FILE_ATTRIBUTE_REPARSE_POINT | Native.FILE_ATTRIBUTE_OFFLINE |
                         Native.FILE_ATTRIBUTE_SYSTEM | Native.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | Native.FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0)
                         return Outcome.Changed;
-                    var final = new StringBuilder(Math.Max(512, original.Length + 16));
-                    uint n = Native.GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
-                    if (n == 0 || n >= final.Capacity || !string.Equals(original, final.ToString(), StringComparison.OrdinalIgnoreCase))
-                        return Outcome.Changed;
+                    string final = Native.FinalPath(handle);
+                    if (final == null) return Outcome.Changed;
+                    // Windows names a folder on a network letter by its server, and one reached through a link by where it
+                    // really is. It is the folder that was listed (checked above), and what has to stay is asked for that place.
+                    if (!string.Equals(original, final, StringComparison.OrdinalIgnoreCase) && !Safety.IsOnMappedDrive(from, final))
+                    {
+                        string real = final.StartsWith(@"\\?\", StringComparison.Ordinal) && final.Length > 6 && final[5] == ':' ? final.Substring(4) : null;
+                        if (real == null) return Outcome.Changed;
+                        if (Safety.CannotRenameFolder(real) != null ||
+                            Safety.CannotRenameFolder(Copy.CopyPlan.Join(Path.GetDirectoryName(real), FileTree.NameIn(to))) != null)
+                        { win32Error = 5; return Outcome.Refused; }
+                    }
                     if (Safety.CannotRenameFolder(from) != null || Safety.CannotRenameFolder(to) != null)
                     { win32Error = 5; return Outcome.Refused; }
                 }

@@ -51,6 +51,7 @@ namespace Spacetide.UI.Controls
         Rect _compass;
         int _target = -1;
         static readonly string[] Arrows = { "→", "↓", "←", "↑" };
+        static string Arrow(ChartPosition side) => Arrows[(int)Reading.Side(side)];
 
         internal MovePreview(Grid host, FrameworkElement source, string name, bool[] allowed, Canvas targets = null, Canvas guides = null)
         {
@@ -71,7 +72,7 @@ namespace Spacetide.UI.Controls
             _temporary = targets == null;
             _targets = targets ?? Layer();
             _guides = guides ?? Layer();
-            _moving = "Moving " + name + "  ·  Esc cancels the drag";
+            _moving = string.Format(Words.Get("Moving {0} (Esc cancels the drag)"), name);
             if (_window != null) _window.ArrangeHint.Text = _moving;
             Compass(allowed);
             _guides.Visibility = Visibility.Visible;
@@ -100,7 +101,7 @@ namespace Spacetide.UI.Controls
             for (int i = 0; i < 4; i++)
             {
                 if (!allowed[i]) continue;
-                var label = new TextBlock { Text = Arrows[i] + "  " + labels[i], FontWeight = FontWeights.SemiBold,
+                var label = new TextBlock { Text = Arrow((ChartPosition)i) + "  " + Words.Get(labels[(int)Reading.Side((ChartPosition)i)]), FontWeight = FontWeights.SemiBold,
                     Foreground = Theme.Live("Text"), HorizontalAlignment = HorizontalAlignment.Center };
                 var button = _choices[i] = new LayoutBorder(7)
                 {
@@ -137,14 +138,6 @@ namespace Spacetide.UI.Controls
                 if (_choices[i] != null && _hits[i].Contains(point))
                     return (ChartPosition)i;
             }
-            return null;
-        }
-
-        // A tall card can fill the viewport. Its offscreen neighbour is still reachable at the page edge.
-        internal ChartPosition? ScrollEdge(Point point)
-        {
-            if (_area.Top > 0 && point.Y <= _area.Top + EdgeReach) return ChartPosition.Top;
-            if (_area.Bottom < _host.ActualHeight && point.Y >= _area.Bottom - EdgeReach) return ChartPosition.Bottom;
             return null;
         }
 
@@ -204,8 +197,8 @@ namespace Spacetide.UI.Controls
             {
                 if (_choices[i] == null) continue;
                 bool selected = direction == (ChartPosition)i;
-                _choices[i].Background = Theme.Live(selected ? "Accent" : "Track");
-                ((TextBlock)_choices[i].Child).Foreground = Theme.Live(selected ? "PrimaryInk" : "Text");
+                _choices[i].Background = Theme.Live(selected ? "ButtonFill" : "Track");
+                ((TextBlock)_choices[i].Child).Foreground = Theme.Live(selected ? "ButtonInk" : "Text");
             }
             return show;
         }
@@ -231,14 +224,14 @@ namespace Spacetide.UI.Controls
         {
             return new LayoutBorder(9)
             {
-                Background = Theme.Live(primary ? "Accent" : "Elevated"),
+                Background = Theme.Live(primary ? "ButtonFill" : "Elevated"),
                 BorderBrush = Theme.Live(primary ? "Accent" : "Muted"), BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                 Padding = new Thickness(14, 7, 14, 7),
                 Child = new TextBlock
                 {
                     Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
-                    Foreground = Theme.Live(primary ? "PrimaryInk" : "Text")
+                    Foreground = Theme.Live(primary ? "ButtonInk" : "Text")
                 }
             };
         }
@@ -277,7 +270,7 @@ namespace Spacetide.UI.Controls
             Canvas.SetTop(frame, box.Y);
             frame.Width = box.Width;
             frame.Height = box.Height;
-            PlaceCaption(panel.Label, box, direction.HasValue ? Arrows[(int)direction.Value] + "   " + name : name);
+            PlaceCaption(panel.Label, box, direction.HasValue ? Arrow(direction.Value) + "   " + name : name);
             if (!_animate) return;
             var start = panel.Start.IsEmpty ? new Rect(source.TranslatePoint(new Point(), _host), source.RenderSize) : panel.Start;
             if (frame.HasAnimatedProperties)
@@ -319,7 +312,7 @@ namespace Spacetide.UI.Controls
         // Only a change of slot size needs layout, and only in the preview, never in the source list or chart.
         void Move(Preview panel, Rect start, Rect end, bool primary)
         {
-            const int duration = 300;
+            int duration = Settings.Current.Moves(300);
             var frame = panel.Frame;
             // Keep the destination visible even at the point where the two previews cross.
             if (panel.Outline == null)

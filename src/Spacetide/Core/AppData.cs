@@ -2,49 +2,96 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace Spacetide.Core
 {
     /// <summary>
-    /// Where the app keeps what it remembers: settings, the saved last scan of each drive, the growth history and
-    /// the background helper's record.  Normally %LOCALAPPDATA%\SpaceTide.  A portable copy - the file portable.txt
-    /// beside the program, as the portable zip has it - keeps it in a Data folder beside the program instead.  The
-    /// environment variable SPACETIDE_DATA points it anywhere else and wins over both (a scratch folder in tests, so a
-    /// test run can never touch the real settings and scans).
+    /// Installed and portable packages share one local profile per Windows user. The
+    /// environment override isolates developer runs, including the native Paste worker.
     /// </summary>
     public static class AppData
     {
         public const string PortableMarker = "portable.txt", PortableFolder = "Data";
+        public const string PreferencesFile = "SpaceTide.preferences.ini";
 
         public static string Dir
         {
             get
             {
                 string custom = Environment.GetEnvironmentVariable("SPACETIDE_DATA");
-                if (string.IsNullOrWhiteSpace(custom)) return Portable ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpaceTide");
-                try { return Path.GetFullPath(custom.Trim()); }   // C:/a/b shown and used as C:
+                if (string.IsNullOrWhiteSpace(custom)) return Path.Combine(LocalFolder(), "SpaceTide");
+                try { return Path.GetFullPath(custom.Trim()); }
                 catch { return custom.Trim(); }
             }
         }
 
-        /// <summary>The Data folder of a portable copy, or null; looked for once, the first time it is asked.</summary>
-        public static string Portable => portable.Value;
-        static readonly Lazy<string> portable = new Lazy<string>(() => PortableDir(AppDomain.CurrentDomain.BaseDirectory));
+#if NATIVE_PASTE
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern unsafe int RegGetValueW(IntPtr key, string path, string name, uint kind, IntPtr type, char* text, ref int bytes);
 
-        /// <summary>
-        /// The Data folder beside a program in <paramref name="programFolder"/> that has portable.txt beside it, made
-        /// if it is not there yet.  Null without portable.txt, and when the folder cannot be made there (a read-only
-        /// drive or share): the data then goes to the usual place rather than nowhere.
-        /// </summary>
+        static string local;
+
+        // The library of Windows' own function for it takes longer to load than a small file to copy. The answer it
+        // gives is in the registry: once SpaceTide's folder is found there, nothing more is asked.
+        internal static unsafe string LocalFolder()
+        {
+            if (local != null) return local;
+            const int HKEY_CURRENT_USER = unchecked((int)0x80000001), most = 1024;
+            const uint RRF_RT_REG_SZ = 2;     // (the names of folders in it are filled in)
+            char* text = stackalloc char[most];
+            int bytes = most * sizeof(char);
+            string folder = RegGetValueW(new IntPtr(HKEY_CURRENT_USER), @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                "Local AppData", RRF_RT_REG_SZ, IntPtr.Zero, text, ref bytes) == 0 ? new string(text) : "";
+            return local = Path.IsPathFullyQualified(folder) && Directory.Exists(Path.Combine(folder, "SpaceTide"))
+                ? folder : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        }
+#else
+        static string LocalFolder() => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+#endif
+
+        /// <summary>An old portable profile is an optional import source only.
+        /// Never create it or use it to infer this PC's settings or history.</summary>
+        public static string Portable => PortableDir(AppDomain.CurrentDomain.BaseDirectory);
+
         public static string PortableDir(string programFolder)
         {
             try
             {
                 if (string.IsNullOrEmpty(programFolder) || !File.Exists(Path.Combine(programFolder, PortableMarker))) return null;
                 string data = Path.Combine(Path.GetFullPath(programFolder), PortableFolder);
-                Directory.CreateDirectory(data);
-                return data;
+                return Directory.Exists(data) && (File.GetAttributes(data) & FileAttributes.ReparsePoint) == 0 ? data : null;
+            }
+            catch { return null; }
+        }
+
+        // A copied preferences file also works beside the EXE without the original ZIP's marker.
+        // Keep isolated test runs independent of either file.
+        internal static string PortablePreferences =>
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA"))
+            ? PreferencesPath(AppContext.BaseDirectory) : null;
+
+        internal static string PreferencesPath(string programFolder)
+        {
+            string file = Path.Combine(programFolder, PreferencesFile);
+            return File.Exists(file) || File.Exists(Path.Combine(programFolder, PortableMarker)) ? file : null;
+        }
+
+        // Legacy settings may include paths and Windows choices. Offer a filtered import only.
+        internal static string FirstPreferences(string programFolder, string localFolder)
+        {
+            try
+            {
+                if (File.Exists(Path.Combine(localFolder, "settings.ini"))) return null;
+                string file = Path.Combine(programFolder, PreferencesFile);
+                if (!File.Exists(file))
+                {
+                    string legacy = PortableDir(programFolder);
+                    if (legacy == null) return null;
+                    file = Path.Combine(legacy, "settings.ini");
+                }
+                return File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 ? file : null;
             }
             catch { return null; }
         }
@@ -75,12 +122,17 @@ namespace Spacetide.Core
         public static bool WritesHeld => IsHeld(Dir);
 
         /// <summary>True while the drive holding <paramref name="path"/> is searched for deleted files, by this SpaceTide or another.</summary>
-        public static bool IsHeld(string path)
+        public static bool IsHeld(string path) => IsHeldRoot(RootOf(path));
+
+        /// <summary>The same for a drive whose root is already known ("C:\"): asking for it is the slower part.</summary>
+        internal static bool IsHeldRoot(string volumeRoot)
         {
-            string root = RootOf(path);
-            if (root == null) return false;
+            if (string.IsNullOrEmpty(volumeRoot)) return false;
+            string root = HoldRoot(volumeRoot);
             lock (holdLock)
-                if (holds.Any(h => h.Roots.Contains(root, StringComparer.OrdinalIgnoreCase))) return true;
+                foreach (var hold in holds)
+                    foreach (string other in hold.Roots)
+                        if (string.Equals(root, other, StringComparison.OrdinalIgnoreCase)) return true;
             try
             {
                 if (!EventWaitHandle.TryOpenExisting(EventName(root), out var held)) return false;
@@ -101,20 +153,34 @@ namespace Spacetide.Core
         /// <summary>Raised (on the thread that let go) when a hold of this SpaceTide ends; what waited may be saved now.</summary>
         public static event Action HoldEnded;
 
+        // Avoid initializing globalization just to normalize an already canonical drive letter.
+        static string HoldRoot(string root) =>
+            root.Length == 3 && root[0] >= 'A' && root[0] <= 'Z' && root[1] == ':' && root[2] == '\\'
+                ? root : root.TrimEnd('\\').ToUpperInvariant() + "\\";
+
         static string RootOf(string path)
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(path)) return null;
                 string root = VolumeInfo.GetVolumeRoot(Path.GetFullPath(path));
-                return string.IsNullOrEmpty(root) ? null : root.TrimEnd('\\').ToUpperInvariant() + "\\";
+                return string.IsNullOrEmpty(root) ? null : HoldRoot(root);
             }
             catch { return null; }
         }
 
         /// <summary>The name of the event that says a drive is held: "Local\Spacetide.Recovering.C_" for C:\.</summary>
-        internal static string EventName(string root) =>
-            @"Local\Spacetide.Recovering." + new string(root.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+        internal static string EventName(string root)
+        {
+            var name = root.ToCharArray();
+            for (int i = 0; i < name.Length; i++)
+                if (!char.IsLetterOrDigit(name[i])) name[i] = '_';
+            return @"Local\Spacetide.Recovering." +
+#if TESTS
+                Environment.GetEnvironmentVariable("SPACETIDE_HOLDS") +   // (rounds of tests side by side do not hold each other's drives)
+#endif
+                new string(name);
+        }
 
         sealed class WriteHold : IDisposable
         {

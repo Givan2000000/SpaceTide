@@ -1,0 +1,268 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Views.FindFilesDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls" xmlns:v="clr-namespace:Spacetide.UI.Views"
+             AllowDrop="True" PreviewDragOver="DragItems" PreviewDrop="DropItems">
+    <UserControl.Resources>
+        <Style x:Key="ListedCheck" TargetType="Path">
+            <Setter Property="Data" Value="{StaticResource IcCheck}" />
+            <Setter Property="FlowDirection" Value="LeftToRight" />
+            <Setter Property="Stretch" Value="Uniform" />
+            <Setter Property="Width" Value="14" />
+            <Setter Property="Height" Value="14" />
+            <Setter Property="Fill" Value="{DynamicResource Success}" />
+        </Style>
+        <Style x:Key="PickerItems" TargetType="ItemsControl">
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True" Focusable="False">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemsPanel">
+                <Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <c:PickFrame x:Name="Whole">
+        <c:PickFrame.Beside>
+            <StackPanel Orientation="Horizontal">
+                <c:Picker x:Name="Kinds" Quiet="True" Tag="{DynamicResource IcFilter}" Caption="{ui:Tr 'Show'}" />
+                <c:SizePicker x:Name="Sizes" Margin="8,0,0,0" ToolTip="{ui:Tr 'Filter by size. For folders, this is the total size of their contents.'}" />
+            </StackPanel>
+        </c:PickFrame.Beside>
+        <c:TwoPanes x:Name="Panes" Key="file-picker" Usual="0.67" LeastList="300" LeastSide="250">
+            <c:TwoPanes.List>
+                <DockPanel>
+                    <!-- the way down to the open folder; where it is too long, the folders at its start are left out -->
+                    <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Padding="4,0,8,0">
+                        <DockPanel>
+                            <Button x:Name="Up" Style="{StaticResource IconButton}" VerticalAlignment="Center" ToolTip="{ui:Tr 'Up one folder (Alt+Up)'}"
+                                    AutomationProperties.Name="{ui:Tr 'Up one folder'}" Click="Up_Click">
+                                <Path Data="{StaticResource IcArrowUp}" Style="{StaticResource Icon}" Width="13" Height="13" />
+                            </Button>
+                            <c:LocationButton x:Name="Locations" DockPanel.Dock="Right" Style="{StaticResource Chip}" Margin="8,0,0,0"
+                                              Content="{ui:Tr 'Choose locations…'}" Click="Locations_Click" />
+                            <c:PathTrail x:Name="Crumbs" />
+                        </DockPanel>
+                    </Border>
+                    <c:ActiveFilterBar x:Name="Filtered" DockPanel.Dock="Top" />
+                    <c:PickFoot x:Name="Status">
+                        <c:PickFoot.More>
+                            <Button x:Name="AddAll" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Add all matching'}"
+                                    ToolTip="{ui:Tr 'Put every match among the items to add, as one.'}" Click="AddAll_Click" Visibility="Collapsed" />
+                        </c:PickFoot.More>
+                        <c:PickFoot.End>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="HereNote" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                <Button x:Name="AddHere" Style="{StaticResource StatusCommand}" Click="AddHere_Click" />
+                            </StackPanel>
+                        </c:PickFoot.End>
+                    </c:PickFoot>
+                    <Grid>
+                        <c:RangeList x:Name="Files" PreviewKeyDown="ListKey" MouseDoubleClick="ListDoubleClick"
+                                             AutomationProperties.Name="{ui:Tr 'Files and folders'}">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
+                                    <Setter Property="Padding" Value="70,-4,12,6" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.View>
+                                <GridView AllowsColumnReorder="False">
+                                    <GridViewColumn x:Name="MarkColumn">
+                                        <CheckBox x:Name="MarkAll" Focusable="False" VerticalAlignment="Center" ToolTip="{ui:Tr 'Select all'}"
+                                                  AutomationProperties.Name="{ui:Tr 'Select all'}" Click="MarkAll_Click" />
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Grid HorizontalAlignment="Left">
+                                                    <CheckBox x:Name="Mark" IsChecked="{Binding Box, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanMark}" Focusable="False"
+                                                              VerticalAlignment="Center" AutomationProperties.Name="{Binding MarkName, Mode=OneTime}" />
+                                                    <Path x:Name="OnPage" Style="{StaticResource ListedCheck}" Visibility="Collapsed" ToolTip="{Binding Note}" />
+                                                </Grid>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding InList}" Value="True">
+                                                        <Setter TargetName="Mark" Property="Visibility" Value="Hidden" />
+                                                        <Setter TargetName="OnPage" Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                    <!-- nothing to tick where it would do nothing -->
+                                                    <DataTrigger Binding="{Binding Barred}" Value="True">
+                                                        <Setter TargetName="Mark" Property="Visibility" Value="Hidden" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="280">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <DockPanel MinHeight="22">
+                                                    <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                                    <Button x:Name="Open" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="26" Height="22" Focusable="False" Click="OpenRow_Click"
+                                                            ToolTip="{ui:Tr 'Open folder'}" AutomationProperties.Name="{Binding Name, Mode=OneTime, StringFormat={ui:Tr 'Open {0}'}}">
+                                                        <Path Data="{StaticResource IcChevronRight}" Style="{StaticResource Icon}" Width="9" Height="9" />
+                                                    </Button>
+                                                    <TextBlock x:Name="Words" c:DiffText.Line="{Binding Line, Mode=OneTime}" FlowDirection="LeftToRight" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path, Mode=OneTime}" />
+                                                </DockPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsFolder}" Value="False">
+                                                        <Setter TargetName="Open" Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Barred}" Value="True">
+                                                        <Setter TargetName="Words" Property="Foreground" Value="{DynamicResource Text2}" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="88">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Size, Mode=OneTime}" FontWeight="SemiBold" TextAlignment="Right" /></DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="74">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Files, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextAlignment="Right" ToolTip="{Binding Holds, Mode=OneTime}" /></DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="WhereColumn" Header="{ui:Tr 'Location'}" Width="150">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <c:PathText Ink="Text2" Path="{Binding Where, Mode=OneWay}" ToolTip="{Binding Location, Mode=OneTime}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="104">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Changed, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="StatusColumn" Header="{ui:Tr 'Status'}" Width="126">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Note}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding NoteTip}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                </GridView>
+                            </ListView.View>
+                        </c:RangeList>
+                        <TextBlock x:Name="Empty" Style="{StaticResource Sub}" TextWrapping="Wrap" TextTrimming="None" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Margin="24,0" IsHitTestVisible="False" />
+                    </Grid>
+                </DockPanel>
+            </c:TwoPanes.List>
+            <c:TwoPanes.Side>
+                <DockPanel x:Name="Side">
+                    <!-- What the page already has stays separate from the additions below. -->
+                    <StackPanel x:Name="ListedPane" DockPanel.Dock="Top" Visibility="Collapsed">
+                        <Border Style="{StaticResource PaneHead}">
+                            <DockPanel>
+                                <TextBlock x:Name="ListedCount" DockPanel.Dock="Right" Style="{StaticResource ListFact}" />
+                                <TextBlock x:Name="ListedTitle" Style="{StaticResource PaneTitle}" />
+                            </DockPanel>
+                        </Border>
+                        <ItemsControl x:Name="Listed" Style="{StaticResource PickerItems}" MaxHeight="84" Margin="0,4"
+                                      AutomationProperties.LabeledBy="{Binding ElementName=ListedTitle}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Height="28" Margin="14,0">
+                                        <Path Style="{StaticResource ListedCheck}" Margin="0,0,8,0" />
+                                        <c:PathText Path="{Binding Path}" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border Height="2" Background="{DynamicResource SectionLine}" />
+                    </StackPanel>
+                    <Border x:Name="PickedHead" DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                        <TextBlock Text="{ui:Tr 'Items to add'}" Style="{StaticResource PaneTitle}" />
+                    </Border>
+                    <!-- Delete and Copy / Move: what a folder stands for, in line with the count under the list beside it -->
+                    <Border x:Name="WholeFolders" DockPanel.Dock="Bottom" Style="{StaticResource PaneHead}" Height="Auto" MinHeight="42"
+                            BorderThickness="0,2,0,0" Padding="14,4" Visibility="Collapsed">
+                        <TextBlock Text="{ui:Tr 'A folder is added with everything inside it.'}" Foreground="{DynamicResource Text2}" TextWrapping="Wrap" TextTrimming="None" VerticalAlignment="Center" />
+                    </Border>
+                    <!-- Rename: what all the folders add, over what each of them does -->
+                    <Border x:Name="AllFolders" DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Height="Auto" MinHeight="42" Padding="14,4" Visibility="Collapsed">
+                        <WrapPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="AllLabel" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,3,10,3" />
+                            <Button x:Name="ForAll" Style="{StaticResource RowChip}" ToolTip="{ui:Tr 'Choose what to add from all of them'}" Click="ForAll_Click"
+                                    AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                                <DockPanel>
+                                    <Path DockPanel.Dock="Right" Style="{StaticResource DropdownChevron}" />
+                                    <TextBlock x:Name="ForAllText" Style="{StaticResource OwnInk}" FontSize="12.5" TextWrapping="Wrap" TextTrimming="None" />
+                                </DockPanel>
+                            </Button>
+                        </WrapPanel>
+                    </Border>
+                    <Grid x:Name="Tray">
+                        <ItemsControl x:Name="Picked" ButtonBase.Click="Picked_Click" ContextMenuOpening="Picked_ContextMenuOpening" AutomationProperties.Name="{ui:Tr 'Items to add'}"
+                                      Style="{StaticResource PickerItems}">
+                            <ItemsControl.ContextMenu><ContextMenu /></ItemsControl.ContextMenu>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <!-- its name and how much it adds; below, in words, what it adds, which is also the choice; a note under both where there is one -->
+                                    <Border x:Name="Row" Background="Transparent" Padding="12,2,6,2">
+                                        <Grid AutomationProperties.Name="{Binding Label}">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="28" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                                            <!-- the name first, then as much of where it is as there is room for -->
+                                            <DockPanel Grid.Column="1" VerticalAlignment="Center" ToolTip="{Binding Tip}">
+                                                <c:NameText NameOfItem="{Binding Name}" />
+                                                <c:PathText Ink="Muted" Path="{Binding Location, Mode=OneWay}" Margin="8,0,0,0" />
+                                            </DockPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding Size}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,2,0" />
+                                            <Button Grid.Column="3" Style="{StaticResource CloseButton}" VerticalAlignment="Center" ToolTip="{ui:Tr 'Remove from the items to add'}"
+                                                    AutomationProperties.Name="{Binding Label, StringFormat={ui:Tr 'Remove {0}'}}" />
+                                            <Button x:Name="Choose" Grid.Row="1" Grid.ColumnSpan="4" Tag="choose" Style="{StaticResource RowChip}" Margin="0,1,8,9"
+                                                    Visibility="Collapsed" ToolTip="{ui:Tr 'Choose what to add from this folder'}"
+                                                    AutomationProperties.Name="{Binding Path, StringFormat={ui:Tr 'Choose what to add from {0}'}}">
+                                                <DockPanel>
+                                                    <Path DockPanel.Dock="Right" Style="{StaticResource DropdownChevron}" />
+                                                    <TextBlock x:Name="ChooseText" Text="{Binding Use}" Style="{StaticResource OwnInkCaption}" FontSize="12.5" TextWrapping="Wrap" TextTrimming="None" />
+                                                </DockPanel>
+                                            </Button>
+                                            <TextBlock x:Name="Detail" Grid.Row="2" Grid.ColumnSpan="4" Text="{Binding Detail}" FontSize="12.5" TextWrapping="Wrap" TextTrimming="None"
+                                                       Foreground="{DynamicResource Text2}" Margin="0,-3,8,8" />
+                                        </Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverOverlay}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding HasDetail}" Value="False">
+                                            <Setter TargetName="Detail" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Gives}" Value="True">
+                                            <Setter TargetName="Choose" Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Warn}" Value="True">
+                                            <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Text}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="DropHint" Style="{StaticResource Sub}" TextWrapping="Wrap" TextTrimming="None" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Margin="16,0" IsHitTestVisible="False" />
+                    </Grid>
+                </DockPanel>
+            </c:TwoPanes.Side>
+        </c:TwoPanes>
+    </c:PickFrame>
+</UserControl>

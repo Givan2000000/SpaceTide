@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -41,6 +40,7 @@ namespace Spacetide.UI.Controls
         FileTree _tree;
         int _root = -1;
         int _hover = -1;           // segment index, -2 = centre
+        bool _listSays;            // the list says what is outlined
         int _highlightNode = -1;
         double _cx, _cy, _r0;
         // Inner rings are the ones people read, so they are the widest; deeper rings get thinner and are detail.
@@ -71,7 +71,7 @@ namespace Spacetide.UI.Controls
         {
             _visuals = new VisualCollection(this) { _base, _overlay };
             ClipToBounds = false;
-            Focusable = false;
+            FlowDirection = FlowDirection.LeftToRight;
         }
 
 #if TESTS
@@ -388,12 +388,11 @@ namespace Spacetide.UI.Controls
                 if (_segs.Count == 0)
                 {
                     if (_tree != null)
-                        DrawCentered(dc, "Empty folder", 14, Visuals.FileBrush, _cy);
+                        DrawCentered(dc, Visuals.Nothing(_tree, _root), 14, Visuals.FileBrush, _cy);
                     return;
                 }
                 var sep = new Pen(new SolidColorBrush(Surface), 1.2);
                 sep.Freeze();
-                Brush LabelOn(uint argb) => 0.299 * ((argb >> 16) & 0xFF) + 0.587 * ((argb >> 8) & 0xFF) + 0.114 * (argb & 0xFF) > 165 ? Theme.OnLight : Theme.OnDark;
                 double ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
                 if (Raised)
                 {
@@ -413,10 +412,10 @@ namespace Spacetide.UI.Controls
                 }
                 if (!ShowNames) return;
                 // Reject slices too small for text before measuring file names. Every ring can carry a label.
-                var face = new Typeface("Segoe UI Semibold");
-                const double innerFont = 12.5, outerFont = 11.5;
-                double innerLine = new FormattedText("Ag", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, innerFont, Theme.Text, ppd).Height;
-                double outerLine = new FormattedText("Ag", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, outerFont, Theme.Text, ppd).Height;
+                var face = Reading.Strong;
+                const double innerFont = 12.5, outerFont = 12;
+                double innerLine = Reading.Drawn("Ag", face, innerFont, Theme.Text, ppd).Height;
+                double outerLine = Reading.Drawn("Ag", face, outerFont, Theme.Text, ppd).Height;
                 foreach (var s in _segs)
                 {
                     if (s.Node < 0 && s.Node != DirectFiles) continue;
@@ -425,10 +424,11 @@ namespace Spacetide.UI.Controls
                     double ring = rOut - rIn, rMid = (rIn + rOut) / 2;
                     double line = s.Depth == 0 ? innerLine : outerLine;
                     if (ring < line + 2 || sweep * rOut < 18) continue;
-                    string name = s.Node == DirectFiles ? DirectFilesLabel : _tree.GetName(s.Node);
-                    var ft = new FormattedText(name, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                        face, s.Depth == 0 ? innerFont : outerFont, LabelOn(s.Color), ppd)
-                    { MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+                    string name = s.Node == DirectFiles ? Words.Get(DirectFilesLabel) : _tree.ShownName(s.Node);
+                    var ft = Reading.Drawn(name, face, s.Depth == 0 ? innerFont : outerFont, Theme.LettersOn(s.Color), ppd,
+                        PieOpening.HasValue ? null : TextFormattingMode.Ideal);   // (along a ring they are turned)
+                    ft.MaxLineCount = 1;
+                    ft.Trimming = TextTrimming.CharacterEllipsis;
                     if (PieOpening.HasValue)
                     {
                         // A box inside the slice's inscribed circle stays clear of its neighbours even
@@ -443,14 +443,13 @@ namespace Spacetide.UI.Controls
                         double h = twoLines ? lineHeight : lineHeight / 2;
                         double max = 2 * Math.Sqrt(Math.Max(0, safe * safe - h * h / (_tilt * _tilt)));
                         if (max < 26) continue;
-                        var percent = new FormattedText(Format.Percent(sweep / (2 * Math.PI)), CultureInfo.CurrentUICulture,
-                            FlowDirection.LeftToRight, face, 11.5, LabelOn(s.Color), ppd);
+                        var percent = Reading.Drawn(Format.Percent(sweep / (2 * Math.PI)), face, 12, Theme.LettersOn(s.Color), ppd);
                         if (!twoLines && ft.Width > max) ft = percent;
                         if (ft.Width > max && max < 52) continue;
                         ft.MaxTextWidth = max;
-                        dc.DrawText(ft, new Point(point.X - ft.Width / 2, point.Y - h));
+                        dc.Write(ft, new Point(point.X - ft.Width / 2, point.Y - h));
                         if (twoLines && percent.Width <= max)
-                            dc.DrawText(percent, new Point(point.X - percent.Width / 2, point.Y));
+                            dc.Write(percent, new Point(point.X - percent.Width / 2, point.Y));
                         continue;
                     }
                     double full = ft.Width;
@@ -475,7 +474,7 @@ namespace Spacetide.UI.Controls
                     // never upside down: flipped on the lower half (along the arc) and on the left half (across the ring)
                     double turn = radial ? (mid < 180 ? mid - 90 : mid + 90) : (mid > 90 && mid < 270 ? mid + 180 : mid);
                     dc.PushTransform(new RotateTransform(turn, p.X, p.Y));
-                    dc.DrawText(ft, new Point(p.X - ft.Width / 2, p.Y - ft.Height / 2));
+                    dc.Write(ft, new Point(p.X - ft.Width / 2, p.Y - ft.Height / 2));
                     dc.Pop();
                 }
             }
@@ -495,9 +494,8 @@ namespace Spacetide.UI.Controls
                         if (_segs[i].Node != _highlightNode) continue;
                         var s = _segs[i];
                         RingRadii(s.Depth, out double rIn, out double rOut);
-                        var pen = new Pen(Theme.Accent, 2.2);
-                        pen.Freeze();
-                        dc.DrawGeometry(null, pen, SegmentGeometry(rIn, rOut, s.A0, s.A1));
+                        dc.DrawGeometry(null, Theme.SelectEdge, SegmentGeometry(rIn + 1, rOut - 1, s.A0, s.A1));
+                        dc.DrawGeometry(null, Theme.SelectPen, SegmentGeometry(rIn, rOut, s.A0, s.A1));
                         break;
                     }
                 }
@@ -519,40 +517,42 @@ namespace Spacetide.UI.Controls
                     if (s.Node >= 0)
                     {
                         info = s.Node;
-                        infoName = _tree.GetName(s.Node);
+                        infoName = _tree.ShownName(s.Node);
                     }
                     else
                     {
                         info = -1;
                         infoName = s.Node switch
                         {
-                            DirectFiles => DirectFilesLabel,
-                            SmallerFolders => $"{s.Count:N0} smaller folders",
-                            _ => $"{s.Count:N0} smaller items",
+                            DirectFiles => Words.Get(DirectFilesLabel),
+                            SmallerFolders => string.Format(Words.Get("{0} smaller folders"), s.Count.ToString("N0")),
+                            _ => string.Format(Words.Get("{0} smaller items"), s.Count.ToString("N0")),
                         };
                     }
                     long parentBytes = _tree.MetricOf(_root);
-                    infoExtra = parentBytes > 0 ? Format.Percent(infoBytes / (double)parentBytes) + " of this folder" : "";
+                    infoExtra = parentBytes > 0 ? string.Format(Words.Get("{0} of this folder"), Format.Percent(infoBytes / (double)parentBytes)) : "";
                 }
                 else
                 {
-                    infoExtra = $"{_tree.Files[_root]:N0} {Words.Get("files")}";
+                    infoExtra = Views.ToolList.Count(_tree.Files[_root], "file", "files");
                 }
 
                 if (_r0 * _tilt >= 24) DrawCentre(dc, infoName, infoBytes, infoExtra, ppd);
 
                 // The name of what is under the mouse, right at the mouse: slivers too thin for a name of their own
                 // are named this way, and nobody has to look away to the centre to read it.
-                if (_hover >= 0)
+                if (_hover >= 0 && !_listSays)
                 {
                     string tip = infoName + "   " + Format.Bytes(infoBytes) + (infoExtra.Length > 0 ? ", " + infoExtra : "");
-                    var tf = new FormattedText(tip, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 12, Theme.TipText, ppd)
-                    { MaxTextWidth = Math.Max(40, ActualWidth - 28), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+                    var tf = Reading.Drawn(tip, Reading.Plain, 12, Theme.TipText, ppd);
+                    tf.MaxTextWidth = Math.Max(40, ActualWidth - 28);
+                    tf.MaxLineCount = 1;
+                    tf.Trimming = TextTrimming.CharacterEllipsis;
                     double bx = Math.Min(Math.Max(10, _mouse.X + 14), Math.Max(10, ActualWidth - tf.Width - 12));
                     double by = Math.Min(Math.Max(8, _mouse.Y + 18), Math.Max(8, ActualHeight - tf.Height - 10));
                     var back = Theme.TipBack;
                     LayoutMetrics.DrawBox(dc, back, new Rect(bx - 8, by - 5, tf.Width + 16, tf.Height + 10), 6);
-                    dc.DrawText(tf, new Point(bx, by));
+                    dc.Write(tf, new Point(bx, by));
                 }
             }
         }
@@ -575,22 +575,26 @@ namespace Spacetide.UI.Controls
             bool small = _r0 * _tilt < 36;
             double maxW = (_r0 - (small ? 5 : 8)) * 1.8;
             bool tight = _r0 * _tilt < 52;
-            var nameFt = new FormattedText(infoName, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 12.5, Visuals.FileBrush, ppd)
-            { MaxTextWidth = Math.Max(20, maxW), MaxLineCount = canGoUp || tight ? 1 : 2, Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+            var nameFt = Reading.Drawn(infoName, Reading.Plain, 12.5, Visuals.FileBrush, ppd);
+            nameFt.MaxTextWidth = Math.Max(20, maxW);
+            nameFt.MaxLineCount = canGoUp || tight ? 1 : 2;
+            nameFt.Trimming = TextTrimming.CharacterEllipsis;
+            nameFt.TextAlignment = TextAlignment.Center;
             // the size is shown whole: on a small disc its font shrinks instead of the figure being cut ("446...")
-            var bold = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            var bold = Reading.Strong;
             string sizeText = Format.Bytes(infoBytes);
             double sizeFont = Math.Max(13, Math.Min(26, _r0 * _tilt * 0.26));
-            double sizeWidth = new FormattedText(sizeText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold, sizeFont, Theme.Text, ppd).Width;
+            double sizeWidth = Reading.Drawn(sizeText, bold, sizeFont, Theme.Text, ppd).Width;
             if (sizeWidth > maxW - 2) sizeFont = Math.Max(9, sizeFont * (maxW - 2) / sizeWidth);
-            var sizeFt = new FormattedText(sizeText, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold, sizeFont, Theme.Text, ppd);
-            var extraFt = new FormattedText(infoExtra, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 11.5, Visuals.MetaBrush, ppd)
-            { TextAlignment = TextAlignment.Center, MaxTextWidth = Math.Max(20, maxW), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+            var sizeFt = Reading.Drawn(sizeText, bold, sizeFont, Theme.Text, ppd);
+            var extraFt = Reading.Drawn(infoExtra, Reading.Plain, 12, Visuals.MetaBrush, ppd);
+            extraFt.TextAlignment = TextAlignment.Center;
+            extraFt.MaxTextWidth = Math.Max(20, maxW);
+            extraFt.MaxLineCount = 1;
+            extraFt.Trimming = TextTrimming.CharacterEllipsis;
             const double PillH = 20;
             // a small disc keeps its room for the button; and a figure is shown whole or not at all (never "3,945 fi...")
-            var extraWhole = new FormattedText(infoExtra, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), 11.5, Visuals.MetaBrush, ppd);
+            var extraWhole = Reading.Drawn(infoExtra, Reading.Plain, 12, Visuals.MetaBrush, ppd);
             bool showExtra = !small && !(canGoUp && tight) && extraWhole.Width <= maxW;
             bool showName = !small && !(canGoUp && _r0 * _tilt < 44);
             bool showSize = sizeFt.Width <= maxW;
@@ -600,18 +604,18 @@ namespace Spacetide.UI.Controls
             double x = _cx - Math.Max(20, maxW) / 2;
             if (showName)
             {
-                dc.DrawText(nameFt, new Point(x, y));
+                dc.Write(nameFt, new Point(x, y));
                 y += nameFt.Height + 1;
             }
             if (showSize)
             {
-                dc.DrawText(sizeFt, new Point(_cx - sizeFt.Width / 2, y));
+                dc.Write(sizeFt, new Point(_cx - sizeFt.Width / 2, y));
                 y += sizeFt.Height;
             }
             if (showExtra)
             {
                 y += 3;
-                dc.DrawText(extraFt, new Point(x, y));
+                dc.Write(extraFt, new Point(x, y));
                 y += extraFt.Height;
             }
             if (canGoUp && small)
@@ -623,29 +627,30 @@ namespace Spacetide.UI.Controls
             else if (canGoUp)
             {
                 y += 6;
-                var ink = overCentre ? (Brush)Application.Current.FindResource("PrimaryInk") : Theme.Accent;
-                var upFt = new FormattedText("Up", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 11.5, ink, ppd);
+                var ink = overCentre ? (Brush)Application.Current.FindResource("ButtonInk") : Theme.Accent;
+                var upFt = Reading.Drawn(Words.Get("Up"),
+                    Reading.Strong, 11.5, ink, ppd);
                 double w = 9 + 11 + 5 + upFt.Width + 11;
                 var pill = new Rect(_cx - w / 2, y, w, PillH);
-                var fill = new SolidColorBrush(overCentre ? accent : Color.FromArgb(0x30, accent.R, accent.G, accent.B));
-                fill.Freeze();
+                var fill = overCentre ? (Brush)Application.Current.FindResource("ButtonFill") : new SolidColorBrush(Color.FromArgb(0x30, accent.R, accent.G, accent.B));
                 LayoutMetrics.DrawBox(dc, fill, pill, PillH / 2);
                 dc.PushTransform(new MatrixTransform(11.0 / 24, 0, 0, 11.0 / 24, pill.X + 9, y + (PillH - 11) / 2));
                 dc.DrawGeometry(ink, null, Visuals.Icon("IcArrowUp"));
                 dc.Pop();
-                dc.DrawText(upFt, new Point(pill.X + 9 + 11 + 5, y + (PillH - upFt.Height) / 2));
+                dc.Write(upFt, new Point(pill.X + 9 + 11 + 5, y + (PillH - upFt.Height) / 2));
             }
         }
 
         Point _mouse;
 
         /// <summary>Shows the chart as if the mouse were over a node, or over the centre for -2 (screenshots and tests).</summary>
-        public bool ShowHover(int node)
+        public bool ShowHover(int node, bool fromList = false)
         {
-            if (node == -2)
+            _listSays = fromList;
+            if (node == -1 && _hover == -1) return false;
+            if (node < 0)
             {
-                _hover = -2;
+                _hover = node;
                 DrawOverlay();
                 return true;
             }
@@ -665,9 +670,8 @@ namespace Spacetide.UI.Controls
 
         void DrawCentered(DrawingContext dc, string text, double size, Brush brush, double y)
         {
-            var ft = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), size, brush,
-                VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            dc.DrawText(ft, new Point(_cx - ft.Width / 2, y - ft.Height / 2));
+            var ft = Reading.Drawn(text, Reading.Plain, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.Write(ft, new Point(_cx - ft.Width / 2, y - ft.Height / 2));
         }
 
         // ------------------------------------------------------------------ input
@@ -711,6 +715,16 @@ namespace Spacetide.UI.Controls
             return h >= 0 ? _segs[h].Node : -1;
         }
 
+        // (each ring a row, the innermost at the bottom; what is left of the first is the last)
+        public void Boxes(Action<int, Rect> tell)
+        {
+            if (!EnsureLayout()) return;
+            foreach (var s in _segs)
+                if (s.Node >= 0 && s.Depth < _ringCount) tell(s.Node, new Rect(s.A0 * 10, -1000 * (s.Depth + 1), (s.A1 - s.A0) * 10, 1000));
+        }
+
+        public Point Pointed => _mouse;
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -719,6 +733,7 @@ namespace Spacetide.UI.Controls
             int h = HitTest(_mouse);
             if (h == _hover && h < 0) return;      // over a segment the label follows the mouse; elsewhere nothing moves
             _hover = h;
+            _listSays = false;
             Cursor = h >= 0 || (h == -2 && _tree != null && AppState.I.CanGoUpFrom(_tree, _root)) ? Cursors.Hand : null;
             DrawOverlay();
         }
@@ -777,18 +792,19 @@ namespace Spacetide.UI.Controls
             else if (target >= 0 && target == _clicked && _tree != null && !_tree.IsDir(target)) NodeOpened?.Invoke(target);
         }
 
+#if TESTS
         public void DoubleClickAt(Point p)
         {
             ClickAt(p);
             SecondClickAt(p);
         }
+#endif
 
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
             base.OnMouseRightButtonUp(e);
             int h = EnsureLayout() ? HitTest(e.GetPosition(this)) : -1;
-            int node = h >= 0 ? _segs[h].Node : h == -2 ? _root : -1;
-            if (node >= 0) NodeContextMenu?.Invoke(node, e.GetPosition(this));
+            if (_tree != null) NodeContextMenu?.Invoke(h >= 0 ? Math.Max(-1, _segs[h].Node) : h == -2 ? _root : -1, e.GetPosition(this));
             e.Handled = true;
         }
     }

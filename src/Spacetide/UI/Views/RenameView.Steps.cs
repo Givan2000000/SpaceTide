@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Spacetide.Core;
 using Spacetide.Core.Organize;
 using Spacetide.Core.Rename;
@@ -18,8 +19,11 @@ namespace Spacetide.UI.Views
             public int Number { get; }
             public Rule Rule { get; private set; }
             public bool Enabled => Rule.On;
-            public string Kind => Array.Find(Kinds, k => k.Kind == Rule.Kind).Name;
-            public string SwitchName => $"Enable {Kind} rule {Number}";
+            public bool Open { get; private set; }
+            public string Spoken => string.Format(Words.Get("Rule {0}: {1}"), Number, Kind) + ". " + Description;
+            public string Kind => Words.Get(Array.Find(Kinds, k => k.Kind == Rule.Kind).Name);
+            public Geometry Icon => IconThemes.Live(Array.Find(Kinds, k => k.Kind == Rule.Kind).Icon);
+            public string SwitchName => string.Format(Words.Get("Enable {0} rule {1}"), Kind, Number);
             public string Description => Describe(Rule);
             string _templateText;
             Organizer.CompiledTemplate _template;
@@ -38,7 +42,6 @@ namespace Spacetide.UI.Views
             }
             public bool Problem { get; private set; }
             public string Explanation => _after == null ? _tip : $"{_before}\n→ {_after}";
-            public Visibility Arrow => _after != null ? Visibility.Visible : Visibility.Collapsed;
             string _before, _after, _status, _tip;
 
             public RuleItem(int number, Rule rule)
@@ -50,6 +53,12 @@ namespace Spacetide.UI.Views
             public event PropertyChangedEventHandler PropertyChanged;
             public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(""));
             public void RefreshDescription() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Description)));
+
+            public void SetOpen(bool open)
+            {
+                Open = open;
+                Refresh();
+            }
 
             public void SetRule(Rule rule)
             {
@@ -75,46 +84,52 @@ namespace Spacetide.UI.Views
                 get
                 {
                     if (_after == null)
-                        return new NameLine { Parts = Array.Empty<NamePart>(), Note = _status, NoteBrush = V.Res(Problem ? "DangerText" : "Muted") };
-                    NameDiff.Compare(_before, _after, out _, out var added);
-                    return new NameLine { Parts = added, KeepInView = true, Text = V.Res("Text") };
+                        return new NameLine { Parts = Array.Empty<NamePart>(), Note = _status, NoteInk = Problem ? "DangerText" : "Muted" };
+                    // (what a pattern found in the colors of its groups, as in the list)
+                    if (Rule.Kind != RuleKind.Replace || !RuleSet.Compile(new[] { Rule }).Explain(_before, _after, out _, out var added))
+                        NameDiff.Compare(_before, _after, out _, out added);
+                    return new NameLine { Parts = added, KeepInView = true, Ink = "Text" };
                 }
             }
 
             string Describe(Rule r)
             {
-                string Quote(string text) => text == " " ? "a space" : $"“{text}”";
-                string position = r.AtEnd ? "after" : "before";
-                string Separator() => r.With == " " ? "" : string.IsNullOrEmpty(r.With) ? ", no separator" : $", separated by {Quote(r.With)}";
+                string Quote(string text) => text == " " ? Words.Get("a space") : $"“{text}”";
+                string Separator() => r.With == " " ? "" : string.IsNullOrEmpty(r.With) ? Words.Get(", no separator") : string.Format(Words.Get(", separated by {0}"), Quote(r.With));
                 switch (r.Kind)
                 {
                     case RuleKind.Replace:
-                        if (string.IsNullOrEmpty(r.Text)) return "Enter text to find";
-                        string find = (r.Pattern || Slashed(r.Text) ? "Pattern " : "") + Quote(r.Text);
-                        return (string.IsNullOrEmpty(r.With) ? "Remove " + find : find + " → " + Quote(r.With)) +
-                            (r.MatchCase ? ", match case" : "") + (r.WholeName ? ", include extension" : "") + (r.KeepSpaces ? ", keep spaces" : "");
+                        if (string.IsNullOrEmpty(r.Text)) return Words.Get("Enter text to find");
+                        string find = r.Pattern || Slashed(r.Text) ? string.Format(Words.Get("Pattern {0}"), Quote(r.Text)) : Quote(r.Text);
+                        return (string.IsNullOrEmpty(r.With) ? string.Format(Words.Get("Remove {0}"), find) : find + " → " + Quote(r.With)) +
+                            (r.MatchCase ? Words.Get(", match case") : "") + (r.WholeName ? Words.Get(", include extension") : "") + (r.KeepSpaces ? Words.Get(", keep spaces") : "");
                     case RuleKind.Add:
-                        return string.IsNullOrEmpty(r.Text) ? "Enter text to add" : $"{Quote(r.Text)} {position} the name";
+                        return string.IsNullOrEmpty(r.Text) ? Words.Get("Enter text to add")
+                            : string.Format(r.AtEnd ? Words.Get("{0} after the name") : Words.Get("{0} before the name"), Quote(r.Text));
                     case RuleKind.Remove:
-                        return $"{(r.AtEnd ? "Last" : "First")} {r.Count} {(r.Count == 1 ? "character" : "characters")}";
+                        return r.Count == 1 ? (r.AtEnd ? Words.Get("Last 1 character") : Words.Get("First 1 character"))
+                            : string.Format(r.AtEnd ? Words.Get("Last {0} characters") : Words.Get("First {0} characters"), r.Count);
                     case RuleKind.Number:
-                        return $"Start at {r.Start} {position} the name" + (r.Digits > 0 ? $", {r.Digits} {(r.Digits == 1 ? "digit" : "digits")}" : "") +
-                            (r.PerFolder ? ", restart per folder" : "") + Separator();
+                        return string.Format(r.AtEnd ? Words.Get("Start at {0} after the name") : Words.Get("Start at {0} before the name"), r.Start) +
+                            (r.Digits > 0 ? r.Digits == 1 ? Words.Get(", 1 digit") : string.Format(Words.Get(", {0} digits"), r.Digits) : "") +
+                            (r.PerFolder ? Words.Get(", restart per folder") : "") + Separator();
                     case RuleKind.Date:
-                        string date = r.Of == DateOf.Taken ? "Date taken" : r.Of == DateOf.Made ? "Created" : "Last changed";
-                        return $"{date} {position} the name ({(string.IsNullOrWhiteSpace(r.Text) ? "yyyy-MM-dd" : r.Text)})" + Separator();
+                        string date = r.Of == DateOf.Taken ? (r.AtEnd ? Words.Get("Date taken after the name ({0})") : Words.Get("Date taken before the name ({0})"))
+                            : r.Of == DateOf.Made ? (r.AtEnd ? Words.Get("Created after the name ({0})") : Words.Get("Created before the name ({0})"))
+                            : r.AtEnd ? Words.Get("Last changed after the name ({0})") : Words.Get("Last changed before the name ({0})");
+                        return string.Format(date, string.IsNullOrWhiteSpace(r.Text) ? "yyyy-MM-dd" : r.Text) + Separator();
                     case RuleKind.Extension when r.Case == CaseMode.Keep:
-                        string from = string.IsNullOrWhiteSpace(r.FromExtensions) ? "Any extension" : r.FromExtensions;
+                        string from = string.IsNullOrWhiteSpace(r.FromExtensions) ? Words.Get("Any extension") : r.FromExtensions;
                         string to = r.Text.Trim().TrimStart('.');
-                        return to.Length == 0 ? "Enter a new extension" : $"{from} → .{to}";
-                    case RuleKind.Extension:
+                        return to.Length == 0 ? Words.Get("Enter a new extension") : $"{from} → .{to}";
+                    case RuleKind.Extension: return r.Case == CaseMode.Upper ? Words.Get("Uppercase") : Words.Get("Lowercase");
                     case RuleKind.Case:
-                        return r.Case == CaseMode.Upper ? "UPPER CASE" : r.Case == CaseMode.Title ? "Title Case" :
-                            r.Case == CaseMode.Sentence ? "Sentence case" : "lower case";
+                        return r.Case == CaseMode.Upper ? Words.Get("UPPER CASE") : r.Case == CaseMode.Title ? Words.Get("Title Case") :
+                            r.Case == CaseMode.Sentence ? Words.Get("Sentence case") : Words.Get("lower case");
                     case RuleKind.Tidy:
-                        return "Clean up spaces, dots, underscores and copy markers";
+                        return Words.Get("Clean up spaces, dots, underscores and copy markers");
                     default:
-                        return string.IsNullOrWhiteSpace(r.Text) ? "Enter a name or insert a variable" : DescribeTemplate(this);
+                        return string.IsNullOrWhiteSpace(r.Text) ? Words.Get("Enter a name or insert a variable") : DescribeTemplate(this);
                 }
             }
         }
@@ -124,7 +139,7 @@ namespace Spacetide.UI.Views
         void ResetExample()
         {
             foreach (RuleItem item in RuleList.Items)
-                item.Show(null, null, item.Enabled ? "…" : "Off", null, false);
+                item.Show(null, null, item.Enabled ? "…" : Words.Get("Off"), null, false);
             ShowVariables(null, null);
         }
 
@@ -137,42 +152,54 @@ namespace Spacetide.UI.Views
             "it does not say its artist" => Words.Get("Missing artist"),
             "it does not say when it was taken" => Words.Get("Missing date taken"),
             "it does not say the camera it was taken with" => Words.Get("Missing camera model"),
-            _ => reason
+            _ => Reason(reason)
         };
+
+        /// <summary>Why an item is not renamed or moved, as Core gives it in English (it compares these), in the reader's language.</summary>
+        internal static string Reason(string note) => CopyStatus.Reason(note);
 
         void ShowRuleProblem(int index, string error, bool specific)
         {
             _problemRule = index;
-            RuleWarning.Visibility = index >= 0 ? Visibility.Visible : Visibility.Collapsed;
-            SizeRules();
+            ShowFixRule();
+            FixRule.Content = string.Format(Words.Get("Fix rule {0}"), index + 1);
+            ShowProblem();
             if (index < 0) return;
-            FixRule.Content = $"Fix rule {index + 1}";
-            FixRule.ToolTip = Words.Get("Select this rule to edit it or turn it off.");
             string action = specific ? Words.Get("Later rules are skipped for this item. Edit or turn off this rule.")
                                      : Words.Get("Preview paused. Edit or turn off this rule to continue.");
             RuleProblem.Text = specific ? RuleError(error).TrimEnd('.') + ". " + action : action + " " + error;
-            RuleProblem.ToolTip = RuleProblem.Text;
+            ShowProblem();
+        }
+
+        void ShowFixRule() => FixRule.Visibility = _problemRule >= 0 && _done == null ? Visibility.Visible : Visibility.Collapsed;
+
+        // under the settings of the rule it is about, where its result would stand
+        void ShowProblem()
+        {
+            bool here = _problemRule >= 0 && _problemRule == RuleList.SelectedIndex;
+            RuleProblem.Visibility = here ? Visibility.Visible : Visibility.Collapsed;
+            Gives.Visibility = here ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void Example_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_running || _planning || _filtering || _shown == null) return;
-            if (List.SelectedItem is Row row && _shown.State[row.Index] == FileState.Pending) Replan();
+            if (_done == null && List.SelectedItem is Row { IsName: true } row && _shown.State[row.Index] == FileState.Pending) Replan();
             else ShowExample();
         }
 
-        // A mixed folder often starts with an unrelated file. Prefer a change on this page until
+        // A mixed folder often starts with an unrelated file. Prefer a change among the first names until
         // the user picks an item, without altering file selection or constructing any preview rows.
         int ExampleIndex(RenamePlan plan)
         {
-            if (List.SelectedItem is Row row) return row.Index;
-            int end = _pageOffset + _rows.Count;
-            for (int position = _pageOffset; position < end; position++)
+            if (List.SelectedItem is Row { IsName: true } row) return row.Index;
+            int end = Math.Min(MatchCount, 2000);
+            for (int position = 0; position < end; position++)
             {
                 int i = _included?[position] ?? position;
                 if (RenamePlan.WillRename(plan.State[i]) || plan.State[i] == FileState.Renamed) return i;
             }
-            return _included?[_pageOffset] ?? _pageOffset;
+            return _included?[0] ?? 0;
         }
 
         async void ShowExample()
@@ -189,7 +216,7 @@ namespace Spacetide.UI.Views
             if (count == 0) reason = "";
             else if (plan?.Problem != null) reason = plan.Problem;
             else if (sample) name = "IMG_20240715_143207.JPG";
-            else if (MatchCount == 0) reason = Words.Get("No matching items");
+            else if (MatchCount == 0) reason = "-";   // (the list says that nothing matches)
             else if (plan == null) reason = Words.Get("Preparing preview…");
             else
             {
@@ -226,19 +253,23 @@ namespace Spacetide.UI.Views
             int failed = example?.FailedAt ?? -1;
             ShowRuleProblem(problem >= 0 ? problem : failed, problem >= 0 ? reason : example?.Error, failed >= 0);
             ShowVariables(example, tags);
-            ExampleLabel.Text = reason != null ? "" : sample ? Words.Get("Sample") : Words.Get("Example");
+            ExampleLabel.Text = reason != null && reason != "-" ? "" : sample ? Words.Get("Sample") : Words.Get("Example");
             ExampleName.Text = problem >= 0 ? Words.Get("Preview paused") : reason ?? name;
-            ExampleName.ToolTip = reason ?? $"{name}\nEach step uses the previous result. Select an item above to follow its name before conflicts are resolved.";
+            ExampleName.ToolTip = reason ?? name + "\n" + Words.Get("Each step uses the previous result. Select an item in the list to follow its name before conflicts are resolved.");
             string before = name;
             for (int i = 0; i < Rules.Count; i++)
             {
                 var item = (RuleItem)RuleList.Items[i];
                 string after = example?.After[i];
                 string status = !item.Enabled ? Words.Get("Off") : i == problem ? Words.Get("Check this rule") :
-                    i > _problemRule && _problemRule >= 0 ? $"Skipped until rule {_problemRule + 1} is fixed or off" :
-                    reason != null ? "—" : failed == i ? RuleError(example.Error) :
+                    i > _problemRule && _problemRule >= 0 ? string.Format(Words.Get("Waits for rule {0}"), _problemRule + 1) :
+                    reason != null ? Format.Unknown : failed == i ? RuleError(example.Error) :
                     after == null ? Words.Get("Not set") : after == before ? Words.Get("No change") : after.Length == 0 ? Words.Get("Empty name") : null;
-                string tip = i == problem ? reason : status == "No change" ? before : status;
+                // a rule that does not match this item, as it does not say what the rule asks: no change, as any rule that
+                // finds nothing to change, and the tip says why
+                string why = example?.Why[i];
+                string tip = i == problem ? reason : why != null && after == before ? string.Format(Words.Get("No change: {0}"), Reason(why))
+                    : status == Words.Get("No change") ? before : status;
                 item.Show(before, status == null ? after : null, status, tip, i == problem || example?.FailedAt == i);
                 if (after != null) before = after;
             }

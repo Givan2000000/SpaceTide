@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -17,9 +18,116 @@ namespace Spacetide.Cli
     /// </summary>
     static class ChartFixtures
     {
+        /// <summary>What each folder holds of the files chosen in a list, which colors the boxes of the maps, against counting it
+        /// one by one; and that a map is drawn again when its scan or its settings change.</summary>
+        static void LitMaps(Action<bool, string> check)
+        {
+            var random = new Random(20261222);
+            foreach (int folders in new[] { 40, 9000 })   // (from 4,096 folders on all cores add them up)
+            {
+                var b = new TreeBuilder(folders * 8, folders * 80, trackFileIds: false);
+                var dirs = new List<int> { b.AddNode(-1, @"X:\", NodeFlags.Directory) };
+                for (int i = 1; i < folders * 6; i++)
+                {
+                    int around = dirs[random.Next(dirs.Count)];
+                    if (dirs.Count < folders && random.Next(4) == 0) dirs.Add(b.AddNode(around, "d" + i, NodeFlags.Directory));
+                    else if (b.AddNode(around, "f" + i, NodeFlags.None) is int file) b.Size[file] = b.Alloc[file] = 4096L * random.Next(0, 5000);
+                }
+                var t = FileTree.Build(b, dirs[0], @"X:\");
+                var lit = new System.Collections.BitArray(t.Count);
+                for (int id = 1; id < t.Count; id++) lit[id] = random.Next(t.IsDir(id) ? 60 : 9) == 0;
+                (long Bytes, long Largest) Within(int folder)
+                {
+                    long bytes = 0, largest = -1;
+                    for (int k = 0; k < t.ChildCount[folder]; k++)
+                    {
+                        int node = t.ChildList[t.ChildStart[folder] + k];
+                        var part = lit[node] ? (t.MetricOf(node), t.MetricOf(t.LargestLeaf(node))) : t.IsDir(node) ? Within(node) : (0, -1);
+                        bytes += part.Item1;
+                        if (part.Item1 > 0) largest = Math.Max(largest, part.Item2);
+                    }
+                    return (bytes, largest);
+                }
+                int Wrong()
+                {
+                    var sums = new FileTree.LitFolders(t, lit);
+                    int wrong = 0;
+                    for (int id = 1; id < t.Count; id++)
+                    {
+                        if (!t.IsDir(id) || !t.IsAlive(id) || lit[id]) continue;
+                        var want = Within(id);
+                        int from = sums.Largest(id);
+                        if (sums.Bytes(id) != want.Bytes || want.Bytes > 0 && (from < 0 || t.MetricOf(from) != want.Largest)) wrong++;
+                    }
+                    return wrong;
+                }
+                // the chosen files with the map for themselves
+                bool Chosen(int node)
+                {
+                    for (; node >= 0; node = t.Parent[node]) if (lit[node]) return true;
+                    return false;
+                }
+                var map = new TreemapChart { ExploreMode = true, ExtensionsOverride = false, Mode = ColorMode.Type, FreeSpaceOverride = false, OtherSpaceOverride = false };
+                map.SetData(t, 0);
+                map.Light(lit);
+                var shared = map.TilesForTest(900, 600);
+                map.LitOnly = true;
+                var alone = map.TilesForTest(900, 600);
+                var held = new FileTree.LitFolders(t, lit);
+                var files = alone.Where(r => r.Leaf && r.Node >= 0 && !t.IsDir(r.Node)).ToList();
+                long Weight(int node) => Chosen(node) ? t.MetricOf(node) : t.IsDir(node) ? held.Bytes(node) : 0;
+                int strangers = files.Count(r => !Chosen(r.Node)), wrongSize = alone.Count(r => r.Node > 0 && r.Bytes != Weight(r.Node));
+                long top = alone.Where(r => r.Parent == 0).Sum(r => r.Bytes);
+                double covered = alone.Where(r => r.Parent == 0).Sum(r => r.Area) / (900 * 600);
+                int others = shared.Count(r => r.Leaf && r.Node >= 0 && !t.IsDir(r.Node) && !Chosen(r.Node));
+                int wanted = Enumerable.Range(1, t.Count - 1).Count(id => !t.IsDir(id) && t.MetricOf(id) > 0 && Chosen(id));
+                // (every one of a few has a tile; of thousands the smallest share one)
+                check((folders == 40 ? files.Count == wanted : files.Count > wanted / 2) && strangers == 0 && wrongSize == 0 && top == held.Bytes(0) && covered > 0.95 && others > 20,
+                    $"the chosen files alone on a map: {files.Count:N0} of {wanted:N0} files, none of the others, each folder as large as what it holds of them, all of the room taken ({covered:P0}; {strangers} others, {wrongSize} wrong sizes, {held.Bytes(0) - top:N0} bytes missing)");
+                map.Light(new System.Collections.BitArray(t.Count));
+                check(map.TilesForTest(900, 600).Count == shared.Count, "with none of them in the folder on show the map holds all files");
+
+                int before = Wrong();
+                var kept = new FileTree.LitFolders(t, lit);
+                bool holds = kept.Holds(t, lit);
+                for (int i = 0; i < 20; i++) if (random.Next(1, t.Count) is int gone && t.IsAlive(gone)) t.Remove(gone);
+                int after = Wrong();
+                check(before == 0 && after == 0 && holds && !kept.Holds(t, lit),
+                    $"what {dirs.Count:N0} folders hold of the chosen files is what counting them one by one gives, before and after deletions ({before} and {after} wrong)");
+            }
+            check(TreemapChart.Paleness(100, 100) == 0 && TreemapChart.Paleness(99, 100) == 0 && TreemapChart.Paleness(50, 100) == 4 && TreemapChart.Paleness(3, 100) == 7 &&
+                  TreemapChart.Paleness(1, 100) == 8 && TreemapChart.Paleness(0, 100) == 8 && TreemapChart.Paleness(0, 0) == 8,
+                "a box of the map has as much of its color as its files are chosen ones");
+            var look = new Settings();
+            var looks = new HashSet<string> { look.TreemapLook };
+            bool Another() => looks.Add(look.TreemapLook);
+            look.Treemap.SelectTheme(ChartTheme.Ember);
+            bool seen = Another();
+            look.Treemap.SetColour(3, 0xFF102030);
+            seen &= Another();
+            look.Treemap.Gradient = TileGradient.Flat;
+            seen &= Another();
+            look.TreemapLight.Brightness += 10;
+            seen &= Another();
+            look.TreemapHeadings = !look.TreemapHeadings;
+            seen &= Another();
+            look.TreemapFreeSpace = !look.TreemapFreeSpace;
+            check(seen && Another(), "another palette, color, lighting, heading or free space has the maps beside the lists drawn again");
+        }
+
         public static void Run(StringBuilder sb, string dir, Action<bool, string> check)
         {
             sb.AppendLine("-- the charts of the Explore page --");
+
+            long now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToFileTimeUtc();
+            int[] limits = { 1, 7, 31, 92, 366, 1096 };
+            bool ages = FileTypes.AgeBucket(0, now) == 6 && FileTypes.AgeBucket(now + 1, now) == 0;
+            for (int i = 0; i < limits.Length; i++)
+            {
+                long at = now - limits[i] * TimeSpan.TicksPerDay;
+                ages &= FileTypes.AgeBucket(at + 1, now) == i && FileTypes.AgeBucket(at, now) == i + 1;
+            }
+            check(ages, "chart age colours change on the exact file-time tick at each boundary");
 
             // ---- bubbles: packing
             var random = new Random(20261130);
@@ -62,6 +170,29 @@ namespace Spacetide.Cli
             check(worstOverlap < 1e-6 && loose == 0,
                 $"circles packed for the bubbles never overlap, and each touches another ({sets} sets, {circles:N0} circles; deepest overlap {worstOverlap:E1} of a radius; {loose} left apart)");
             check(worstOutside < 1e-9 && worstSlack <= 1.0, $"the circle drawn around a folder's circles holds them all, and is no larger than one around their bounds ({worstSlack:P0} of it at most)");
+
+            // ---- names on dots, and names as large as what they name
+            var dots = new List<System.Windows.Rect> { new System.Windows.Rect(0, 0, 60, 60), new System.Windows.Rect(40, 20, 20, 20), new System.Windows.Rect(200, 0, 60, 60) };
+            bool Free(double left, double top, double width, double height, int dot, params System.Windows.Rect[] names) =>
+                ScatterChart.Free(new System.Windows.Rect(left, top, width, height), dots.Concat(names).ToList(), dot, dots.Count);
+            check(!Free(10, 23, 40, 14, 0) && Free(4, 23, 34, 14, 0) && Free(10, 2, 32, 18, 0) && Free(10, 23, 40, 14, 1) &&
+                  !Free(210, 23, 40, 14, 2, new System.Windows.Rect(240, 30, 40, 14)) && !Free(60, 30, 0, 0, 0) && Free(0, 30, 0, 0, 0),
+                "a dot of the scatter chart is named where neither a dot in front of it nor another name hides the words");
+            int[] Letters(int count, int each) => Enumerable.Repeat(each, count).ToArray();
+            double Fitting(int count, Func<int, double> share) =>
+                CloudChart.Fitting(76, new System.Windows.Size(800, 600), Letters(count, 10), Enumerable.Range(1, count).Select(share).ToArray());
+            double level = Fitting(24, i => 1), falling = Fitting(24, i => 1 / Math.Sqrt(i * i)), pair = Fitting(2, i => 1);
+            check(level < 0.6 && level > 0.25 && falling == 1 && pair == 1,
+                $"the names of the cloud are smaller only where many are as large as each other ({level:0.00} of the usual size, {falling:0.00} where the sizes fall off)");
+            var flat = new TreeBuilder(8, 64, trackFileIds: false);
+            int top0 = flat.AddNode(-1, @"X:\", NodeFlags.Directory), bare = flat.AddNode(top0, "bare", NodeFlags.Directory), zeros = flat.AddNode(top0, "zeros", NodeFlags.Directory);
+            flat.AddNode(zeros, "nothing in it.txt", NodeFlags.None);
+            flat.AddNode(flat.AddNode(top0, "folders", NodeFlags.Directory), "empty", NodeFlags.Directory);
+            flat.AddNode(top0, "closed", NodeFlags.Directory | NodeFlags.Denied);
+            var flatTree = FileTree.Build(flat, top0, @"X:\");
+            string Says(string name) => Visuals.Nothing(flatTree, Enumerable.Range(0, flatTree.Count).First(id => flatTree.GetName(id) == name));
+            check(Says("bare") == Words.Get("Empty folder") && new[] { "zeros", "folders", "closed" }.All(name => Says(name) == Words.Get("Nothing to show here")),
+                "only a folder with nothing in it is called empty: not one of files of 0 B, one of empty folders or one that could not be read");
 
             // ---- squares: the curve
             var wrong = new List<string>();
@@ -110,11 +241,12 @@ namespace Spacetide.Cli
                     sharedHow += $" {squares}: {parts.Sum(p => p.Squares)}";
                 }
             }
+            LitMaps(check);
             check(shared, "squares shared out by size add up to the sheet, and nothing gets more than a square over or under its share" + sharedHow);
 
             // ---- timeline: months
             var today = new DateTime(2026, 11, 30, 14, 0, 0);
-            var months = SpreadChart.MonthStarts(today);
+            var months = SpreadChart.MonthStarts(today, new GregorianCalendar(), 1990);
             int Month(DateTime t) => SpreadChart.MonthOf(t.ToFileTime(), months);
             int nov = (2026 - 1990) * 12 + 10;
             check(months.Length == nov + 1 && Month(today) == nov && Month(new DateTime(2026, 11, 1)) == nov && Month(new DateTime(2026, 10, 31, 23, 59, 59)) == nov - 1 &&
@@ -122,6 +254,10 @@ namespace Spacetide.Cli
                 "a file's last change falls in its month: the first moment of a month belongs to it, the moment before to the month before");
             check(Month(new DateTime(1985, 6, 1)) == 0 && SpreadChart.MonthOf(0, months) == 0 && Month(new DateTime(2031, 1, 1)) == nov,
                 "a date before the timeline starts counts as its first month, no date at all too, and one in the future as this month");
+            months = SpreadChart.MonthStarts(today, new PersianCalendar(), 1368);
+            int azar = (1405 - 1368) * 12 + 8;
+            check(months.Length == azar + 1 && Month(today) == azar && Month(new DateTime(2026, 11, 22)) == azar && Month(new DateTime(2026, 11, 21, 23, 59, 59)) == azar - 1 && Month(new DateTime(1989, 3, 21)) == 0,
+                "in a region with a calendar of its own the months are those of that calendar");
 
             // ---- the list of charts, and the choice kept in the settings
             var kinds = (ChartKind[])Enum.GetValues(typeof(ChartKind));
@@ -135,19 +271,24 @@ namespace Spacetide.Cli
             var older = Settings.Read(file);
             check(older.ExploreTreeWidth == 40 && older.DividerWidths.Count == 0 && !older.Entries().Any(e => e.Key.Contains("Details")),
                 "settings of the item details from an earlier version are read past, invalid handles use the default");
+            // half of the height below the list was how the charts came: left so, they move to today's usual place
+            File.WriteAllText(file, "Chart=Treemap\r\nTreemapBelow=True\r\nTreemapHeightPercent=50\r\nExploreTreeWidth=55\r\n");
+            var untouched = Settings.Read(file);
+            check(untouched.ExploreChartPosition == ChartPosition.Right && untouched.ExploreTreeWidth == new Settings().ExploreTreeWidth,
+                "charts left where an earlier version had put them take today's usual place");
             foreach (var kind in new[] { ChartKind.Sunburst, ChartKind.Treemap, ChartKind.FolderMap })
             {
                 bool wasMap = kind != ChartKind.Sunburst;
                 foreach (bool mapBelow in new[] { false, true })
                 {
-                    File.WriteAllText(file, $"Chart={kind}\r\nTreemapBelow={mapBelow}\r\nOtherChartsBelow={!mapBelow}\r\n");
+                    File.WriteAllText(file, $"Chart={kind}\r\nTreemapBelow={mapBelow}\r\nOtherChartsBelow={!mapBelow}\r\nTreemapHeightPercent=60\r\n");
                     check(Settings.Read(file).ExploreChartPosition == (wasMap == mapBelow ? ChartPosition.Bottom : ChartPosition.Right),
                         $"an earlier {kind} installation keeps its visible layout when TreemapBelow={mapBelow}");
                 }
             }
             foreach (ChartPosition edge in Enum.GetValues(typeof(ChartPosition)))
             {
-                File.WriteAllText(file, $"ExploreChartPosition={edge}\r\nChart=Treemap\r\nTreemapBelow=true\r\n");
+                File.WriteAllText(file, $"ExploreChartPosition={edge}\r\nRowBars=Behind\r\nChart=Treemap\r\nTreemapBelow={edge != ChartPosition.Bottom}\r\n");
                 check(Settings.Read(file).ExploreChartPosition == edge, $"the shared {edge} layout takes precedence over old defaults");
             }
             File.WriteAllText(file, "Treemap=False\r\nTreemapFreeSpace=False\r\n");
@@ -157,7 +298,11 @@ namespace Spacetide.Cli
             File.WriteAllText(file, "Chart=Sunburst\r\nSimple=True\r\nExploreChartPosition=Left\r\nTreemapFreeSpace=False\r\n");
             var existing = Settings.Read(file);
             check(existing.Simple && existing.Chart == ChartKind.Sunburst && existing.ExploreChartPosition == ChartPosition.Left &&
-                existing.Bars == BarColoring.Accent && !existing.TreemapFreeSpace, "an existing layout survives changed defaults");
+                existing.Bars == BarColoring.Kinds && !existing.TreemapFreeSpace, "an existing layout survives changed defaults");
+            ChartKind Editor(string query) => UI.Views.SettingsView.EditorFor(query, ChartKind.Sunburst);
+            check(Editor("highlight custom") == ChartKind.Sunburst && Editor("verify copies") == ChartKind.Sunburst &&
+                Editor("change brightness") == ChartKind.Treemap && Editor("highlight light") == ChartKind.Treemap &&
+                Charts.All.All(c => Editor(c.Name) == c.Kind), "settings keeps the selected chart until a chart or one of its settings is named, including 3D pie");
             var defaults = Charts.ReadOrder(null);
             check(defaults.Take(4).SequenceEqual(new[] { ChartKind.Sunburst, ChartKind.Treemap, ChartKind.FolderMap, ChartKind.Bars }) &&
                 defaults.Length == kinds.Length && kinds.All(defaults.Contains), "the four default shortcuts include Folder map and every chart stays available");
@@ -165,6 +310,11 @@ namespace Spacetide.Cli
             var order = Settings.Read(file).ChartOrder;
             check(order.Take(3).SequenceEqual(new[] { ChartKind.Cloud, ChartKind.FolderMap, ChartKind.Bars }) &&
                 order.Skip(3).SequenceEqual(defaults.Except(order.Take(3))), "a partial chart order keeps recognized names once and appends missing charts");
+            check(Charts.ReadPanels(" 2,unknown, PIE ,pie,,Cloud,Scatter").SequenceEqual(new[]
+                { ChartKind.Pie, ChartKind.Pie, ChartKind.Cloud }) && Charts.ReadPanels("").Length == 0,
+                "extra chart panels preserve repeated valid names in order, up to the panel limit");
+            check(kinds.All(kind => Charts.ReadPanels(kind.ToString()).SequenceEqual(new[] { kind })),
+                "each saved chart name selects its own panel");
             var originalOrder = (ChartKind[])order.Clone();
             check(Charts.Move(order, ChartKind.Cloud, order.Length) && order.Last() == ChartKind.Cloud &&
                 !Charts.Move(order, ChartKind.Cloud, order.Length) && Charts.Move(order, ChartKind.Cloud, 0) && order.SequenceEqual(originalOrder),
@@ -186,10 +336,40 @@ namespace Spacetide.Cli
                   legacyModes.ChartColoringFor(ChartKind.FolderMap) == ChartColoring.Items,
                 "old shared coloring seeds each chart with a color mode, and valid per-chart choices take precedence");
 
+            // a treemap whose colors nobody chose gets today's, whatever else about it was set; chosen ones stay
+            File.WriteAllText(file, "TreemapTheme=Prism\r\nTreemapExtensions=True\r\nTreemapGradient=Glow\r\nTreemapStrength=Soft\r\nTreemapColours=FF112233\r\nAppearance.Treemap.ColorMode=Folder\r\n");
+            var light = Settings.Read(file);
+            check(light.Treemap.Theme == new Settings().Treemap.Theme && light.ChartColoringFor(ChartKind.Treemap) == new Settings().ChartColoringFor(ChartKind.Treemap) &&
+                light.TreemapHeadings && light.Treemap.Strength == GradientStrength.Soft && light.Treemap.Gradient == TileGradient.Glow,
+                "a treemap from an earlier version with only its light set takes today's colors and keeps that light");
+            // a file that took such a map over and wrote it down as chosen, and the same choices made since
+            string carried = "TreemapTheme=Prism\r\nTreemapExtensions=True\r\nTreemapHeadings=False\r\nTreemapGradient=Glow\r\nTreemapStrength=Soft\r\nAppearance.Treemap.ColorMode=Folder\r\nExploreTreeWidth=36\r\n";
+            File.WriteAllText(file, carried);
+            var over = Settings.Read(file);
+            check(over.Treemap.Theme == new Settings().Treemap.Theme && over.ChartColoringFor(ChartKind.Treemap) == new Settings().ChartColoringFor(ChartKind.Treemap) &&
+                over.TreemapHeadings && over.Treemap.Strength == GradientStrength.Soft && over.ExploreTreeWidth == new Settings().ExploreTreeWidth,
+                "colors and a width that were written down without being chosen become today's");
+            over.Treemap.Theme = ChartTheme.Prism;
+            over.SetChartColoring(ChartKind.Treemap, ChartColoring.Extensions);
+            over.TreemapHeadings = false;
+            over.ExploreTreeWidth = 36;
+            File.WriteAllLines(file, over.Entries().Select(e => e.Key + "=" + e.Value));
+            var since = Settings.Read(file);
+            check(since.Treemap.Theme == ChartTheme.Prism && since.ChartColoringFor(ChartKind.Treemap) == ChartColoring.Extensions && !since.TreemapHeadings &&
+                since.ExploreTreeWidth == 36, "the same colors and width stay once they are chosen");
+            foreach (string chosen in new[] { "TreemapTheme=Ember", "TreemapExtensions=False", "Appearance.Treemap.ColorMode=Age", "TreemapHeadings=True\r\nTreemapTheme=Prism" })
+            {
+                File.WriteAllText(file, "TreemapStrength=Soft\r\n" + chosen + "\r\n");
+                var own = Settings.Read(file);
+                check(own.Treemap.Theme == (chosen == "TreemapTheme=Ember" ? ChartTheme.Ember : ChartTheme.Prism) &&
+                    own.ChartColoringFor(ChartKind.Treemap) == (chosen.EndsWith("Age") ? ChartColoring.Activity : chosen.EndsWith("False") ? ChartColoring.Items : ChartColoring.Extensions),
+                    "chosen treemap colors stay with " + chosen.Replace("\r\n", ", "));
+            }
+
             File.WriteAllText(file, "TreemapTheme=99\r\nTreemapGradient=missing\r\nTreemapStrength=-1\r\nTreemapColours=00FF00,bad");
             var prefs = Settings.Read(file);
-            check(prefs.Chart == ChartKind.Treemap && prefs.ExploreChartPosition == ChartPosition.Bottom && prefs.TreemapHeightPercent == 50 && prefs.TreemapLegend && prefs.TreemapFreeSpace && !prefs.TreemapOtherSpace,
-                "the treemap opens below the tree at half height with the legend and free space");
+            check(prefs.Chart == ChartKind.Treemap && prefs.ExploreChartPosition == ChartPosition.Right && prefs.TreemapHeightPercent == 50 && prefs.TreemapLegend && prefs.TreemapFreeSpace && !prefs.TreemapOtherSpace,
+                "the treemap opens beside the tree, with the legend, and at half height where it goes below");
             var map = prefs.Treemap;
             check(prefs.TreemapExtensions && map.Theme == ChartTheme.Prism && map.Gradient == TileGradient.Glow && map.Strength == GradientStrength.Strong &&
                   map.SavedColours == "", "unrecognized treemap preferences use the vivid defaults");
@@ -240,7 +420,7 @@ namespace Spacetide.Cli
             prefs.ExploreTreeWidth = 47;
             prefs.ExploreSort = "name";
             prefs.ExploreDescending = false;
-            prefs.LiveScanTreeWidth = 64;
+            prefs.ColumnWidths["panes"] = "live-scan:640";
             prefs.ExploreColumns = "name,size,app,files,type";
             prefs.DividerWidths["default"] = 16;
             prefs.DividerWidths["explore"] = 24;
@@ -264,8 +444,8 @@ namespace Spacetide.Cli
                     nativeSunburst.Mode = mode;
                     nativeSunburst.SelectTheme(ChartTheme.Original);
                     nativeSunburst.SelectTheme(ChartTheme.Custom);
-                    bool same = mode == ColorMode.Type ? FileTypes.All.All(c => nativeSunburst.TypeColour(c) == FileTypes.Color(c)) :
-                        Enumerable.Range(0, FileTypes.AgeBucketNames.Length).All(i => nativeSunburst.AgeColour(i) == FileTypes.AgeColor(i));
+                    bool same = mode == ColorMode.Type ? FileTypes.All.All(c => nativeSunburst.TypeColour(c) == UI.Theme.Look.Of(c)) :
+                        Enumerable.Range(0, FileTypes.AgeBucketNames.Length).All(i => nativeSunburst.AgeColour(i) == UI.Theme.Look.Ages[i]);
                     check(same, "Custom preserves the native colors in " + mode + " mode");
                 }
                 var rings = prefs.Appearance(ChartKind.Sunburst);
@@ -287,7 +467,7 @@ namespace Spacetide.Cli
                     "treemap placement, split, legend and individual capacity choices survive a restart");
                 check(saved.FolderMapLevels == 4 && !saved.FolderMapFreeSpace, "folder map settings survive a restart independently of the file treemap");
                 check(saved.ExploreTreeWidth == 47, "the tree's share beside the chart survives a restart");
-                check(saved.LiveScanTreeWidth == 64 && saved.DividerWidths["default"] == 16 && saved.DividerWidths["explore"] == 24,
+                check(saved.ColumnWidths["panes"] == "live-scan:640" && saved.DividerWidths["default"] == 16 && saved.DividerWidths["explore"] == 24,
                     "live scan proportions and section-specific grab widths survive a restart");
                 check(saved.ExploreSort == "name" && !saved.ExploreDescending && saved.ExploreColumns == "name,size,app,files,type", "the folder tree's chosen columns and their order survive a restart");
                 foreach (var chart in Charts.All.Where(c => c.Kind != ChartKind.Treemap))
@@ -320,7 +500,7 @@ namespace Spacetide.Cli
                 {
                     var reset = afterDelete.Appearance(kind);
                     bool treemap = kind == ChartKind.Treemap;
-                    check(reset.SelectedPreset == null && reset.Theme == (treemap ? ChartTheme.Prism : ChartTheme.Original) &&
+                    check(reset.SelectedPreset == null && reset.Theme == (treemap ? ChartTheme.Tide : ChartTheme.Original) &&
                         reset.SavedColours == "" && reset.Detail == (treemap ? 1 : 2),
                         Charts.Of(kind).Name + " restores its default colors and keeps its other choices after preset deletion");
                 }
@@ -342,6 +522,83 @@ namespace Spacetide.Cli
                     "Custom starts with an independent copy of Classic");
             }
             finally { Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData); }
+            ColorsOfEachMode(Path.Combine(dir, "mode-colors.ini"), check);
+        }
+
+        /// <summary>Colors changed by hand belong to the color mode they were changed in; themes and presets are for the whole chart.</summary>
+        static void ColorsOfEachMode(string file, Action<bool, string> check)
+        {
+            Settings Again(Settings from)
+            {
+                File.WriteAllLines(file, from.Entries().Select(e => e.Key + "=" + e.Value));
+                return Settings.Read(file);
+            }
+            foreach (var chart in Charts.All.Where(c => Settings.ColoringsOf(c.Kind).Any()))
+            {
+                var modes = Settings.ColoringsOf(chart.Kind).Select(m => m.Value).ToArray();
+                var prefs = new Settings();
+                var colors = prefs.Appearance(chart.Kind);
+                var usual = modes.ToDictionary(m => m, m => (uint[])colors.ColoursFor(m).Clone());
+                foreach (var edited in modes)
+                {
+                    prefs = new Settings();
+                    colors = prefs.Appearance(chart.Kind);
+                    prefs.SetChartColoring(chart.Kind, edited);
+                    var theme = colors.Theme;
+                    colors.SetColour(3, 0xFF0AF128);
+                    bool Kept(Settings of)
+                    {
+                        var c = of.Appearance(chart.Kind);
+                        return modes.All(m =>
+                        {
+                            of.SetChartColoring(chart.Kind, m);
+                            bool own = m == edited;
+                            return c.Theme == (own ? ChartTheme.Custom : theme) && c.SelectedPreset == null &&
+                                (own ? c.Colours[3] == 0xFF0AF128 : c.Colours.SequenceEqual(usual[m])) &&
+                                (c.RenderPalette == null) == (!own && theme == ChartTheme.Original);
+                        });
+                    }
+                    check(Kept(prefs), chart.Name + ": a color changed in " + edited + " leaves the other modes alone");
+                    check(Kept(Again(prefs)), chart.Name + ": the colors of " + edited + " stay with that mode after a restart");
+                }
+
+                prefs = new Settings();
+                colors = prefs.Appearance(chart.Kind);
+                foreach (var m in modes)
+                {
+                    prefs.SetChartColoring(chart.Kind, m);
+                    colors.SetColour(0, 0xFF000001u + (uint)m);
+                }
+                prefs.SetChartColoring(chart.Kind, modes[0]);
+                colors.SelectTheme(ChartTheme.Ember);
+                prefs = Again(prefs);
+                colors = prefs.Appearance(chart.Kind);
+                check(colors.ThemeFor(modes[0]) == ChartTheme.Ember && modes.Skip(1).All(m => colors.ColoursFor(m)[0] == 0xFF000001u + (uint)m),
+                    chart.Name + ": a theme takes the place of the colors in view and keeps those of the other modes");
+                check(colors.SavePreset("Shared") == null && colors.SelectedPreset == "Shared", chart.Name + ": colors in view become a preset");
+                prefs.SetChartColoring(chart.Kind, modes[1]);
+                check(colors.SelectedPreset == null && colors.Theme == ChartTheme.Custom, chart.Name + ": a mode with colors of its own does not show the preset");
+                check(prefs.DeleteChartPreset("Shared").SequenceEqual(new[] { chart.Kind }) && colors.ColoursFor(modes[1])[0] == 0xFF000001u + (uint)modes[1] &&
+                    colors.ThemeFor(modes[0]) == new Settings().Appearance(chart.Kind).Theme, chart.Name + ": deleting the preset keeps the colors changed by hand");
+            }
+
+            // a pane that shows another mode than the settings takes the colors of its own mode
+            var panes = new Settings();
+            var rings = panes.Appearance(ChartKind.Sunburst);
+            panes.SetChartColoring(ChartKind.Sunburst, ChartColoring.FileTypes);
+            rings.SetColour(1, 0xFF0AF128);
+            check(rings.RenderPaletteFor(ChartColoring.Activity) == null && rings.RenderPaletteFor(ChartColoring.FileTypes)[1] == 0xFF0AF128,
+                "a chart in another mode than the settings keeps the colors of its mode");
+
+            // earlier versions had one palette for all modes: it stays with the one it was last seen in
+            string palette = string.Join(",", Enumerable.Range(1, 12).Select(i => i.ToString("X6")));
+            File.WriteAllText(file, "Appearance.Sunburst.ColorMode=Type\r\nAppearance.Sunburst.Theme=Custom\r\nAppearance.Sunburst.Detail=2\r\nAppearance.Sunburst.Colours=" + palette +
+                "\r\nAppearance.Sunburst.Preset=\r\nTreemapTheme=Custom\r\nTreemapPreset=\r\nTreemapExtensions=True\r\nAppearance.Treemap.ColorMode=Folder\r\nTreemapColours=" + palette + "\r\n");
+            var before = Again(Settings.Read(file));
+            rings = before.Appearance(ChartKind.Sunburst);
+            check(rings.Detail == 2 && rings.ColoursFor(ChartColoring.FileTypes)[4] == 0xFF000005 && rings.ThemeFor(ChartColoring.Activity) == ChartTheme.Original &&
+                before.Treemap.ColoursFor(ChartColoring.Extensions)[4] == 0xFF000005 && before.Treemap.ThemeFor(ChartColoring.FileTypes) == ChartTheme.Tide,
+                "a palette of an earlier version stays with the mode it was last seen in");
         }
     }
 }

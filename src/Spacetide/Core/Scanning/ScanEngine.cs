@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 namespace Spacetide.Core.Scanning
 {
     /// <summary>Chooses the fastest available scanner for a path.</summary>
-    public static class ScanEngine
+    public static partial class ScanEngine
     {
         public static bool CanUseMft(VolumeInfo vol) => CanUseMftIfElevated(vol) && Elevation.IsAdministrator;
 
@@ -21,6 +21,14 @@ namespace Spacetide.Core.Scanning
 
         /// <summary>Fast scan of any kind is possible on this drive once the app runs as administrator.</summary>
         public static bool CanFastScanIfElevated(VolumeInfo vol) => CanUseMftIfElevated(vol) || FatScanner.Supports(vol);
+
+        // NTFS can only supply a whole volume index. A folder request must never start
+        // that read or open a saved drive index, even if Fast scan is explicitly on.
+        // The direct FAT reader can start at a subfolder.
+        internal static bool ListsFolder(string path, VolumeInfo vol) =>
+            CanUseMftIfElevated(vol) && !DirectoryScanner.IsVolumeRoot(path, vol);
+
+        internal const string FolderReason = "SpaceTide scans selected NTFS folders without reading the whole drive.";
 
         /// <summary>
         /// Why a scan of <paramref name="path"/> will be a standard scan - the slow one - as the end of a sentence for
@@ -39,7 +47,12 @@ namespace Spacetide.Core.Scanning
             foreach (string part in parts)
             {
                 VolumeInfo vol;
-                try { vol = VolumeInfo.ForPath(NormalizePath(part)); }
+                try
+                {
+                    string folder = NormalizePath(part);
+                    vol = VolumeInfo.ForPath(folder);
+                    if (ListsFolder(folder, vol)) return FolderReason;
+                }
                 catch { continue; }   // not there: the scan itself says so
                 string why = WhyNotFast(vol, method);
                 if (why != null) return why;
@@ -48,17 +61,19 @@ namespace Spacetide.Core.Scanning
         }
 
         /// <summary>The same for one drive (the cards of the Overview page say how each drive will be read).
-        /// <paramref name="asAdministrator"/>: answer as for a copy of the app that has administrator rights.</summary>
-        public static string WhyNotFast(VolumeInfo vol, ScanMethod method, bool asAdministrator = false)
+        /// <paramref name="asAdministrator"/>: answer as for a copy of the app that has administrator rights.
+        /// <paramref name="say"/> puts the reason into the reader's language (the UI passes its word list in).</summary>
+        public static string WhyNotFast(VolumeInfo vol, ScanMethod method, bool asAdministrator = false, Func<string, string> say = null)
         {
-            if (method == ScanMethod.Enumerate) return "Fast scan is switched off";
+            string Say(string english) => say == null ? english : say(english);
+            if (method == ScanMethod.Enumerate) return Say("Fast scan is switched off");
             if (vol == null) return null;
             if (CanFastScanIfElevated(vol))
-                return Elevation.IsAdministrator || asAdministrator ? null : "SpaceTide is not running as administrator, which Fast scan needs";
-            string what = vol.Kind == DriveKind.Network ? "a network drive"
-                        : vol.Letter == '\0' ? "a drive without a letter"
-                        : string.IsNullOrEmpty(vol.FileSystem) ? "not NTFS, exFAT or FAT" : vol.FileSystemName;
-            return "Fast scan cannot read " + vol.Root.TrimEnd('\\') + " (" + what + "): it reads NTFS, exFAT and FAT drives";
+                return Elevation.IsAdministrator || asAdministrator ? null : Say("SpaceTide is not running as administrator, which Fast scan needs");
+            string what = vol.Kind == DriveKind.Network ? Say("a network drive")
+                        : vol.Letter == '\0' ? Say("a drive without a letter")
+                        : string.IsNullOrEmpty(vol.FileSystem) ? Say("not NTFS, exFAT or FAT") : vol.FileSystemName;
+            return string.Format(Say("Fast scan cannot read {0} ({1}): it reads NTFS, exFAT and FAT drives"), vol.Root.TrimEnd('\\'), what);
         }
 
         public static string NormalizePath(string path)
@@ -66,7 +81,7 @@ namespace Spacetide.Core.Scanning
             string p = path.Trim().Trim('"').Trim();
             // "C:" alone means "current directory on C:" to GetFullPath - users mean the drive root.
             if (p.Length == 2 && p[1] == ':') p += "\\";
-            string full = Path.GetFullPath(p);
+            string full = Copy.CopyPlan.Full(p);
             if (full.Length == 2 && full[1] == ':') full += "\\";
             string root = Path.GetPathRoot(full) ?? "";
             if (full.Length > root.Length) full = full.TrimEnd('\\');
@@ -79,12 +94,13 @@ namespace Spacetide.Core.Scanning
         public static FileTree Scan(ScanOptions o, ScanProgress p, CancellationToken ct)
         {
             var held = p.Pause?.Held ?? TimeSpan.Zero;
-            if (o.HistoryName == null) return LeaveOutPause(FullScan(o, p, ct), p, held, measured: true);
+            FileTree FullScan() => StuckCalls.Apart(ct, () => ScanEngine.FullScan(o, p, ct));
+            if (o.HistoryName == null) return LeaveOutPause(FullScan(), p, held, measured: true);
             using var run = new ScanHistory(o.HistoryName, o.Path);
             try
             {
-                var tree = LeaveOutPause(FullScan(o, p, ct), p, held, measured: true);
-                run.Finish(tree.MissingParts.Length == 0 ? "Completed" : "Partial", ScanHistory.Summary(tree));
+                var tree = LeaveOutPause(FullScan(), p, held, measured: true);
+                run.Finish(tree.Unanswered ? "Partial" : tree.StoppedParts != null ? "Stopped" : tree.MissingParts.Length == 0 ? "Completed" : "Partial", ScanHistory.Summary(tree));
                 return tree;
             }
             catch (OperationCanceledException) { run.Finish("Stopped", ProgressSummary(p)); throw; }
@@ -108,13 +124,20 @@ namespace Spacetide.Core.Scanning
         static string ProgressSummary(ScanProgress p) =>
             $"{p.Phase}. {Interlocked.Read(ref p.Files):N0} files, {Interlocked.Read(ref p.Dirs):N0} folders reported.";
 
+        // Held results are refreshed only when a local patch is possible. Never start an
+        // additional drive scan in the background just to update a page that isn't open.
+        internal static FileTree UpdateFolders(FileTree old, ScanOptions options, ScanProgress progress, CancellationToken stop) =>
+            IgnoredPaths.Current.Apply(StuckCalls.Apart(stop, () => DirectoryScanner.RefreshChanges(old.FullIndex, options, progress, stop)));
+
         static FileTree FullScan(ScanOptions o, ScanProgress p, CancellationToken ct)
         {
             if (o.Background) p.WorkerPriority = ThreadPriority.BelowNormal;
             FileTree tree;
             try
             {
-                tree = ScanCore(o, p, ct);
+                tree = o.ChangedPaths != null && o.PreviousSet != null
+                    ? DirectoryScanner.RefreshChanges(o.PreviousSet.FullIndex, o, p, ct) : null;
+                tree ??= ScanCore(o, p, ct);
                 if (p.Live?.Parts.Length == 1) p.Live.Parts[0].Ready = tree;
             }
             catch (ScanUnavailableException)
@@ -145,10 +168,21 @@ namespace Spacetide.Core.Scanning
             FileTree Core(out string why)
             {
                 var index = old?.FullIndex;
-                var refreshed = RefreshCore(index, o, p, ct, out why);
+                string reason = null;
+                FileTree refreshed;
+                // (where nothing changed the scan itself moves on in Windows' record: two refreshes of one scan take turns)
+                while (index != null && !Monitor.TryEnter(index, 50)) ct.ThrowIfCancellationRequested();
+                try { refreshed = StuckCalls.Apart(ct, () => RefreshCore(index, o, p, ct, out reason)); }
+                finally { if (index != null) Monitor.Exit(index); }
+                why = reason;
                 bool unchanged = refreshed != null && refreshed == index;
                 LeaveOutPause(refreshed, p, held, measured: !unchanged);
-                if (unchanged) old.LastRefreshElapsed = refreshed.LastRefreshElapsed;
+                if (unchanged)
+                {
+                    // (with an ignore list the scan on screen is a view of the one that was checked)
+                    old.LastRefreshElapsed = refreshed.LastRefreshElapsed;
+                    old.ScannedAt = refreshed.ScannedAt;
+                }
                 return IgnoredPaths.Current.Apply(unchanged ? old : refreshed);
             }
             if (o.HistoryName == null) return Core(out whyNot);
@@ -158,7 +192,7 @@ namespace Spacetide.Core.Scanning
                 var tree = Core(out whyNot);
                 string detail = tree == null ? whyNot : (ReferenceEquals(tree, old) ? "No changes found." : tree.RefreshNote) +
                     Environment.NewLine + ScanHistory.Summary(tree);
-                run.Finish(tree == null ? "Refresh unavailable" : tree.MissingParts.Length > 0 ? "Partial" : "Completed", detail);
+                run.Finish(tree == null ? "Refresh unavailable" : tree.Unanswered ? "Partial" : tree.StoppedParts != null ? "Stopped" : tree.MissingParts.Length > 0 ? "Partial" : "Completed", detail);
                 return tree;
             }
             catch (OperationCanceledException) { run.Finish("Stopped", ProgressSummary(p)); throw; }
@@ -166,10 +200,30 @@ namespace Spacetide.Core.Scanning
             catch (Exception ex) { run.Finish("Failed", ex.Message); throw; }
         }
 
+        static void RecordSource(FileTree tree, string path, VolumeInfo vol, ScanSource source)
+        {
+            if (vol.IsLocal && source.Identity != default)
+            {
+                // Picking a second location can keep this first one just like a member of a set.
+                var facts = Summary(tree, source);
+                if (!DirectoryScanner.IsVolumeRoot(path, vol)) facts.RecordFolder(path);
+                facts.Serial = vol.Serial;
+                tree.FactsByDrive = new Dictionary<string, FileTree.DriveFacts>(StringComparer.OrdinalIgnoreCase) { [vol.Root] = facts };
+            }
+        }
+
         static FileTree RefreshCore(FileTree old, ScanOptions o, ScanProgress p, CancellationToken ct, out string whyNot)
         {
             if (o.Background) p.WorkerPriority = ThreadPriority.BelowNormal;
             whyNot = null;
+            // Older saved scans of a folder could contain the entire drive. Never
+            // refresh a wider index when the request is for just one of its folders.
+            if (old != null && !string.Equals(old.Target, o.Path, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(old.Target, ScanSet.Canonical(o.Path), StringComparison.OrdinalIgnoreCase))
+            {
+                whyNot = "the selected locations changed";
+                return null;
+            }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             using var source = old == null || old.IsSet || Wsl.IsBridgePath(old.RootPath) ? null : new ScanSource(old.RootPath);
             try
@@ -202,6 +256,7 @@ namespace Spacetide.Core.Scanning
                 }
                 ct.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(tree, old)) source.Verify();  // an unchanged scan was checked just before its journal position advanced
+                if (tree != null && !ReferenceEquals(tree, old)) RecordSource(tree, old.RootPath, vol, source);
                 if (tree != null) tree.LastRefreshElapsed = clock.Elapsed;
                 if (tree != null && !ReferenceEquals(tree, old) && !DeferTidyUp)
                 {
@@ -215,6 +270,7 @@ namespace Spacetide.Core.Scanning
             catch (ScanUnavailableException) { throw; }
             catch (Exception ex)
             {
+                ct.ThrowIfCancellationRequested();
                 source?.Verify();
                 whyNot = "the refresh failed (" + ex.Message + ")";
                 return null;
@@ -241,7 +297,13 @@ namespace Spacetide.Core.Scanning
             }
             using var source = new ScanSource(path);
             if (!source.Present) throw ScanUnavailableException.ForPath(path);
-            try { return ScanMounted(path, source, o, p, ct); }
+            try
+            {
+                var vol = VolumeInfo.ForPath(path);
+                var tree = ScanMounted(path, source, vol, o, p, ct);
+                RecordSource(tree, path, vol, source);
+                return tree;
+            }
             finally
             {
                 ct.ThrowIfCancellationRequested();
@@ -249,9 +311,15 @@ namespace Spacetide.Core.Scanning
             }
         }
 
-        static FileTree ScanMounted(string path, ScanSource source, ScanOptions o, ScanProgress p, CancellationToken ct)
+        static FileTree.DriveFacts Summary(FileTree tree, ScanSource source)
         {
-            var vol = VolumeInfo.ForPath(path);
+            var facts = FileTree.DriveFacts.Of(new List<FileTree> { tree }, tree.Elapsed, tree.FastScanFailed);
+            facts.Identity = source.Identity;
+            return facts;
+        }
+
+        static FileTree ScanMounted(string path, ScanSource source, VolumeInfo vol, ScanOptions o, ScanProgress p, CancellationToken ct)
+        {
             if (p.Live != null)
             {
                 var part = p.Live.For(path);
@@ -260,12 +328,13 @@ namespace Spacetide.Core.Scanning
             }
             string note = null, tree0Note = null;
 
-            if (o.Method == ScanMethod.Mft && !CanUseMft(vol) && !CanReadFat(vol))
+            var method = ListsFolder(path, vol) ? ScanMethod.Enumerate : o.Method;
+            if (method == ScanMethod.Mft && !CanUseMft(vol) && !CanReadFat(vol))
                 throw new ScanException(CanFastScanIfElevated(vol)
                     ? "Fast scan needs administrator rights."
-                    : "Fast scan works on NTFS, exFAT and FAT drives (this one is " + vol.FileSystem + "). Set \"How drives are scanned\" to Automatic in Settings.");
+                    : string.Format(ScanException.NotFastFileSystem, vol.FileSystem));
 
-            if (o.Method != ScanMethod.Enumerate && CanReadFat(vol))
+            if (method != ScanMethod.Enumerate && CanReadFat(vol))
             {
                 // a FAT or exFAT drive, read directly; anything that does not add up there is read the standard way
                 try
@@ -281,33 +350,26 @@ namespace Spacetide.Core.Scanning
                 }
                 catch (Exception ex)
                 {
+                    ct.ThrowIfCancellationRequested();
                     source.Verify();
                     note = "Fast scan of the " + vol.FileSystem + " drive failed (" + ex.Message + "); used a standard scan instead.";
                     p.Phase = "Switching to a standard scan";
                 }
             }
 
-            if (o.Method != ScanMethod.Enumerate && CanUseMft(vol))
+            if (method != ScanMethod.Enumerate && CanUseMft(vol))
             {
                 try
                 {
                     var tree = RefreshSavedDrive(vol, o, p, ct) ?? NtfsMftScanner.Scan(vol, p, ct, o.Metric, o.RecentDays, o.KeepRefreshState);
                     tree.RequestedPath = path;
-                    if (o.LimitToFolder && !string.Equals(tree.RootPath, path, StringComparison.OrdinalIgnoreCase))
-                    {
-                        int node = tree.FindByPath(path);
-                        if (node < 0 || !tree.IsDir(node)) throw new ScanException("The folder was not found in the drive index: " + path);
-                        var copyTime = System.Diagnostics.Stopwatch.StartNew();
-                        var folder = FileTree.FolderFromScan(tree, node, path);
-                        folder.Elapsed = tree.Elapsed + copyTime.Elapsed;
-                        return folder;
-                    }
                     return tree;
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (ScanUnavailableException) { throw; }
                 catch (Exception ex) when (o.Method == ScanMethod.Auto)
                 {
+                    ct.ThrowIfCancellationRequested();
                     source.Verify();
                     note = "Fast MFT scan failed (" + ex.Message + "); used directory enumeration instead.";
                     p.Phase = "Switching to a standard scan";
@@ -368,62 +430,182 @@ namespace Spacetide.Core.Scanning
 
         /// <summary>
         /// A scan of several drives and folders as one: every drive is read at the same time as the others (each by
-        /// its fastest way), a drive with several of the folders only once, and the results are put together under one
+        /// its fastest way), folders on a drive in turn, and the results are put together under one
         /// invisible top entry.  Folders that are not there are left out and named in <see cref="FileTree.MissingParts"/>.
+        /// A stop ends it with nothing, or (<see cref="ScanProgress.KeepFinished"/>) with the places read to the end, and so
+        /// does a drive that gives no sign of life: the others never wait for it for long.
         /// </summary>
         static FileTree ScanSetCore(string target, ScanOptions o, ScanProgress p, CancellationToken ct, FileTree previous)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var started = DateTime.Now;
+            var drives = p.Live?.Drives ?? new DriveSelection();
+            var started = drives.Started == default ? DateTime.Now : drives.Started;
             if (p.Live != null) p.Live.SetStarted = started;
             var folders = ScanSet.Parts(target);
             var missing = new List<string>();
             var present = new List<string>();
-            foreach (string f in folders)
+            // (a distro is asked once, by its scan; a drive that does not say it at once falls silent below)
+            // Check a reused volume alongside the existing presence probes. A sleeping or unplugged drive
+            // must not delay every other drive, nor inherit results from the previous occupant of its letter.
+            var keptRoots = drives.KeptRoots;
+            var source = previous?.FullIndex;
+            bool reuse = previous?.FactsByDrive != null && previous.Metric == o.Metric && previous.RecentDays == o.RecentDays &&
+                (o.ExtendSelection || o.ChangedPaths != null && string.Equals(previous.Target, target, StringComparison.OrdinalIgnoreCase));
+            var candidates = reuse ? new HashSet<string>(previous.Parts ?? new[] { previous.Target }, StringComparer.OrdinalIgnoreCase) : null;
+            if (reuse && previous.StoppedParts != null) candidates.ExceptWith(previous.StoppedParts);
+            var verified = new bool[folders.Length];
+            var volumes = new string[folders.Length];
+            var asked = folders.Select((f, i) => Wsl.IsBridgePath(f) ? Task.FromResult(true) : Task.Run(() =>
             {
-                bool there;
-                try { there = Wsl.IsBridgePath(f) || Directory.Exists(f); }   // a distro is asked once, by its scan
-                catch { there = false; }
-                (there ? present : missing).Add(f);
-                if (!there && p.Live != null) p.Live.For(f).Unavailable = true;
+                if (!Directory.Exists(f)) return false;
+                string drive = volumes[i] = VolumeKey(f);
+                if (reuse && (keptRoots == null || keptRoots.Contains(f)) && candidates.Contains(f) &&
+                    previous.FactsByDrive.TryGetValue(drive, out var facts) &&
+                    (o.ChangedPaths == null || !o.ChangedPaths.Any(path => ScanSet.Contains(f, path) || ScanSet.Contains(path, f))))
+                    verified[i] = SameLocation(f, drive, facts);
+                return true;
+            })).ToArray();
+            Task.WaitAll(asked, 2000, ct);
+            var keptPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var driveOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < folders.Length; i++)
+            {
+                bool ready = asked[i].IsCompleted;
+                bool there = !ready || asked[i].Result;
+                string path = folders[i];
+                if (there) driveOf[path] = ready ? volumes[i] ?? VolumeKey(path) : Path.GetPathRoot(path);
+                if (ready && verified[i] && source.FindByPath(path) >= 0) keptPaths.Add(path);
+                (there ? present : missing).Add(folders[i]);
+                if (!there && p.Live != null) p.Live.For(folders[i]).Unavailable = true;
             }
             if (present.Count == 0)
                 throw new ScanUnavailableException(folders.Length == 2
-                    ? "Neither " + folders[0] + " nor " + folders[1] + " is there (a drive that is not connected?)."
-                    : "None of the " + folders.Length + " folders of this scan is there (drives that are not connected?).");
+                    ? string.Format(ScanException.NeitherThere, folders[0], folders[1])
+                    : string.Format(ScanException.NoneThere, folders.Length));
 
-            // one job per drive: a Fast scan reads a drive once, however many of its folders are in the set
-            var groups = present.GroupBy(VolumeKey, StringComparer.OrdinalIgnoreCase).Select(g => (Drive: g.Key, Paths: g.ToList())).ToList();
-            var progress = groups.Select(_ => new ScanProgress { Live = p.Live, Pause = p.Pause }).ToArray();
+            // One job per drive. Canonicalization already removed descendants of selected drive roots.
+            var groups = present.GroupBy(f => driveOf[f], StringComparer.OrdinalIgnoreCase).Select(g => (Drive: g.Key, Paths: g.ToList())).ToList();
+            // As before, an operation confined to another location need not wake a network share
+            // or start a Linux distribution. Never reuse those on a change of selection.
+            if (reuse && !o.ExtendSelection)
+                foreach (var group in groups)
+                    if (previous.FactsByDrive.TryGetValue(group.Drive, out var prior) && prior.External &&
+                        group.Paths.All(path => candidates.Contains(path) && source.FindByPath(path) >= 0 &&
+                            !o.ChangedPaths.Any(change => ScanSet.Contains(path, change) || ScanSet.Contains(change, path))))
+                        keptPaths.UnionWith(group.Paths);
+            var progress = new ScanProgress[groups.Count];
             var results = new GroupResult[groups.Count];
             var baselines = previous != null && previous.Version == previous.RefreshDrivesVersion &&
                 string.Equals(previous.Target, target, StringComparison.OrdinalIgnoreCase) ? previous.RefreshDrives ?? o.PreviousDrives : o.PreviousDrives;
+            // Keep independent roots apart until the drive's reader has finished. A reader passed on to
+            // another selection owns only its requested work, never cached parts of the old selection.
+            var work = groups.Select(g => g.Paths.Where(path => !keptPaths.Contains(path)).ToList()).ToList();
+            var kept = work.Select(paths => paths.Count == 0).ToArray();
+            var cached = new GroupResult[groups.Count];
+            if (keptPaths.Count != 0)
+                p.ReadingTarget = string.Join("|", work.SelectMany(paths => paths));
             var jobs = new Task[groups.Count];
-            for (int i = 0; i < groups.Count; i++)
-            {
-                int g = i;
-                if (o.Background) progress[g].WorkerPriority = ThreadPriority.BelowNormal;
-                jobs[g] = Task.Factory.StartNew(() =>
-                {
-                    progress[g].RestartClock();
-                    results[g] = ScanGroup(groups[g].Paths, o, progress[g], ct, baselines);
-                    progress[g].FinishDrive();
-                }, ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            }
+            var pulses = new Pulse[groups.Count];
+            var stops = new CancellationTokenSource[groups.Count];
             var names = groups.Select(g => g.Drive.TrimEnd('\\')).ToArray();
+            bool Keeps() => ct.IsCancellationRequested && p.KeepFinished;
+            if (StuckCalls.Mine is StuckCalls calls) calls.GoesOn = true;   // (the drive watches its own calls)
             try
             {
-                while (!Task.WaitAll(jobs, 100)) AddUp(p, progress, names, jobs);
+                for (int g = 0; g < groups.Count; g++)
+                {
+                    string drive = groups[g].Drive;
+                    var paths = work[g];
+                    if (paths.Count != groups[g].Paths.Count)
+                        cached[g] = Kept(groups[g].Paths.Where(keptPaths.Contains), source, p.Live);
+                    if (kept[g])
+                    {
+                        results[g] = cached[g];
+                        progress[g] = new ScanProgress();
+                        pulses[g] = new Pulse(progress[g]);
+                        jobs[g] = Task.CompletedTask;
+                        continue;
+                    }
+                    if (drives.Jobs.TryGetValue(drive, out var job) && paths.SequenceEqual(job.Paths, StringComparer.OrdinalIgnoreCase))
+                        job.Attach(p, ct);
+                    else
+                    {
+                        job?.Release();
+                        drives.Jobs[drive] = job = new DriveJob(paths, o, p, ct, baselines);
+                    }
+                    jobs[g] = job.Worker;
+                    progress[g] = job.Progress;
+                    results[g] = job.Result;
+                    pulses[g] = job.Pulse;
+                    stops[g] = job.Stop;
+                }
+                lock (drives)
+                {
+                    drives.Pause = p.Pause;
+                    drives.Started = started;
+                    drives.Options = o;
+                    if (keptPaths.Count != 0)
+                    {
+                        drives.KeptFrom = previous;
+                        drives.KeptRoots = keptPaths;
+                    }
+                    drives.Open = !ct.IsCancellationRequested;
+                }
+                bool waits = true;
+                while (waits && !Task.WaitAll(jobs, 100))
+                {
+                    if (drives.Passed) break;
+                    // A drive that gives no sign of life is left behind with its thread, sooner after a stop, and the others are kept.
+                    bool stopped = ct.IsCancellationRequested, silent = true;
+                    waits = false;
+                    for (int g = 0; g < jobs.Length; g++)
+                    {
+                        if (jobs[g].IsCompleted) continue;
+                        int quiet = pulses[g].Quiet(!stopped && p.Pause?.Paused == true);
+                        silent &= quiet >= Pulse.Noted;
+                        if (p.Live != null) foreach (string path in work[g]) p.Live.For(path).Silent = quiet >= Pulse.Noted;
+                        if (!stopped && !pulses[g].Left && quiet >= pulses[g].Limit(groups[g].Drive, results[g].Volume))
+                        {
+                            lock (drives)
+                            {
+                                if (drives.Passed) break;
+                                pulses[g].Left = true;
+                            }
+                            stops[g].Cancel();
+                        }
+                        waits |= !pulses[g].Left && !(stopped && quiet >= Pulse.Stopped);
+                    }
+                    AddUp(p, progress, names, jobs, o.Say, silent && !stopped);
+                }
             }
+            catch (AggregateException) when (Keeps()) { }   // a drive that failed as the stop came was not read to the end
             catch (AggregateException ex)
             {
                 ct.ThrowIfCancellationRequested();
                 var first = ex.Flatten().InnerExceptions.FirstOrDefault();
                 if (first is OperationCanceledException) throw first;
-                throw new ScanException("The scan failed: " + (first?.Message ?? ex.Message), first);
+                throw new ScanException(string.Format(ScanException.Failed, first?.Message ?? ex.Message), first);
             }
-            AddUp(p, progress, names, jobs);
-            ct.ThrowIfCancellationRequested();
+            finally { drives.Release(); }
+            if (drives.Passed) throw new OperationCanceledException(ct);
+            for (int g = 0; g < jobs.Length; g++) Pulse.Remember(groups[g].Drive, pulses[g].Left);
+            AddUp(p, progress, names, jobs, o.Say);
+            string[] unread = null;
+            bool unanswered = !ct.IsCancellationRequested && pulses.Any(x => x.Left);
+            if (ct.IsCancellationRequested || unanswered)
+            {
+                if (!p.KeepFinished && !unanswered) throw new OperationCanceledException(ct);
+                bool Same(FileTree set) => set != null && string.Equals(set.Target, target, StringComparison.OrdinalIgnoreCase);
+                if (!o.ExtendSelection) previous = Same(previous) ? previous : Same(o.EarlierSet) ? o.EarlierSet : null;
+                source = previous?.FullIndex;
+                unread = FillStopped(work, jobs, results, kept, o, previous, o.ExtendSelection && keptPaths.Count > 0);
+                if (unanswered && unread == null) unread = FillStopped(work, jobs, results, kept, o, null) ?? throw new ScanUnavailableException("The drive or server did not answer.");
+                if (unread == null) throw new OperationCanceledException(ct);
+                if (unread.Length == 0) unread = null;   // the stop came too late to leave anything out
+            }
+            for (int g = 0; g < groups.Count; g++)
+                if (cached[g] != null && work[g].Count > 0) results[g].Parts.AddRange(cached[g].Parts);
+            int version = source?.Version ?? 0;
 
             p.Drives = "";
             p.Phase = "Putting the results together";
@@ -437,25 +619,64 @@ namespace Spacetide.Core.Scanning
             }
             if (parts.Count == 0)
             {
-                string message = "None of the folders of this scan could be read." + (notes.Count > 0 ? " " + notes[0] : "");
+                string message = notes.Count > 0 ? string.Format(ScanException.NoneRead, notes[0]) : "None of the folders of this scan could be read.";
                 if (results.All(r => r.Unavailable == r.Failed.Count)) throw new ScanUnavailableException(message);
                 throw new ScanException(message);
             }
             parts.Sort((a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
             long readMs = sw.ElapsedMilliseconds;
-            var tree = FileTree.Combine(parts, target, o.Metric, o.RecentDays);
+            FileTree tree;
+            try { tree = FileTree.Combine(parts, target, o.Metric, o.RecentDays); }
+            catch (FileTree.ChangedException ex) when (unread != null) { throw new OperationCanceledException(ex.Message, ex, ct); }
+            // (what was on screen changed while its part was copied: the change stays, as after any stop)
+            if (unread != null && source != null && source.Version != version) throw new OperationCanceledException(ct);
             long combineMs = sw.ElapsedMilliseconds - readMs;
 
-            var trees = parts.Select(x => x.Tree).Distinct().ToList();
+            // what each drive brought: its trees' figures, or for a drive kept as it was, what it brought before
+            var facts = new Dictionary<string, FileTree.DriveFacts>(StringComparer.OrdinalIgnoreCase);
+            for (int g = 0; g < groups.Count; g++)
+            {
+                string drive = groups[g].Drive;
+                var r = results[g];
+                var earlier = previous?.FactsByDrive != null && previous.FactsByDrive.TryGetValue(drive, out var old) ? old : null;
+                if (kept[g] && earlier != null && (cached[g] == null || earlier.Folders == null))
+                {
+                    facts[drive] = earlier;
+                    continue;
+                }
+                var fresh = r.Parts.Where(x => !ReferenceEquals(x.Tree, source)).Select(x => x.Tree).Distinct().ToList();
+                var summary = facts[drive] = FileTree.DriveFacts.Of(fresh,
+                    kept[g] ? TimeOf(previous, drive) : progress[g].DriveElapsed, r.FastScanFailed);
+                summary.Serial = r.Volume?.Serial ?? earlier?.Serial ?? 0;
+                summary.External = r.Volume != null ? !r.Volume.IsLocal : cached[g] == null && Wsl.IsBridgePath(groups[g].Paths[0]);
+                summary.Folders = r.Folders;
+                if (cached[g] != null)
+                {
+                    summary.Folders ??= new Dictionary<string, FileTree.DriveFacts>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var part in cached[g].Parts) summary.Folders.Add(part.Path, earlier.Folders[part.Path]);
+                    summary.AddFolders(cached[g].Parts.Select(part => earlier.Folders[part.Path]));
+                }
+                if (unread != null)
+                    summary.With(source, r.Parts.Where(x => ReferenceEquals(x.Tree, source) && !keptPaths.Contains(x.Path)).Select(x => x.Node).ToArray());
+            }
+            tree.FactsByDrive = facts;
+            var trees = parts.Select(x => x.Tree).Where(t => !ReferenceEquals(t, source)).Distinct().ToList();
             foreach (var drive in trees.Where(t => t.Mft != null))
             {
                 drive.TrimWorkingSet();
                 tree.RefreshDrives ??= new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase);
                 tree.RefreshDrives[drive.VolumeRoot] = drive;
             }
+            // A retained drive keeps the tree its next journal check starts from.
+            if (previous?.Mft != null && o.KeepRefreshState && keptPaths.Contains(previous.Target))
+                (tree.RefreshDrives ??= new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase))[previous.VolumeRoot] = previous;
+            if (previous?.RefreshDrives != null && previous.Version == previous.RefreshDrivesVersion)
+                for (int g = 0; g < groups.Count; g++)
+                    if (kept[g] && previous.RefreshDrives.TryGetValue(groups[g].Drive, out var before))
+                        (tree.RefreshDrives ??= new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase))[groups[g].Drive] = before;
             tree.RefreshDrivesVersion = tree.Version;
             // (a Linux distro among them does not make the scan of the drives a different kind)
-            var methods = trees.Select(t => t.ScanMethod ?? "").Where(m => m != WslScanner.Method).Distinct().ToList();
+            var methods = facts.Values.SelectMany(f => f.Methods).Where(m => m != WslScanner.Method).Distinct().ToList();
             if (methods.Count == 0) methods.Add(WslScanner.Method);
             // Fast scans of NTFS and of FAT drives together are still all Fast scan (the name starts as the NTFS one does)
             bool Fast(string m) => m.StartsWith("NTFS MFT", StringComparison.Ordinal) || m == FatScanner.Method;
@@ -463,21 +684,27 @@ namespace Spacetide.Core.Scanning
                             : methods.Count == 1 ? methods[0]
                             : methods.All(Fast) ? "NTFS MFT and FAT direct"
                             : MixedMethod;
-            tree.FileSystem = string.Join(", ", trees.Select(t => t.FileSystem).Where(s => !string.IsNullOrEmpty(s)).Distinct(StringComparer.OrdinalIgnoreCase));
-            tree.ScannedAt = tree.FullScanAt = started;
+            tree.FileSystem = string.Join(", ", facts.Values.SelectMany(f => f.FileSystems).Distinct(StringComparer.OrdinalIgnoreCase));
+            // a stopped scan is as old as the oldest of what it shows
+            tree.ScannedAt = (unread != null || o.ExtendSelection) && parts.Any(x => ReferenceEquals(x.Tree, source)) ? previous.ScannedAt : started;
+            // a drive kept as it was was last read in full when the scan before was
+            tree.FullScanAt = parts.Any(x => ReferenceEquals(x.Tree, source)) ? previous.FullScanAt : started;
+            tree.StoppedParts = unread;
+            tree.Unanswered = unanswered && unread != null;
             tree.Elapsed = sw.Elapsed;
-            tree.DriveTimes = groups.Select((g, i) => (g.Drive, progress[i].DriveElapsed)).ToArray();
-            tree.DeniedCount = trees.Sum(t => t.DeniedCount);
-            tree.OrphanCount = trees.Sum(t => t.OrphanCount);
-            tree.HardLinkCount = trees.Sum(t => t.HardLinkCount);
-            tree.HardLinkDuplicateBytes = trees.Sum(t => t.HardLinkDuplicateBytes);
-            tree.ScanThreads = trees.Max(t => t.ScanThreads);
-            tree.FastScanFailed = results.Any(r => r.FastScanFailed);
+            tree.DriveTimes = groups.Where((g, i) => unread == null || results[i].Parts.Count > 0).Select(g => (g.Drive, facts[g.Drive].Time)).ToArray();
+            tree.DeniedCount = facts.Values.Sum(f => f.Denied);
+            tree.OrphanCount = facts.Values.Sum(f => f.Orphans);
+            tree.HardLinkCount = facts.Values.Sum(f => f.HardLinks);
+            tree.HardLinkDuplicateBytes = facts.Values.Sum(f => f.HardLinkBytes);
+            tree.ScanThreads = facts.Values.Max(f => f.Threads);
+            tree.FastScanFailed = facts.Values.Any(f => f.FastScanFailed);
             tree.MissingParts = missing.OrderBy(m => m, StringComparer.OrdinalIgnoreCase).ToArray();
             tree.PartUsedBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             foreach (var x in parts)
             {
-                tree.PartUsedBytes[x.Path] = Math.Max(0, x.Tree.VolumeTotalBytes - x.Tree.VolumeFreeBytes);
+                tree.PartUsedBytes[x.Path] = !ReferenceEquals(x.Tree, source) || !previous.IsSet ? Math.Max(0, x.Tree.VolumeTotalBytes - x.Tree.VolumeFreeBytes)
+                    : previous.PartUsedBytes != null && previous.PartUsedBytes.TryGetValue(x.Path, out long used) ? used : 0;
                 var space = x.Tree.Capacity(x.Node);
                 if (space.Total <= 0) continue;
                 tree.DriveSpace ??= new Dictionary<int, (long, long)>();
@@ -491,14 +718,87 @@ namespace Spacetide.Core.Scanning
                 if (baselines != null && baselines.TryGetValue(t.VolumeRoot, out var before) && ReferenceEquals(before, t)) continue;
                 foreach (var n in t.Notes) tree.Notes.Add(t.RootPath + ": " + n);
             }
-            if (tree.MissingParts.Length > 0) tree.Notes.Add("Not scanned (not there): " + string.Join(", ", tree.MissingParts));
-            foreach (var r in results) r?.Parts.Clear();
+            if (unread != null) tree.Notes.Add("Stopped before these were read to the end: " + string.Join(", ", unread));
+            var gone = unread == null ? tree.MissingParts : tree.MissingParts.Except(unread, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (gone.Length > 0) tree.Notes.Add("Not scanned (not there): " + string.Join(", ", gone));
+            if (keptPaths.Count != 0 && unread == null)
+                tree.Notes.Add((o.ExtendSelection ? "Kept from the previous selection: " : "Kept as they were, as SpaceTide changed nothing on them: ") + string.Join(", ", folders.Where(keptPaths.Contains)));
+            foreach (var r in results) r.Parts.Clear();
             return tree;
         }
 
-        /// <summary>The drive a folder is on (folders on one drive are read together).</summary>
-        static string VolumeKey(string folder)
+        static TimeSpan TimeOf(FileTree set, string drive) =>
+            !set.IsSet ? set.Elapsed : set.DriveTimes?.FirstOrDefault(d => string.Equals(d.Drive, drive, StringComparison.OrdinalIgnoreCase)).Elapsed ?? TimeSpan.Zero;
+
+        /// <summary>After a stop: every place that was not read to the end is put in as <paramref name="earlier"/> has it, or
+        /// counts as missing when that scan has none of it either (never half of it). Returns those places, or null when no
+        /// place was read to the end, so that the earlier scan is as good.</summary>
+        static string[] FillStopped(List<List<string>> groups, Task[] jobs, GroupResult[] results, bool[] kept, ScanOptions o, FileTree earlier, bool any = false)
         {
+            if (earlier != null && (earlier.Metric != o.Metric || earlier.RecentDays != o.RecentDays)) return null;
+            var source = earlier?.FullIndex;
+            var unread = new List<string>();
+            for (int g = 0; g < groups.Count; g++)
+            {
+                if (kept[g]) continue;
+                // (a thread that was left behind keeps its own list)
+                if (jobs[g].Status != TaskStatus.RanToCompletion) results[g] = new GroupResult();
+                var r = results[g];
+                var ended = new HashSet<string>(r.Parts.Select(x => x.Path).Concat(r.Failed), StringComparer.OrdinalIgnoreCase);
+                any |= r.Parts.Count > 0;
+                bool own = r.Parts.Count > 0;
+                foreach (string path in groups[g])
+                {
+                    if (ended.Contains(path)) continue;
+                    unread.Add(path);
+                    int node = source?.FindByPath(path) ?? -1;
+                    if (node >= 0 && source.IsDir(node)) r.Parts.Add((source, node, path));
+                    else r.Failed.Add(path);
+                }
+                kept[g] = !own && r.Parts.Count > 0;
+            }
+            return any ? unread.ToArray() : null;
+        }
+
+        // A match authorizes reuse only for a root outside the reported changes or a selection
+        // change. A folder timestamp alone cannot tell us what changed in its descendants.
+        static bool SameLocation(string path, string drive, FileTree.DriveFacts facts)
+        {
+            if (string.Equals(path.TrimEnd('\\'), drive.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                return facts.Serial != 0 && Native.GetVolumeInformationW(Path.GetPathRoot(path), null, 0, out uint serial, out _, out _, null, 0) &&
+                    serial == facts.Serial;
+            if (facts.Folders == null || !facts.Folders.TryGetValue(path, out var folder)) return false;
+            using var now = new ScanSource(path);
+            return now.Present && now.Identity != default && now.Identity == folder.Identity;
+        }
+
+        static GroupResult Kept(IEnumerable<string> paths, FileTree source, LiveScan live)
+        {
+            var r = new GroupResult();
+            foreach (string path in paths)
+            {
+                r.Parts.Add((source, source.FindByPath(path), path));
+                if (live == null) continue;
+                var part = live.For(path);
+                part.Ready = source;
+                part.LastIndex = null;
+                part.Previous = null;
+                part.Overlay = default;
+            }
+            return r;
+        }
+
+#if TESTS
+        internal static Func<string, string> DriveForTests;     // folders of one drive stand for several
+        internal static int SilentForTests;                     // for how long a drive may say nothing, in ms
+        internal static Action<string> StartedForTests;         // before a place of a set is read
+#endif
+        /// <summary>The drive a folder is on (folders on one drive are read together).</summary>
+        internal static string VolumeKey(string folder)
+        {
+#if TESTS
+            if (DriveForTests != null) return DriveForTests(folder);
+#endif
             if (Wsl.TryParse(folder, out string distro, out _)) return Wsl.BridgeRoot + distro + "\\";
             try { return VolumeInfo.GetVolumeRoot(folder); }
             catch { return Path.GetPathRoot(folder) ?? folder; }
@@ -535,8 +835,51 @@ namespace Spacetide.Core.Scanning
             }
         }
 
-        sealed class GroupResult
+        /// <summary>Whether a drive of a set still gives signs of life: something was read, or its threads ran.</summary>
+        internal sealed class Pulse
         {
+            internal const int Noted = 2500, Stopped = 1000;    // (from when it is said, and what is enough once the scan was stopped)
+            static readonly HashSet<string> _silent = new HashSet<string>(StringComparer.OrdinalIgnoreCase);     // those that did not answer last time
+            readonly ScanProgress _progress;
+            internal volatile StuckCalls Calls;
+            internal volatile bool Left;
+            long _reached = -1;
+            ulong _work;
+            int _since;
+
+            internal Pulse(ScanProgress progress) { _progress = progress; }
+
+            /// <summary>For how long now there was none, in ms.</summary>
+            internal int Quiet(bool paused)
+            {
+                const ulong Asleep = 100_000_000;   // (under that a thread only looked whether there was an answer)
+                long reached = Interlocked.Read(ref _progress.Files) + Interlocked.Read(ref _progress.Dirs) + Interlocked.Read(ref _progress.BytesRead);
+                ulong work = Calls?.Work() ?? 0;
+                if (paused || reached != _reached || work < _work || work - _work > Asleep) (_reached, _work, _since) = (reached, work, Environment.TickCount);
+                return Environment.TickCount - _since;
+            }
+
+            /// <summary>How long the others wait for it: a disk that turns, or a server, may have to wake up first.</summary>
+            internal int Limit(string drive, VolumeInfo vol)
+            {
+                if (Wsl.IsBridgePath(drive)) return int.MaxValue;   // (a distro starts first, and says nothing meanwhile)
+#if TESTS
+                if (SilentForTests > 0) return SilentForTests;
+#endif
+                lock (_silent)
+                    return _silent.Contains(drive) ? 4000 : vol != null && (vol.SeekPenalty == true || vol.Kind == DriveKind.Network) ? 25_000 : 10_000;
+            }
+
+            internal static void Remember(string drive, bool silent)
+            {
+                lock (_silent) if (silent) _silent.Add(drive); else _silent.Remove(drive);
+            }
+        }
+
+        internal sealed class GroupResult
+        {
+            public volatile VolumeInfo Volume;
+            public Dictionary<string, FileTree.DriveFacts> Folders;
             public readonly List<(FileTree Tree, int Node, string Path)> Parts = new List<(FileTree Tree, int Node, string Path)>();
             public readonly List<string> Failed = new List<string>();
             public readonly List<string> Notes = new List<string>();
@@ -545,7 +888,7 @@ namespace Spacetide.Core.Scanning
         }
 
         /// <summary>The folders of one drive: one Fast scan for all of them when it can be used, else one standard scan each.</summary>
-        static GroupResult ScanGroup(List<string> folders, ScanOptions o, ScanProgress p, CancellationToken ct,
+        static void ScanGroup(GroupResult r, List<string> folders, ScanOptions o, ScanProgress p, CancellationToken ct, DriveJob stopAll,
             Dictionary<string, FileTree> baselines)
         {
             var sources = new Dictionary<string, ScanSource>(StringComparer.OrdinalIgnoreCase);
@@ -553,22 +896,36 @@ namespace Spacetide.Core.Scanning
             {
                 if (!Wsl.IsBridgePath(folders[0]))
                     foreach (string path in folders) sources.Add(path, new ScanSource(path));
-                return ReadGroup(folders, o, p, ct, baselines, sources);
+                ReadGroup(r, folders, o, p, ct, stopAll, baselines, sources);
             }
             finally { foreach (var source in sources.Values) source.Dispose(); }
         }
 
-        static GroupResult ReadGroup(List<string> folders, ScanOptions o, ScanProgress p, CancellationToken ct,
+        static void ReadGroup(GroupResult r, List<string> folders, ScanOptions o, ScanProgress p, CancellationToken ct, DriveJob stopAll,
             Dictionary<string, FileTree> baselines, Dictionary<string, ScanSource> sources)
         {
-            var r = new GroupResult();
-            void Ready(FileTree tree, int node, string path)
+            // Stop reaches the linked drive tokens one at a time. A result that
+            // arrives in between must not replace this part of the earlier scan.
+            void CheckStop()
             {
                 ct.ThrowIfCancellationRequested();
+                stopAll.CheckStop();
+            }
+            void Ready(FileTree tree, int node, string path)
+            {
+                CheckStop();
                 if (sources.TryGetValue(path, out var source) && !source.Available())
                 {
                     Failed(path, unavailable: true);
                     return;
+                }
+                CheckStop();
+                if (r.Volume?.IsLocal == true && node == tree.Root && source != null && source.Identity != default &&
+                    !DirectoryScanner.IsVolumeRoot(path, r.Volume))
+                {
+                    var facts = Summary(tree, source);
+                    facts.FastScanFailed |= r.FastScanFailed;
+                    (r.Folders ??= new Dictionary<string, FileTree.DriveFacts>(StringComparer.OrdinalIgnoreCase)).Add(path, facts);
                 }
                 r.Parts.Add((tree, node, path));
                 if (p.Live != null)
@@ -584,12 +941,16 @@ namespace Spacetide.Core.Scanning
             }
             void Failed(string path, bool unavailable = false)
             {
+                CheckStop();
                 if (unavailable) r.Unavailable++;
                 r.Failed.Add(path);
                 if (p.Live != null) p.Live.For(path).Unavailable = true;
             }
             void Started(string path, bool enumerating = false)
             {
+#if TESTS
+                StartedForTests?.Invoke(path);
+#endif
                 if (p.Live == null) return;
                 var part = p.Live.For(path);
                 if (enumerating) Interlocked.Exchange(ref part.EnumerationStartBytes, Interlocked.Read(ref p.Bytes));
@@ -614,22 +975,23 @@ namespace Spacetide.Core.Scanning
                         r.Notes.Add(f + " could not be scanned: " + ex.Message);
                     }
                 }
-                return r;
+                return;
             }
-            var vol = VolumeInfo.ForPath(folders[0]);
+            var vol = r.Volume = VolumeInfo.ForPath(folders[0]);
             if (p.Live != null)
                 foreach (var path in folders) p.Live.For(path).Volume = vol;
             var rest = folders;
-            if (o.Method != ScanMethod.Enumerate && CanUseMft(vol))
+            var method = ListsFolder(folders[0], vol) ? ScanMethod.Enumerate : o.Method;
+            if (method != ScanMethod.Enumerate && CanUseMft(vol))
             {
                 try
                 {
                     foreach (string f in folders) Started(f);
-                    // A full sequential read of an SSD overlaps the slow drive. Keep the extra tree only for a
-                    // spinning disk, where re-reading a large index can hold up the other drives for tens of seconds.
+                    // Only build an extra index on a spinning disk. If a single-drive scan already supplied
+                    // one, let the journal check it even on an SSD before falling back to a full read.
                     bool keep = o.KeepRefreshState && vol.SeekPenalty == true;
                     FileTree t = null;
-                    if (keep && baselines != null && baselines.TryGetValue(vol.Root, out var old) &&
+                    if (o.KeepRefreshState && baselines != null && baselines.TryGetValue(vol.Root, out var old) &&
                         old.Metric == o.Metric && old.RecentDays == o.RecentDays)
                     {
                         t = NtfsMftScanner.Refresh(old.FullIndex, vol, p, ct, o.Metric, o.RecentDays, out string why);
@@ -652,16 +1014,17 @@ namespace Spacetide.Core.Scanning
                 {
                     foreach (string path in folders) Failed(path, unavailable: true);
                     r.Notes.Add(ex.Message);
-                    return r;
+                    return;
                 }
                 catch (Exception ex)
                 {
+                    ct.ThrowIfCancellationRequested();
                     r.Notes.Add("Fast scan of " + vol.Root + " failed (" + ex.Message + "); used a standard scan instead.");
                     r.FastScanFailed = true;
                     rest = folders;
                 }
             }
-            else if (o.Method != ScanMethod.Enumerate && CanReadFat(vol))
+            else if (method != ScanMethod.Enumerate && CanReadFat(vol))
             {
                 // a FAT or exFAT drive: each folder read directly on its own (finding one reads only the folders on the way)
                 rest = new List<string>();
@@ -682,13 +1045,14 @@ namespace Spacetide.Core.Scanning
                     }
                     catch (Exception ex)
                     {
+                        ct.ThrowIfCancellationRequested();
                         r.Notes.Add("Fast scan of " + f + " failed (" + ex.Message + "); used a standard scan instead.");
                         r.FastScanFailed = true;
                         rest.Add(f);
                     }
                 }
             }
-            else if (o.Method == ScanMethod.Mft)
+            else if (method == ScanMethod.Mft)
                 r.Notes.Add("Fast scan cannot read " + vol.Root + " (" + (CanFastScanIfElevated(vol) ? "it needs administrator rights" : vol.FileSystem + ": not NTFS, exFAT or FAT") + "); used a standard scan.");
             int threads = o.Threads > 0 ? o.Threads : vol.RecommendedThreads;
             foreach (string f in InRequestOrder(rest, p.Live))
@@ -703,11 +1067,11 @@ namespace Spacetide.Core.Scanning
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)
                 {
+                    ct.ThrowIfCancellationRequested();
                     Failed(f, ex is ScanUnavailableException || !sources[f].Available());
                     r.Notes.Add(f + " could not be scanned: " + ex.Message);
                 }
             }
-            return r;
         }
 
         /// <summary>The method of a scan whose drives were read some by Fast scan, some by a standard scan.</summary>
@@ -716,9 +1080,10 @@ namespace Spacetide.Core.Scanning
         static bool IsFast(string method) => method.StartsWith("NTFS MFT", StringComparison.Ordinal) || method == FatScanner.Method;
 
         /// <summary>The progress of every drive, added up, for the window.</summary>
-        static void AddUp(ScanProgress p, ScanProgress[] parts, string[] names, Task[] jobs)
+        static void AddUp(ScanProgress p, ScanProgress[] parts, string[] names, Task[] jobs, Func<string, string> say, bool silent = false)
         {
-            int drives = parts.Length;
+            string Say(string english) => say == null ? english : say(english);
+            int drives = parts.Length, reading = 0;
             long files = 0, dirs = 0, bytes = 0, read = 0, toRead = 0;
             int errors = 0;
             string current = null, phase = null;
@@ -732,17 +1097,21 @@ namespace Spacetide.Core.Scanning
                 toRead += Interlocked.Read(ref x.BytesToRead);
                 errors += Volatile.Read(ref x.Errors);
                 string path = x.CurrentPath;
-                if (current == null && !string.IsNullOrEmpty(path) && !jobs[i].IsCompleted) current = path;
-                if (phase == null) phase = x.Phase;
+                if (jobs[i].IsCompleted) continue;
+                reading++;
+                if (current == null && !string.IsNullOrEmpty(path)) current = path;
+                phase ??= x.Phase;
             }
             Interlocked.Exchange(ref p.Files, files);
             Interlocked.Exchange(ref p.Dirs, dirs);
             Interlocked.Exchange(ref p.Bytes, bytes);
             Interlocked.Exchange(ref p.BytesRead, read);
-            Interlocked.Exchange(ref p.BytesToRead, toRead);
+            // (not done before the last drive is, also when nobody knows how much is on that one)
+            Interlocked.Exchange(ref p.BytesToRead, toRead > 0 && jobs.Any(job => !job.IsCompleted) ? Math.Max(toRead, read + read / 99 + 1) : toRead);
             Interlocked.Exchange(ref p.Errors, errors);
             p.CurrentPath = current ?? "";
-            p.Phase = drives > 1 ? "Scanning " + drives + " drives at once" : phase ?? "Scanning";
+            p.Phase = silent ? string.Format(ScanProgress.NoAnswer, string.Join(", ", names.Where((name, i) => !jobs[i].IsCompleted)))
+                : reading > 1 ? string.Format(ScanProgress.DrivesAtOnce, reading) : phase ?? "Scanning";
             if (drives == 1) { p.Method = parts[0].Method; return; }
 
             // the way the drives are read so far: all Fast scan, all standard, or some of each
@@ -758,12 +1127,13 @@ namespace Spacetide.Core.Scanning
             {
                 if (jobs[i].IsCompleted) continue;
                 double f = parts[i].Fraction;
-                going.Add(names[i] + " " + (f >= 1 ? "finishing" : f >= 0 ? (int)(f * 100) + "%"
-                                          : Format.Count(Interlocked.Read(ref parts[i].Files)) + " files"));
+                going.Add(names[i] + " " + (f >= 1 ? Say("finishing") : f >= 0 ? Format.Percent((int)(f * 100) / 100.0, 0)
+                                          : string.Format(Say("{0} files"), Format.Count(Interlocked.Read(ref parts[i].Files)))));
             }
             int done = drives - going.Count;
             p.Drives = going.Count == 0 ? ""
-                     : "Still reading " + string.Join(", ", going) + (done > 0 ? ", " + done + " of " + drives + " drives done" : "");
+                     : done > 0 ? string.Format(Say("Still reading {0}, {1} of {2} drives done"), string.Join(", ", going), done, drives)
+                     : string.Format(Say("Still reading {0}"), string.Join(", ", going));
         }
     }
 }

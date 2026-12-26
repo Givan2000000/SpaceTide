@@ -62,7 +62,7 @@ namespace Spacetide.UI
                     {
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                         var clock = Stopwatch.StartNew();
-                        if (going) AppState.I.Navigate(drives[0]);
+                        if (going) AppState.I.Open(drives[0]);
                         else AppState.I.GoUp();
                         double moved = clock.Elapsed.TotalMilliseconds;
                         page.UpdateLayout();
@@ -192,7 +192,8 @@ namespace Spacetide.UI
             int d = b.AddNode(root, @"D:\", NodeFlags.Directory), g = b.AddNode(root, @"G:\", NodeFlags.Directory);
             int file = b.AddNode(d, "D-file.txt", NodeFlags.None);
             int nested = b.AddNode(d, "Nested", NodeFlags.Directory);
-            b.AddNode(g, "G-file.txt", NodeFlags.None);
+            int other = b.AddNode(g, "G-file.txt", NodeFlags.None);
+            b.Size[file] = b.Alloc[file] = b.Size[other] = b.Alloc[other] = 4096;
             var tree = FileTree.Build(b, root, ScanSet.Label(target));
             tree.Parts = ScanSet.Parts(target);
             tree.RequestedPath = target;
@@ -212,8 +213,8 @@ namespace Spacetide.UI
             }
             Check(AppState.I.Folder == d && AppState.I.Selected == d && rows.Single(r => r.Node == d).IsExpanded &&
                 rows[0].Node == d && rows.All(r => tree.IsAncestorOrSelf(d, r.Node)) &&
-                !UpBtn.IsEnabled && !AppState.I.CanGoBack && AutomationProperties.GetName(page.Locations).EndsWith(@"D:\"),
-                "Selecting D after G shows only D and its files, with navigation rooted at D.");
+                UpBtn.IsEnabled && AppState.I.PageBack != "explore" && AutomationProperties.GetName(page.Locations).EndsWith(@"D:\"),
+                "Selecting D after G shows only D and its files; Up leads out to both drives.");
             var folderItem = await Item(d);
             bool folderHand = folderItem?.Cursor == Cursors.Hand;
             var fileItem = await Item(file);
@@ -225,8 +226,8 @@ namespace Spacetide.UI
                 "Changes uses the selected drive within the combined scan.");
             ShowView("rename");
             var rename = GetView<RenameView>("rename");
-            Check(!PaneHeader.IsVisible && PageLocation.Content == null && rename.EmptyPreview.Visibility == Visibility.Visible,
-                "Rename starts with an empty preview and no shared location toolbar.");
+            Check(!ScopeBand.IsVisible && PageLocation.Content == null && rename.EmptyPreview.Visibility == Visibility.Visible,
+                "Rename starts with an empty preview and no shared location.");
             string sample = Path.GetTempFileName();
             try
             {
@@ -234,114 +235,266 @@ namespace Spacetide.UI
                 for (int i = 0; i < 100 && rename.List.Items.Count == 0; i++) await Task.Delay(20);
                 await OpenLocations("explore", @"G:\");
                 ShowView("rename");
-                Check(!PaneHeader.IsVisible && rename.List.Items.Count == 1 && Equals(rename.List.Items[0].GetType().GetProperty("Folder").GetValue(rename.List.Items[0]), Path.GetDirectoryName(sample)),
+                Check(!ScopeBand.IsVisible && rename.List.Items.Count == 1 && Equals(rename.List.Items[0].GetType().GetProperty("Folder").GetValue(rename.List.Items[0]), Path.GetDirectoryName(sample)),
                     "An explicit Rename preview keeps its source when Explore moves to another drive.");
                 rename.ClearBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 for (int i = 0; i < 100 && rename.List.Items.Count != 0; i++) await Task.Delay(20);
-                Check(!PaneHeader.IsVisible && AppState.I.Folder == g && rename.EmptyPreview.Visibility == Visibility.Visible,
+                Check(!ScopeBand.IsVisible && AppState.I.Folder == g && rename.EmptyPreview.Visibility == Visibility.Visible,
                     "Clearing Rename empties only its worklist and preserves the browsed drive.");
             }
             finally { File.Delete(sample); }
             await OpenLocations("explore", @"D:\Nested");
-            AppState.I.GoUp();
             Check(AppState.I.Folder == nested && page.TreeList.Items.Count == 1 && StatusLeft.Text.StartsWith(@"D:\Nested"),
-                "An individual folder stays rooted there, including Up and the status bar.");
+                "A folder chosen on its own is listed on its own, also in the status bar.");
+            AppState.I.GoUp();
+            Check(AppState.I.Folder == d && AppState.I.Selected == d && AppState.I.ExploreRoot == d && UpBtn.IsEnabled, "Up opens the parent as the new location.");
+            await OpenLocations("explore", @"D:\Nested");
             ShowView("changes");
             UpdateLayout();
             CheckLocationButton(changes, changes.Locations, "Changes");
+            for (int i = 0; i < 100 && !(changes.TimeTitle.ToolTip as string ?? "").Contains(@"D:\Nested"); i++) await Task.Delay(20);   // (its scans are read meanwhile)
             Check(AutomationProperties.GetName(changes.Locations).EndsWith(@"D:\Nested") &&
-                AppState.I.Folder == nested && Find<TextBlock>(changes, text => text.Text == @"Only scans of D:\Nested are compared here.") != null &&
+                AppState.I.Folder == nested && Find<TextBlock>(changes, text => text.ToolTip is string tip && tip.StartsWith(@"Only scans of D:\Nested are compared here.")) != null &&
                 Find<TextBlock>(changes, text => text.Text == @"G:\") == null,
-                "Changes uses the nested folder in both the header and history.");
+                $"Changes uses the nested folder in both the header and history ({AutomationProperties.GetName(changes.Locations)}, {AppState.I.Folder == nested}, {changes.TimeTitle.ToolTip}).");
             var checkDialog = Dispatcher.InvokeAsync(async () =>
             {
                 for (int i = 0; i < 200 && OwnedWindows.Count == 0; i++) await Task.Delay(20);
                 var dialog = OwnedWindows.Cast<Window>().SingleOrDefault();
                 try
                 {
-                    var remove = dialog == null ? null : Find<Button>(dialog, b => AutomationProperties.GetName(b) == @"Remove D:\Nested");
-                    Check(remove != null && Find<TextBlock>(dialog, t => t.Text == "Nested" && t.Parent is FrameworkElement p && Equals(p.ToolTip, @"D:\Nested")) != null,
-                        "Change location opens with the nested folder selected.");
-                    if (remove != null)
+                    var list = dialog == null ? null : Find<ItemsControl>(dialog, c => AutomationProperties.GetName(c) == "Chosen and recent folders");
+                    var ticked = list == null ? null : Find<CheckBox>(list, b => b.IsVisible && b.DataContext is Places.Spot spot && spot.Path == @"D:\Nested");
+                    Check(ticked?.IsChecked == false && Find<TextBlock>(list, t => t.Text == "Nested" && t.Parent is FrameworkElement p && Equals(p.ToolTip, @"D:\Nested")) != null &&
+                        Find<TextBlock>(list, t => t.Text == "Open now") != null && !Find<Button>(dialog, b => b.IsDefault).IsEnabled,
+                        "Change location marks the nested folder as open now and ticks nothing.");
+                    Check(Find<Controls.SearchBox>(dialog, _ => true) == FocusManager.GetFocusedElement(dialog), "The filter takes what is typed at once.");
+                    if (ticked != null)
                     {
-                        remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        var list = Find<ItemsControl>(dialog, c => AutomationProperties.GetName(c) == "Selected folders");
-                        Check(list != null && !list.IsVisible && !Find<Button>(dialog, b => b.IsDefault).IsEnabled,
-                            "Removing the only folder hides the list and disables the primary action.");
+                        ticked.IsChecked = true;
+                        Check(Find<Button>(dialog, b => b.IsDefault).IsEnabled, "Ticking it allows the primary action.");
+                        ticked.IsChecked = false;
+                        Check(ticked.IsVisible && !Find<Button>(dialog, b => b.IsDefault).IsEnabled,
+                            "Taking the only folder out leaves it listed and disables the primary action.");
                     }
                 }
                 finally { dialog?.Close(); }
             }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-            ChangeLocation.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)PageLocation.Content).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pick(((Button)PageLocation.Content).ContextMenu, "Choose drives and folders…");
             await checkDialog;
-            await OpenLocations("changes", target, sharedFolder: true);
+            await OpenLocations("changes", target);
             Check(AutomationProperties.GetName(changes.Locations).EndsWith(Controls.LocationButton.Label(target)) &&
                 AppState.I.Folder == root && ReferenceEquals(AppState.I.Tree, tree),
                 "Changes can switch back to the combined history using the same scan.");
             await OpenLocations("explore", target);
-            Check(AppState.I.Folder == root && page.TreeList.Items.Count == 3 && page.TreeList.Items.Cast<TreeRow>().Any(r => r.Node == g),
+            Check(AppState.I.Folder == root && page.TreeList.Items.Cast<TreeRow>().Count(r => r.Node == d || r.Node == g) == 2,
                 "Choosing the combined location restores both drives.");
 
-            // Into one drive of the combined scan, as a click on its row, on the chart or on Overview's bar does: the
-            // path reads "This PC > G:\", so the list shows G:\ alone - never the other drive's files under that path -
-            // and Up lists both drives again with the folders that were open.
+            // Each map remembers its zoom separately. Only the explicit location command
+            // in the map menu changes the scope of the list and the other pages.
+            var largest = GetView<LargestFilesView>("files");
+            var types = GetView<FileTypesView>("types");
+            foreach (var (view, map, location) in new[] { ("files", largest.Map, largest.Locations), ("types", types.Map, types.Locations) })
+            {
+                ShowView(view);
+                await WaitForPage(() => map.Tree == tree && map.RootForTest == root);
+                map.Open(d);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                Check(map.ZoomFolderForTest == d && map.RootForTest == root && location.Target == target &&
+                    AppState.I.Folder == root && AppState.I.ExploreRoot == root && !UpBtn.IsEnabled && !ShowAll.IsVisible,
+                    view + " zooms its map without changing the list, location or Explore zoom.");
+                var menu = map.MenuOf(d);
+                Check(AppState.I.ExploreRoot == root, view + " keeps the same location when opening the chart menu.");
+                Pick(menu, "Show only this folder");
+                await WaitForPage(() => map.RootForTest == d && ShowAll.IsVisible);
+                Check(_current == view && location.Target == @"D:\" && AppState.I.ExploreRoot == d && UpBtn.IsEnabled &&
+                    map.ZoomFolderForTest == d && map.RootForTest == d && page.TreeList.Items.Cast<TreeRow>().First() is { Node: var top, IsExpanded: true } && top == d,
+                    view + " changes the shared location and opens the new tree root on request.");
+                map.Open(g);
+                Check(map.ZoomFolderForTest == d, view + " cannot zoom to a stale tile outside this drive.");
+                ShowAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitForPage(() => map.RootForTest == root && AppState.I.ExploreRoot == root);
+                Check(location.Target == target && map.ZoomFolderForTest == root && _current == view,
+                    view + " restores the combined location and resets its map.");
+            }
+            ShowView("explore");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+
+            // A click on a drive in the list only opens and closes it, whatever chart stands beside it.
+            var usual = Settings.Current.Chart;
+            foreach (var kind in Charts.All.Select(chart => chart.Kind).ToList())
+            {
+                page.ShowChart(kind);
+                page.UpdateLayout();
+                var row = page.TreeList.Items.Cast<TreeRow>().First(r => r.Node == d);
+                bool open = row.IsExpanded, stays = true;
+                for (int click = 0; click < 2; click++)
+                {
+                    ClickRow((ListViewItem)page.TreeList.ItemContainerGenerator.ContainerFromItem(page.TreeList.Items.Cast<TreeRow>().First(r => r.Node == d)));
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                    var now = page.TreeList.Items.Cast<TreeRow>().ToList();
+                    stays &= now.FirstOrDefault(r => r.Node == d)?.IsExpanded == (click == 0 ? !open : open) && now.Any(r => r.Node == g) && now[0].Node == root &&
+                        AppState.I.Folder == root && AppState.I.ExploreRoot == root && AppState.I.Selected == d;
+                }
+                Check(stays, $@"With {kind} a click on D:\ opens or closes it and keeps both drives listed.");
+            }
+            page.ShowChart(usual);
+
+            // Overview: the drive list replaces the header picker and leaves the shared folder alone.
+            var made = HomeView.FakeDrives;
+            var sets = Settings.Current.ScanSets.ToList();
+            HomeView.FakeDrives = new[] { 'D', 'G' }.Select(letter => new VolumeInfo { Root = letter + @":\", Letter = letter, Label = "Drive " + letter, FileSystem = "NTFS",
+                Kind = DriveKind.Fixed, IsReady = true, TotalBytes = 1L << 30, FreeBytes = 1L << 29 }).ToList();
+            Settings.Current.ScanSets.Clear();
+            Settings.Current.ScanSets.Add(target);
+            ShowView("home");
+            var home = GetView<HomeView>("home");
+            home.PrepareForRender(null);
+            await WaitForPage(() => home.Places.Items.Count == 4);
+            foreach (string place in new[] { @"D:\", @"G:\", target, @"G:\", target })
+            {
+                await OpenLocations("home", place);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                Check(_current == "home" && home.Location == place && PageLocation.Content == null && !ScopeBand.IsVisible && RefreshBtn.IsEnabled && home.LocalTarget == target &&
+                    home.Map.RootForTest == (place == target ? root : place[0] == 'D' ? d : g) && AppState.I.Tree == tree && AppState.I.Folder == root && AppState.I.ExploreRoot == root,
+                    $"Choosing {place} on Overview shows it on Overview and leaves the other pages where they are ({home.Location}, {_current}).");
+            }
+            Settings.Current.ScanSets.Clear();
+            home.Map.ClickForTest(file);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            Check(_current == "home" && AppState.I.Tree == tree && AppState.I.ExploreRoot == root && AppState.I.Folder == root,
+                "A click in the Overview map stays on the same page and leaves Explore alone.");
+            home.Refresh();
+            await OpenLocations("home", @"D:\");
+            await OpenLocations("home", target);
+            Check(home.Location == target && Settings.Current.ScanSets.SequenceEqual(new[] { target }), "Drives scanned together that were taken off the list are back on it when they are chosen.");
+            await OpenLocations("home", @"D:\Nested");
+            Check(_current == "explore" && AppState.I.Folder == nested, "A folder chosen on Overview opens in Explore, which lists folders.");
+            // "This PC" in the path shows all drives on the page one is on, from a drive scanned alone and from a folder in it.
+            var alone = new TreeBuilder(3, 4096, false);
+            int c = alone.AddNode(-1, @"D:\", NodeFlags.Directory), inside = alone.AddNode(c, "Nested", NodeFlags.Directory);
+            alone.Size[alone.AddNode(inside, "D-file.txt", NodeFlags.None)] = 4096;
+            var single = FileTree.Build(alone, c, @"D:\");
+            foreach (string view in new[] { "explore", "files", "types", "changes" })
+                foreach (int from in new[] { c, inside })
+                {
+                    ShowView(view);
+                    AppState.I.SetTree(single);
+                    AppState.I.Open(from);
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                    bool offered = ThisPc.IsVisible;
+                    ThisPc.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitForPage(() => AppState.I.Tree == tree);
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                    Check(offered && _current == view && AppState.I.Tree == tree && AppState.I.Folder == root,
+                        $"This PC in the path of {view} shows all drives and stays there, from {single.GetPath(from)} ({_current}, {AppState.I.Tree?.Target}).");
+                }
+            HomeView.FakeDrives = made;
+            Settings.Current.ScanSets.Clear();
+            Settings.Current.ScanSets.AddRange(sets);
+            await OpenLocations("explore", target);
+
+            // A reveal and a chart zoom leave the chosen location alone. Only the explicit
+            // folder command replaces it, and Up restores the other drives and their folds.
             page.UpdateLayout();
             var dChevron = Find<Button>(page.TreeList, b => AutomationProperties.GetName(b) == @"Expand or collapse D:\");
-            dChevron?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (page.TreeList.Items.Cast<TreeRow>().All(r => r.Node != nested)) dChevron?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             bool dOpen = page.TreeList.Items.Cast<TreeRow>().Any(r => r.Node == nested);
             Actions.ShowInExplore(g);
             UpdateLayout();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             var inG = page.TreeList.Items.Cast<TreeRow>().ToList();
-            Check(dOpen && AppState.I.Folder == g && AppState.I.ExploreRoot == root && inG.Count > 0 && inG[0].Node == g &&
-                inG.All(r => tree.IsAncestorOrSelf(g, r.Node)) && UpBtn.IsEnabled &&
+            Check(dOpen && AppState.I.Folder == g && AppState.I.ExploreRoot == root && inG[0].Node == root &&
+                inG.Any(r => r.Node == nested) && inG.Any(r => r.Node == g && r.IsExpanded) && !UpBtn.IsEnabled &&
+                !ShowAll.IsVisible && page.ChartPath.IsVisible && page.Locations.Target == target,
+                @"Revealing G:\ opens it in the combined tree and shows its path by the chart, leaving both drives in the header.");
+            foreach (var location in new[] { ("files", GetView<LargestFilesView>("files").Locations), ("types", GetView<FileTypesView>("types").Locations), ("changes", changes.Locations) })
+            {
+                ShowView(location.Item1);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                Check(location.Item2.Target == target && !ShowAll.IsVisible && !UpBtn.IsEnabled, location.Item1 + " keeps the combined location while Explore is zoomed.");
+            }
+            ShowView("explore");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            Check(page.MenuOf(root).Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Show only this folder") && i.IsEnabled),
+                "The combined root offers the same location command as a drive.");
+            page.MenuOf(g).Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Show only this folder")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            inG = page.TreeList.Items.Cast<TreeRow>().ToList();
+            Check(AppState.I.ExploreRoot == g && inG[0].Node == g && inG[0].IsExpanded &&
+                inG.All(r => tree.IsAncestorOrSelf(g, r.Node)) && UpBtn.IsEnabled && page.Locations.Target == @"G:\" && !page.ChartPath.IsVisible &&
                 Find<Button>(ScopeTrail, button => button.IsVisible && Find<TextBlock>(button, t => t.Text == @"G:\") != null) != null,
-                @"Going into G:\ from the combined location lists G:\ alone under the path This PC > G:\, with Up available.");
+                @"Show only this folder sets the path and expanded tree root to G:\.");
+            ExploreScope.I.GoUp();
+            ExploreScope.I.Navigate(nested);
+            Check(AppState.I.ExploreRoot == g && AppState.I.Folder == g && !ExploreScope.I.CanGoUp,
+                "Chart zoom stops at the chosen root and cannot jump into a different drive.");
+            ShowDuplicatesFor(d);
+            ShowDuplicatesFor(g);
+            ShowDuplicatesFor(d);
+            Check(GetView<DuplicatesView>("dupes").ScopeButton.Target == target && AppState.I.ExploreRoot == g,
+                "Add to Duplicates collects both locations once and keeps the Explore root.");
+            ShowView("explore");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            bool told = ShowAll.IsVisible && ShowAllText.Text == string.Format(Words.Get("Show all of {0}"), Controls.LocationButton.Label(tree.Target)) &&
+                ShowAll.TranslatePoint(new Point(), PaneHeader).X >= ScopeTrail.TranslatePoint(new Point(ScopeTrail.ActualWidth, 0), PaneHeader).X;
+            foreach (string view in new[] { "files", "types", "changes", "home", "explore" })
+            {
+                ShowView(view);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                told &= ShowAll.IsVisible == (view != "home");
+            }
+            Check(told, "Inside a drive a button after the path offers all of the location, on each page that shows the open folder.");
+            ShowAll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            Check(AppState.I.Folder == root && !ShowAll.IsVisible && page.TreeList.Items.Cast<TreeRow>().First().Node == root, "It shows all of the location again, and is gone.");
+            void Click(int node)
+            {
+                var row = page.TreeList.Items.Cast<TreeRow>().First(r => r.Node == node);
+                page.TreeList.ScrollIntoView(row);
+                page.TreeList.UpdateLayout();
+                ClickRow((ListViewItem)page.TreeList.ItemContainerGenerator.ContainerFromItem(row));
+            }
+            if (page.TreeList.Items.Cast<TreeRow>().First(r => r.Node == d).IsExpanded) Click(d);
+            foreach (bool open in new[] { false, true })
+            {
+                if (open) Click(d);
+                AppState.I.Open(d);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                bool shown = page.TreeList.Items.Cast<TreeRow>().First() is { IsExpanded: true } only && only.Node == d;
+                UpBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                Check(shown && page.TreeList.Items.Cast<TreeRow>().First(r => r.Node == d).IsExpanded == open && AppState.I.Folder == root,
+                    $"Back from a drive that was {(open ? "open" : "closed")} in the list, it is {(open ? "open" : "closed")} there again.");
+            }
+            AppState.I.Open(g);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             UpBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             var back = page.TreeList.Items.Cast<TreeRow>().ToList();
             Check(AppState.I.Folder == root && back.Count > 0 && back[0].Node == root && back.Any(r => r.Node == g) && back.Any(r => r.Node == nested),
                 "Up from that drive lists both drives again, with the folder opened before still open.");
             page.TreeList.SelectedItem = back.First(r => r.Node == file);
-            if (Settings.Current.Chart == ChartKind.Treemap)
+            Check(AppState.I.Folder == root && AppState.I.Selected == file && page.TreeList.Items.Cast<TreeRow>().Any(r => r.Node == g),
+                "Selecting a file keeps both drives listed.");
+            if (Settings.Current.Chart != ChartKind.Treemap) Actions.ShowInExplore(file);
+            else
             {
-                Check(AppState.I.Folder == root && AppState.I.Selected == file && page.TreeList.Items.Cast<TreeRow>().Any(r => r.Node == g),
-                    "Selecting a file in Treemap keeps both drives visible until zoom.");
-                page.WheelAt(120, new Point(), control: true);
+                await WaitForPage(() => !page.Treemap.BoundsForTest(file).IsEmpty);   // (laid out as it is drawn)
+                var tile = page.Treemap.BoundsForTest(file);
+                page.WheelAt(120, new Point(tile.X + tile.Width / 2, tile.Y + tile.Height / 2));
             }
-            // Rerooting queues the selection after the chart has drawn.
+            // Selection follows after the chart has drawn.
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             var inD = page.TreeList.Items.Cast<TreeRow>().ToList();
             Check(AppState.I.Folder == d && AppState.I.Selected == file &&
-                inD.Count > 0 && inD[0].Node == d && inD.All(r => tree.IsAncestorOrSelf(d, r.Node)) &&
-                (page.TreeList.SelectedItem as TreeRow)?.Node == file,
-                @"Navigating to a file of D:\ in the combined list lists D:\ alone and keeps the file selected.");
+                AppState.I.ExploreRoot == root && inD[0].Node == root && inD.Any(r => r.Node == g) &&
+                page.Locations.Target == target && page.ChartPath.IsVisible && (page.TreeList.SelectedItem as TreeRow)?.Node == file,
+                @"Zooming to D:\ keeps both drives in the tree and leaves the shared location alone.");
             BackBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(AppState.I.Folder == root && page.TreeList.Items.Cast<TreeRow>().Any(r => r.Node == g),
                 "Back returns to both drives.");
-
-            var live = new LiveScan(@"D:\One|D:\Two|G:\");
-            var part = live.Parts[1];
-            part.Progress = new ScanProgress { Bytes = 12288, Method = "Directory enumeration" };
-            part.EnumerationStartBytes = 4096;
-            live.Parts[2].Ready = tree;
-            var preview = new LiveScanView(live, CancellationToken.None);
-            ViewHost.Content = preview;
-            preview.Open(live.Target);
-            for (int i = 0; i < 100 && !preview.HasListingForTest; i++) { preview.Tick(); await Task.Delay(20); }
-            preview.UpdateLayout();
-            CheckLocationButton(preview, preview.ScanLocations, "Live scan");
-            bool RowHas(int i, string name, string size, string status)
-            {
-                var row = preview.Entries.ItemContainerGenerator.ContainerFromIndex(i) as ListViewItem;
-                return row?.Cursor == Cursors.Hand && new[] { name, size, status }.All(text => Find<TextBlock>(row, t => t.Text == text) != null);
-            }
-            Check(RowHas(0, part.Path, Format.Bytes(8192), "Scanning") && RowHas(1, @"G:\", Format.Bytes(0), "Ready") &&
-                RowHas(2, live.Parts[0].Path, "—", "Queued"), "Partial bytes, measured zero and unknown sizes have distinct rows in that order.");
-            preview.Open(part.Path);
-            Check(UpBtn.IsEnabled, "Up is available while viewing a location in the live preview.");
-            UpBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(preview.Folder == live.Target && BackBtn.IsEnabled, "The shared Up button returns to all live locations.");
-            BackBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(preview.Folder == part.Path, "The shared Back button restores the previous live location.");
 
             string first = Directory.CreateDirectory(Path.Combine(scratch, "First")).FullName;
             string next = Directory.CreateDirectory(Path.Combine(scratch, "Next")).FullName;
@@ -353,12 +506,20 @@ namespace Spacetide.UI
             Check(switched && ViewHost.Content == page && AppState.I.Tree == tree && AppState.I.Folder == g,
                 "Opening existing results leaves the live preview and its completion keeps the chosen drive open.");
             var again = StartScanAsync(first, ScanMethod.Enumerate, forceFull: true);
-            var superseded = OpenLocations("explore", next);
+            var second = OpenLocations("explore", next);
             var latest = OpenLocations("explore", last);
-            await Task.WhenAll(again, superseded, latest);
-            Check(ViewHost.Content == page && AppState.I.Tree?.Target == last && !AppState.I.IsScanning,
-                "Two rapid switches away from a running scan finish on the last requested location.");
-            await CheckLocationPicker(first, next, Check);
+            await Task.WhenAll(again, second, latest);
+            for (int i = 0; i < 300 && _scansBehind.Count > 0; i++) await Task.Delay(10);
+            Check(ViewHost.Content == page && AppState.I.Tree?.Target == last && !AppState.I.IsScanning && AppState.I.Trees.ContainsKey(first),
+                "Two rapid switches away from a running scan finish on the last requested location, and that scan goes on.");
+            again = StartScanAsync(first, ScanMethod.Enumerate, forceFull: true);
+            var chosen = OpenExplorerFolder(next);
+            await Task.WhenAll(again, chosen);
+            for (int i = 0; i < 300 && _scansBehind.Count > 0; i++) await Task.Delay(10);
+            Check(ViewHost.Content == page && AppState.I.Tree.GetPath(AppState.I.Folder) == next && AppState.I.Trees.ContainsKey(first),
+                "A folder chosen in File Explorer while another scan is at work is shown, and that scan goes on.");
+            await OpenLocations("explore", last);
+            await CheckPlaces(first, next, Check);
             string absent = Path.Combine(scratch, "Unavailable");
             await StartScanAsync(absent, ScanMethod.Enumerate);
             Check(!AppState.I.IsScanning && AppState.I.Tree.Target == last && ScanError.IsVisible &&
@@ -370,200 +531,23 @@ namespace Spacetide.UI
             await RescanAsync(full: true);
             Check(AppState.I.Tree.Target == next && AppState.I.ExploreRoot == AppState.I.Tree.Root,
                 "Refreshing a selected part of a combined scan reads only the selected folder.");
-            ShowView("search");
+            var found = SearchFor("refresh-toolbar");
             string added = Path.Combine(next, "refresh-toolbar.txt");
             File.WriteAllText(added, "New since the previous scan");
-            Check(RefreshBtn.IsEnabled, "Refresh is available in Search with scan results.");
+            Check(RefreshBtn.IsEnabled, "Refresh is available while Explore shows what a search found.");
             RefreshBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for (int i = 0; i < 400 && (AppState.I.IsScanning || _refreshing || AppState.I.Tree.FindByPath(added) < 0); i++)
                 await Task.Delay(20);
-            Check(_current == "search" && AppState.I.Tree.FindByPath(added) >= 0,
-                "The shared Refresh button updates the scan from Search and keeps Search open.");
+            Check(_current == "explore" && page.Searching && AppState.I.Tree.FindByPath(added) >= 0 && await WaitForPage(() => found.TotalForTest == 1),
+                "Refresh updates the scan, keeps the search open and lists what is new.");
+            SearchFor("");
             File.Delete(added);
             await StartScanAsync(ScanSet.Canonical(new[] { next, absent }), ScanMethod.Enumerate);
             Check(AppState.I.Tree.MissingParts.Length == 1 && AppState.I.Tree.GetPath(AppState.I.ExploreRoot) == next &&
-                page.TreeList.Items.Count == 1 && !UpBtn.IsEnabled,
+                page.TreeList.Items.Count == 1,
                 "A combined scan with only one available location opens directly on that location.");
             report.Add(report.Any(line => line.StartsWith("FAIL")) ? "LOCATION SWITCH FAILED" : "LOCATION SWITCH PASSED");
             return string.Join(Environment.NewLine, report);
-        }
-
-        async Task CheckLocationPicker(string first, string next, Action<bool, string> check)
-        {
-            var drives = new List<VolumeInfo> { new VolumeInfo { Root = @"T:\", Letter = 'T', Label = "Test" } };
-            string missing = Path.Combine(first, "Missing");
-            var exercise = Dispatcher.InvokeAsync(async () =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var apply = Find<Button>(dialog, b => b.IsDefault);
-                    var paths = Find<TextBox>(dialog, box => AutomationProperties.GetName(box) == "Folder paths");
-                    check(!apply.IsEnabled && Find<RadioButton>(dialog, b => b.IsVisible) == null &&
-                        Find<CheckBox>(dialog, b => b.IsVisible) != null, "One available drive has a direct choice and an empty selection cannot be applied.");
-                    paths.Text = first + "; " + missing;
-                    apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    for (int i = 0; i < 100 && !apply.IsEnabled; i++) await Task.Delay(10);
-                    check(dialog.IsVisible && paths.Text.Contains(first) && Find<TextBlock>(dialog, b => b.IsVisible && b.Text.Contains("Couldn't open")) != null,
-                        "A missing pasted folder is identified inline and the entire draft is preserved.");
-                    paths.Text = first + "; " + next;
-                    apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    for (int i = 0; i < 100 && dialog.IsVisible; i++) await Task.Delay(10);
-                }
-                finally { if (dialog.IsVisible) dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-            string selected = ScanSetDialog.Ask(this, null, LocationUse.Browse, drives);
-            await exercise;
-            check(selected == ScanSet.Canonical(new[] { first, next }), "The primary button accepts both pasted paths directly.");
-
-            drives.Add(new VolumeInfo { Root = @"U:\", Letter = 'U', Label = "Second" });
-            var compare = Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var drive = Find<CheckBox>(dialog, b => AutomationProperties.GetName(b).StartsWith("U:"));
-                    var apply = Find<Button>(dialog, b => b.IsDefault);
-                    double height = dialog.ActualHeight, y = apply.TranslatePoint(new Point(), dialog).Y;
-                    foreach (bool add in new[] { true, false })
-                    {
-                        drive.IsChecked = add;
-                        drive.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        dialog.UpdateLayout();
-                        bool note = Find<TextBlock>(dialog, b => b.IsVisible && b.Text.Contains("Hard links")) != null;
-                        check(note == add && dialog.ActualHeight == height && apply.TranslatePoint(new Point(), dialog).Y == y,
-                            "The hard-link note " + (add ? "appears" : "disappears") + " without moving the button or resizing the window.");
-                    }
-                }
-                finally { dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle);
-            ScanSetDialog.Ask(this, @"T:", LocationUse.Compare, drives);
-            await compare;
-
-            var switchMode = Dispatcher.InvokeAsync(async () =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var pc = Find<RadioButton>(dialog, b => Equals(b.Content, "This PC"));
-                    var apply = Find<Button>(dialog, b => b.IsDefault);
-                    check(pc.IsChecked == true && Find<CheckBox>(dialog, b => b.IsVisible) == null,
-                        "This PC is a separate scope when all available drives were selected.");
-                    var custom = Find<RadioButton>(dialog, b => Equals(b.Content, "Drives and folders"));
-                    custom.IsChecked = true;
-                    custom.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    var drive = Find<CheckBox>(dialog, b => AutomationProperties.GetName(b).StartsWith("T:"));
-                    drive.IsChecked = true;
-                    drive.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    for (int i = 0; i < 100 && dialog.IsVisible; i++) await Task.Delay(10);
-                }
-                finally { if (dialog.IsVisible) dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-            selected = ScanSetDialog.Ask(this, @"T:\|U:\", LocationUse.Browse, drives, _ => true);
-            await switchMode;
-            check(selected == @"T:\", "Switching from This PC to one drive returns only that drive.");
-
-            string[] folders = new[] { @"T:\A", @"T:\A\Projects", @"T:\B\Projects" }
-                .Concat(Enumerable.Range(1, 60).Select(i => $@"U:\Folder {i:D2}")).ToArray();
-            var editFolders = Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var list = Find<ItemsControl>(dialog, c => AutomationProperties.GetName(c) == "Selected folders");
-                    var scroll = Find<ScrollViewer>(list, _ => true);
-                    Button remove(string path) => Find<Button>(list, b => AutomationProperties.GetName(b) == "Remove " + path);
-                    bool text(string value) => Find<TextBlock>(list, t => t.IsVisible && t.Text == value) != null;
-                    check(text("Projects") && text(@"T:\A") && text(@"T:\B") && text(@"Included in T:\A"),
-                        "Folders with the same name show their parent paths, including when a parent is also selected.");
-                    var paths = Find<TextBox>(dialog, b => AutomationProperties.GetName(b) == "Folder paths");
-                    paths.Text = @"T:\";
-                    list.UpdateLayout();
-                    check(text(@"Included in T:\"), "Typing a parent drive updates the included folders immediately.");
-                    check(Find<TextBlock>(dialog, b => b.IsVisible && b.Text == "1 drive and 63 folders selected") != null,
-                        "The summary counts visible choices even when a drive already includes some folders.");
-                    paths.Clear();
-                    remove(folders[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    check(remove(folders[1]) != null && !text(@"Included in T:\A"), "Removing a parent keeps its selected child and clears the overlap note.");
-                    check(scroll.ScrollableHeight > 0 && list.ItemContainerGenerator.ContainerFromIndex(list.Items.Count - 1) == null,
-                        "Long folder lists scroll and only create rows near the viewport.");
-                    scroll.ScrollToBottom();
-                    list.UpdateLayout();
-                    remove(folders.Last()).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    check(remove(folders.Last()) == null && remove(folders[folders.Length - 2]) != null && scroll.VerticalOffset > 0,
-                        "Removing the last folder keeps the neighboring folder in view.");
-                    Find<Button>(dialog, b => b.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                }
-                catch { dialog.Close(); throw; }
-            }, DispatcherPriority.ApplicationIdle).Task;
-            selected = ScanSetDialog.Ask(this, string.Join("|", folders), LocationUse.Browse, drives, _ => true);
-            await editFolders;
-            check(selected == ScanSet.Canonical(folders.Skip(1).Take(folders.Length - 2)), "Applying returns exactly the remaining folders.");
-
-            var pending = new TaskCompletionSource<List<VolumeInfo>>();
-            var slow = Dispatcher.InvokeAsync(async () =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var paths = Find<TextBox>(dialog, b => AutomationProperties.GetName(b) == "Folder paths");
-                    var apply = Find<Button>(dialog, b => b.IsDefault);
-                    var clear = Find<Button>(dialog, b => AutomationProperties.GetName(b) == "Clear selection");
-                    string draft = @"T:\Photos" + Environment.NewLine + @"U:\Docs";
-                    paths.Text = draft;
-                    check(paths.IsEnabled && clear.IsVisible && !apply.IsEnabled, "Recover accepts pasted folders while waiting for local drives.");
-                    pending.SetResult(drives);
-                    await Dispatcher.InvokeAsync(dialog.UpdateLayout, DispatcherPriority.ApplicationIdle);
-                    check(paths.Text == draft && apply.IsEnabled && Find<CheckBox>(dialog, b => b.IsVisible) != null,
-                        "When the drives arrive the picker keeps the draft and enables Recover.");
-                    Find<RadioButton>(dialog, b => Equals(b.Content, "This PC")).IsChecked = true;
-                    clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    check(paths.IsVisible && paths.Text == "" && !apply.IsEnabled && !clear.IsVisible &&
-                        Find<CheckBox>(dialog, b => b.IsChecked == true) == null, "Clear resets This PC, drive selections and typed paths together.");
-                    paths.Text = draft + "\r\n\"T:\\A;B\";T:\\Photos\\Trip";
-                    apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                }
-                finally { if (dialog.IsVisible) dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-            selected = ScanSetDialog.Ask(this, null, LocationUse.Recover, new List<VolumeInfo>(), _ => true, pending.Task);
-            await slow;
-            check(selected == @"T:\A;B|T:\Photos|U:\Docs", "Recover receives only the selected roots after pasting mixed paths.");
-
-            var disconnected = Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    check(!Find<Button>(dialog, b => b.IsDefault).IsEnabled, "A disconnected drive cannot remain selected in the drive-only filter.");
-                }
-                finally { dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle).Task;
-            ScanSetDialog.Ask(this, @"V:\", LocationUse.Drives, drives);
-            await disconnected;
-
-            var drafts = Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = OwnedWindows.Cast<Window>().Single();
-                try
-                {
-                    var paths = Find<TextBox>(dialog, b => AutomationProperties.GetName(b) == "File and folder paths");
-                    var add = Find<Button>(dialog, b => ReferenceEquals(b.Style, V.StyleOf("Primary")));
-                    var search = Find<Controls.SearchBox>(dialog, b => b.IsVisible);
-                    const string draft = @"T:\Photos\Image.jpg; U:\Folder";
-                    paths.Text = draft;
-                    search.Text = "Image";
-                    dialog.UpdateLayout();
-                    check(paths.IsVisible && paths.Text == draft && search.Text == "Image", "A mixed path draft stays while the list is searched.");
-                    check(!add.IsEnabled, "A path draft is not added until it is taken into the items to add.");
-                    check(Find<CheckBox>(dialog, b => b.IsVisible && Equals(b.Content, "Files inside")) == null,
-                        "Folder choices wait until a folder is among the items to add.");
-                }
-                finally { dialog.Close(); }
-            }, DispatcherPriority.ApplicationIdle).Task;
-            selected = ScanSetDialog.Ask(this, null, LocationUse.Add, new List<VolumeInfo>());
-            await drafts;
-            check(selected == null, "Closing the picker discards the mixed draft without adding items.");
         }
     }
 }

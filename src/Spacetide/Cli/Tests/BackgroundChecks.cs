@@ -55,8 +55,9 @@ namespace Spacetide.Cli
                   ScanSchedule.ParseTime("14") == 840 && ScanSchedule.ParseTime("24:00") < 0 && ScanSchedule.ParseTime("12:60") < 0 && ScanSchedule.ParseTime("soon") < 0 && ScanSchedule.ParseTime("") < 0,
                 "a time is taken as typed - 2:30, 02.30, 0230, 730, 14 - and what is not a time is refused");
             check(ScanSchedule.ParseTime("\u0661\u0662\u0663\u0660") < 0 && ScanSchedule.ParseTime("12a") < 0, "a time typed in the digits of another script is refused, not an error");
-            check(Every(6).Describe() == "every 6 hours" && daily.Describe() == "every day at 02:30" && weekly.Describe() == "on Wed, Sun at 01:00" && monthly.Describe().StartsWith("on day 31 of each month"),
-                "a schedule says itself in words: " + weekly.Describe() + "; " + monthly.Describe());
+            check(Every(6).Describe() == "every 6 hours" && RegionFixtures.In("de-DE", () => daily.Describe()) == "every day at 02:30" &&
+                  RegionFixtures.In("de-DE", () => weekly.Describe()) == "on Wed, Sun at 01:00" && RegionFixtures.In("en-US", () => weekly.Describe()) == "on Sun, Wed at 1:00 AM" && monthly.Describe().StartsWith("on day 31 of each month"),
+                "a schedule says itself in words, with the region's clock and week: " + weekly.Describe() + "; " + monthly.Describe());
             long gb = 1L << 30, total = 500 * gb;
             var day = TimeSpan.FromHours(24);
             check(BackgroundSchedule.Alert("C:\\", 400 * gb, 406 * gb, total, 5 * gb, day) != null, "grew 6 GB with a 5 GB limit: notified");
@@ -80,6 +81,21 @@ namespace Spacetide.Cli
                 check(first != null && second == null, "only the first window or tray start gets the instance");
             using (var next = SingleInstance.TryClaim(name))
                 check(next != null, "after the instance exits, the next start can open a window");
+            Mutex Elsewhere()
+            {
+                Mutex claimed = null;
+                var thread = new Thread(() => claimed = SingleInstance.TryClaim(name));
+                thread.Start();
+                thread.Join();
+                return claimed;
+            }
+            using (var held = Elsewhere())
+            using (var next = SingleInstance.TryClaim(name))
+            using (var third = Elsewhere())
+                check(held != null && next != null && third == null, "an instance that ended while Windows still holds it keeps no start waiting, and one start takes its place");
+            using (var older = new Mutex(false, name))
+            using (var next = SingleInstance.TryClaim(name))
+                check(next == null, "an older version that runs is left its place");
 
             // the drives a scan of "all drives" takes: only local ones are asked about themselves (a network drive
             // whose server is off would hold the window until Windows gives up on it)

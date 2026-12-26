@@ -59,7 +59,7 @@ namespace Spacetide.Cli
             {
                 sb.AppendLine("This window has no administrator rights: the Recycle Bin and Windows' record of changes were looked at, the");
                 sb.AppendLine("drives' own records of deleted files were NOT. For those, start it from an administrator window:");
-                sb.AppendLine($"  \"{System.Reflection.Assembly.GetExecutingAssembly().Location}\" --find-deleted {drive} --out <file>");
+                sb.AppendLine($"  \"{ShellIntegration.ExePath}\" --find-deleted {drive} --out <file>");
             }
             return ok;
         }

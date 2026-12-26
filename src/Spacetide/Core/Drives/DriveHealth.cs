@@ -10,14 +10,30 @@ namespace Spacetide.Core.Drives
     public sealed class DriveVolume
     {
         public VolumeInfo Info;
+        internal string VolumeName;
+
+        internal static DriveVolume Capture(VolumeInfo info) =>
+            new DriveVolume { Info = info, VolumeName = VolumeInfo.VolumeName(info.Letter) };
+
+        internal bool Matches(DriveVolume now) =>
+            now.Info.IsReady && Info.Letter == now.Info.Letter && Info.Kind == now.Info.Kind &&
+            Info.Serial == now.Info.Serial && string.Equals(VolumeName, now.VolumeName, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>When Windows last optimized it (defragmented a hard disk, trimmed an SSD); null: not known.</summary>
         public DateTime? Optimized;
         /// <summary>How fragmented its last optimization found it, in percent; null: not known.</summary>
         public int? FragmentedPercent;
 
-        internal string ChangeTracking => Info.JournalActive == true
-            ? (Info.JournalTargetBytes > 0 ? $"On ({Format.Bytes(Info.JournalTargetBytes)} target)" : "On")
-            : Info.JournalActive == false ? "Off" : "Unknown";
+        internal string ChangeTracking => ChangeTrackingText(null);
+
+        /// <summary>The same, with each English pattern passed through <paramref name="say"/> to translate it.</summary>
+        internal string ChangeTrackingText(Func<string, string> say)
+        {
+            string Say(string english) => say == null ? english : say(english);
+            return Info.JournalActive == true
+                ? (Info.JournalTargetBytes > 0 ? string.Format(Say("On ({0} target)"), Format.Bytes(Info.JournalTargetBytes)) : Say("On"))
+                : Info.JournalActive == false ? Say("Off") : Say("Unknown");
+        }
     }
 
     /// <summary>One ATA SMART attribute as the drive reports it.</summary>
@@ -35,6 +51,8 @@ namespace Spacetide.Core.Drives
     /// </summary>
     public sealed class DriveHealth
     {
+        internal string DevicePath;
+        internal string NumberText => Number < 0 ? "?" : Number.ToString();
         public int Number;                      // \\.\PhysicalDriveN
         public string Model = "", Firmware = "", Serial = "";
         public string Bus = "";                 // NVMe, SATA, USB, ...
@@ -42,13 +60,15 @@ namespace Spacetide.Core.Drives
         public int Rpm;                         // a hard disk's speed; 0: not known or an SSD
         public long Bytes;
         public bool Removable;
-        public readonly List<DriveVolume> Volumes = new List<DriveVolume>();
+        public List<DriveVolume> Volumes { get; private set; } = new List<DriveVolume>();
         /// <summary>The drive was resting (spun down) and was not woken to be read: only what Windows already knew is filled in.</summary>
         public bool Asleep;
+        /// <summary>The drive did not answer in time: only what was known of it by then is filled in.</summary>
+        public bool Silent;
 
         // ---- readings
         public int? TempC, TempWarnC, TempCritC;
-        public int? LifeUsedPercent;            // NVMe "percentage used"; on a SATA SSD 100 minus its wear attribute
+        public int? LifeUsedPercent;            // NVMe "percentage used"; a SATA SSD's own, or 100 minus its wear attribute
         public int? SparePercent, SpareThresholdPercent;
         public long? PowerOnHours, PowerCycles, UnsafeShutdowns;
         public long? MediaErrors, ErrorLogEntries;      // NVMe
@@ -58,6 +78,12 @@ namespace Spacetide.Core.Drives
         public int CriticalWarning = -1;        // NVMe critical warning bits; -1: not read
         public bool? FailurePredicted;          // ATA: the drive's own verdict
         public SmartAttribute[] Attributes;     // ATA: all of them, for the details
+        public string Features = "";            // ATA: what it can do (S.M.A.R.T., 48-bit LBA, NCQ, TRIM, ...), for the details
+        public string Standard = "";            // ATA: the newest ATA and SATA versions it follows
+        public long? HostReads, HostWrites;     // NVMe: read and write commands done for the PC
+        public long? BusyMinutes;               // NVMe: time spent busy with commands
+        public int[] SensorsC;                  // NVMe: its temperature sensors besides the main one, °C (null where it has none)
+        public long? ThrottleCount, ThrottleSeconds, HeavyThrottleCount, HeavyThrottleSeconds;   // NVMe: slowed down to cool off
 
         // ---- connection and settings
         public int LinkGen, LinkWidth, LinkMaxGen, LinkMaxWidth;   // PCIe 1..5 / lanes; SATA 1..3 (width 0)
@@ -77,6 +103,22 @@ namespace Spacetide.Core.Drives
         public bool IsUsb => Bus == "USB";
         public bool HasHealth => CriticalWarning >= 0 || FailurePredicted != null || Attributes != null;
 
+        /// <summary>This drive as one that did not answer. (What is being read goes on filling the other one.)</summary>
+        internal DriveHealth Unanswered()
+        {
+            var d = new DriveHealth { Number = Number, DevicePath = DevicePath, Model = Model, Firmware = Firmware, Serial = Serial, Bus = Bus, Ssd = Ssd, Bytes = Bytes, Removable = Removable, Silent = true };
+            d.Judge();
+            return d;
+        }
+
+        /// <summary>This drive as it was read, with a list of volumes of its own.</summary>
+        internal DriveHealth Copy()
+        {
+            var d = (DriveHealth)MemberwiseClone();
+            d.Volumes = new List<DriveVolume>();
+            return d;
+        }
+
         /// <summary>A key for this drive that stays the same between runs, for its speed tests (the serial number is
         /// kept only as a hash: nothing in the data folder names it).</summary>
         public string Key => Model + "#" + Hash(Serial).ToString("x8");
@@ -89,16 +131,17 @@ namespace Spacetide.Core.Drives
         }
 
         /// <summary>"NVMe SSD", "SATA SSD", "Hard disk, 7200 rpm", "USB drive" - what people call it.</summary>
-        public string Kind
+        public string Kind => KindText(null);
+
+        /// <summary>The same, with each English pattern passed through <paramref name="say"/> to translate it.</summary>
+        public string KindText(Func<string, string> say)
         {
-            get
-            {
-                if (IsUsb) return Ssd == true ? "USB SSD" : Ssd == false ? "USB hard disk" : "USB drive";
-                if (Ssd == false) return Rpm > 1 ? $"Hard disk, {Rpm} rpm" : "Hard disk";
-                if (IsNvme) return "NVMe SSD";
-                if (Ssd == true) return (Bus.Length > 0 ? Bus + " " : "") + "SSD";
-                return Bus.Length > 0 ? Bus + " drive" : "Drive";
-            }
+            string Say(string english) => say == null ? english : say(english);
+            if (IsUsb) return Ssd == true ? Say("USB SSD") : Ssd == false ? Say("USB hard disk") : Say("USB drive");
+            if (Ssd == false) return Rpm > 1 ? string.Format(Say("Hard disk, {0} rpm"), Rpm) : Say("Hard disk");
+            if (IsNvme) return Say("NVMe SSD");
+            if (Ssd == true) return Bus.Length > 0 ? string.Format(Say("{0} SSD"), Say(Bus)) : "SSD";
+            return Bus.Length > 0 ? string.Format(Say("{0} drive"), Say(Bus)) : Say("Drive");
         }
 
         /// <summary>"PCIe 4.0 ×4", "SATA 6 Gb/s"; "" where not known.</summary>
@@ -137,54 +180,90 @@ namespace Spacetide.Core.Drives
         public void Judge()
         {
             Reasons.Clear();
-            Verdict = HasHealth ? HealthVerdict.Good : HealthVerdict.Unknown;
-            void Bad(string why) { Verdict = HealthVerdict.Bad; Reasons.Add(why); }
-            void Watch(string why) { if (Verdict != HealthVerdict.Bad) Verdict = HealthVerdict.Watch; Reasons.Add(why); }
+            Verdict = Weigh(Reasons, null);
+        }
 
+        /// <summary>The verdict, with each reason added to <paramref name="reasons"/>; each English pattern is passed
+        /// through <paramref name="say"/> (null: English) to translate it.</summary>
+        HealthVerdict Weigh(List<string> reasons, Func<string, string> say)
+        {
+            string Say(string english) => say == null ? english : say(english);
+            string N(long? n) => (n ?? 0).ToString("N0");
+            var verdict = HasHealth ? HealthVerdict.Good : HealthVerdict.Unknown;
+            void Bad(string why) { verdict = HealthVerdict.Bad; reasons.Add(why); }
+            void Watch(string why) { if (verdict != HealthVerdict.Bad) verdict = HealthVerdict.Watch; reasons.Add(why); }
+
+            if (Silent) Watch(Say("It did not answer when its health was read"));
             if (CriticalWarning > 0)
             {
-                if ((CriticalWarning & 0x01) != 0) Bad("Its spare room for worn-out cells is nearly used up");
-                if ((CriticalWarning & 0x04) != 0) Bad("It reports that it is no longer reliable");
-                if ((CriticalWarning & 0x08) != 0) Bad("It has made itself read-only to protect your data");
-                if ((CriticalWarning & 0x10) != 0) Bad("The memory that protects its data during a power cut has failed");
-                if ((CriticalWarning & 0x02) != 0) Watch("It says it is too hot or too cold");
+                if ((CriticalWarning & 0x01) != 0) Bad(Say("Its spare room for worn-out cells is nearly used up"));
+                if ((CriticalWarning & 0x04) != 0) Bad(Say("It reports that it is no longer reliable"));
+                if ((CriticalWarning & 0x08) != 0) Bad(Say("It has made itself read-only to protect your data"));
+                if ((CriticalWarning & 0x10) != 0) Bad(Say("The memory that protects its data during a power cut has failed"));
+                if ((CriticalWarning & 0x02) != 0) Watch(Say("It says it is too hot or too cold"));
             }
             if (SparePercent is int spare && SpareThresholdPercent is int thr && thr > 0 && spare < thr && (CriticalWarning & 0x01) == 0)
-                Bad($"Its spare room is down to {spare}% (its limit is {thr}%)");
-            if (FailurePredicted == true) Bad("The drive itself expects to fail soon");
+                Bad(string.Format(Say("Its spare room is down to {0}% (its limit is {1}%)"), spare, thr));
+            if (FailurePredicted == true) Bad(Say("The drive itself expects to fail soon"));
             if (LifeUsedPercent is int used)
             {
-                if (used >= 100) Watch($"It has used {used}% of the writing it was made for");
-                else if (used >= 90) Watch($"It has used {used}% of its rated life");
+                if (used >= 100) Watch(string.Format(Say("It has used {0}% of the writing it was made for"), used));
+                else if (used >= 90) Watch(string.Format(Say("It has used {0}% of its rated life"), used));
             }
-            if (MediaErrors > 0) Watch($"It could not read or write data {MediaErrors:N0} time{(MediaErrors == 1 ? "" : "s")}");
-            if (Reallocated > 0) Watch($"{Reallocated:N0} worn-out sector{(Reallocated == 1 ? " was" : "s were")} replaced by spares");
-            if (Pending > 0) Watch($"{Pending:N0} sector{(Pending == 1 ? " is" : "s are")} waiting to be replaced (hard to read)");
-            if (Uncorrectable > 0) Watch($"{Uncorrectable:N0} sector{(Uncorrectable == 1 ? "" : "s")} could not be read at all");
-            else if (ReportedUncorrectable > 0) Watch($"It could not read data {ReportedUncorrectable:N0} time{(ReportedUncorrectable == 1 ? "" : "s")}");
+            if (MediaErrors > 0) Watch(MediaErrors == 1 ? Say("It could not read or write data 1 time") : string.Format(Say("It could not read or write data {0} times"), N(MediaErrors)));
+            if (Reallocated > 0) Watch(Reallocated == 1 ? Say("1 worn-out sector was replaced by spares") : string.Format(Say("{0} worn-out sectors were replaced by spares"), N(Reallocated)));
+            if (Pending > 0) Watch(Pending == 1 ? Say("1 sector is waiting to be replaced (hard to read)") : string.Format(Say("{0} sectors are waiting to be replaced (hard to read)"), N(Pending)));
+            if (Uncorrectable > 0) Watch(Uncorrectable == 1 ? Say("1 sector could not be read at all") : string.Format(Say("{0} sectors could not be read at all"), N(Uncorrectable)));
+            else if (ReportedUncorrectable > 0) Watch(ReportedUncorrectable == 1 ? Say("It could not read data 1 time") : string.Format(Say("It could not read data {0} times"), N(ReportedUncorrectable)));
+            return verdict;
         }
 
         /// <summary>The reasons as they are read out: "Its spare room is down to 4%. 8 worn-out sectors were replaced by spares."</summary>
         public string ReasonText => Reasons.Count == 0 ? "" : string.Join(". ", Reasons) + ".";
 
+        /// <summary>The same, with each English pattern passed through <paramref name="say"/> to translate it.</summary>
+        public string ReasonTextIn(Func<string, string> say)
+        {
+            var reasons = new List<string>();
+            Weigh(reasons, say);
+            return reasons.Count == 0 ? "" : string.Join(". ", reasons) + ".";
+        }
+
+        /// <summary>Hotter than it warns at, or once above what it calls critical.  That is no damage, so the verdict stays, but
+        /// what the pages say of the drive is not "Good" while they advise to cool it (<see cref="DriveAdvice.Heat"/>).</summary>
+        public bool Hot => TempC >= WarnAt || MinutesOverCritical > 0;
+
+        /// <summary>The states in their order, from nothing known to about to fail; a good drive that is or was too hot comes before the rest of the good ones.</summary>
+        public int Concern => 2 * (int)Verdict + (Verdict == HealthVerdict.Good && Hot ? 1 : 0);
+
         public string VerdictText => Verdict switch
         {
-            HealthVerdict.Good => "Good",
+            HealthVerdict.Good => TempC >= WarnAt ? "Running hot" : Hot ? "Ran hot" : "Good",
             HealthVerdict.Watch => "Keep an eye on it",
             HealthVerdict.Bad => "Back it up now",
             _ => Asleep ? "Resting" : "Not reported",
         };
 
-        public static string HeatDuration(long minutes) => minutes < 120 ? $"{minutes} min" : Hours(minutes / 60);
+        public static string HeatDuration(long minutes) => HeatDuration(minutes, null);
+
+        /// <summary>The same, with each English pattern passed through <paramref name="say"/> to translate it.</summary>
+        public static string HeatDuration(long minutes, Func<string, string> say) =>
+            minutes < 120 ? string.Format(say == null ? "{0} min" : say("{0} min"), minutes) : Hours(minutes / 60, say);
 
         /// <summary>"1 year 166 days", "45 days", "18 hours".</summary>
-        public static string Hours(long hours)
+        public static string Hours(long hours) => Hours(hours, null);
+
+        /// <summary>The same, with each English pattern passed through <paramref name="say"/> to translate it.</summary>
+        public static string Hours(long hours, Func<string, string> say)
         {
-            if (hours < 48) return hours == 1 ? "1 hour" : $"{hours:N0} hours";
+            string Say(string english) => say == null ? english : say(english);
+            if (hours < 48) return hours == 1 ? Say("1 hour") : string.Format(Say("{0} hours"), hours.ToString("N0"));
             long days = hours / 24, years = days / 365;
             days %= 365;
-            if (years == 0) return $"{days:N0} days";
-            return (years == 1 ? "1 year" : $"{years:N0} years") + (days > 0 ? $" {days} day{(days == 1 ? "" : "s")}" : "");
+            if (years == 0) return string.Format(Say("{0} days"), days.ToString("N0"));
+            if (years == 1) return days == 0 ? Say("1 year") : days == 1 ? Say("1 year 1 day") : string.Format(Say("1 year {0} days"), days);
+            string y = years.ToString("N0");
+            return days == 0 ? string.Format(Say("{0} years"), y) : days == 1 ? string.Format(Say("{0} years 1 day"), y) : string.Format(Say("{0} years {1} days"), y, days);
         }
 
         /// <summary>Bytes as drive makers count them (1 TB = 10^12 bytes): "77.5 TB" - the figure on the drive's box.</summary>

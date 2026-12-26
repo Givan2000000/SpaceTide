@@ -14,49 +14,30 @@ namespace Spacetide.UI.Controls
         static readonly Lazy<FileTree> Sample = new Lazy<FileTree>(BuildSample);
         readonly ChartKind _kind;
         IFolderChart _chart;
-        StackPanel _key;
+        WrapPanel _key;
 
         public ChartPreview(ChartKind kind)
         {
             _kind = kind;
-            Width = 318;
-            Height = 166;
-            Padding = new Thickness(6);
             SetResourceReference(CornerRadiusProperty, "Radius6");
             IsHitTestVisible = false;
             SetResourceReference(BackgroundProperty, "SegmentHostBg");
-            AutomationProperties.SetName(this, Charts.Of(kind).Name + " preview using sample files");
-            IsVisibleChanged += (s, e) => { if (!IsVisible) _onScreen = false; };
-        }
-
-        bool _onScreen;
-
-        internal void ShowInViewport(ScrollViewer scroll, bool browsing)
-        {
-            bool visible = IsVisible && IsArrangeValid && ActualHeight > 0 && scroll.IsAncestorOf(this);
-            if (visible && !browsing)
-            {
-                double y = TranslatePoint(new Point(), scroll).Y;
-                visible = y < scroll.ViewportHeight && y + ActualHeight > 0;
-            }
-            if (_onScreen == visible) return;
-            _onScreen = visible;
-            if (visible) Update();
+            AutomationProperties.SetName(this, string.Format(Words.Get("{0} preview using sample files"), Charts.Of(kind).Name));
+            Update();
         }
 
         internal void Update()
         {
-            if (!_onScreen) return;
             var tree = Sample.Value;
             if (_chart == null)
             {
                 _chart = CreateChart(_kind);
-                var pane = new DockPanel { Width = 540, Height = 270 };
-                _key = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                var pane = new DockPanel();
+                _key = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, MaxHeight = 20, Margin = new Thickness(0, 0, 0, 3) };   // (one line: what has no room in it is left out whole)
                 DockPanel.SetDock(_key, Dock.Bottom);
                 pane.Children.Add(_key);
                 pane.Children.Add((FrameworkElement)_chart);
-                Child = new Viewbox { Child = pane };
+                Child = pane;
                 _chart.SetData(tree, tree.Root);
             }
             _chart.ShowNames = Settings.Current.ChartNames;
@@ -66,18 +47,24 @@ namespace Spacetide.UI.Controls
             {
                 void Chip(string label, uint color)
                 {
-                    _key.Children.Add(new Border { Width = 10, Height = 10, Margin = new Thickness(10, 0, 4, 0),
-                        Background = new SolidColorBrush(Visuals.FromArgb(color)) });
-                    _key.Children.Add(new TextBlock { Text = label, Foreground = Theme.Text, FontSize = 14 });
+                    _key.Children.Add(new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal, Height = 20,
+                        Children =
+                        {
+                            new Border { Width = 10, Height = 10, Margin = new Thickness(10, 0, 4, 0), Background = new SolidColorBrush(Visuals.FromArgb(color)) },
+                            new TextBlock { Text = label, Foreground = Theme.Live("Text"), FontSize = 14 }
+                        }
+                    });
                 }
                 if (map.ByExtension)
-                    foreach (var item in map.ExtensionLegend(tree, tree.Root).Take(4)) Chip(item.Name, TreemapChart.BranchColour(item.Slot));
+                    foreach (var item in map.ExtensionLegend(tree, tree.Root).Take(4)) Chip(item.Name, map.BranchColour(item.Slot));
                 else if (map.Mode == ColorMode.Type)
-                    foreach (var category in FileTypes.All.Take(4)) Chip(FileTypes.ShortName(category), Settings.Current.Treemap.TypeColour(category));
+                    foreach (var category in FileTypes.All.Take(4)) Chip(Words.Get(FileTypes.ShortName(category)), Settings.Current.Treemap.TypeColour(category));
                 else if (map.Mode == ColorMode.Age)
-                    for (int i = 0; i < 4; i++) Chip(FileTypes.AgeBucketNames[i], Settings.Current.Treemap.AgeColour(i));
+                    for (int i = 0; i < 4; i++) Chip(Words.Get(FileTypes.AgeBucketNames[i]), Settings.Current.Treemap.AgeColour(i));
                 else
-                    for (int i = 0; i < 4; i++) Chip(tree.GetName(tree.ChildList[tree.ChildStart[tree.Root] + i]), TreemapChart.BranchColour(i));
+                    for (int i = 0; i < 4; i++) Chip(tree.GetName(tree.ChildList[tree.ChildStart[tree.Root] + i]), map.BranchColour(i));
             }
         }
 

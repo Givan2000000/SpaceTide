@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using Spacetide.Core;
 using Spacetide.Core.Cleanup;
 
@@ -15,31 +17,51 @@ namespace Spacetide.Cli
         // The public Cleanup picture shows full paths. Its paths and estimates both come from the made-up drive.
         internal static List<CleanupItem> Cleanup(FileTree tree)
         {
-            const string local = @"C:\Users\Alex\AppData\Local\";
-            var paths = new Dictionary<string, string>
+            const string local = @"C:\Users\Alex\AppData\Local\", roaming = @"C:\Users\Alex\AppData\Roaming\";
+            const long MB = 1L << 20;
+            // (a size and a number of files for what is not on the made-up drive)
+            var places = new Dictionary<string, (string[] Paths, long Bytes, int Files)>
             {
-                ["temp-user"] = local + "Temp", ["temp-windows"] = @"C:\Windows\Temp", ["recycle"] = @"C:\$Recycle.Bin",
-                ["wu-cache"] = @"C:\Windows\SoftwareDistribution\Download", ["shader-cache"] = local + @"NVIDIA\DXCache",
-                ["chrome-cache"] = local + @"Google\Chrome\User Data\Default\Cache\Cache_Data",
-                ["edge-cache"] = local + @"Microsoft\Edge\User Data\Default\Cache\Cache_Data", ["npm-cache"] = local + @"npm-cache\_cacache",
+                ["temp-user"] = (new[] { local + "Temp" }, 0, 0),
+                ["temp-windows"] = (new[] { @"C:\Windows\Temp" }, 0, 0),
+                ["recycle"] = (new string[0], 47 * MB, 3),
+                ["wu-cache"] = (new[] { @"C:\Windows\SoftwareDistribution\Download" }, 0, 0),
+                ["thumbs"] = (new[] { local + @"Microsoft\Windows\Explorer" }, 96 * MB, 24),
+                ["error-reports"] = (new[] { @"C:\ProgramData\Microsoft\Windows\WER\ReportArchive", @"C:\ProgramData\Microsoft\Windows\WER\ReportQueue", local + "CrashDumps" }, 38 * MB, 61),
+                ["shader-cache"] = (new[] { local + @"NVIDIA\DXCache" }, 0, 0),
+                ["inetcache"] = (new[] { local + @"Microsoft\Windows\INetCache" }, 12 * MB, 1207),
+                ["chrome-cache"] = (new[] { local + @"Google\Chrome\User Data\Default\Cache\Cache_Data" }, 0, 0),
+                ["edge-cache"] = (new[] { local + @"Microsoft\Edge\User Data\Default\Cache\Cache_Data" }, 0, 0),
+                ["discord-cache"] = (new[] { roaming + @"discord\Cache", roaming + @"discord\Code Cache", roaming + @"discord\GPUCache" }, 412 * MB, 3118),
+                ["vscode-cache"] = (new[] { roaming + @"Code\Cache", roaming + @"Code\CachedData", roaming + @"Code\CachedExtensionVSIXs" }, 348 * MB, 2406),
+                ["npm-cache"] = (new[] { local + @"npm-cache\_cacache" }, 0, 0),
+                ["pip-cache"] = (new[] { local + @"pip\Cache" }, 214 * MB, 1376),
+                ["nuget-cache"] = (new[] { @"C:\Users\Alex\.nuget\packages" }, 0, 0),
+                ["gradle-cache"] = (new[] { @"C:\Users\Alex\.gradle\caches" }, 0, 0),
+                ["hibernation"] = default, ["component-store"] = default, ["restore-points"] = default, ["pagefile"] = default,
+                ["compactos"] = default, ["storage-sense"] = default, ["disk-cleanup"] = default,
             };
+            CleanupCatalog.Everything = true;
             var items = CleanupCatalog.Build();
-            items.RemoveAll(i => !paths.ContainsKey(i.Id));
+            CleanupCatalog.Everything = false;
+            items.RemoveAll(i => !places.ContainsKey(i.Id) || FilmLines != null && i.Group != "Windows");
             foreach (var item in items)
             {
-                string path = paths[item.Id];
+                var place = places[item.Id];
                 item.Folders.Clear();
-                if (item.Action == CleanupAction.CleanFolders) item.Folders.Add(path);
-                item.Bytes = 0;
-                int node = tree.FindByPath(path);
-                if (node >= 0)
-                {
-                    long cutoff = (tree.ScannedAt.ToUniversalTime() - item.MinAge).ToFileTimeUtc();
+                item.Measured = true;
+                if (item.TreeMeasure != null) item.Bytes = item.TreeMeasure(tree) is long size && size > 0 ? size : -1;
+                else if (item.FixedEstimate > 0) item.Bytes = item.FixedEstimate;
+                if (place.Paths == null) continue;
+                item.Folders.AddRange(place.Paths);
+                if (item.Action == CleanupAction.Open) item.OpenTarget = place.Paths[0];
+                (item.Bytes, item.Files) = FilmLines == null ? (place.Bytes, place.Files) : (0, 0);
+                long cutoff = (tree.ScannedAt.ToUniversalTime() - item.MinAge).ToFileTimeUtc();
+                foreach (int node in place.Paths.Select(tree.FindByPath).Where(node => node >= 0))
                     foreach (int file in tree.Descendants(node))
                         if (!tree.IsDir(file) && tree.Modified[file] <= cutoff) { item.Bytes += tree.Size[file]; item.Files++; }
-                }
-                item.Measured = true;
             }
+            if (FilmLines != null) items.RemoveAll(i => i.Bytes <= 0);
             return items;
         }
 
@@ -83,7 +105,7 @@ namespace Spacetide.Cli
             F(@"Users\Alex\source\repos\web-shop\node_modules", 52000, 1.4, "js,json,map,ts,md", 6, 200, 420),
             F(@"Users\Alex\source\repos\web-shop\src", 640, 0.04, "ts,tsx,css,svg", 0, 90, 18),
             F(@"Users\Alex\source\repos\web-shop\dist", 300, 0.12, "js,css,map", 0, 6),
-            F(@"Users\Alex\source\repos\tide-engine\build", 2600, 7.4, "obj,pdb,lib,exe,dll", 0, 14, 22),
+            F(@"Users\Alex\source\repos\tide-engine\target", 2600, 7.4, "obj,pdb,lib,exe,dll", 0, 14, 22),
             F(@"Users\Alex\source\repos\tide-engine\src", 1800, 0.09, "cpp,h,cmake", 0, 400, 30),
             F(@"Users\Alex\source\repos\tide-engine\assets", 900, 5.2, "png,wav,fbx", 2, 300, 9),
             F(@"Users\Alex\.gradle\caches", 14000, 2.9, "jar,bin,lock", 10, 500, 80),
@@ -108,7 +130,24 @@ namespace Spacetide.Cli
             F(@"Windows\Temp", 700, 0.6, "tmp,log", 0, 60),
             F(@"ProgramData\Package Cache", 800, 2.4, "msi,cab,exe", 30, 900, 70),
             F(@"ProgramData\Microsoft\Windows Defender\Definition Updates", 40, 0.5, "vdm", 0, 10, 2),
+            F(@"Users\Alex\source\repos\photo-sorter\bin", 90, 0.3, "dll,exe,pdb", 270, 300),
+            // small apps (last, so that the files of the folders above stay as they are)
+            F(@"Program Files\Blender Foundation\Blender 5.0", 4200, 1.02, "dll,exe,py,blend", 30, 120, 20),
+            F(@"Users\Alex\AppData\Local\Programs\Microsoft VS Code", 1900, 0.39, "dll,exe,js,json", 0, 60, 12),
+            F(@"Program Files\obs-studio", 900, 0.31, "dll,exe,ini", 120, 300, 8),
+            F(@"Users\Alex\AppData\Local\Discord", 380, 0.3, "dll,exe,pak", 1, 30, 4),
+            F(@"Program Files\Git", 3400, 0.28, "exe,dll,pl,sh", 60, 200, 16),
+            F(@"Program Files\VideoLAN\VLC", 600, 0.16, "dll,exe,lua", 380, 500, 6),
+            F(@"Program Files\Notepad++", 220, 0.017, "dll,exe,xml", 190, 400),
+            F(@"Program Files\7-Zip", 110, 0.0055, "dll,exe,txt", 700, 900),
         };
+
+        /// <summary>How large the made-up C: is (--demo-drive 476: a 512 GB SSD, all but full).</summary>
+        internal static int DriveGB = 931;
+
+        /// <summary>Folders and single files for a film instead of the drive above (--demo-tree: path|files|GB|types|newest|oldest|folders|names, or path|GB|days for one file).</summary>
+        internal static string[] FilmLines;
+        internal static double FilmFreeGB;
 
         /// <summary>Files at the top of the drive (name, GB, NTFS's own files are marked as such).</summary>
         static readonly (string Name, double GB, bool System)[] TopFiles =
@@ -116,6 +155,14 @@ namespace Spacetide.Cli
             ("pagefile.sys", 12.0, true),
             ("hiberfil.sys", 6.4, true),
             ("swapfile.sys", 0.25, true),
+        };
+
+        /// <summary>What tells that a folder beside it is a project's build folder.</summary>
+        static readonly (string Folder, string Name)[] ProjectFiles =
+        {
+            (@"Users\Alex\source\repos\web-shop", "package.json"),
+            (@"Users\Alex\source\repos\tide-engine", "Cargo.toml"),
+            (@"Users\Alex\source\repos\photo-sorter", "photo-sorter.csproj"),
         };
 
         static readonly string[] Words = { "alpha", "brook", "cedar", "delta", "ember", "fjord", "grove", "harbor", "iris", "jade", "kestrel", "lumen", "marsh", "nova", "orbit", "pine", "quill", "reef", "slate", "tide", "umber", "vale", "willow", "zephyr" };
@@ -156,8 +203,11 @@ namespace Spacetide.Cli
                 return id;
             }
 
-            foreach (var s in Drive)
+            var film = FilmLines?.Where(line => line.Length > 0 && line[0] != '#').Select(line => line.Split('|')).ToList();
+            var drive = film == null ? Drive : film.Where(p => p.Length > 3).Select(p => F(p[0], int.Parse(p[1]), double.Parse(p[2], CultureInfo.InvariantCulture), p[3], int.Parse(p[4]), int.Parse(p[5]), p.Length > 6 ? int.Parse(p[6]) : 0, p.Length > 7 ? p[7] : null)).ToArray();
+            foreach (var s in drive)
             {
+                if (film != null) rnd = new Random(s.Path.Aggregate(seed, (h, c) => unchecked(h * 31 + c)));   // (a folder keeps its files when another one goes)
                 int dir = Folder(s.Path);
                 long total = (long)(s.GB * (1L << 30));
                 // sizes that vary like real files: a few large ones, many small ones
@@ -185,11 +235,25 @@ namespace Spacetide.Cli
                     b.Modified[id] = when.ToUniversalTime().ToFileTimeUtc();
                 }
             }
-            foreach (var f in TopFiles)
+            if (film != null)
+                foreach (var p in film.Where(p => p.Length == 3))
+                {
+                    int cut = p[0].LastIndexOf('\\');
+                    int id = b.AddNode(Folder(cut < 0 ? "" : p[0].Substring(0, cut)), p[0].Substring(cut + 1), NodeFlags.None);
+                    b.Size[id] = b.Alloc[id] = (long)(double.Parse(p[1], CultureInfo.InvariantCulture) * (1L << 30));
+                    b.Modified[id] = now.AddDays(-int.Parse(p[2])).ToUniversalTime().ToFileTimeUtc();
+                }
+            else foreach (var f in TopFiles)
             {
                 int id = b.AddNode(root, f.Name, f.System ? NodeFlags.Hidden | NodeFlags.System : NodeFlags.None);
                 b.Size[id] = b.Alloc[id] = (long)(f.GB * (1L << 30));
                 b.Modified[id] = now.AddHours(-3).ToUniversalTime().ToFileTimeUtc();
+            }
+            if (film == null) foreach (var f in ProjectFiles)
+            {
+                int id = b.AddNode(Folder(f.Folder), f.Name, NodeFlags.None);
+                (b.Size[id], b.Alloc[id]) = (1800, 4096);
+                b.Modified[id] = now.AddDays(-300).ToUniversalTime().ToFileTimeUtc();
             }
 
             var tree = FileTree.Build(b, root, @"C:\", SizeMetric.OnDisk, 30);
@@ -198,8 +262,9 @@ namespace Spacetide.Cli
             tree.ScanMethod = "NTFS MFT (made-up drive)";
             tree.ScannedAt = tree.FullScanAt = now;
             tree.Elapsed = TimeSpan.FromSeconds(2.8);
-            tree.VolumeTotalBytes = 931L << 30;
+            tree.VolumeTotalBytes = (long)DriveGB << 30;
             tree.VolumeFreeBytes = tree.VolumeTotalBytes - tree.Alloc[tree.Root] - (21L << 30);   // some of the drive in no file
+            if (FilmFreeGB > 0) tree.VolumeFreeBytes = (long)(FilmFreeGB * (1L << 30));
             return tree;
         }
     }

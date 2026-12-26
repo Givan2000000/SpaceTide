@@ -12,39 +12,74 @@ namespace Spacetide.UI.Views
     {
         void AddCharts(Panel page)
         {
-            page.Children.Add(Section("IcPie", "Explore charts",
-                Row("Classic treemap", "Place a shaded treemap below the tree. Each color represents a file extension, ranked by size.",
+            page.Children.Add(Section("Explore charts",
+                Row("Classic treemap", "A shaded treemap below the list, with a color for each file extension.",
                     V.Button(Words.Get("Use classic treemap"), (s, e) =>
                     {
                         _main.GetView<ExploreView>("explore").UseClassicTreemap();
                         _editingChart = ChartKind.Treemap;
                         Build();
                     })),
-                Row("Chart shortcuts", "Choose the four charts on the Explore toolbar and the order of the chart menu.",
+                Row("Chart shortcuts", "The four charts that are one click away in Explore.",
                     V.Button(Words.Get("Arrange chart shortcuts…"), (s, e) =>
                     {
                         if (_main.GetView<ExploreView>("explore").ArrangeChartShortcuts(_main)) Build();
                     }))));
-            page.Children.Add(Section("IcSparkle", "Customize a chart", ChartEditor()));
+            page.Children.Add(Section("Customize a chart", ChartEditor()));
         }
 
-        ChartPreview _preview;
+        /// <summary>The chart being edited, beside its settings.</summary>
+        ChartPreview _besideChart;
+
+        FrameworkElement ShowChart(bool small)
+        {
+            var info = Charts.Of(_shownEditor);
+            _besideChart = new ChartPreview(_shownEditor) { Height = small ? double.NaN : 360 };
+            var scene = Scene(info.Name, _besideChart);
+            if (small) return scene;
+            var about = V.Text(info.About, "Caption");
+            about.TextWrapping = TextWrapping.Wrap;
+            return new StackPanel { Children = { scene, about } };
+        }
+
+        internal void EditChart(ChartKind kind)
+        {
+            _editingChart = kind;
+            ShowCategory("charts");
+        }
+
         ChartKind? _editingChart;
         ChartKind _shownEditor;
         Action _refreshChartEditor;
 
-        ChartKind EditorKind()
+        ChartKind EditorKind() => EditorFor(_search.Text, _editingChart ?? S.Chart);
+
+        static readonly string[] TreemapTerms = { "gradient", "light", "bright", "cushion", "tile height", "grid", "outline" };
+
+        internal static ChartKind EditorFor(string query, ChartKind fallback)
         {
-            if (!string.IsNullOrWhiteSpace(_search.Text))
+            if (string.IsNullOrWhiteSpace(query)) return fallback;
+            // A word can continue ("brightness"), but "copies" is not Pie and "highlight" is not light.
+            bool Mentions(string word, bool atWordStart = true)
             {
-                string query = _search.Text.Trim();
-                foreach (var info in Charts.All)
-                    if (query.IndexOf(info.Name, StringComparison.OrdinalIgnoreCase) >= 0) return info.Kind;
-                // the treemap's own settings
-                foreach (string word in new[] { "gradient", "light", "bright", "cushion", "tile height", "grid", "outline" })
-                    if (query.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0) return ChartKind.Treemap;
+                for (int at = 0; (at = query.IndexOf(word, at, StringComparison.OrdinalIgnoreCase)) >= 0; at++)
+                    if (!atWordStart || at == 0 || !char.IsLetterOrDigit(query[at - 1])) return true;
+                return false;
             }
-            return _editingChart ?? S.Chart;
+            // The longer name wins where one includes another, for instance 3D pie.
+            bool spaced = Words.Code is not ("zh" or "ja" or "th" or "ko");
+            int longest = 0;
+            foreach (var info in Charts.All)
+            {
+                string name = info.Name;
+                if (name.Length <= longest || !Mentions(name, spaced)) continue;
+                longest = name.Length;
+                fallback = info.Kind;
+            }
+            if (longest == 0)
+                foreach (string word in TreemapTerms)
+                    if (Mentions(word)) return ChartKind.Treemap;
+            return fallback;
         }
 
         FrameworkElement[] ChartEditor()
@@ -58,26 +93,23 @@ namespace Spacetide.UI.Views
                 if (_searched && EditorKind() != value) _search.Text = Charts.Of(value).Name;
                 else Build();
             }, S.ChartOrder.Select(k => (Charts.Of(k).Name, k)).ToArray());
-            var preview = _preview = new ChartPreview(kind);
             var rows = new List<FrameworkElement>
             {
-                Row("Chart to customize", "Choose a chart to preview and edit.", picker),
+                Row("Chart to customize", null, picker),
             };
-            AddPaletteRows(kind, rows, preview);
+            AddPaletteRows(kind, rows);
             if (kind == ChartKind.FolderMap)
             {
-                rows.Add(Row("Folder map levels", "Set how many levels of subfolders appear on the map.",
+                rows.Add(Row("Folder map levels", "How deep into your folders the map goes.",
                     Choice("folder-map-levels", S.FolderMapLevels, v =>
                     {
                         S.FolderMapLevels = v;
-                        _refreshChartEditor();
                         _main.GetView<ExploreView>("explore").FolderMapAppearanceChanged();
                     }, Enumerable.Range(1, FolderMapChart.LevelCount).Select(n => (n.ToString(CultureInfo.InvariantCulture), n)).ToArray())));
-                rows.Add(Row("Folder map drive capacity", "Show free and unaccounted space in the on-disk view of a whole drive.",
+                rows.Add(Row("Folder map free space", "Shows how much room is left when you look at a whole drive.",
                     Toggle(S.FolderMapFreeSpace, v =>
                     {
                         S.FolderMapFreeSpace = v;
-                        _refreshChartEditor();
                         _main.GetView<ExploreView>("explore").FolderMapAppearanceChanged();
                     })));
             }
@@ -85,13 +117,12 @@ namespace Spacetide.UI.Views
             {
                 var option = DetailOptions(kind);
                 var appearance = S.Appearance(kind);
-                rows.Add(Row(info.Name + " " + option.Name, option.Description,
+                rows.Add(Row(string.Format(Words.Get("{0} " + option.Name), info.Name), option.Description,
                     Choice("chart-detail", appearance.Detail, value =>
                     {
                         appearance.Detail = value;
                         _main.GetView<ExploreView>("explore").ChartAppearanceChanged(kind);
-                        preview.Update();
-                    }, (option.Low, 0), (option.Normal, 1), (option.High, 2))));
+                    }, (Words.Get(option.Low), 0), (Words.Get(option.Normal), 1), (Words.Get(option.High), 2))));
             }
             return rows.ToArray();
         }
@@ -101,16 +132,16 @@ namespace Spacetide.UI.Views
             switch (kind)
             {
                 case ChartKind.Pie3D:
-                case ChartKind.Pie: return ("center", "Choose a filled pie or leave room for details in the center.", "Solid", "Small opening", "Large opening");
-                case ChartKind.Sunburst: return ("rings", "Set how many folder levels the rings can show.", "3", "5", "8");
-                case ChartKind.Icicle: return ("columns", "Set how many levels fit across the chart.", "2", "Auto", "7");
-                case ChartKind.Flow: return ("levels", "Set how far the bands follow each folder.", "2", "Auto", "5");
-                case ChartKind.Bubbles: return ("nesting", "Set how many levels of circles a folder can contain.", "1", "3", "4");
-                case ChartKind.Bars: return ("row spacing", "Adjust the space between ranked items.", "Compact", "Standard", "Roomy");
-                case ChartKind.Cloud: return ("text size", "Adjust the size of names in the cloud.", "Small", "Standard", "Large");
-                case ChartKind.Scatter: return ("dot size", "Adjust the dots while keeping their relative sizes.", "Small", "Standard", "Large");
-                case ChartKind.Squares: return ("square size", "Smaller squares show finer differences in space used.", "Small", "Standard", "Large");
-                default: return ("column width", "Adjust the width of the stacked columns.", "Narrow", "Standard", "Wide");
+                case ChartKind.Pie: return ("center", null, "Solid", "Small opening", "Large opening");
+                case ChartKind.Sunburst: return ("rings", "How deep into your folders the rings go.", "3", "5", "8");
+                case ChartKind.Icicle: return ("columns", "How deep into your folders the columns go.", "2", "Auto", "7");
+                case ChartKind.Flow: return ("levels", "How deep into your folders the bands go.", "2", "Auto", "5");
+                case ChartKind.Bubbles: return ("nesting", "How deep into your folders the circles go.", "1", "3", "4");
+                case ChartKind.Bars: return ("row spacing", null, "Compact", "Standard", "Roomy");
+                case ChartKind.Cloud: return ("text size", null, "Small", "Standard", "Large");
+                case ChartKind.Scatter: return ("dot size", null, "Small", "Standard", "Large");
+                case ChartKind.Squares: return ("square size", "Smaller squares show more detail.", "Small", "Standard", "Large");
+                default: return ("column width", null, "Narrow", "Standard", "Wide");
             }
         }
     }

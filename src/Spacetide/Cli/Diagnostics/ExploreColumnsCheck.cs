@@ -18,10 +18,6 @@ namespace Spacetide.UI
 {
     public partial class MainWindow
     {
-        internal static bool DrawsShield(ItemIcon icon) =>
-            VisualTreeHelper.GetDrawing(icon)?.Children.OfType<GeometryDrawing>().Any(d =>
-                d.Geometry == Visuals.Icon("ItemShield") && d.Brush != null && d.Geometry.Bounds.IntersectsWith(icon.Symbol.Shape.Bounds)) == true;
-
         async Task CheckExploreIcons(ExploreView page, Action<bool, string> check, string output)
         {
             const string target = @"T:\|U:\|V:\|X:\|Y:\";
@@ -49,8 +45,8 @@ namespace Spacetide.UI
             AppState.I.SetTree(tree);
             await Capture(Path.ChangeExtension(output, ".drives.png"), page.TreeList);
             var rows = page.TreeList.Items.Cast<TreeRow>().ToArray();
-            check(rows.Length == 6 && rows[0].Icon.Shape == Visuals.Icon("ItemLocations") && rows[0].ProtectionReason == null &&
-                rows.Skip(1).All(r => r.Icon.Shape == Visuals.Icon("ItemDrive") && r.ProtectionReason != null),
+            check(rows.Length == 6 && rows[0].Icon.Shape == Visuals.Icon("ItemLocations") && rows[0].Tag == null &&
+                rows.Skip(1).All(r => r.Icon.Shape == Visuals.Icon("ItemDrive") && r.Tag == null),
                 "A combined scan has a computer icon and its five drives have protected disk icons.");
             AppState.I.Navigate(drive);
             await Capture(Path.ChangeExtension(output, ".icons.png"), page.TreeList);
@@ -60,8 +56,8 @@ namespace Spacetide.UI
                 files.Select(r => r.Icon.Shape).Distinct().Count() == FileTypes.All.Length &&
                 items["Notes.pdf"].Icon == items["Draft.txt"].Icon && items["Readme"].Icon.Shape == Visuals.Icon("ItemOther"),
                 "Every file kind has a distinct symbol, shared across extensions, with a plain page for unknown types.");
-            check(items["Pictures"].Icon == items["Recovery"].Icon && items["Pictures"].ProtectionReason == null &&
-                items["Recovery"].ProtectionReason != null && items["Shortcut"].Icon.Shape == Visuals.Icon("ItemLink") &&
+            check(items["Pictures"].Icon.Shape == items["Recovery"].Icon.Shape && items["Pictures"].Icon.Shape == Visuals.Icon("ItemFolder") && items["Pictures"].Tag == null &&
+                items["Recovery"].Tag == "System" && items["Shortcut"].Icon.Shape == Visuals.Icon("ItemLink") &&
                 items["Unreadable"].Icon.Shape == Visuals.Icon("ItemAlert"),
                 "Protection leaves the folder symbol intact and link and unreadable markers remain distinct.");
         }
@@ -108,6 +104,11 @@ namespace Spacetide.UI
             }));
             var measureChoice = new[] { page.MetricSize, page.MetricDisk, page.MetricFiles, page.MetricPercent }.First(r => r.IsChecked == true);
             page.MetricDisk.IsChecked = true;
+            var place = s.ExploreChartPosition;
+            var bars = s.RowBars;
+            s.ExploreChartPosition = ChartPosition.Bottom;   // the list has the whole width, and with it all the usual columns
+            s.RowBars = RowBars.Column;
+            page.ApplyPaneLayout();
             page.ResetColumns();
             Width = 2300;   // room for every column in the picture
             async Task Settle() => await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
@@ -125,30 +126,29 @@ namespace Spacetide.UI
                 Find<GridViewColumnHeader>(list, h => h.Column == column).TranslatePoint(new Point(0, 0), list).X;
             ItemIcon Icon(string path) => Find<ItemIcon>((ListViewItem)list.ItemContainerGenerator.ContainerFromItem(Row(path)),
                 p => p.IsVisible);
-            bool ShieldOnIcon(string path, string key, string why)
+            bool Says(string path, string key, string word, string tip)
             {
                 var icon = Icon(path);
                 var item = Row(path);
                 var row = (ListViewItem)list.ItemContainerGenerator.ContainerFromItem(item);
                 var name = Find<TextBlock>(row, x => x.Text == item.Name);
+                var tag = Find<TextBlock>(row, x => x.Text == word && x.IsVisible);
                 double left = icon?.TranslatePoint(new Point(), list).X ?? -1;
-                return icon != null && name != null && left >= Left(page.NameColumn) &&
-                    left + icon.ActualWidth <= name.TranslatePoint(new Point(), list).X &&
-                    left + icon.ActualWidth <= Left(page.NameColumn) + page.NameColumn.ActualWidth &&
-                    icon.Symbol.Shape == Visuals.Icon(key) && DrawsShield(icon) && AutomationProperties.GetName(icon) == "Protected" &&
-                    icon.ToolTip is string reason && reason.Contains("can't delete") && reason.Contains(why) &&
-                    icon.ProtectionReason == reason && AutomationProperties.GetHelpText(icon) == reason;
+                return icon != null && name != null && left >= Left(page.NameColumn) && left + icon.ActualWidth <= name.TranslatePoint(new Point(), list).X &&
+                    icon.Symbol.Shape == Visuals.Icon(key) && item.Tag == word && tag != null && Equals(tag.ToolTip, tip) &&
+                    tag.TranslatePoint(new Point(), list).X >= name.TranslatePoint(new Point(name.ActualWidth, 0), list).X &&
+                    tag.TranslatePoint(new Point(tag.ActualWidth, 0), list).X <= Left(page.NameColumn) + page.NameColumn.ActualWidth;
             }
             var notes = Icon(@"T:\notes.txt");
-            check(ShieldOnIcon(@"T:\", "ItemDrive", "scanned root") && ShieldOnIcon(@"T:\pagefile.sys", "ItemSystem", "managed by Windows") &&
-                notes?.Symbol.Shape == Visuals.Icon("ItemDocuments") && notes.ToolTip == null && notes.ProtectionReason == null &&
-                AutomationProperties.GetName(notes) == "" && !DrawsShield(notes) && Icon(@"T:\Big")?.Symbol.Shape == Visuals.Icon("ItemFolder"),
-                "Drive, folder and file icons are distinct. Only restricted icons have a shield explaining why deletion is blocked.");
+            check(Icon(@"T:\")?.Symbol.Shape == Visuals.Icon("ItemDrive") && Row(@"T:\").Tag == null &&
+                Says(@"T:\pagefile.sys", "ItemSystem", "System", "Part of Windows. SpaceTide does not delete or rename it.") &&
+                notes?.Symbol.Shape == Visuals.Icon("ItemDocuments") && Row(@"T:\notes.txt").Tag == null && Icon(@"T:\Big")?.Symbol.Shape == Visuals.Icon("ItemFolder"),
+                "Drive, folder and file icons are distinct. Only what belongs to Windows has the word System after its name, with what that means.");
             var toolItem = (ListViewItem)list.ItemContainerGenerator.ContainerFromItem(Row(@"T:\Tool"));
             var badge = Find<TextBlock>(toolItem, x => x.Text == "Tool Suite");
             double at = badge.TranslatePoint(new Point(0, 0), list).X;
             check(at >= Left(page.AppColumn) - 0.5 && Left(page.AppColumn) >= Left(page.NameColumn) + page.NameColumn.ActualWidth - 0.5 &&
-                Equals(((FrameworkElement)badge.Parent).ToolTip, "Installed app: Tool Suite, Example Ltd, v2.1, installed 2025-03-04"),
+                Equals(((FrameworkElement)badge.Parent).ToolTip, "Installed app: Tool Suite, Example Ltd, v2.1, installed " + Format.Day(new DateTime(2025, 3, 4))),
                 "An installed app is named in its own column, not over the folder's name, with its publisher, version and install date on hover.");
 
             List<MenuItem> Menu() => page.ColumnsMenu().Items.OfType<MenuItem>().ToList();
@@ -158,7 +158,8 @@ namespace Spacetide.UI
             check(measure != null && !measure.IsEnabled && measure.IsChecked && Item("On disk") == null && Item("Size")?.IsChecked == true &&
                 Item("Protected") == null &&
                 Item("Folders")?.IsChecked == true && Item("Type")?.IsChecked == true && Item("Installed app")?.IsChecked == true &&
-                Item("Reset columns") != null && Menu().All(i => i.StaysOpenOnClick || Equals(i.Header, "Reset columns")),
+                Item("Reset columns") != null && Item("Sort by")?.HasItems == true &&
+                Menu().Where(i => !Equals(i.Header, "Reset columns") && !Equals(i.Header, "Sort by")).All(i => i.IsCheckable && i.StaysOpenOnClick),
                 "The Columns menu lists every figure once, the measure as always shown, and stays open for several changes.");
 
             s.ExploreColumns = "name,protection,bar,size,totalPercent,ofFolder,files,changed,recent,app";
@@ -189,11 +190,11 @@ namespace Spacetide.UI
             check(inApp.Tip == "Part of the installed app Tool Suite." && Row(@"T:\Tool").Tip == null,
                 "A folder inside an installed app's folder names the app; the app's own folder has it in its column.");
             var toolMenu = page.TreemapMenu(tool, new Point());
-            var uninstall = toolMenu.Items.OfType<MenuItem>().SingleOrDefault(i => Equals(i.Header, "Uninstall Tool Suite..."));
+            var uninstall = toolMenu.Items.OfType<MenuItem>().SingleOrDefault(i => Equals(i.Header, "Uninstall Tool Suite…"));
             check(uninstall != null && !uninstall.IsEnabled && uninstall.ToolTip is string why && why.Length > 0 && ToolTipService.GetShowOnDisabled(uninstall) &&
                 !toolMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Item details")) &&
-                new[] { "Open in Explorer", "Copy path", "Largest files in this folder", "Kinds of files in this folder", "Find duplicates in this folder", "Move to Recycle Bin" }
-                    .All(name => toolMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, name))),
+                new[] { "Open in File Explorer", "PowerShell here", "Copy path", "Pin folder", "Largest files in this folder", "Kinds of files in this folder", "Show only this folder", "Add to Rename…", "Add to Duplicates…", "Add to Recover…", "Move to Recycle Bin" }
+                    .All(name => ItemMenu.All(toolMenu).Any(i => Equals(i.Header, name))),
                 "A folder's menu has every action the item details had, and Uninstall greyed out with the reason where it cannot run.");
             await Capture(Path.ChangeExtension(output, ".column-choice.png"), page.ListCard);
 
@@ -221,11 +222,23 @@ namespace Spacetide.UI
             check(appsFirst && s.ExploreSort == "size" && s.ExploreDescending && ((TreeRow)list.Items[1]).Node == big, "A click on Installed app puts the app folders first; the measure puts the largest first again.");
 
             var wideWidths = cols.Select(c => c.ActualWidth).ToArray();
-            Width = 1040;
+            Width = 900;
             await Settle();
-            check(cols.All(c => c.ActualWidth > 0) && cols.Select(c => c.ActualWidth).SequenceEqual(wideWidths) &&
+            bool Whole(TextBlock text)
+            {
+                var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, FontWeight = text.FontWeight };
+                probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                return text.ActualWidth + 0.5 >= probe.DesiredSize.Width;
+            }
+            var numbers = Row(@"T:\Big");
+            check(Find<ScrollViewer>(list, _ => true).ScrollableWidth == 0 && cols[0].ActualWidth == 150 &&
+                new[] { numbers.SizeText, numbers.FilesText }.All(value => Whole(Find<TextBlock>(list, text => text.Text == value))),
+                "A narrower window shortens long headings before the list has to scroll sideways, and every number stays whole.");
+            Width = 780;
+            await Settle();
+            check(cols[0].ActualWidth >= 150 && cols.Select((c, i) => c == page.BarColumn ? c.ActualWidth < wideWidths[i] : i == 0 || c.ActualWidth == wideWidths[i]).All(same => same) &&
                 Find<ScrollViewer>(list, _ => true).ScrollableWidth > 0,
-                "Chosen columns keep the same widths in a narrow window and can be reached by scrolling sideways.");
+                $"Chosen columns keep the same widths in a narrow window, where the names and the bars give up room first, and can be reached by scrolling sideways ({string.Join(" ", wideWidths.Select(w => w.ToString("0")))}; {string.Join(" ", cols.Select(c => c.ActualWidth.ToString("0")))}).");
 
             check(Has(page.AppColumn) && cols.IndexOf(page.AppColumn) == cols.Count - 1, "Installed app is at the end while the location has an app.");
             state.SetAppsForTest(InstalledApps.ForTest());
@@ -234,9 +247,17 @@ namespace Spacetide.UI
 
             page.ResetColumns();
             await Settle();
+            check(cols[0].ActualWidth >= 150 && Has(page.SizeColumn) && Find<ScrollViewer>(list, _ => true).ScrollableWidth == 0,
+                $"In a narrow window the usual columns make room for the names, and nothing is out of sight ({string.Join(" ", cols.Select(c => c.ActualWidth.ToString("0")))}).");
+            Width = 2300;
+            await Settle();
             check(s.ExploreColumns == "" && Has(page.FoldersColumn) && Has(page.TypeColumn) && Has(page.LogicalColumn) && Has(page.ParentShareColumn) &&
                 cols.IndexOf(page.FilesColumn) > cols.IndexOf(page.SizeColumn) && ColumnFit.Load("explore").Count == 0,
                 "Reset columns brings back the usual columns, in their order, at their own widths.");
+            s.ExploreChartPosition = place;
+            s.RowBars = bars;
+            page.ApplyPaneLayout();
+            page.BarsMoved();
             state.SetAppsForTest(apps);
             measureChoice.IsChecked = true;
             Width = width;

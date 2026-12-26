@@ -21,8 +21,17 @@ namespace Spacetide.Core
         /// <summary>The folders of a target (one for a plain path).</summary>
         public static string[] Parts(string target)
         {
-            if (string.IsNullOrEmpty(target)) return new string[0];
-            return target.Split(new[] { Separator }, StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).Where(p => p.Length > 0).ToArray();
+            if (string.IsNullOrWhiteSpace(target)) return Array.Empty<string>();
+            if (!IsSet(target)) return new[] { target.Trim() };
+            var parts = target.Split(Separator);
+            int count = 0;
+            foreach (string path in parts)
+            {
+                string part = path.Trim();
+                if (part.Length > 0) parts[count++] = part;
+            }
+            if (count != parts.Length) Array.Resize(ref parts, count);
+            return parts;
         }
 
         /// <summary>
@@ -99,8 +108,15 @@ namespace Spacetide.Core
         /// <summary>True when <paramref name="inner"/> is <paramref name="outer"/> or inside it.</summary>
         public static bool Contains(string outer, string inner)
         {
-            string o = outer.TrimEnd('\\'), i = inner.TrimEnd('\\');
-            return string.Equals(o, i, StringComparison.OrdinalIgnoreCase) || i.StartsWith(o + "\\", StringComparison.OrdinalIgnoreCase);
+            static int Length(string path)
+            {
+                int length = path.Length;
+                while (length > 0 && path[length - 1] == '\\') length--;
+                return length;
+            }
+            // (asked for every file of a long list: without a string of its own)
+            int o = Length(outer), i = Length(inner);
+            return i >= o && string.Compare(outer, 0, inner, 0, o, StringComparison.OrdinalIgnoreCase) == 0 && (i == o || inner[o] == '\\');
         }
 
         /// <summary>Every local drive that is ready (fixed and removable; not network or optical drives).</summary>
@@ -120,10 +136,14 @@ namespace Spacetide.Core
 
         /// <summary>
         /// A name for the scan: the folder itself for one folder; "C:, D: and E:" or "Projects and Photos" for up to three;
-        /// "5 drives", "8 folders" or "4 drives and folders" beyond that.
+        /// "5 drives", "8 folders" or "4 drives and folders" beyond that.  In English: the name the scan's tree keeps;
+        /// screens show it in the reader's language through <see cref="Label(string, Func{string, string})"/>.
         /// </summary>
-        public static string Label(string target)
+        public static string Label(string target) => Label(target, null);
+
+        public static string Label(string target, Func<string, string> say)
         {
+            say ??= text => text;
             var parts = Parts(target);
             if (parts.Length <= 1) return parts.Length == 1 ? parts[0] : "";
             if (parts.Length <= 3)
@@ -131,12 +151,11 @@ namespace Spacetide.Core
                 var names = parts.Select(ShortName).ToList();
                 // two folders of the same name ("D:\Work\src", "E:\src"): their whole paths say which is which
                 if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() < names.Count) names = parts.Select(p => p.TrimEnd('\\')).ToList();
-                return names.Count == 2 ? names[0] + " and " + names[1] : names[0] + ", " + names[1] + " and " + names[2];
+                return names.Count == 2 ? string.Format(say("{0} and {1}"), names[0], names[1])
+                                        : string.Format(say("{0}, {1} and {2}"), names[0], names[1], names[2]);
             }
             int drives = parts.Count(IsDriveRoot);
-            return drives == parts.Length ? parts.Length + " drives"
-                 : drives == 0 ? parts.Length + " folders"
-                 : parts.Length + " drives and folders";
+            return string.Format(say(drives == parts.Length ? "{0} drives" : drives == 0 ? "{0} folders" : "{0} drives and folders"), parts.Length);
         }
 
         /// <summary>Every folder of the set on one line ("C:\, D:\Projects").</summary>
@@ -148,14 +167,25 @@ namespace Spacetide.Core
         /// </summary>
         public static string FileKey(string target)
         {
-            if (IsSet(target))
-            {
-                byte[] bytes = Encoding.UTF8.GetBytes(target.ToUpperInvariant());
-                return "set_" + Duplicates.XxHash64.Hash(bytes, 0, bytes.Length).ToString("x16");
-            }
+            if (IsSet(target)) return "set_" + Hash(target);
             var sb = new StringBuilder();
             foreach (char c in (target ?? "").TrimEnd('\\')) sb.Append(char.IsLetterOrDigit(c) ? c : '_');
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// The name for a folder that cannot have its readable one: another folder has it already ("Backup 1" and
+        /// "Backup_1" read the same), or it is <see cref="TooLong"/>.
+        /// </summary>
+        public static string ShortKey(string target) => "path_" + Hash((target ?? "").TrimEnd('\\'));
+
+        /// <summary>With the folder it goes in and its ending, a name this long can be more than Windows allows.</summary>
+        public static bool TooLong(string key) => key.Length > 150;
+
+        static string Hash(string target)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(target.ToUpperInvariant());
+            return Duplicates.XxHash64.Hash(bytes, 0, bytes.Length).ToString("x16");
         }
     }
 }

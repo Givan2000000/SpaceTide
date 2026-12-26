@@ -11,7 +11,6 @@ namespace Spacetide.UI.Views
 {
     public sealed partial class SettingsView
     {
-        TextBlock _summary;
         StackPanel _nothing;
         TextBlock _nothingTitle;
         string[] _markWords;
@@ -28,88 +27,147 @@ namespace Spacetide.UI.Views
         static readonly Dictionary<string, string> SearchWords = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Display language"] = "language windows automatic locale idioma langue sprache lingua язык 语言 言語 언어 اللغة भाषा bahasa",
+            ["Regional format"] = "region locale country culture language date time number clock 24-hour 12-hour am pm decimal comma calendar format windows automatic",
             ["Save and reopen scans"] = "cache restore remember last scan results startup open",
-            ["Refresh on startup"] = "update rescan check open start launch",
+            ["Refresh on startup"] = "update rescan check open start launch changes f5 last scan",
             ["Show startup scan progress"] = "progress card update",
-            ["Start as administrator"] = "admin elevated elevation uac rights permissions run as fast scan",
-            ["Fast scan reminder"] = "admin notice message prompt warning",
-            ["Copy and move in File Explorer"] = "context menu right click quick transfer copy move verify shell",
-            ["File Explorer shortcut"] = "context menu right click shell integration analyze send to",
-            ["Task scheduling"] = "queue parallel jobs concurrent one at a time background",
-            ["Keep running in the system tray"] = "notification area background minimize close icon clock low space warning threshold startup sign in",
-            ["Low space warning"] = "disk space alerts threshold percentage free nearly full",
-            ["Start in the tray at sign-in"] = "startup boot login logon autostart autorun with windows",
-            ["Disk space alerts"] = "notification warning low free space full drive",
+            ["Always start as administrator"] = "admin elevated elevation uac rights permissions run as fast scan",
+            ["Color-blind mode"] = "colorblind colour blindness deuteranopia protanopia tritanopia red green accessibility contrast palette",
+            ["Start page"] = "first home default launch opens tab section",
+            ["Fast scan reminder"] = "admin notice message prompt warning administrator restart",
+            ["Copy and move in File Explorer"] = "quick transfer copy move paste cut clipboard verify shell ctrl+v chooser keyboard shortcut handler teracopy default ask immediate restore previous",
+            ["Review before pasting"] = "confirm ask first explorer paste options destination replace skip file managers transfers",
+            ["Progress bar in File Explorer"] = "copy move paste window load loading motion animation still segmented pacman pac man indicator transfer",
+            ["Keep the copy window open"] = "transfer summary results window automatic close paste report successful problems",
+            ["Auto verify"] = "check each copy integrity read back after copying files explorer paste verify all files at the end verification automatic",
+            ["Hash algorithm"] = "checksum xxhash xxh64 xxh3 chainhash duplicate verification compare",
+            ["SpaceTide… in the right-click menu"] = "context menu right click shell integration analyze send to shortcut open folder drive background scan with spacetide",
+            ["Copy, Move and Paste commands from older versions of SpaceTide"] = "remove legacy old preview right click shortcut context menu file explorer paste and replace",
+            ["Remove remaining scan commands"] = "file explorer context menu right click shortcut open folder drive background",
+            ["Tasks at once"] = "run several number queue parallel jobs concurrent one at a time background",
+            ["Keep running in the system tray"] = "notification area background minimize close icon clock low space warning threshold startup sign in disk alerts tasks after closing",
+            ["Low space warning"] = "disk space alerts threshold percentage free nearly full warn",
+            ["Start in the tray at sign-in"] = "startup boot login logon autostart autorun with windows scheduled scans permissions",
+            ["Disk space alerts"] = "notification warning low free space full drive used grows",
             ["Restore default settings"] = "reset defaults factory original",
-            ["Light or dark"] = "theme dark mode night mode light mode colors color scheme appearance",
-            ["Dark palette"] = "theme colors look accent high contrast",
-            ["Light palette"] = "theme colors look accent high contrast",
+            ["Light or dark"] = "theme dark mode night mode light mode colors color scheme appearance windows same follow",
+            ["Dark theme"] = "palette colors look skin accent high contrast retro terminal blueprint winamp",
+            ["Light theme"] = "palette colors look skin accent high contrast retro windows",
+            ["Accent color"] = "theme highlight color custom",
+            ["Selected items"] = "selection color highlight chosen custom row tile tab",
+            ["Buttons"] = "shape style flat raised outlined round plate",
+            ["Corners"] = "round square radius edges",
+            ["Row height"] = "density compact spacing padding lists",
+            ["Symbols before names"] = "icons files folders tiles dots none",
+            ["Folder colors"] = "icons yellow contents kind same fill",
+            ["Size bars"] = "size proportion bars behind rows stripes line column background",
+            ["Moving charts"] = "motion animation ripple flow copy move",
             ["Icon theme"] = "icons symbols style pack shapes outline line pixel retro navigation toolbar files folders",
-            ["Sidebar icon colors"] = "icons navigation colours colorful monochrome multicolor",
+            ["Icons of the pages"] = "tabs title row symbols navigation names",
+            ["Page names"] = "sidebar navigation tabs title bar list menu tools ctrl+b side",
+            ["Page icon colors"] = "icons navigation colours colorful monochrome multicolor accent",
             ["Simple view"] = "fewer tools more tools basic beginner minimal sidebar",
-            ["Classic layout"] = "compact dense density padding rounded edges windows",
-            ["Interface size"] = "scale zoom font text size dpi bigger smaller compact large",
-            ["Zoom"] = "scale magnify bigger smaller text size font ctrl wheel",
-            ["Sidebar width"] = "navigation menu tools list narrow wide panel",
+            ["Classic layout"] = "compact dense density padding rounded edges windows square corners tight spacing",
+            ["Interface size"] = "scale zoom font text size dpi bigger smaller compact large screen fits content",
+            ["Font"] = "typeface letters type family lettering",
+            ["Sharpness"] = "cleartype smoothing antialiasing crisp blurry fuzzy font rendering letters",
+            ["Text in the window"] = "font color colour letters foreground words",
+            ["Text on charts"] = "font color colour letters labels names black white",
+            ["Zoom"] = "scale magnify bigger smaller text size font ctrl wheel reset mouse",
+            ["Width of the page list"] = "navigation menu tools list narrow wide panel drag edge",
             ["Divider size"] = "splitter resize grab handle pane",
-            ["Task animation"] = "spinner chomper pacman pac man pulse progress indicator busy loading",
-            ["Progress bars"] = "load loading motion animation still sweep blocks segmented chomper pacman pac man progress indicator",
-            ["Animations"] = "motion fade transitions effects reduce slide",
-            ["Memory use"] = "ram usage megabytes status title bar",
-            ["How drives are scanned"] = "mft fast scan standard scan ntfs fat exfat method",
+            ["Task animation"] = "icons spinner chomper pacman pac man pulse progress indicator busy loading",
+            ["Progress bars"] = "task load loading motion animation still sweep blocks segmented chomper pacman pac man progress indicator",
+            ["Animations"] = "motion fade transitions effects reduce slide pages notifications windows",
+            ["Memory use"] = "ram usage megabytes percent status line graph",
+            ["How drives are scanned"] = "mft fast scan standard scan ntfs fat exfat method automatic administrator folder by folder",
             ["Folders read at once"] = "threads parallel cores cpu speed workers",
             ["Scan priority"] = "background games cpu performance slow low",
             ["Refresh changed folders"] = "change journal usn f5 update",
-            ["Look up permission account names"] = "sid domain controller users groups security ntfs",
-            ["Track changes while SpaceTide is closed"] = "change journal helper background follow",
-            ["Read duplicates directly from the drive"] = "raw fast hashing compare",
+            ["Names in permission reports"] = "sid domain controller users groups security ntfs look up account ids",
+            ["Track changes while SpaceTide is closed"] = "change journal helper background follow sign-in standard scans remember",
+            ["Faster duplicate search"] = "raw fast hashing compare read duplicates directly from the drive administrator",
             ["Frequency"] = "schedule automatic timer hourly daily weekly monthly interval days time locations",
             ["Sizes"] = "on disk logical cloud onedrive allocated size on disk",
             ["Units"] = "kib mib gib 1024 1000 binary decimal",
             ["Size unit"] = "bytes kb mb gb tb pb format",
             ["Decimal places"] = "digits precision rounding decimals format",
             ["Last change"] = "file date time format timestamp modified seconds age absolute relative",
-            ["Compare bars with"] = "percentage percent relative absolute parent folder total location windirstat",
-            ["Bold large folders"] = "highlight threshold emphasis treesize percentage",
-            ["Bar color"] = "size proportion bars color tree gradient levels windirstat",
+            ["Compare bars with"] = "percentage percent relative absolute parent folder total location windirstat share",
+            ["Bold large folders"] = "highlight threshold emphasis treesize percentage emphasize share",
+            ["Bar color"] = "size proportion bars color tree gradient levels windirstat kind type age folder level",
             ["Level colors"] = "size proportion bars color tree palette swatches",
             ["Hide empty folders"] = "empty folders zero bytes",
             ["Show free space"] = "drive capacity available unused disk space tree",
             ["Show unaccounted space"] = "unknown missing disk space tree",
-            ["Show hard links"] = "hardlinks hardlink shared file names ntfs tree",
+            ["Show hard links"] = "hardlinks hardlink shared file names ntfs tree several paths",
             ["Ignored paths"] = "exclude exclusions ignore skip hide filtering files folders directories",
-            ["Hidden folders"] = "exclude ignore skip filter patterns regex regular expressions wildcard",
-            ["Hidden files"] = "exclude ignore skip filter patterns regex regular expressions wildcard",
-            ["Only files named"] = "include filter patterns regex regular expressions wildcard",
+            ["Hidden folders"] = "exclude ignore skip filter patterns regex regular expressions wildcard leave out semicolons",
+            ["Hidden files"] = "exclude ignore skip filter patterns regex regular expressions wildcard leave out semicolons",
+            ["Only files named"] = "include filter patterns regex regular expressions wildcard show",
             ["Record every scan"] = "history snapshots changes growth",
             ["Remember recent searches"] = "history privacy suggestions",
-            ["Recent searches"] = "history privacy suggestions clear",
+            ["Recent searches"] = "history privacy suggestions clear search box terms",
             ["Data folder"] = "appdata location settings ini files",
+            ["Portable preferences"] = "import export transfer settings ini copy themes charts new computer language appearance layout carry",
+            ["Import scan history"] = "portable data old backup restore snapshots changes",
             ["Chart to customize"] = "graph visualization",
+            ["Function keys at the bottom"] = "f1 f12 row bar buttons commander",
+            ["All keys and commands"] = "shortcuts look up keyboard",
+            ["Paste with SpaceTide"] = "ctrl+v file explorer",
+            ["Copy window in File Explorer"] = "theme transfer move conflicts dark light colors",
+            ["Copies at once in File Explorer"] = "queue transfers jobs parallel limit physical drive simultaneous paste",
+            ["Files copied at once"] = "threads parallel limit speed",
+            ["Verify moves between drives"] = "check destination delete original",
+            ["Skip write confirmation for moves"] = "data loss risk flush ntfs",
+            ["Wait until each copy is on the drive"] = "write confirmation cache flush usb network",
+            ["Notes above lists"] = "hints tips messages",
+            ["Classic treemap"] = "file extension shaded windirstat",
+            ["Chart shortcuts"] = "toolbar menu order four",
+            ["Shared color presets"] = "save apply",
+            ["Folder map free space"] = "capacity unaccounted drive",
+            ["Older snapshots"] = "keep fewer daily weekly thin",
+            ["Delete snapshots older than"] = "limit age days keep",
+            ["Saved scan results"] = "reopen",
+            ["Transfer history"] = "copies moves limit size oldest",
+            ["Undo history"] = "renames moves records",
+            ["Keep Undo history for moves"] = "paths file ids",
+            ["Action log"] = "deletions permanent",
+            ["Speed test results"] = "drive health benchmark",
+            ["Hide files by size"] = "leave out filter",
+            ["Hide files by age"] = "leave out changed days filter",
+            ["Time between checks"] = "interval last scan",
+            ["Scan time"] = "local clock",
+            ["Days and time"] = "weekly local clock",
+            ["Locations to check"] = "saved groups drives",
+            ["Scheduled scans so far"] = "when took found",
+            ["Check automatically"] = "update updates newest version website spacetide.app reminders",
+            ["Check for updates"] = "check now new versions website update manually",
+            ["Skipped version"] = "update skip show again",
+            ["Treemap gradient strength"] = "highlights shadows",
+            ["Treemap brightness"] = "darken lighten",
+            ["Treemap selection outline"] = "selected color",
+            ["Treemap legend"] = "color key",
         };
-
-        TextBlock SearchSummary()
-        {
-            _summary = new TextBlock { Style = V.StyleOf("Sub"), Margin = V.Space(top: 18) };
-            return _summary;
-        }
 
         /// <summary>What the page says when the search finds nothing: the words it looked for, and some to try.</summary>
         FrameworkElement NothingFound()
         {
             _nothing = new StackPanel { Margin = V.Space(top: 40), HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 480 };
-            _nothing.Children.Add(new LayoutBorder(16)
-            {
-                Width = 56, Height = 56, Background = V.Res("AccentSoft"), HorizontalAlignment = HorizontalAlignment.Center,
-                Child = V.Icon("IcSearch", 24, V.Res("AccentHover")),
-            });
-            _nothingTitle = new TextBlock { Style = V.StyleOf("H3"), TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = V.Space(top: 16) };
+            var sign = new ContentControl { Style = V.StyleOf("EmptySign") };
+            sign.SetResourceReference(TagProperty, "IcSearch");
+            _nothing.Children.Add(sign);
+            _nothingTitle = V.Text("", "EmptyTitle");
+            _nothingTitle.TextWrapping = TextWrapping.Wrap;
             _nothing.Children.Add(_nothingTitle);
             var hint = new TextBlock { Text = Words.Get("Check the spelling, or try one of these:"), Style = V.StyleOf("Sub"), TextAlignment = TextAlignment.Center, Margin = V.Space(top: 6) };
             _nothing.Children.Add(hint);
-            var tries = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = V.Space(top: 14) };
-            foreach (string word in new[] { "Theme", "Zoom", "Tray", "Schedule", "Units", "Filters", "Treemap", "History" })
+            StackPanel tries = null;
+            foreach (string key in new[] { "Theme", "Zoom", "Tray", "Schedule", "Units", "Filters", "Treemap", "History" })
             {
+                if (key == "Theme" || key == "Units")   // (two rows of four)
+                    _nothing.Children.Add(tries = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = V.Space(top: tries == null ? 14 : 0) });
+                string word = Words.Get(key);
                 var button = V.Button(word, (s, e) =>
                 {
                     _search.Text = word;
@@ -119,28 +177,29 @@ namespace Spacetide.UI.Views
                 button.Margin = V.Space(left: 4, right: 4, bottom: 8);
                 tries.Children.Add(button);
             }
-            _nothing.Children.Add(tries);
             return _nothing;
         }
 
         /// <summary>The top of a section's part of the search's results, with the way to the section itself.</summary>
         FrameworkElement GroupHeading(Category c)
         {
-            var row = new DockPanel { Margin = V.Space(top: 24, bottom: -4) };
-            var label = new TextBlock { Text = "Open " + c.Name, Margin = V.Space(right: 7), Foreground = V.Res("Accent2"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            var row = new DockPanel { Margin = V.Space(top: 14, bottom: 2) };
+            var label = new TextBlock { Text = string.Format(Words.Get("Open {0}"), c.Name), Margin = V.Space(right: 7), Foreground = V.Res("Text"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            var arrow = V.Icon("IcChevronRight", 9, V.Res("Text2"));
+            arrow.Margin = V.Space(top: 1, bottom: -1);
             var open = new Button
             {
                 Style = V.StyleOf("LinkButton"),
-                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, V.Icon("IcChevronRight", 9, V.Res("Accent2")) } },
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, arrow } },
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "Show every setting in " + c.Name,
+                ToolTip = string.Format(Words.Get("Show every setting in {0}"), c.Name),
             };
-            System.Windows.Automation.AutomationProperties.SetName(open, "Open " + c.Name);
+            System.Windows.Automation.AutomationProperties.SetName(open, label.Text);
             open.Click += (s, e) => ShowCategory(c.Key);
             DockPanel.SetDock(open, Dock.Right);
             row.Children.Add(open);
             var name = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            name.Children.Add(V.Icon(c.Icon, 15, V.Res("AccentHover")));
+            name.Children.Add(V.Icon(c.Icon, 15, V.Res(c.Ink)));
             var title = V.Text(c.Name, "H3");
             title.Margin = V.Space(left: 9);
             title.VerticalAlignment = VerticalAlignment.Center;
@@ -202,22 +261,24 @@ namespace Spacetide.UI.Views
                     Reveal(c, n > 0);
                     shownRows += n;
                 }
-                string count = n == 1 ? "1 setting" : n + " settings";
+                string count = n == 1 ? Words.Get("1 setting") : string.Format(Words.Get("{0} settings"), n);
                 if (c.GroupCount.Text != count) c.GroupCount.Text = count;
             }
             _summary.Text = total == 0 ? "" : near
-                ? $"Nothing matches “{query}” exactly. " + (total == 1 ? "This setting is the closest." : $"These {total} settings are the closest.")
-                : total == 1 ? Words.Get("1 setting matches your search.")
-                : $"{total} settings" + (sections > 1 ? $" in {sections} sections" : "") + " match your search.";
-            _summary.Visibility = total == 0 ? Visibility.Collapsed : Visibility.Visible;
+                ? string.Format(Words.Get(total == 1 ? "Nothing matches “{0}” exactly. This setting is the closest."
+                    : "Nothing matches “{0}” exactly. These {1} settings are the closest."), query, total)
+                : total == 1 ? Words.Get("1 setting matches.")
+                : string.Format(Words.Get(sections > 1 ? "{0} settings in {1} sections match."
+                    : "{0} settings match."), total, sections);
             if (total == 0)
             {
                 if (_nothing == null) _body.Children.Add(NothingFound());
-                _nothingTitle.Text = $"No settings match “{query}”";
+                _nothingTitle.Text = string.Format(Words.Get("No settings match “{0}”"), query);
             }
             if (_nothing != null) Show(_nothing, total == 0);
             while (_shownGroups < _categories.Length && shownRows < FirstScreen) shownRows += ShowNextGroup();
             SyncNav();
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(PlacePreview));   // (the letters typed come first)
             _markWords = Array.Exists(words, w => w.Length >= 2) ? words : null;
             _near = near;
             QueueViewport();
@@ -228,7 +289,7 @@ namespace Spacetide.UI.Views
         // Read positions after layout. A scroll and several keystrokes can share one pass over the latest results.
         void QueueViewport()
         {
-            if (_viewportQueued || (!_searched && _preview == null)) return;
+            if (_viewportQueued || !_searched) return;
             _viewportQueued = true;
             Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(PaintViewport));
         }
@@ -236,7 +297,6 @@ namespace Spacetide.UI.Views
         void PaintViewport()
         {
             _viewportQueued = false;
-            _preview?.ShowInViewport(_scroll, browsing: !_searched);
             if (!_searched || _scroll.ViewportHeight <= 0) return;
             foreach (var card in _cards)
             {
@@ -304,8 +364,7 @@ namespace Spacetide.UI.Views
                     {
                         var text = new StringBuilder(card.Section.Name).Append(' ').Append(card.Heading).Append(' ')
                             .Append(row.Keys).Append(' ').Append(row.TitleText).Append(' ').Append(row.AboutText).Append(' ');
-                        // A preview reused from browsing can already contain a legend of sample filenames.
-                        if (!(row.Control is Controls.ChartPreview)) Says(row.Control, text);
+                        Says(row.Control, text);
                         row.Folded = SettingsSearch.Fold(text.ToString(), null);
                     }
                     if (near && row.FoldedWords == null) row.FoldedWords = SettingsSearch.Split(row.Folded);
@@ -321,6 +380,7 @@ namespace Spacetide.UI.Views
         {
             if (part is string label) into.Append(label).Append(' ');
             else if (part is TextBlock text) into.Append(text.Text).Append(' ');
+            else if (part is RadioButton { Tag: string choice }) into.Append(choice).Append(' ');   // shown as what it looks like
             else if (part is DependencyObject parent)
                 foreach (object child in LogicalTreeHelper.GetChildren(parent)) Says(child, into);
         }
@@ -343,20 +403,12 @@ namespace Spacetide.UI.Views
                 if (wasMarked)
                 {
                     block.Inlines.Clear();
-                    block.Inlines.Add(new Run(text));
+                    block.Inlines.AddRange(Reading.Runs(text));
                 }
                 return false;
             }
             block.Inlines.Clear();
-            int at = 0;
-            Brush mark = V.Res("MatchMark");
-            foreach (var (start, length) in marks)
-            {
-                if (start > at) block.Inlines.Add(new Run(text.Substring(at, start - at)));
-                block.Inlines.Add(new Run(text.Substring(start, length)) { Background = mark });
-                at = start + length;
-            }
-            if (at < text.Length) block.Inlines.Add(new Run(text.Substring(at)));
+            block.Inlines.AddRange(Reading.Runs(text, marks, V.Res("MatchMark")));
             return true;
         }
 

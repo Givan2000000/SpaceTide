@@ -13,7 +13,7 @@ namespace Spacetide.Core
         internal static bool Matches(char[] s, int start, int len, Query q)
         {
             var entry = new Entry();
-            return Matches(new ManagedCharLetters(s), start, len, q, ref entry);
+            return Matches(new ManagedCharLetters(s), start, len, q.EveryForm, ref entry);
         }
 
         /// <summary>The same for a file of a folder just listed, with what the listing said of it: its size, when it
@@ -21,23 +21,27 @@ namespace Spacetide.Core
         internal static bool Matches(char[] s, int start, int len, Query q, long size, long modified, string folder)
         {
             var entry = new Entry { Known = true, Size = size, Modified = modified, In = folder };
-            return Matches(new ManagedCharLetters(s), start, len, q, ref entry);
+            return Matches(new ManagedCharLetters(s), start, len, q.EveryForm, ref entry);
         }
 
         // A folder listing already owns the name. Match it in place and leave unmeasured
         // folder sizes unknown instead of treating a folder as an empty file.
-        internal static bool Matches(string name, Query q, long size, long modified, string parent, bool folder)
+        internal static bool Matches(string name, Query q, long size, long modified, string parent, bool folder, uint attributes = 0)
         {
-            var entry = new Entry { Known = true, Size = folder ? -1 : size, Modified = modified, In = parent, IsFolder = folder };
-            return Matches(new StringLetters(name), 0, name.Length, q, ref entry);
+            var entry = new Entry { Known = true, Size = folder ? -1 : size, Modified = modified, In = parent, IsFolder = folder, Attributes = attributes };
+            return Matches(new StringLetters(name), 0, name.Length, q.EveryForm, ref entry);
         }
 
         static bool Matches<T>(T s, int start, int len, Query q, ref Entry entry) where T : struct, ILetters
         {
             if (q.IsRegex)
             {
-                try { return q.Problem == null && (!q.HasRegexSize || !entry.Known || q.SizeMatches(entry.Size)) && q.Regex.IsMatch(s.Text(start, len)); }
-                catch (RegexMatchTimeoutException) { return false; }
+                try { return q.Problem == null && (q.Extra == null || Passes(q.Extra, ref entry, s, start, len)) && q.Regex.IsMatch(s.Text(start, len)); }
+                catch (RegexMatchTimeoutException)
+                {
+                    q.TookTooLong();
+                    return false;
+                }
             }
             return q.Problem == null && (q.Extra == null || Passes(q.Extra, ref entry, s, start, len)) && NameHolds(s, start, len, q);
         }
@@ -78,7 +82,7 @@ namespace Spacetide.Core
                 return start >= 0 ? NameMatches(t, n, q, new ByteLetters(t.Names), start, len, null)
                     : NameMatches(t, n, q, new CharLetters(t.WideNames), ~start, len, null);
             }
-            return (!q.HasRegexSize || q.SizeMatches(t.MetricOf(n))) && MatchRank(t, n, text.Text, q, false, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
+            return (q.Extra == null || Passes(t, n, q, t.MetricArray, null)) && MatchRank(t, n, text.Text, q, false, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
         }
 
         /// <summary>Hot-loop overload with pre-fetched pools and path memo (used by LargestFilesView.Collect).</summary>
@@ -110,7 +114,15 @@ namespace Spacetide.Core
                     return NameHolds(wide, wStart, len, q);
                 }
             }
-            return (!q.HasRegexSize || q.SizeMatches(metric[n])) && MatchRank(t, n, text.Text, q, compile, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
+            return (q.Extra == null || Passes(t, n, q, metric, memo)) && MatchRank(t, n, text.Text, q, compile, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
+        }
+
+        /// <summary>The filters before an expression.</summary>
+        static bool Passes(FileTree t, int n, Query q, CompactLongs metric, PathMemo memo)
+        {
+            var entry = new Entry { Tree = t, Node = n, Metric = metric, Memo = memo ?? q.MemoFor(t) };
+            int start = t.NameStart[n], len = t.NameLen[n];
+            return start >= 0 ? Passes(q.Extra, ref entry, new ByteLetters(t.Names), start, len) : Passes(q.Extra, ref entry, new CharLetters(t.WideNames), ~start, len);
         }
 
         static bool NameMatches<T>(FileTree t, int n, Query q, T names, int start, int len, PathMemo memo) where T : struct, ILetters
@@ -265,6 +277,7 @@ namespace Spacetide.Core
 
         internal static byte Rank<T>(T s, int start, int len, Query q) where T : struct, ILetters
         {
+            q = q.Typed;
             if (q.Words.Length == 0) return 3;
             if (len == q.Whole.Length && IndexOf(s, start, len, q.Whole) == 0) return 0;
             if (IndexOf(s, start, Math.Min(len, q.Words[0].Length), q.Words[0]) == 0) return 1;
@@ -321,6 +334,7 @@ namespace Spacetide.Core
             var spans = new List<(int Start, int Length, int Mark)>();
             if (string.IsNullOrEmpty(name) || q == null || q.IsEmpty || q.Problem != null) return spans;
             var mark = new int[name.Length];
+            q = q.EveryForm;
             if (q.IsRegex)
             {
                 var numbers = q.Regex.GetGroupNumbers().Where(n => n > 0).ToArray();
@@ -378,7 +392,13 @@ namespace Spacetide.Core
             var matchedPositions = new List<int>();
             while (nameIndex < name.Length)
             {
-                if (patternIndex < pattern.Length && (pattern[patternIndex] == '?' || pattern[patternIndex] == NameComparer.Fold(name[nameIndex])))
+                if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+                {
+                    lastStar = patternIndex++;
+                    starEnd = nameIndex;
+                    marksBeforeStar = matchedPositions.Count;
+                }
+                else if (patternIndex < pattern.Length && (pattern[patternIndex] == '?' || pattern[patternIndex] == NameComparer.Fold(name[nameIndex])))
                 {
                     matchedPositions.Add(nameIndex++);
                     patternIndex++;
@@ -390,12 +410,6 @@ namespace Spacetide.Core
                         if (!knownMatch && !Glob(new ManagedCharLetters(name), 0, name.Length, pattern)) return;
                         break;
                     }
-                }
-                else if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
-                {
-                    lastStar = patternIndex++;
-                    starEnd = nameIndex;
-                    marksBeforeStar = matchedPositions.Count;
                 }
                 else if (lastStar >= 0)
                 {
@@ -486,7 +500,7 @@ namespace Spacetide.Core
         static bool Glob<T>(T names, int start, int length, string pattern) where T : struct, ILetters
         {
             // A leading star followed by a fixed suffix (such as *.mp4) can be checked from the end.
-            if (pattern.Length != 0 && pattern[0] == '*' && (length == 0 || names[start] != '*'))
+            if (pattern.Length != 0 && pattern[0] == '*')
             {
                 int p = pattern.Length - 1, n = start + length;
                 while (p > 0 && pattern[p] != '*')
@@ -502,15 +516,16 @@ namespace Spacetide.Core
             int lastStar = -1, starEnd = 0;
             while (nameIndex < length)
             {
-                if (patternIndex < pattern.Length && (pattern[patternIndex] == '?' || pattern[patternIndex] == NameComparer.Fold(names[start + nameIndex])))
-                {
-                    nameIndex++;
-                    patternIndex++;
-                }
-                else if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+                // The pattern's star is a wildcard even when the name itself contains a star.
+                if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
                 {
                     lastStar = patternIndex++;
                     starEnd = nameIndex;
+                }
+                else if (patternIndex < pattern.Length && (pattern[patternIndex] == '?' || pattern[patternIndex] == NameComparer.Fold(names[start + nameIndex])))
+                {
+                    nameIndex++;
+                    patternIndex++;
                 }
                 else if (lastStar >= 0)
                 {

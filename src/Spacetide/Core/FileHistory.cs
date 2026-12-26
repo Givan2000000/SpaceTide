@@ -5,21 +5,38 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using Spacetide.Core.Organize;
 
 namespace Spacetide.Core
 {
     /// <summary>One local log per operation. Workers record only completed changes, including the part of a stopped job that ran.</summary>
     internal sealed class FileHistory : IDisposable
     {
-        internal const string Deleted = "Deleted permanently", Recycled = "Recycled", Linked = "Hard-linked", Emptied = "Emptied Recycle Bin";
+        internal const string Deleted = "Deleted permanently", Recycled = "Recycled", Linked = "Hard-linked", LinkedTo = "Symbolic link", Emptied = "Emptied Recycle Bin",
+            Restored = "Restored from Recycle Bin", Damaged = "Partly overwritten";
+        // lines about the run as a whole: how long it took, how it deleted, whether it was stopped, and how much it did not do
+        const string TookLine = "Took", MethodLine = "Method", StoppedLine = "Stopped", LeftLine = "Left";
         readonly string _source;
         readonly Action<string> _reportError;
+        readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
         readonly object _gate = new object();
         StreamWriter _writer;
         long _lastFlush;
         string _error;
         bool _heldBack;
         static string Folder => AppData.Sub("file-history");
+
+        /// <summary>The run's log and when it began, once something was recorded: what an undo of it needs.</summary>
+        internal string LogFile { get; private set; }
+        internal DateTime Began { get; private set; }
+
+        /// <summary>How the run deletes, where that is more than deleting: the name of an overwriting method and its passes.  Set before anything is recorded.</summary>
+        internal string Method;
+        /// <summary>The run was stopped before it was through; how many of its files it did not do.</summary>
+        internal bool Stopped;
+        internal long Left;
+        /// <summary>The Pause of the run: the time it was paused is none it took.</summary>
+        internal WorkPause Pause;
 
         internal FileHistory(string source, Action<string> reportError = null)
         {
@@ -40,11 +57,16 @@ namespace Spacetide.Core
                         // (AppData.HoldWrites): a run that starts then is left out of the history
                         if (AppData.WritesHeld) { _heldBack = true; return; }
                         Directory.CreateDirectory(Folder);
-                        string name = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".log";
-                        _writer = new StreamWriter(new FileStream(Path.Combine(Folder, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+                        Began = DateTime.UtcNow;
+                        string name = Began.ToString("yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N") + ".log";
+                        LogFile = Path.Combine(Folder, name);
+                        _writer = new StreamWriter(new FileStream(LogFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read), Organize.UndoLog.Utf8);
                         _writer.WriteLine(_source);
+                        if (Method != null) _writer.WriteLine(MethodLine + "\t" + Method);
                     }
-                    _writer.WriteLine(action + "\t" + path + "\t" + size.ToString(CultureInfo.InvariantCulture) + "\t" + other);
+                    // (and when it went to the bin, which tells it from an item of the same name that went another time)
+                    _writer.WriteLine(action + "\t" + path + "\t" + size.ToString(CultureInfo.InvariantCulture) + "\t" + other +
+                        (action == Recycled ? "\t" + DateTime.UtcNow.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture) : ""));
                     long now = System.Diagnostics.Stopwatch.GetTimestamp();
                     if (now - _lastFlush >= System.Diagnostics.Stopwatch.Frequency / 2)
                     {
@@ -58,73 +80,171 @@ namespace Spacetide.Core
 
         public void Dispose()
         {
-            try { _writer?.Dispose(); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { _error = ex.Message; }
-            if (_error != null) _reportError?.Invoke(_error);
-        }
-
-        internal sealed class Entry
-        {
-            public string Source, Action, Path, Other;
-            public DateTime When;
-            public long Size;
-            public bool OtherIsKeptCopy;
-            public bool Removed => Action == Deleted || Action == Recycled || Action == Emptied;
-        }
-
-        // The existing move/rename logs also describe completed changes, including runs from earlier versions.
-        internal static List<Entry> Read(string query, bool removedOnly, int skip, int take, CancellationToken ct, TextFilter filter = null)
-        {
-            var rows = new List<Entry>();
-            filter ??= new TextFilter(query, false);
-            if (filter.Problem != null) return rows;
-            IEnumerable<string> Logs(string folder, string pattern) => Directory.Exists(folder)
-                ? Directory.EnumerateFiles(folder, pattern) : Enumerable.Empty<string>();
-            string organize = Organize.OrganizeRun.LogFolder;
-            var runs = Logs(Folder, "*.log").Select(f => (File: f, Legacy: false));
-            if (!removedOnly) runs = runs.Concat(Logs(organize, "*.log").Concat(Logs(organize, "*.undone")).Select(f => (f, true)));
-            foreach (var run in runs.Select(r => (r.File, r.Legacy, When: File.GetCreationTime(r.File))).OrderByDescending(r => r.When))
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                FileStream stream;
-                try { stream = new FileStream(run.File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-                catch (FileNotFoundException) { continue; } // renamed by Undo while this was open
-                using var reader = new StreamReader(stream);
-                string title = reader.ReadLine() ?? "";
-                if (run.Legacy)
+                if (_error == null && _writer != null)
                 {
-                    title = title.StartsWith("# ") ? title.Substring(2) : "Move or rename";
-                    if (run.File.EndsWith(".undone", StringComparison.OrdinalIgnoreCase)) title += " (undone)";
+                    if (Stopped) _writer.WriteLine(StoppedLine + "\t1");
+                    if (Left > 0) _writer.WriteLine(LeftLine + "\t" + Left.ToString(CultureInfo.InvariantCulture));
+                    _writer.WriteLine(TookLine + "\t" + ((long)(Pause?.Without(_clock.Elapsed) ?? _clock.Elapsed).TotalMilliseconds).ToString(CultureInfo.InvariantCulture));
                 }
+                _writer?.Dispose();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { _error = ex.Message; }
+            if (_error != null) _reportError?.Invoke(_error.Trim());
+        }
+
+        /// <summary>What one run that removed files or put them back did, for the action log: a delete, a cleanup, duplicates taken
+        /// away, files recovered. Its items are counted by what became of them.</summary>
+        internal sealed class Removal
+        {
+            internal string Source, File;
+            internal int Recycled, Deleted, Linked;
+            /// <summary>Files whose contents were being overwritten when it ended: still there, and no longer what they were.</summary>
+            internal int Damaged;
+            internal string FirstDamaged;
+            /// <summary>How it deleted (<see cref="FileHistory.Method"/>); null for as usual.</summary>
+            internal string Method;
+            internal bool Stopped;
+            /// <summary>Files it was given and did not do.</summary>
+            internal long Left;
+            /// <summary>Files Recover brought back.</summary>
+            internal int Recovered;
+            internal TimeSpan? Took;
+            /// <summary>Items of it put back from the Recycle Bin since (an undo of the run).</summary>
+            internal int Restored;
+            internal long RestoredBytes;
+            internal bool Emptied;
+            internal long Bytes;
+            /// <summary>The folder that held all its items, or null when they were on more than one drive (then
+            /// <see cref="First"/>).</summary>
+            internal string Folder, First;
+            internal int Items => Recycled + Deleted + Linked + Recovered + Damaged;
+            /// <summary>The record says nothing of what was done: the disk was full, or power was lost, as it was begun.</summary>
+            internal bool Unknown => Items == 0 && !Emptied;
+        }
+
+        /// <summary>The log of each run, with when it began.</summary>
+        internal static List<(string File, DateTime When)> Logs()
+        {
+            var logs = new List<(string, DateTime)>();
+            if (!Directory.Exists(Folder)) return logs;
+            foreach (string file in Directory.EnumerateFiles(Folder, "*.log"))
+            {
+                string name = Path.GetFileNameWithoutExtension(file);
+                DateTime when;
+                if (name.Length < 23 || !DateTime.TryParseExact(name.Substring(0, 23), "yyyyMMdd-HHmmss-fffffff", CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out when))
+                {
+                    try { when = File.GetCreationTimeUtc(file); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { continue; }
+                }
+                logs.Add((file, when.ToLocalTime()));
+            }
+            return logs;
+        }
+
+        // A finished run's log stays as it is: read again only when it has grown (a run still going on).
+        static readonly Dictionary<string, (long Length, Removal Run)> Removals = new Dictionary<string, (long, Removal)>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>One run's log summed up, or null when it cannot be read.</summary>
+        internal static Removal ReadRemoval(string file, CancellationToken ct)
+        {
+            long length;
+            try { length = new FileInfo(file).Length; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; }
+            lock (Removals) if (Removals.TryGetValue(file, out var known) && known.Length == length) return known.Run;
+            var run = new Removal { File = file };
+            var folder = new CommonFolder();
+            try
+            {
+                using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                run.Source = reader.ReadLine() ?? "";
+                if (run.Source.IndexOf('\0') >= 0) run.Source = "";
                 string line;
                 while ((line = reader.ReadLine()) != null)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var parts = line.Split('\t');
-                    if (parts.Length < 4) continue;
-                    string action = parts[0], path = parts[1], other = parts[3];
-                    if (!long.TryParse(parts[run.Legacy ? 3 : 2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long size)) continue;
-                    if (run.Legacy)
+                    int tab = line.IndexOf('\t');
+                    if (tab <= 0) continue;
+                    if (line.IndexOf('\0') >= 0) continue;      // (cut off: power was lost while it was written)
+                    string action = line.Substring(0, tab);
+                    if (action == Emptied) { run.Emptied = true; continue; }
+                    if (action == MethodLine) { run.Method = line.Substring(tab + 1); continue; }
+                    if (action == StoppedLine) { run.Stopped = true; continue; }
+                    if (action == LeftLine) { long.TryParse(line.Substring(tab + 1), NumberStyles.None, CultureInfo.InvariantCulture, out run.Left); continue; }
+                    if (action == TookLine)
                     {
-                        other = parts[2];
-                        if (action == "kept") action = "Copied";
-                        else if (action == "move" || action == "copy") action = "Moved or renamed";
-                        else continue;
-                    }
-                    if (query.Length > 0 && !filter.Matches(path) && !filter.Matches(other) && !filter.Matches(title) && !filter.Matches(line))
-                    {
-                        if (filter.Problem != null) { rows.Clear(); return rows; }
+                        if (long.TryParse(line.Substring(tab + 1), NumberStyles.None, CultureInfo.InvariantCulture, out long ms) &&
+                            ms <= TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond) run.Took = TimeSpan.FromTicks(ms * TimeSpan.TicksPerMillisecond);
                         continue;
                     }
-                    var item = new Entry { Source = title, When = run.When, Action = action, Path = path, Other = other, Size = size,
-                        OtherIsKeptCopy = !run.Legacy && title == "Duplicates" };
-                    if (removedOnly && !item.Removed) continue;
-                    if (skip > 0) { skip--; continue; }
-                    rows.Add(item);
-                    if (rows.Count >= take) return rows;
+                    bool putBack = action == Restored && run.Source != "Recover";
+                    if (run.Source == "Recover") run.Recovered++;
+                    else if (putBack) run.Restored++;
+                    else if (action == Recycled) run.Recycled++;
+                    else if (action == Deleted) run.Deleted++;
+                    else if (action == Linked || action == LinkedTo) run.Linked++;
+                    else if (action == Damaged) run.Damaged++;
+                    else continue;
+                    int end = line.IndexOf('\t', tab + 1);
+                    if (end < 0) end = line.Length;
+                    int sizeEnd = end < line.Length ? line.IndexOf('\t', end + 1) : -1;
+                    if (action != Damaged && end < line.Length && long.TryParse(sizeEnd < 0 ? line.Substring(end + 1) : line.Substring(end + 1, sizeEnd - end - 1),
+                            NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) && size > 0)
+                    {
+                        if (putBack) run.RestoredBytes += size;
+                        else run.Bytes += size;
+                    }
+                    if (putBack) continue;
+                    string path = Organize.UndoLog.Read(line.Substring(tab + 1, end - tab - 1));
+                    run.First ??= path;
+                    if (action == Damaged) run.FirstDamaged ??= path;
+                    folder.Add(path);
                 }
             }
-            return rows;
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return null; }
+            run.Folder = folder.Path;
+            lock (Removals) Removals[file] = (length, run);
+            return run;
+        }
+
+        /// <summary>The items a run moved to the Recycle Bin and that are not back yet (an undo of it), with their sizes and
+        /// when each went (a FILETIME; 0 in a log from before that was noted).</summary>
+        internal static List<(string Path, long Size, long At)> RecycledItems(string file)
+        {
+            var items = new List<(string Path, long Size, long At)>();
+            var back = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+            {
+                reader.ReadLine();
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    var fields = Organize.UndoLog.Read(line).Split('\t');
+                    if (fields.Length < 2 || line.IndexOf('\0') >= 0) continue;
+                    if (fields[0] == Restored) back.Add(fields[1]);
+                    else if (fields[0] == Recycled)
+                        items.Add((fields[1], fields.Length > 2 && long.TryParse(fields[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) ? size : -1,
+                            fields.Length > 4 && long.TryParse(fields[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out long at) ? at : 0));
+                }
+            }
+            if (back.Count > 0) items.RemoveAll(i => back.Contains(i.Path));
+            return items;
+        }
+
+        /// <summary>Adds to a finished run's log the items an undo of it put back from the Recycle Bin: its row then says
+        /// so, and they are not put back twice.</summary>
+        internal static void NoteRestored(string file, List<(string Path, long Size)> items)
+        {
+            if (items.Count == 0 || AppData.WritesHeld) return;
+            try
+            {
+                using var writer = new StreamWriter(new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.Read), Organize.UndoLog.Utf8);
+                foreach (var (path, size) in items)
+                    writer.WriteLine(Restored + "\t" + path + "\t" + size.ToString(CultureInfo.InvariantCulture) + "\t");
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
         }
     }
 }

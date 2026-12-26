@@ -21,17 +21,17 @@ namespace Spacetide.UI.Controls
             public int Count;
         }
 
-        const double HeaderH = 34, MinRowH = 36, MaxRowH = 52, TextH = 21;
+        const double HeaderH = 34, MinRowH = 36, MaxRowH = 52, TextH = 21, Side = 8;   // Side: between a row's end and what is in it
         readonly List<Row> _rows = new List<Row>();
         double _w;
 
         protected override void Layout(Size size, long now)
         {
             _rows.Clear();
-            _w = size.Width;
+            _w = Math.Max(1, size.Width - 2 * Side);
             double h = size.Height;
             long total = Tree.MetricOf(Root);
-            Cells.Add(new Cell { Node = UpNode, Parent = Root, Box = new Rect(0, 0, _w, HeaderH - 8), Flat = true, Bytes = total });
+            Cells.Add(new Cell { Node = UpNode, Parent = Root, Box = new Rect(0, 0, size.Width, HeaderH - 11), Flat = true, Bytes = total });
             if (total <= 0) return;
 
             int s = Tree.ChildStart[Root], c = Tree.ChildCount[Root];
@@ -50,6 +50,8 @@ namespace Spacetide.UI.Controls
             long largest = Math.Max(rest, shown > 0 ? Tree.MetricOf(Tree.ChildList[s]) : 0);
             if (largest <= 0) return;
 
+            double over = ShowNames ? (rowH - TextH - barH - 4) / 2 : 0;   // as much room over a row's name as under its bar
+
             for (int k = 0; k < rows; k++)
             {
                 double y = Snap(HeaderH + k * rowH);
@@ -59,9 +61,9 @@ namespace Spacetide.UI.Controls
                 long m = bucket ? rest : Tree.MetricOf(node);
                 _rows.Add(new Row { Node = node, Y = y, BarY = barY, BarH = barH, Bytes = m, Count = bucket ? c - shown : 0 });
                 // the whole row takes the mouse; the coloured parts of its bar lie on top of it
-                Cells.Add(new Cell { Node = node, Parent = Root, Box = new Rect(0, y, _w, Math.Max(Px, Snap(rowH) - 2 * Px)), Flat = true, Bytes = m, Count = bucket ? c - shown : 0 });
+                Cells.Add(new Cell { Node = node, Parent = Root, Box = new Rect(0, Snap(y - over), size.Width, Math.Max(Px, Snap(rowH) - 2 * Px)), Flat = true, Bytes = m, Count = bucket ? c - shown : 0 });
                 double len = Math.Max(2 * Px, _w * m / largest);
-                if (bucket) Cells.Add(new Cell { Node = -1, Parent = Root, Depth = 1, Box = new Rect(0, barY, Snap(len), barH), Color = Theme.BucketArgb, Bytes = m, Count = c - shown });
+                if (bucket) Cells.Add(new Cell { Node = -1, Parent = Root, Depth = 1, Box = new Rect(Side, barY, Snap(len), barH), Color = Theme.BucketArgb, Bytes = m, Count = c - shown });
                 else AddParts(node, k, len, barY, barH, m, now);
             }
         }
@@ -71,7 +73,7 @@ namespace Spacetide.UI.Controls
         {
             uint color = Visuals.NodeColor(Tree, node, Mode, index, 0, now, Palette);
             int cs = Tree.ChildStart[node], cc = Tree.IsDir(node) ? Tree.ChildCount[node] : 0;
-            double x = 0;
+            double x = Side;
             long used = 0;
             int j = 0;
             if (len >= 10)
@@ -92,18 +94,18 @@ namespace Spacetide.UI.Controls
                     used += sm;
                 }
             }
-            double restW = len - x;
+            double restW = Side + len - x;
             if (j == 0)
-                Cells.Add(new Cell { Node = node, Parent = Root, Depth = 1, Box = new Rect(0, y, Math.Max(2 * Px, Snap(len)), h), Color = color, Bytes = bytes });
+                Cells.Add(new Cell { Node = node, Parent = Root, Depth = 1, Box = new Rect(Side, y, Math.Max(2 * Px, Snap(len)), h), Color = color, Bytes = bytes });
             else if (restW >= Px && bytes - used > 0)
-                Cells.Add(new Cell { Node = -1, Parent = node, Depth = 1, Box = new Rect(Snap(x), y, Math.Max(Px, Snap(len) - Snap(x)), h), Color = Visuals.Shade(Visuals.Desaturate(color, 0.4), -0.5), Bytes = bytes - used, Count = cc - j });
+                Cells.Add(new Cell { Node = -1, Parent = node, Depth = 1, Box = new Rect(Snap(x), y, Math.Max(Px, Snap(Side + len) - Snap(x)), h), Color = Visuals.Shade(Visuals.Desaturate(color, 0.4), -0.5), Bytes = bytes - used, Count = cc - j });
         }
 
         protected override void DrawUnder(DrawingContext dc)
         {
             foreach (var r in _rows)
-                LayoutMetrics.DrawBox(dc, TrackBrush, new Rect(0, r.BarY, _w, r.BarH), 3);
-            dc.DrawRectangle(LineBrush, null, new Rect(0, Snap(HeaderH - 5), _w, Px));
+                LayoutMetrics.DrawBox(dc, TrackBrush, new Rect(Side, r.BarY, _w, r.BarH), 3);
+            dc.DrawRectangle(LineBrush, null, new Rect(Side, Snap(HeaderH - 10), _w, Px));
         }
 
         protected override void DrawOver(DrawingContext dc)
@@ -111,31 +113,31 @@ namespace Spacetide.UI.Controls
             long total = Tree.MetricOf(Root);
             // Narrow panes need the item names more than a separate percentage column. Hover still gives both.
             double percentWidth = _w >= 190 ? 46 : 2;
-            const double textLeft = 22;
+            const double textLeft = Side + 22;
             // header: the shown folder and its size; it leads up, like the centre of the sunburst
             bool canGoUp = AppState.I.CanGoUpFrom(Tree, Root);
-            DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
+            DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", Side + 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
             var whole = Text(Format.Bytes(total), 13, Ink, semibold: true);
-            double sizeLeft = _w - percentWidth - whole.Width;
+            double sizeLeft = Side + _w - percentWidth - whole.Width;
             var title = Line(NameOf(Root), 13, Ink, sizeLeft - textLeft - 8, semibold: true);
-            dc.DrawText(title, new Point(textLeft, 3));
-            dc.DrawText(whole, new Point(sizeLeft, 3));
+            dc.Write(title, new Point(textLeft, 3));
+            dc.Write(whole, new Point(sizeLeft, 3));
 
             if (!ShowNames) return;
             foreach (var r in _rows)
             {
                 bool dir = r.Node >= 0 && Tree.IsDir(r.Node);
-                if (r.Node >= 0) DrawIcon(dc, dir ? "IcFolder" : "IcFile", 2, r.Y + 3, 13, dir ? Visuals.FolderBrush : Visuals.FileBrush);
-                string name = r.Node >= 0 ? NameOf(r.Node) : $"{r.Count:N0} smaller items";
+                if (r.Node >= 0) DrawIcon(dc, dir ? "IcFolder" : "IcFile", Side + 2, r.Y + 3, 13, dir ? Visuals.FolderBrush : Visuals.FileBrush);
+                string name = r.Node >= 0 ? NameOf(r.Node) : string.Format(Words.Get("{0} smaller items"), r.Count.ToString("N0"));
                 var sizeFt = Text(Format.Bytes(r.Bytes), 12.5, Ink, semibold: true);
-                sizeLeft = _w - percentWidth - sizeFt.Width;
-                double left = r.Node >= 0 ? textLeft : 2;
+                sizeLeft = Side + _w - percentWidth - sizeFt.Width;
+                double left = r.Node >= 0 ? textLeft : Side + 2;
                 var nameFt = Line(name, 12.5, r.Node >= 0 ? Ink : InkSoft, sizeLeft - left - 8);
-                dc.DrawText(nameFt, new Point(left, r.Y + 1));
-                dc.DrawText(sizeFt, new Point(sizeLeft, r.Y + 1));
+                dc.Write(nameFt, new Point(left, r.Y + 1));
+                dc.Write(sizeFt, new Point(sizeLeft, r.Y + 1));
                 if (percentWidth <= 2) continue;
-                var pctFt = Text(total > 0 ? Format.Percent(r.Bytes / (double)total) : "", 11.5, Visuals.FileBrush);
-                dc.DrawText(pctFt, new Point(_w - pctFt.Width - 2, r.Y + 2));
+                var pctFt = Text(total > 0 ? Format.Percent(r.Bytes / (double)total) : "", 12, Visuals.FileBrush);
+                dc.Write(pctFt, new Point(Side + _w - pctFt.Width - 2, r.Y + 2));
             }
         }
     }

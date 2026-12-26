@@ -3,294 +3,364 @@
              xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="clr-namespace:Spacetide.UI.Controls"
              AllowDrop="True" DragOver="Page_DragOver" Drop="Page_Drop" Background="Transparent">
-    <Grid x:Name="Page" Margin="{DynamicResource ListMargin}" SizeChanged="Page_SizeChanged">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <!-- what the page is for, and where the files come from -->
-        <StackPanel>
-            <TextBlock Text="{ui:Tr 'Rename'}" Style="{StaticResource H1}" />
-            <TextBlock Text="{ui:Tr 'Add files or folders, choose how to change their names, then review the results before confirming.'}"
-                       Style="{StaticResource Sub}" Margin="0,4,0,0" />
-        </StackPanel>
-
-        <!-- the files: the name now with what goes struck out, the new name with what comes marked -->
-        <c:SectionGrid x:Name="Sections" Section="rename" Labels="File list|Rename rules" ResizeIndex="1" Grid.Row="1" Margin="0,16,0,0">
-        <Border Style="{StaticResource Card}" Padding="0">
-            <Grid>
-                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                <DockPanel x:Name="FileTools" Margin="12,10">
-                    <Button Style="{StaticResource AddItems}" Click="Add_Click" />
-                    <c:SearchBox x:Name="NameFilter" Margin="12,0,0,0" Style="{StaticResource ListedNames}" Visibility="{Binding Visibility, ElementName=List}" />
-                </DockPanel>
-                <ListView x:Name="List" Grid.Row="1" SelectionMode="Extended" Visibility="Collapsed"
-                          Template="{StaticResource ToolListTemplate}">
-                    <ListView.View>
-                        <GridView>
-                            <GridViewColumn x:Name="StateColumn" Header="{ui:Tr 'State'}" Width="70">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Path Data="{Binding StateIcon}" Fill="{Binding StateBrush}" Width="12" Height="12" Stretch="Uniform" Margin="8,0,0,0"
-                                              HorizontalAlignment="Left" ToolTip="{Binding Tip}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="300">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock c:DiffText.Line="{Binding Before}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn x:Name="KindColumn" Header="{ui:Tr 'Kind'}" Width="70" DisplayMemberBinding="{Binding Kind}" />
-                            <GridViewColumn x:Name="NewColumn" Header="{ui:Tr 'New name'}" Width="300">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock c:DiffText.Line="{Binding After}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="110">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Changed}" Foreground="{DynamicResource Text2}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                            <GridViewColumn x:Name="FolderColumn" Header="{ui:Tr 'Location'}" Width="260">
-                                <GridViewColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Folder}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Folder}" />
-                                    </DataTemplate>
-                                </GridViewColumn.CellTemplate>
-                            </GridViewColumn>
-                        </GridView>
-                    </ListView.View>
-                </ListView>
-                <StackPanel x:Name="EmptyPreview" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16,8">
-                    <TextBlock Text="{ui:Tr 'Add items to preview new names'}" Style="{StaticResource H2}" TextAlignment="Center" />
-                    <TextBlock Style="{StaticResource DropHint}" />
-                </StackPanel>
-                <Border Grid.Row="2" Padding="12,5" BorderBrush="{DynamicResource CardLine}" BorderThickness="0,1,0,0">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Style.Triggers>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding Visibility, ElementName=List}" Value="Collapsed" />
-                                        <Condition Binding="{Binding Text, ElementName=Summary}" Value="" />
-                                        <Condition Binding="{Binding Text, ElementName=Detail}" Value="" />
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </MultiDataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Button x:Name="ClearBtn" Grid.Column="1" Margin="8,0,0,0" Style="{StaticResource ClearList}" Click="Clear_Click"
-                                HorizontalAlignment="Right" Visibility="{Binding Visibility, ElementName=List}" />
-                        <c:ResultPager x:Name="Pages" Grid.Column="2" Margin="16,0,0,0"
-                                       ToolTip="{ui:Tr 'Rename applies to matching items across all pages.'}" />
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="Summary" Style="{StaticResource ListSummary}" />
-                            <TextBlock x:Name="Detail" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
-                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
-                                        <Style.Triggers>
-                                            <Trigger Property="Text" Value="">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </StackPanel>
-                        <TextBlock x:Name="ReadReason" Grid.Row="1" Grid.ColumnSpan="3" TextWrapping="Wrap"
-                                   Foreground="{DynamicResource Text2}" FontSize="12.5" Visibility="Collapsed"
-                                   Margin="0,3,0,1" AutomationProperties.LiveSetting="Polite" />
-                    </Grid>
-                </Border>
-            </Grid>
-        </Border>
-
-        <Border Style="{StaticResource Card}" Padding="14,12" PreviewKeyDown="RuleCard_KeyDown" SizeChanged="Page_SizeChanged">
-            <Grid x:Name="RuleContent" VerticalAlignment="Top" SizeChanged="Page_SizeChanged">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel x:Name="RuleCard" Grid.ColumnSpan="2">
-                    <Grid Margin="0,0,0,10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="3*" MinWidth="412" />
-                            <ColumnDefinition Width="2*" />
-                        </Grid.ColumnDefinitions>
-                        <DockPanel Margin="0,0,12,0" LastChildFill="False">
-                            <TextBlock Text="{ui:Tr 'Rename rules'}" Style="{StaticResource H3}" VerticalAlignment="Center" />
-                            <Border x:Name="RuleBadge" Style="{StaticResource Badge}" Margin="10,0,0,0">
-                                <TextBlock x:Name="RuleCount" Foreground="{DynamicResource Accent2}" />
-                            </Border>
-                            <Button x:Name="RuleGuide" Content="{ui:Tr 'Guide to rules and variables'}" Click="RuleGuide_Click"
-                                    Style="{StaticResource LinkButton}" Margin="16,0,0,0" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <DockPanel Grid.Column="1" VerticalAlignment="Center" SizeChanged="Example_SizeChanged">
-                            <TextBlock x:Name="ExampleLabel" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,10,0" />
-                            <TextBlock x:Name="ExampleName" VerticalAlignment="Center" Foreground="{DynamicResource Text}" FontWeight="SemiBold"
-                                       TextTrimming="CharacterEllipsis" />
-                        </DockPanel>
-                    </Grid>
-                    <DockPanel x:Name="RuleWarning" Visibility="Collapsed" Margin="0,0,0,6" SizeChanged="Page_SizeChanged">
-                        <Button x:Name="FixRule" Style="{StaticResource LinkButton}" Foreground="{DynamicResource DangerText}"
-                                Click="FixRule_Click" Margin="0,0,10,0" VerticalAlignment="Center" />
-                        <TextBlock x:Name="RuleProblem" Foreground="{DynamicResource DangerText}" VerticalAlignment="Center"
-                                   AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" MaxHeight="38" TextTrimming="CharacterEllipsis" />
+    <UserControl.Resources>
+        <!-- over the names of an added folder: which folder, and what of it is renamed -->
+        <DataTemplate x:Key="FolderHead">
+            <Border Height="28" Padding="12,0" Background="{DynamicResource Elevated}"
+                    MouseLeftButtonDown="FolderHead_Press" MouseRightButtonDown="FolderHead_Press" MouseRightButtonUp="FolderHead_RightClick">
+                <c:OneLine>
+                    <DockPanel ToolTip="{Binding Tip}" Background="Transparent">
+                        <c:ItemIcon x:Name="Icon" Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Place}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,0,0" />
                     </DockPanel>
-                    <StackPanel x:Name="RuleDetails" Margin="0,0,0,12">
-                        <ListBox x:Name="RuleList" SelectionChanged="RuleList_SelectionChanged" MaxHeight="98" Padding="0"
-                                 ScrollViewer.CanContentScroll="True" ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling"
-                                 AutomationProperties.Name="{ui:Tr 'Rename rules in order'}" KeyboardNavigation.TabNavigation="Once">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                                    <Setter Property="Padding" Value="0" />
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Border x:Name="Outline" Height="32" BorderThickness="1" CornerRadius="{DynamicResource Radius8}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="3*" MinWidth="412" />
-                                                <ColumnDefinition Width="2*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid Margin="0,0,12,0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="42" />
-                                                    <ColumnDefinition Width="44" />
-                                                    <ColumnDefinition Width="90" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Number}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource Muted}" />
-                                                <c:ToggleSwitch Grid.Column="1" Click="RuleSwitch_Click" IsChecked="{Binding Enabled, Mode=OneWay}"
-                                                                HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                                AutomationProperties.Name="{Binding SwitchName}" ToolTip="{ui:Tr 'Turn this rule on or off.'}" />
-                                                <TextBlock x:Name="Kind" Grid.Column="2" Text="{Binding Kind}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                                <TextBlock Grid.Column="3" Text="{Binding Description}" ToolTip="{Binding Description}"
-                                                           VerticalAlignment="Center" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
-                                            </Grid>
-                                            <DockPanel Grid.Column="1" Margin="0,0,8,0" ToolTip="{Binding Explanation}">
-                                                <Path Data="{StaticResource IcArrowRight}" Width="12" Height="12" Stretch="Uniform"
-                                                      Fill="{DynamicResource Accent2}" Margin="0,0,8,0" Visibility="{Binding Arrow}" />
-                                                <TextBlock c:DiffText.Line="{Binding Result}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            </DockPanel>
-                                        </Grid>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-                                            <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource FocusOutline}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Enabled}" Value="False">
-                                            <Setter TargetName="Kind" Property="Foreground" Value="{DynamicResource Muted}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Problem}" Value="True">
-                                            <Setter TargetName="Kind" Property="Foreground" Value="{DynamicResource DangerText}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                        <DockPanel Margin="0,12,0,7">
-                            <TextBlock x:Name="Editing" VerticalAlignment="Top" Margin="0,0,14,0" FontWeight="SemiBold" />
-                            <TextBlock x:Name="RulePurpose" VerticalAlignment="Top" Foreground="{DynamicResource Text2}"
-                                       TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="38" />
-                        </DockPanel>
-                        <Grid x:Name="RuleRows">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <ScrollViewer x:Name="EditorScroll" MaxHeight="76" VerticalScrollBarVisibility="Auto" SizeChanged="Page_SizeChanged"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <WrapPanel x:Name="EditorFields" />
-                            </ScrollViewer>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="4,1,0,0">
-                                <Button x:Name="Earlier" Style="{StaticResource IconButton}" Height="35" Width="32" Click="Earlier_Click"
-                                        AutomationProperties.Name="{ui:Tr 'Move rule up'}" ToolTip="{ui:Tr 'Move up (Alt+Up). Hold Ctrl to move to the top.'}">
-                                    <Path Data="{StaticResource IcArrowUp}" Width="12" Height="12" Stretch="Uniform" Fill="{DynamicResource Text2}" />
-                                </Button>
-                                <Button x:Name="Later" Style="{StaticResource IconButton}" Height="35" Width="32" Click="Later_Click"
-                                        AutomationProperties.Name="{ui:Tr 'Move rule down'}" ToolTip="{ui:Tr 'Move down (Alt+Down). Hold Ctrl to move to the bottom.'}">
-                                    <Path Data="{StaticResource IcArrowUp}" Width="12" Height="12" Stretch="Uniform" Fill="{DynamicResource Text2}"
-                                          RenderTransformOrigin="0.5,0.5">
-                                        <Path.RenderTransform><ScaleTransform ScaleY="-1" /></Path.RenderTransform>
-                                    </Path>
-                                </Button>
-                                <Button x:Name="CopyRule" Style="{StaticResource IconButton}" Height="35" Width="32" Click="CopyRule_Click"
-                                        AutomationProperties.Name="{ui:Tr 'Duplicate rule'}" ToolTip="{ui:Tr 'Insert a copy below this rule.'}">
-                                    <Path Data="{DynamicResource IcCopy}" Width="14" Height="14" Stretch="Uniform" Fill="{DynamicResource Text2}" />
-                                </Button>
-                                <Button x:Name="RemoveRule" Content="{ui:Tr 'Remove rule'}" Click="RemoveRule_Click" Margin="6,0,0,0" Height="35"
-                                        ToolTip="{ui:Tr 'Remove the selected rule. To pause it, use its switch.'}" />
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock x:Name="VariableGuide" Foreground="{DynamicResource Text2}" Margin="0,7,0,0"
-                                   Visibility="Collapsed" TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis"
-                                   SizeChanged="Page_SizeChanged" />
-                    </StackPanel>
-                </StackPanel>
-                <Grid Grid.Row="1" MinHeight="{DynamicResource FieldHeight}" IsEnabled="{Binding IsEnabled, ElementName=RuleCard}">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition />
-                    </Grid.ColumnDefinitions>
-                    <WrapPanel x:Name="AddRule" VerticalAlignment="Center">
-                        <Button x:Name="AddStep" Content="{ui:Tr '+ Add a rule'}" ClickMode="Press" Click="AddStep_Click" ToolTip="{ui:Tr 'Add a rule at the end.'}" />
-                        <Button x:Name="Presets" Content="{ui:Tr 'Presets…'}" ClickMode="Press" Margin="8,0,0,0" Click="Presets_Click"
-                                ToolTip="{ui:Tr 'Add preset rules after the current rules. Check the preview before renaming.'}" />
-                        <Button x:Name="SaveRules" Content="{ui:Tr 'Save preset…'}" Margin="8,0,0,0" Click="SaveRules_Click"
-                                ToolTip="{ui:Tr 'Save the selected rule or the full sequence for later.'}" />
-                        <Button x:Name="ClearRules" Content="{ui:Tr 'Clear rules'}" Margin="8,0,0,0" Click="ClearRules_Click"
-                                ToolTip="{ui:Tr 'Remove all rules and keep the items in the preview.'}" />
-                    </WrapPanel>
-                    <TextBlock x:Name="StartHint" Grid.Column="1" Margin="12,0,0,0" Style="{StaticResource Caption}"
-                               VerticalAlignment="Center" Text="{ui:Tr 'Try a preset for dates, numbering or name cleanup.'}" TextWrapping="Wrap" />
-                    <Button x:Name="FoldRules" Grid.Column="1" HorizontalAlignment="Right" Margin="8,0,0,0" Style="{StaticResource IconButton}"
-                                Click="FoldRules_Click" ToolTip="{ui:Tr 'Hide rule details'}" AutomationProperties.Name="{ui:Tr 'Hide rule details'}">
-                        <Path x:Name="FoldIcon" Data="{StaticResource IcChevronUp}" Width="12" Height="12"
-                              Stretch="Uniform" Fill="{DynamicResource Text2}" />
-                    </Button>
-                </Grid>
-                <WrapPanel x:Name="ActionsBar" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" SizeChanged="Page_SizeChanged">
-                    <StackPanel x:Name="ClashChoice" Orientation="Horizontal" Margin="0,0,8,0" VerticalAlignment="Center">
-                        <TextBlock Text="{ui:Tr 'If a name is taken'}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ContentControl x:Name="ClashHost" Focusable="False" />
-                    </StackPanel>
-                    <Button x:Name="UndoBtn" Content="{ui:Tr 'Undo'}" Click="Undo_Click" Margin="0,0,8,0" MinWidth="80" Visibility="Collapsed"
-                            ToolTip="{ui:Tr 'Restore the original names. You can also undo later in Settings.'}" />
-                    <Button x:Name="BackBtn" Content="{ui:Tr 'Back to preview'}" Click="Back_Click" Margin="8,0,0,0" Visibility="Collapsed"
-                            ToolTip="{ui:Tr 'Preview the rules using the current file names'}" />
-                    <Button x:Name="RenameBtn" Style="{StaticResource Primary}" Content="{ui:Tr 'Rename'}" Click="Rename_Click" MinWidth="224" MinHeight="{DynamicResource FieldHeight}" Margin="8,0,0,0"
-                            ToolTip="{ui:Tr 'Review and apply the names shown in the preview (Enter or Ctrl+Enter).'}" />
-                </WrapPanel>
-            </Grid>
+                    <TextBlock c:OneLine.Drop="1" Text="{Binding Names}" ui:Visuals.Ink="{Binding NamesInk}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" />
+                    <Button x:Name="Use" Style="{StaticResource HeadMenu}" Content="{Binding Use}" FontWeight="SemiBold" HorizontalAlignment="Right"
+                            Padding="6,1,4,1" Margin="0" Click="FolderUse_Click" ToolTip="{ui:Tr 'Choose what of this folder gets new names'}"
+                            AutomationProperties.Name="{Binding UseName}" />
+                    <TextBlock x:Name="Before" c:OneLine.Drop="2" Text="{ui:Tr 'Rename'}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" />
+                </c:OneLine>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Use}" Value="{x:Null}">
+                    <Setter TargetName="Use" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Before" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="FolderHeads">
+            <c:SeenWide><ItemsControl ItemsSource="{Binding}" ItemTemplate="{StaticResource FolderHead}" Focusable="False" /></c:SeenWide>
+        </DataTemplate>
+        <!-- a sentence under a name -->
+        <DataTemplate x:Key="Reason">
+            <c:SeenWide>
+                <DockPanel Margin="30,0,26,3">
+                    <Button x:Name="Inside" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                            Style="{StaticResource RowChip}" Content="{ui:Tr 'Add the files inside'}" Click="AddInside_Click" />
+                    <TextBlock Text="{Binding Why}" FontSize="12" ui:Visuals.Ink="{Binding WhyInk}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+            </c:SeenWide>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding FilesInside}" Value="False"><Setter TargetName="Inside" Property="Visibility" Value="Collapsed" /></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <!-- a name, under it why it stays where that needs a sentence, and above it the folder it came with where that starts -->
+        <Style x:Key="NameRow" TargetType="c:RangeItem" BasedOn="{StaticResource {x:Type ListViewItem}}">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="c:RangeItem">
+                        <StackPanel>
+                            <ContentPresenter x:Name="Above" Content="{Binding Above}" ContentTemplate="{StaticResource FolderHeads}" />
+                            <Border x:Name="Bd" Background="Transparent" Padding="{DynamicResource RowPadding}" SnapsToDevicePixels="True">
+                                <StackPanel>
+                                    <GridViewRowPresenter Content="{TemplateBinding Content}" Columns="{TemplateBinding GridView.ColumnCollection}" />
+                                    <ContentPresenter x:Name="Why" Content="{Binding Reason}" ContentTemplate="{StaticResource Reason}" />
+                                </StackPanel>
+                            </Border>
+                            <ContentPresenter x:Name="Below" Content="{Binding Below}" ContentTemplate="{StaticResource FolderHeads}" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Above}" Value="{x:Null}"><Setter TargetName="Above" Property="ContentTemplate" Value="{x:Null}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Below}" Value="{x:Null}"><Setter TargetName="Below" Property="ContentTemplate" Value="{x:Null}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding Reason}" Value="{x:Null}"><Setter TargetName="Why" Property="ContentTemplate" Value="{x:Null}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding IsName}" Value="False"><Setter TargetName="Bd" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                            <Trigger SourceName="Bd" Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverOverlay}" /></Trigger>
+                            <Trigger Property="IsPicked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SelectionBg}" />
+                                <Setter TargetName="Bd" Property="Style" Value="{DynamicResource PickedRow}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="RuleMove" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <Path Data="{StaticResource IcArrowUp}" Width="12" Height="12" Stretch="Uniform" RenderTransformOrigin="0.5,0.5" RenderTransform="{Binding}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel x:Name="Page">
+        <!-- what is chosen or said about all names, and the button that renames them -->
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <DockPanel>
+                <Button x:Name="UndoBtn" Style="{StaticResource Primary}" DockPanel.Dock="Right" Content="{ui:Tr 'Undo'}" Click="Undo_Click" VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0"
+                        ToolTip="{ui:Tr 'Restore the original names. You can also undo later in the action log.'}" />
+                <Button x:Name="RenameBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Rename'}" Click="Rename_Click" VerticalAlignment="Center"
+                        MinWidth="130" Margin="10,0,0,0" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{ui:Tr 'Review and apply the names shown in the preview (Enter or Ctrl+Enter).'}" />
+                <Button x:Name="PreviewBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Preview all names'}" Click="Rename_Click" VerticalAlignment="Center"
+                        Margin="14,0,10,0" Visibility="Collapsed" ToolTip="{ui:Tr 'Read the remaining file details and check all names. You can review them before renaming.'}" />
+                <Button x:Name="StopBtn" DockPanel.Dock="Right" Click="Stop_Click" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="PauseBtn" DockPanel.Dock="Right" Click="Pause_Click" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="AdminBtn" DockPanel.Dock="Right" Content="{ui:Tr 'Restart as administrator'}" Click="Admin_Click" VerticalAlignment="Center" Margin="14,0,0,0"
+                        Visibility="Collapsed" ToolTip="{ui:Tr 'Windows let only an administrator change some of these names. SpaceTide opens again without this list: add the files again there.'}" />
+                <c:Picker x:Name="ClashPicker" Caption="{ui:Tr 'If a name is taken'}" Margin="0,0,14,0" Visibility="Collapsed" />
+                <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="180" Maximum="1" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="Offer" DockPanel.Dock="Right" Style="{StaticResource StripButton}" Click="Offer_Click" Margin="14,0,0,0" Visibility="Collapsed" />
+                <c:ChosenCard x:Name="Detail" AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
         </Border>
-        </c:SectionGrid>
-    </Grid>
+        <!-- parts shown elsewhere: in the row under the title (Bar), and in the head and body of the rule that is open -->
+        <Grid DockPanel.Dock="Top" Visibility="Collapsed">
+            <Button x:Name="AddBtn" Style="{StaticResource AddItems}" Click="Add_Click" />
+            <ContentControl Focusable="False">
+                <c:OneLine x:Name="RuleTools" VerticalAlignment="Center">
+                    <Button x:Name="Earlier" Style="{StaticResource RuleMove}" Click="Earlier_Click" AutomationProperties.Name="{ui:Tr 'Move rule up'}"
+                            ToolTip="{ui:Tr 'Move up (Alt+Up). Hold Ctrl to move to the top.'}" />
+                    <Button x:Name="Later" Style="{StaticResource RuleMove}" Click="Later_Click" AutomationProperties.Name="{ui:Tr 'Move rule down'}"
+                            ToolTip="{ui:Tr 'Move down (Alt+Down). Hold Ctrl to move to the bottom.'}">
+                        <ScaleTransform ScaleY="-1" />
+                    </Button>
+                    <Button x:Name="CopyRule" Style="{StaticResource Chip}" Content="{ui:Tr 'Duplicate'}" Click="CopyRule_Click" c:OneLine.Drop="2" Margin="6,0,0,0"
+                            ToolTip="{ui:Tr 'Insert a copy below this rule.'}" />
+                    <Button x:Name="RemoveRule" Style="{StaticResource Chip}" Content="{ui:Tr 'Remove rule'}" Click="RemoveRule_Click" c:OneLine.Drop="1" Margin="8,0,0,0"
+                            ToolTip="{ui:Tr 'Remove this rule. To pause it, clear its check box.'}" />
+                </c:OneLine>
+            </ContentControl>
+            <ContentControl Focusable="False">
+                <StackPanel x:Name="RuleDetails" KeyDown="RuleDetails_KeyDown" Background="Transparent">
+                    <StackPanel Margin="14,10,14,6">
+                        <TextBlock x:Name="RulePurpose" Foreground="{DynamicResource Text2}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <StackPanel x:Name="EditorFields" />
+                        <TextBlock x:Name="VariableGuide" Foreground="{DynamicResource Text2}" FontSize="12" TextWrapping="Wrap" LineHeight="19" Margin="76,0,0,8" Visibility="Collapsed" />
+                        <TextBlock x:Name="RuleProblem" Foreground="{DynamicResource DangerText}" FontSize="12" TextWrapping="Wrap" Margin="76,0,0,6" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <Border x:Name="Gives" Height="32" Background="{DynamicResource BarBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" CornerRadius="{DynamicResource FootCorners}" Padding="14,0,14,1">
+                        <DockPanel>
+                            <TextBlock x:Name="GivesLabel" Text="{ui:Tr 'Result'}" Style="{StaticResource Sub}" VerticalAlignment="Center" />
+                            <TextBlock c:DiffText.Line="{Binding SelectedItem.Result, ElementName=RuleList}" ToolTip="{Binding SelectedItem.Explanation, ElementName=RuleList}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+            </ContentControl>
+        </Grid>
+        <c:TwoPanes x:Name="Panes" Key="rename" Labels="File list|Rename rules" Usual="0.5" LeastList="400" LeastSide="500">
+            <c:TwoPanes.List>
+                <DockPanel>
+                    <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                        <c:ListTop.Box>
+                            <c:SearchBox x:Name="NameFilter" Style="{StaticResource ListedNames}" />
+                        </c:ListTop.Box>
+                        <c:OneLine x:Name="ListHead">
+                            <Button x:Name="BackBtn" Style="{StaticResource BackToList}" Click="Back_Click" Visibility="Collapsed" />
+                            <TextBlock Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Results'}" c:OneLine.Drop="1" Visibility="{Binding Visibility, ElementName=DoneTitle}" />
+                            <TextBlock x:Name="DoneTitle" Style="{StaticResource ListFact}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Visibility="Collapsed"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <Button x:Name="FoldersBtn" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcFolder}" MaxWidth="260" />
+                            <c:FilterMenu x:Name="FiltersBtn" c:OneLine.Drop="4"
+                                    ToolTip="{ui:Tr 'List only the names that change, that stay or that need a look'}" />
+                            <Button x:Name="ColumnsBtn" c:OneLine.Drop="5" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                                    ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                            <Button x:Name="FixRule" Style="{StaticResource Chip}" Foreground="{DynamicResource DangerText}" Click="FixRule_Click" HorizontalAlignment="Right"
+                                    Visibility="Collapsed" ToolTip="{ui:Tr 'Select this rule to edit it or turn it off.'}" />
+                        </c:OneLine>
+                    </c:ListTop>
+                    <c:ListFoot>
+                        <c:OneLine x:Name="ListEnd">
+                            <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <!-- (what else is to be said of these names comes in here: RenameView.State) -->
+                            <TextBlock x:Name="CheckNote" c:OneLine.Drop="3" Style="{StaticResource ListFact}" Visibility="Collapsed"
+                                       ToolTip="{ui:Tr 'The list is from the scan. SpaceTide looks in the background whether its folders are still the same. You can go on: what you rename is always looked at first.'}" />
+                            <c:Took x:Name="Spent" c:OneLine.Drop="4" VerticalAlignment="Center" />
+                            <Button x:Name="ClearBtn" Style="{StaticResource ClearList}" Click="Clear_Click" HorizontalAlignment="Right" />
+                        </c:OneLine>
+                    </c:ListFoot>
+                    <c:ActiveFilterBar x:Name="Filtered" DockPanel.Dock="Top" />
+                    <Grid x:Name="ListArea">
+                        <Border x:Name="CardSpot" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+                        <c:RangeList x:Name="List" ItemContainerStyle="{StaticResource NameRow}" Visibility="Hidden"
+                                     AutomationProperties.Name="{ui:Tr 'File list'}">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="220">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Background="Transparent" ToolTip="{Binding Tip}">
+                                                    <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                                                    <TextBlock c:DiffText.Line="{Binding Before}" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="StateColumn" Header="{ui:Tr 'State'}" Width="52">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Background="Transparent" ToolTip="{Binding Tip}">
+                                                    <Path x:Name="Sign" Data="{Binding StateIcon}" ui:Visuals.Ink="{Binding StateInk}" Width="12" Height="12" Stretch="Uniform" Margin="2,0,0,0" />
+                                                    <TextBlock Text="{Binding StateWord}" ui:Visuals.Ink="{Binding StateInk}" TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding StateIcon}" Value="{x:Null}"><Setter TargetName="Sign" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="NewColumn" Header="{ui:Tr 'New name'}" Width="300">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock c:DiffText.Line="{Binding After}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="KindColumn" Header="{ui:Tr 'Kind'}" Width="70">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Kind}" Foreground="{DynamicResource Text2}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="110">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Changed}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn x:Name="FolderColumn" Header="{ui:Tr 'Folder'}" Width="160">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <c:PathText Ink="Text2" Path="{Binding Place, Mode=OneWay}" ToolTip="{Binding Folder}" />
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                </GridView>
+                            </ListView.View>
+                        </c:RangeList>
+                        <c:NoMatches x:Name="NoneListed" Sign="{DynamicResource IcFile}" />
+                        <Grid x:Name="EmptyPreview" Margin="8,2,8,8" Background="Transparent">
+                            <Rectangle Stroke="{DynamicResource BorderBrush}" StrokeDashArray="3,3" RadiusX="6" RadiusY="6" SnapsToDevicePixels="True" />
+                            <c:EmptyState Margin="16,8" MaxWidth="620">
+                                <ContentControl Style="{StaticResource EmptySign}" Tag="{DynamicResource IcLabel}" />
+                                <TextBlock Text="{ui:Tr 'Add items to rename'}" Style="{StaticResource EmptyTitle}" />
+                                <TextBlock x:Name="EmptyWords" Text="{ui:Tr 'Add files or folders, then choose what should change in their names.'}" Style="{StaticResource EmptyText}" />
+                                <TextBlock Style="{StaticResource DropHint}" Foreground="{DynamicResource Text}" Margin="0,26,0,0" />
+                                <TextBlock Text="{ui:Tr 'You can also select files in Explore or any other list, right-click them and choose Add to Rename…'}" Style="{StaticResource EmptyText}" />
+                            </c:EmptyState>
+                        </Grid>
+                        <!-- names on their way into the list: how far, with Pause and Stop -->
+                        <ContentControl x:Name="BuildPlace" Focusable="False" />
+                    </Grid>
+                </DockPanel>
+            </c:TwoPanes.List>
+            <c:TwoPanes.Side>
+                <DockPanel x:Name="RulesPane" PreviewKeyDown="Rules_KeyDown">
+                    <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                        <c:OneLine>
+                            <TextBlock Text="{ui:Tr 'Rename rules'}" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="RuleCount" c:OneLine.Drop="2" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            <Button x:Name="Presets" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcTemplate}" Content="{ui:Tr 'Presets'}" Click="Presets_Click" Margin="8,0,0,0"
+                                    ToolTip="{ui:Tr 'Add preset rules after the current rules. Check the preview before renaming.'}" />
+                            <Button Style="{StaticResource PaneClose}" Click="HideRules_Click" HorizontalAlignment="Right" />
+                            <ToggleButton x:Name="RuleGuide" c:OneLine.Drop="1" Content="{ui:Tr 'Guide'}" ToolTip="{ui:Tr 'Rename guide'}" Click="RuleGuide_Click" KeyDown="RuleGuide_KeyDown" Style="{StaticResource ChipSwitch}"
+                                    HorizontalAlignment="Right" Margin="14,0,6,0" />
+                        </c:OneLine>
+                    </Border>
+                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Bottom" Below="True" Visibility="Collapsed" />
+                    <Grid>
+                        <ScrollViewer x:Name="StartHint" VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <StackPanel Margin="14,8,12,12">
+                                <TextBlock Text="{ui:Tr 'What should change in the names?'}" Foreground="{DynamicResource Text2}" Margin="0,0,0,10" />
+                                <StackPanel x:Name="StartRules" />
+                                <Button Style="{StaticResource Chip}" HorizontalAlignment="Left" Margin="0,8,0,0" Click="Presets_Click" ClickMode="Press">
+                                    <TextBlock Text="{ui:Tr 'Try a preset for dates, numbering or name cleanup.'}" Style="{StaticResource OwnInk}" TextWrapping="Wrap" />
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <DockPanel x:Name="RuleCard" VerticalAlignment="Top">
+                            <Border x:Name="ExamplePanel" DockPanel.Dock="Top" Height="28" Padding="27,0,14,4">
+                                <DockPanel>
+                                    <TextBlock x:Name="ExampleLabel" MinWidth="76" Foreground="{DynamicResource Text2}" FontSize="12.5" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ExampleName" VerticalAlignment="Center" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
+                            </Border>
+                            <Grid DockPanel.Dock="Bottom" Margin="14,4,12,12">
+                                <c:OneLine x:Name="RuleActions">
+                                    <Button x:Name="AddStep" Content="{ui:Tr 'Add a rule'}" ContentTemplate="{StaticResource DropdownLabel}" ClickMode="Press" Click="AddStep_Click"
+                                            Margin="0,0,8,0" ToolTip="{ui:Tr 'Add a rule at the end.'}" />
+                                    <Button x:Name="SaveRules" c:OneLine.Drop="1" Style="{StaticResource Chip}" Content="{ui:Tr 'Save preset…'}" Margin="0,0,8,0" Click="SaveRules_Click"
+                                            ToolTip="{ui:Tr 'Save the selected rule or the full sequence for later.'}" />
+                                    <Button x:Name="ClearRules" c:OneLine.Drop="2" Style="{StaticResource Chip}" Content="{ui:Tr 'Clear rules'}" Click="ClearRules_Click"
+                                            ToolTip="{ui:Tr 'Remove all rules and keep the items in the preview.'}" />
+                                </c:OneLine>
+                                <TextBlock x:Name="RulesUsed" Text="{ui:Tr 'Choose “Back to the list” to change the rules.'}" Foreground="{DynamicResource Text2}" Margin="12,0,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </Grid>
+                            <ListBox x:Name="RuleList" SelectionChanged="RuleList_SelectionChanged" PreviewMouseLeftButtonDown="RuleList_Press" Padding="0" IsTextSearchEnabled="False"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.ScrollUnit="Pixel"
+                                     AutomationProperties.Name="{ui:Tr 'Rename rules in order'}" ContextMenuOpening="RuleList_ContextMenuOpening">
+                                <ListBox.Template>
+                                    <ControlTemplate TargetType="ListBox"><ScrollViewer Focusable="False"><ItemsPresenter /></ScrollViewer></ControlTemplate>
+                                </ListBox.Template>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Margin" Value="12,0,12,8" />
+                                        <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusMark}" />
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <!-- a rule is a card: its name and tools, its settings, and at its foot what it gives -->
+                                        <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource Radius6}">
+                                        <StackPanel>
+                                            <Border x:Name="Head" Height="34" Background="Transparent" CornerRadius="{DynamicResource Radius5}" Loaded="RuleHead_Loaded" MouseLeftButtonUp="RuleHead_Click">
+                                                <DockPanel>
+                                                    <Path Data="M0,0h2v2h-2z M4,0h2v2h-2z M0,4h2v2h-2z M4,4h2v2h-2z M0,8h2v2h-2z M4,8h2v2h-2z" Fill="{DynamicResource Muted}" Margin="11,0,0,0"
+                                                          VerticalAlignment="Center" ToolTip="{ui:Tr 'Drag to change the order of the rules'}" Cursor="SizeNS" />
+                                                    <CheckBox Click="RuleSwitch_Click" IsChecked="{Binding Enabled, Mode=OneWay}" VerticalAlignment="Center" Margin="10,0,0,0"
+                                                              AutomationProperties.Name="{Binding SwitchName}" ToolTip="{ui:Tr 'Turn this rule on or off.'}" />
+                                                    <TextBlock Text="{Binding Number}" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" MinWidth="15" Margin="11,0,0,1" />
+                                                    <Path x:Name="Sign" Data="{Binding Icon}" Width="14" Height="14" Stretch="Uniform" Fill="{DynamicResource Text2}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                    <TextBlock x:Name="Kind" Text="{Binding Kind}" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,10,1" />
+                                                    <Path x:Name="Fold" DockPanel.Dock="Right" Data="{StaticResource IcChevronRight}" Width="9" Height="9" Stretch="Uniform" Fill="{DynamicResource Text2}" Margin="12,0,13,0" />
+                                                    <ContentControl x:Name="Tools" DockPanel.Dock="Right" Focusable="False" />
+                                                    <c:TwoTexts x:Name="Said">
+                                                        <TextBlock Text="{Binding Description}" ToolTip="{Binding Description}" VerticalAlignment="Center" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" Margin="0,0,12,1" />
+                                                        <TextBlock c:DiffText.Line="{Binding Result}" ToolTip="{Binding Explanation}" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                                    </c:TwoTexts>
+                                                </DockPanel>
+                                            </Border>
+                                            <ContentControl x:Name="Body" Focusable="False" />
+                                        </StackPanel>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=Head}" Value="True"><Setter TargetName="Head" Property="Background" Value="{DynamicResource HoverOverlay}" /></DataTrigger>
+                                            <DataTrigger Binding="{Binding Open}" Value="True">
+                                                <Setter TargetName="Head" Property="Background" Value="{DynamicResource Elevated}" />
+                                                <Setter TargetName="Head" Property="CornerRadius" Value="{DynamicResource HeadCorners}" />
+                                                <Setter TargetName="Fold" Property="Data" Value="{StaticResource IcChevronDown}" />
+                                                <Setter TargetName="Said" Property="Visibility" Value="Hidden" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Enabled}" Value="False">
+                                                <Setter TargetName="Kind" Property="Foreground" Value="{DynamicResource Muted}" />
+                                                <Setter TargetName="Sign" Property="Fill" Value="{DynamicResource Muted}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Problem}" Value="True"><Setter TargetName="Kind" Property="Foreground" Value="{DynamicResource DangerText}" /></DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Grid>
+                </DockPanel>
+            </c:TwoPanes.Side>
+        </c:TwoPanes>
+    </DockPanel>
 </UserControl>

@@ -68,12 +68,12 @@ namespace Spacetide.Core
             (text ?? "").Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim()).Where(p => p.Length > 0);
 
         /// <summary>Why a rule cannot be used (a regular expression that does not parse), or null.</summary>
-        public string Problem()
+        public string Problem(Func<string, string> say = null)
         {
             if (!Regex) return null;
             foreach (var (text, what) in new[] { (HideFolders, "Hidden folders"), (HideFiles, "Hidden files"), (OnlyFiles, "Only files named") })
                 foreach (string pattern in Split(text))
-                    if (Patterns.Make(pattern, false, Patterns.MatchMilliseconds, out string problem) == null) return what + ": " + problem;
+                    if (Patterns.Make(pattern, false, Patterns.MatchMilliseconds, out string problem, say) == null) return (say == null ? what : say(what)) + ": " + problem;
             return null;
         }
 
@@ -89,7 +89,8 @@ namespace Spacetide.Core
         /// <summary>
         /// Decides for every entry of the scan whether it is hidden by a rule of its own (a folder's contents go with it
         /// later, in <see cref="FileTree.WithHidden"/>).  Every core takes a stretch of the entries; names are compared
-        /// where they lie in the scan's own name store, without making a string of each.
+        /// where they lie in the scan's own name store, without making a string of each.  A regular expression that runs
+        /// into its time limit at one name would at thousands of others: it ends there, and nothing is hidden.
         /// </summary>
         public Result Evaluate(FileTree t)
         {
@@ -123,23 +124,30 @@ namespace Spacetide.Core
             int root = t.Root;
             // stretches small enough for every core to have a few
             int stretch = Math.Max(4096, n / (Environment.ProcessorCount * 4) + 1);
-            Parallel.ForEach(Partitioner.Create(0, n, stretch), range =>
+            // Wildcards are read-only. Each regex worker keeps its own matching state.
+            bool regex = Regex;
+            string names = string.Join(";", folderNames);
+            var skip = regex ? null : Matcher.For(HideFiles, false);
+            var include = regex ? null : Matcher.For(OnlyFiles, false);
+            var dirs = regex ? null : Matcher.For(names, false);
+            var paths = folderPaths.Count == 0 ? null : Matcher.For(string.Join(";", folderPaths), false);
+            bool whole = Parallel.ForEach(Partitioner.Create(0, n, stretch), (range, others) =>
             {
-                // A pattern object for each stretch: one shared by every core makes them wait for each other.
-                var hideFiles = Matcher.For(HideFiles, Regex);
-                var onlyFiles = Matcher.For(OnlyFiles, Regex);
-                var folders = Matcher.For(string.Join(";", folderNames), Regex);
-                var paths = folderPaths.Count == 0 ? null : Matcher.For(string.Join(";", folderPaths), false);
+                var hideFiles = regex ? Matcher.For(HideFiles, true) : skip;
+                var onlyFiles = regex ? Matcher.For(OnlyFiles, true) : include;
+                var folders = regex ? Matcher.For(names, true) : dirs;
                 var flags = t.Flags;
+                static bool TooSlow(Matcher a, Matcher b, Matcher c) => a?.TooSlow == true || b?.TooSlow == true || c?.TooSlow == true;
                 for (int i = range.Item1; i < range.Item2; i++)
                 {
+                    if (regex && (others.IsStopped || TooSlow(hideFiles, onlyFiles, folders))) { others.Stop(); return; }
                     var f = flags[i];
                     if ((f & NodeFlags.Exists) == 0 || i == root || (f & NodeFlags.Virtual) != 0) continue;
                     if ((f & NodeFlags.Directory) != 0)
                     {
                         if (!folderRules || (t.IsSet && t.Parent[i] == root)) continue;
                         if ((f & flagsHidden) != 0 ||
-                            (folders != null && (Regex ? folders.Matches(t.GetPath(i)) : folders.Matches(t, i))) ||
+                            (folders != null && (regex ? folders.Matches(t.GetPath(i)) : folders.Matches(t, i))) ||
                             (paths != null && paths.Matches(t.GetPath(i))))
                             hide[i] = true;
                         continue;
@@ -155,7 +163,11 @@ namespace Spacetide.Core
                     if (hideFiles != null && hideFiles.Matches(t, i)) { hide[i] = true; continue; }
                     if (onlyFiles != null && !onlyFiles.Matches(t, i)) hide[i] = true;
                 }
-            });
+                if (regex && TooSlow(hideFiles, onlyFiles, folders)) others.Stop();
+            }).IsCompleted;
+            if (whole) return result;
+            result.Problem = NameSearch.Query.TooSlow;
+            Array.Clear(hide, 0, n);
             return result;
         }
 
@@ -172,6 +184,8 @@ namespace Spacetide.Core
             readonly char[][] _letters;  // what a plain comparison compares, in capitals
             readonly byte[] _kinds;
             readonly Regex[] _regexes;
+            /// <summary>A regular expression ran into its time limit: what was matched since says nothing.</summary>
+            public bool TooSlow { get; private set; }
 
             Matcher(char[][] globs, Regex[] regexes)
             {
@@ -203,6 +217,7 @@ namespace Spacetide.Core
             /// <summary>Null when there is nothing to match.</summary>
             public static Matcher For(string text, bool regex)
             {
+                if (string.IsNullOrEmpty(text)) return null;
                 var parts = Split(text).ToArray();
                 if (parts.Length == 0) return null;
                 if (regex)
@@ -254,7 +269,7 @@ namespace Spacetide.Core
                 for (int k = 0; k < letters.Length; k++)
                 {
                     char c = text[at + k], l = letters[k];
-                    if (c != l && char.ToUpperInvariant(c) != l) return false;
+                    if (c != l && Rename.NameComparer.Fold(c) != l) return false;
                 }
                 return true;
             }
@@ -266,11 +281,11 @@ namespace Spacetide.Core
                     foreach (var regex in _regexes)
                     {
                         try { if (regex.IsMatch(text)) return true; }
-                        catch (RegexMatchTimeoutException) { }
+                        catch (RegexMatchTimeoutException) { TooSlow = true; return false; }
                     }
                     return false;
                 }
-                return Matches(text.ToCharArray(), 0, text.Length);
+                return Matches(new StringLetters(text), 0, text.Length);
             }
 
             /// <summary>The whole name against a pattern of * (any run of characters) and ? (any one character).</summary>
@@ -291,7 +306,7 @@ namespace Spacetide.Core
                             continue;
                         }
                         char c = text[start + s];
-                        if (q == '?' || q == c || q == char.ToUpperInvariant(c))
+                        if (q == '?' || q == c || q == Rename.NameComparer.Fold(c))
                         {
                             p++;
                             s++;

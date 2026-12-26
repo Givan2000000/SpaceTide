@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- The program people run leaves out what only compilers read and has the rest in less room (Trim.cs). -->
+  <UsingTask TaskName="TrimSpaceTide" TaskFactory="CodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Program ParameterType="System.String" Required="true" />
+      <Language ParameterType="System.String" Required="true" />
+      <KeepFieldNames ParameterType="System.Boolean" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)Trim.cs" />
+    </Task>
+  </UsingTask>
+
+  <Target Name="TrimProgram" AfterTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(_TargetAssemblyProjectName)' == ''">
+    <TrimSpaceTide KeepFieldNames="$(Tests)" Language="$(MSBuildProjectDirectory)\Languages\de.tsv" Program="@(IntermediateAssembly->'%(FullPath)')" />
+  </Target>
+</Project>

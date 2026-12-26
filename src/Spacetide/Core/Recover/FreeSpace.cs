@@ -340,7 +340,7 @@ namespace Spacetide.Core.Recover
         public string FileName(int k)
         {
             string date = Made[k] > 0 && (FoundMeta.IsPicture(Type[k]) || FoundMeta.IsFilm(Type[k]))
-                ? DateTime.FromFileTimeUtc(Made[k]).ToLocalTime().ToString("yyyy-MM-dd HH.mm.ss") : null;
+                ? DateTime.FromFileTimeUtc(Made[k]).ToLocalTime().ToString("yyyy-MM-dd HH.mm.ss", System.Globalization.CultureInfo.InvariantCulture) : null;
             string about = date != null && Title[k] != null ? date + " " + Title[k] : date ?? Title[k];
             return about == null ? NameOf(k) : $"Found {k + 1:0000} - {about}.{Type[k]}";
         }
@@ -396,6 +396,7 @@ namespace Spacetide.Core.Recover
             int _bufBytes, _held;                       // _held: the next of the clusters spoken for that is not behind _next
             bool _done;
             readonly bool _around;                      // clusters that are spoken for are passed over too (the second time round)
+            DeletedFiles.Refused _refused;
 
             /// <summary>How far it was read: the place behind the last byte anyone took.</summary>
             public long Reached { get; private set; }
@@ -499,7 +500,7 @@ namespace Spacetide.Core.Recover
                     if (_buf == null || _buf.Length < _full) _buf = new byte[_full];
                     int clusters = (int)Math.Min(_buf.Length / cs, _before[lo] + _count[lo] - at);
                     long lcn = _lcn[lo] + (at - _before[lo]);
-                    clusters = DeletedFiles.ReadPrefix(Reader ?? _f._read, lcn, clusters, _buf);
+                    clusters = DeletedFiles.ReadPrefix(Reader ?? _f._read, lcn, clusters, _buf, ref _refused);
                     _bufAt = at * cs;
                     _bufBytes = clusters * cs;
                 }
@@ -577,6 +578,7 @@ namespace Spacetide.Core.Recover
             readonly byte[] _buf;
             long _pos, _bufAt = -1;
             int _bufBytes;
+            DeletedFiles.Refused _refused;
 
             public Laid(FreeSpace f, int k)
             {
@@ -606,7 +608,7 @@ namespace Spacetide.Core.Recover
                     if (left <= 0) return 0;
                     int clusters = (int)Math.Min(_buf.Length / cs, left);
                     long lcn = _f._pieceLcn[_first + lo] + (at - _before[lo]);
-                    clusters = DeletedFiles.ReadPrefix(_f._read, lcn, clusters, _buf);
+                    clusters = DeletedFiles.ReadPrefix(_f._read, lcn, clusters, _buf, ref _refused);
                     _bufAt = at * cs;
                     _bufBytes = clusters * cs;
                 }
@@ -765,36 +767,35 @@ namespace Spacetide.Core.Recover
             void Fill(Stretch s, ClusterRead from, ref byte[] scratch)
             {
                 if (from(s.First, s.Span, s.Buf)) return;
-                // Retry only the free runs. Bisect a failed run until intact neighbours are read and the bad
-                // cluster is isolated. Its bytes must never be passed to a checker as part of a file.
+                // Only the free runs are read again, in pieces, and a piece that fails cluster by cluster: the bad
+                // cluster is found with two more reads that fail (see DeletedFiles.ReadPrefix), and its neighbours
+                // are kept. Its bytes must never be passed to a checker as part of a file.
                 if (scratch == null) scratch = new byte[bufLength];
                 var buffer = scratch;
-                void Retry(int k, int count)
+                bool Again(int k, int count)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (from(s.First + k, count, buffer))
-                        Buffer.BlockCopy(buffer, 0, s.Buf, k * clusterSize, count * clusterSize);
-                    else if (count > 1)
-                    {
-                        int half = count / 2;
-                        Retry(k, half);
-                        Retry(k + half, count - half);
-                    }
-                    else
-                    {
-                        s.Used[k] = true;
-                        s.HasSkipped = true;
-                        if (s.Bad == null) s.Bad = new List<long>();
-                        s.Bad.Add(s.First + k);
-                        Interlocked.Increment(ref f.UnreadableClusters);
-                    }
+                    if (!from(s.First + k, count, buffer)) return false;
+                    Buffer.BlockCopy(buffer, 0, s.Buf, k * clusterSize, count * clusterSize);
+                    return true;
                 }
                 for (int k = 0; k < s.Span;)
                 {
                     int len = 0;
-                    while (k + len < s.Span && !s.Used[k + len]) len++;
-                    if (len > 0) Retry(k, len);
-                    k += Math.Max(1, len);
+                    while (len < DeletedFiles.Piece && k + len < s.Span && !s.Used[k + len]) len++;
+                    if (len == 0) { k++; continue; }
+                    // (a stretch no longer than a piece has only just been asked for)
+                    if (len == s.Span || !Again(k, len))
+                        for (int c = k; c < k + len; c++)
+                        {
+                            if (len > 1 && Again(c, 1)) continue;
+                            s.Used[c] = true;
+                            s.HasSkipped = true;
+                            if (s.Bad == null) s.Bad = new List<long>();
+                            s.Bad.Add(s.First + c);
+                            Interlocked.Increment(ref f.UnreadableClusters);
+                        }
+                    k += len;
                 }
             }
 
@@ -935,7 +936,7 @@ namespace Spacetide.Core.Recover
                 // Readers ahead: each takes the next stretch that has been asked for and reads it, so that as many
                 // reads are under way at once as there are readers.  A hard disk asked for several holes at once
                 // fetches them in the order that suits its platter instead of waiting for each in turn; an SSD
-                // answers them together.  (Measured: docs/how-it-works.md.)
+                // answers them together.  (Measured.)
                 int atOnce = f.AtOnce = ahead == null ? 0 : ahead.Length;
                 f.Checkers = checking;
                 var asked = atOnce > 0 ? new Handout<Stretch>(atOnce) : null;

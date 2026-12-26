@@ -26,7 +26,7 @@ namespace Spacetide.Cli
     static class FastRefreshCheck
     {
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
+        internal static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern uint GetLongPathNameW(string shortPath, StringBuilder longPath, uint size);

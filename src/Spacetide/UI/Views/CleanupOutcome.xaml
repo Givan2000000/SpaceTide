@@ -1,0 +1,75 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Views.CleanupOutcome"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <DockPanel>
+        <Border x:Name="Head" DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+            <c:OneLine>
+                <TextBlock x:Name="Heading" Style="{StaticResource PaneTitle}" FontSize="15" TextTrimming="CharacterEllipsis" />
+                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close. The action log keeps this result.'}" Click="Close_Click" />
+            </c:OneLine>
+        </Border>
+        <ListView x:Name="Rows" DockPanel.Dock="Top" ItemContainerStyle="{StaticResource ReasonRow}">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                </DockPanel>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="FreedColumn" Header="{ui:Tr 'Freed'}" ui:GridColumns.Right="True" Width="84">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn x:Name="InUseColumn" Header="{ui:Tr 'Files in use'}" ui:GridColumns.Right="True" Width="100">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Kept}" Foreground="{DynamicResource Text2}" TextAlignment="Right" />
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+        <c:ListFoot DockPanel.Dock="Top">
+            <c:OneLine>
+                <TextBlock x:Name="From" Style="{StaticResource ListFact}" />
+                <c:Took x:Name="Spent" c:OneLine.Drop="1" VerticalAlignment="Center" />
+            </c:OneLine>
+        </c:ListFoot>
+        <StackPanel x:Name="Rest" Margin="14,12,12,12" VerticalAlignment="Top">
+            <DockPanel x:Name="Drive" Margin="0,0,0,12">
+                <Path DockPanel.Dock="Left" Data="{DynamicResource IcDrive}" Fill="{DynamicResource Text2}" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" />
+                <TextBlock x:Name="DriveName" DockPanel.Dock="Left" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="180" />
+                <TextBlock x:Name="DriveSays" DockPanel.Dock="Left" Margin="14,0,14,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+                <!-- what is used, what the run freed, and what was free before -->
+                <Grid Height="7" MaxWidth="260" HorizontalAlignment="Stretch">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="Used" />
+                        <ColumnDefinition x:Name="Won" />
+                        <ColumnDefinition x:Name="Free" />
+                    </Grid.ColumnDefinitions>
+                    <Border Background="{DynamicResource Text2}" />
+                    <Border Grid.Column="1" Background="{DynamicResource SuccessFill}" />
+                    <Border Grid.Column="2" Background="{DynamicResource Track}" />
+                </Grid>
+            </DockPanel>
+            <DockPanel x:Name="Notice" Margin="0,0,0,12">
+                <Path DockPanel.Dock="Left" Data="{DynamicResource IcInfo}" Fill="{DynamicResource Text2}" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Top" Margin="0,2,0,0" />
+                <TextBlock x:Name="Says" TextWrapping="Wrap" Margin="10,0,0,0" />
+            </DockPanel>
+            <c:OneLine x:Name="Charts">
+                <Button x:Name="Refresh" Content="{ui:Tr 'Refresh the charts'}" Click="Refresh_Click" />
+                <TextBlock c:OneLine.Drop="1" Text="{ui:Tr 'The charts still show the old sizes.'}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+            </c:OneLine>
+        </StackPanel>
+    </DockPanel>
+</UserControl>

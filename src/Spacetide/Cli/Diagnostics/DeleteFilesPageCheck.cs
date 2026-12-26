@@ -14,12 +14,24 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Spacetide.UI;
+using Spacetide.UI.Controls;
 using Spacetide.UI.Views;
 
 namespace Spacetide.Cli
 {
     internal static class DeleteFilesPageCheck
     {
+        sealed class LongResult : Core.IPickedItem
+        {
+            public string Path { get; set; }
+            public string Name => System.IO.Path.GetFileName(Path);
+            public bool IsFolder => false;
+            public long Bytes => 4096;
+            public long FileCount => 1;
+            public long Modified => 0;
+            public string Contents => null;
+        }
+
         static IEnumerable<T> Children<T>(DependencyObject parent) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
@@ -49,14 +61,45 @@ namespace Spacetide.Cli
             return true;
         }
 
-        static CheckBox Option(Window window, string label) => Children<CheckBox>(window).SingleOrDefault(b => Equals(b.Content, label));
-
-        // As a click would: the box changes, then its handler acts.
-        static void Set(CheckBox box, bool on)
+        // Rename: what the folders among the items to add give, as the drop-down for all of them has it, or that of the only one.
+        // As a click would: it opens, the choice changes, then its handler acts.
+        static T Choice<T>(Window window, string label, Func<MenuItem, T> act)
         {
-            if (box.IsChecked == on) return;
-            box.IsChecked = on;
-            box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            var asks = Children<Button>(window).Where(b => b.IsVisible).ToArray();
+            var button = Array.Find(asks, b => b.Name == "ForAll") ?? Array.Find(asks, b => Equals(b.Tag, "choose"));
+            if (button == null) return default;
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var menu = button.ContextMenu;
+            try { return menu.Items.OfType<MenuItem>().SingleOrDefault(item => Equals(item.Header, label)) is MenuItem choice ? act(choice) : default; }
+            finally { menu.IsOpen = false; }
+        }
+
+        static bool? Chose(Window window, string label) => Choice<bool?>(window, label, item => item.IsChecked);
+
+        static void Choose(Window window, string label, bool on) => Choice(window, label, item =>
+        {
+            if (item.IsChecked == on) return true;
+            item.IsChecked = on;
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            return true;
+        });
+
+        // A path typed in the picker's search box is added with Enter.
+        internal static void TypePath(Window picker, string text)
+        {
+            var box = Children<UI.Controls.SearchBox>(picker).Single();
+            box.Text = text;
+            box.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(picker), 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        }
+
+        // A whole path typed in the filter of the window for locations is ticked with Enter; then its button takes it.
+        static async Task ChooseTyped(Window chooser, string path)
+        {
+            TypePath(chooser, path);
+            var use = Children<Button>(chooser).Single(b => Equals(b.Content, "Use locations"));
+            for (int i = 0; i < 250 && !(use.IsEnabled && Children<UI.Controls.SearchBox>(chooser).Single().Text == ""); i++) await Task.Delay(20);
+            use.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
         static int Chosen(Window window)
@@ -66,6 +109,9 @@ namespace Spacetide.Cli
         }
 
         static Button AddButton(Window window) => Children<Button>(window).Single(b => ReferenceEquals(b.Style, V.StyleOf("Primary")));
+
+        // Add stands in the row under the title, which the window makes for each page.
+        static Button AddOf(IPageBar page) => (Button)page.Bar.Start;
 
         static async Task Counted(Button add)
         {
@@ -88,7 +134,7 @@ namespace Spacetide.Cli
             for (int i = 0; i < 250 && !Equals(scan.Content, "Scan now"); i++) await Task.Delay(20);
             // Until a scan is asked for the open folder is listed from the disk, and nothing below it is read.
             check(scan.IsVisible && scan.IsEnabled && Equals(scan.Content, "Scan now") &&
-                Children<TextBlock>(window).Any(t => t.IsVisible && t.Text.StartsWith("Choose Scan now to search ")),
+                Children<TextBlock>(window).Any(t => t.IsVisible && t.Text.StartsWith("Choose Scan now to see folder sizes in ")),
                 "opening Add with an uncached location waits for a scan request");
             scan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for (int i = 0; i < 500 && !Equals(scan.Content, "Refresh scan"); i++) await Task.Delay(20);
@@ -97,7 +143,12 @@ namespace Spacetide.Cli
         internal static async Task Run(MainWindow main, string output)
         {
             var report = new List<string>();
-            void Check(bool ok, string what) => report.Add((ok ? "PASS " : "FAIL ") + what);
+            // (written as it goes: a check that breaks off says how far it came)
+            void Check(bool ok, string what)
+            {
+                report.Add((ok ? "PASS " : "FAIL ") + what);
+                File.WriteAllLines(output + ".delete.txt", report);
+            }
             bool AboveList(FrameworkElement control, FrameworkElement list, FrameworkElement pane) =>
                 control.IsVisible && list.IsVisible &&
                 control.TranslatePoint(new Point(0, control.ActualHeight), pane).Y <= list.TranslatePoint(new Point(), pane).Y;
@@ -108,12 +159,15 @@ namespace Spacetide.Cli
                 Check(issues.Count == 0, name + " text alignment");
                 report.AddRange(issues);
             }
-            bool PressEnter(FrameworkElement focus)
+            async Task<bool> PressEnter(FrameworkElement focus)
             {
+                // the window asks the real keyboard for Shift and Ctrl, and somebody may be typing at this PC meanwhile
+                for (int i = 0; i < 500 && Keyboard.Modifiers != ModifierKeys.None; i++) await Task.Delay(20);
                 focus.Focus();
                 var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(main), 0, Key.Enter)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-                main.RaiseEvent(key);
+                (Keyboard.FocusedElement as UIElement ?? main).RaiseEvent(key);   // (the window sees it first, then what has the keyboard)
+                if (!key.Handled) report.Add($"     Enter was not taken: keys held {Keyboard.Modifiers}, focus on {Keyboard.FocusedElement?.GetType().Name ?? "nothing"}, page covered {main.BusyOverlay.IsVisible}");
                 return key.Handled;
             }
 
@@ -162,7 +216,7 @@ namespace Spacetide.Cli
                     try
                     {
                         editor.UpdateLayout();
-                        var card = Children<Border>(editor).Single(b => ReferenceEquals(b.Style, V.StyleOf("Card")));
+                        var card = Children<LayoutBorder>(editor).First();
                         double height = card.ActualHeight;
                         var match = Children<UI.Controls.Picker>(editor).SingleOrDefault(p => p.Caption == "Match");
                         if (minimumOnly) Check(match == null, "Duplicates edits a minimum with no comparison selector");
@@ -211,29 +265,27 @@ namespace Spacetide.Cli
             foreach (var file in files) File.WriteAllBytes(file, new byte[171]);
             var pane = main.GetView<DeleteFilesView>("delete");
             main.UpdateLayout();
-            Check(main.PageLocation.Content == null && !main.PaneHeader.IsVisible && !main.BackBtn.IsVisible &&
-                !main.UpBtn.IsVisible && !main.RefreshBtn.IsVisible, "the deletion tool omits all shared browse controls");
+            Check(main.PageLocation.Content == null && !main.ScopeBand.IsVisible && main.BackBtn.IsVisible && main.RefreshBtn.IsVisible,
+                "the deletion tool has no location of its own, and Back and Refresh where every page has them");
             Check(Equals(main.NavDelete.Content, "Delete") && pane.EmptyPreview.Visibility == Visibility.Visible &&
-                pane.ListTools.IsVisible && !pane.QueueTools.IsVisible && !Children<UI.Controls.LocationButton>(pane).Any() &&
-                Children<Button>(pane.ListTools).Single(b => Equals(b.Content, "Add files or folders…")).IsEnabled &&
-                AboveList(pane.ListTools, pane.EmptyPreview, pane),
+                pane.ListTools.IsVisible && !pane.SizeFilter.IsVisible && !Children<UI.Controls.LocationButton>(pane).Any() &&
+                Children<Button>(main).Single(b => b.IsVisible && Equals(b.Content, "Add files or folders…")).IsEnabled &&
+                AboveList(AddOf(pane), pane.EmptyPreview, main),
                 "Delete offers one Add action above the empty queue and no redundant location step");
             await pane.AddPaths(files);
             main.UpdateLayout();
-            Check(pane.QueueTools.IsVisible && pane.Filter.IsEnabled && pane.SizeFilter.IsEnabled &&
-                AboveList(pane.QueueTools, pane.Files, pane), "queue filters appear above the populated list");
+            Check(pane.Filter.IsVisible && pane.Filter.IsEnabled && pane.SizeFilter.IsEnabled &&
+                AboveList(pane.Filter, pane.Files, main) && AboveList(pane.SizeFilter, pane.Files, main), "queue filters appear above the populated list");
             pane.SizeFilter.SetCustomForTest(UI.Controls.SizePicker.Comparison.AtLeast, "1");
             main.UpdateLayout();
-            if (pane.QueueTools.ActualWidth >= 1000)
-                Check(pane.QueueTools.ActualHeight <= pane.Filter.ActualHeight + pane.Filter.Margin.Top + pane.Filter.Margin.Bottom + 1,
-                    "the default custom size filter fits on one toolbar row");
+            Check(pane.SizeFilter.TranslatePoint(new Point(0, pane.SizeFilter.ActualHeight), pane.ListTools).Y <= pane.ListTools.ActualHeight + 1 &&
+                pane.SizeFilter.TranslatePoint(new Point(), pane.ListTools).Y >= -1, "the default custom size filter fits in the one line over the list");
             await Task.Delay(250); // Capture the page after its navigation animation.
             await main.Capture(output + ".custom-size.png");
             pane.SizeFilter.SetCustomForTest(UI.Controls.SizePicker.Comparison.Between, "1", "10");
             main.UpdateLayout();
-            if (pane.QueueTools.ActualWidth >= 1000)
-                Check(pane.QueueTools.ActualHeight <= pane.Filter.ActualHeight + pane.Filter.Margin.Top + pane.Filter.Margin.Bottom + 1,
-                    "both ends of the custom size range fit on one toolbar row");
+            Check(pane.SizeFilter.TranslatePoint(new Point(0, pane.SizeFilter.ActualHeight), pane.ListTools).Y <= pane.ListTools.ActualHeight + 1 &&
+                pane.SizeFilter.TranslatePoint(new Point(), pane.ListTools).Y >= -1, "both ends of the custom size range fit in the one line over the list");
             await main.Capture(output + ".size-range.png");
             pane.SizeFilter.SetPresetForTest(0);
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -246,46 +298,50 @@ namespace Spacetide.Cli
             File.WriteAllBytes(outsider, new byte[999]);
             string unlisted = Path.Combine(folder, "unlisted.tmp");
             File.WriteAllBytes(unlisted, new byte[171]);
-            var tempPreview = new Core.Cleanup.CleanupItem { Title = "Temp selection check", Folders = { folder } };
-            var checkTemp = main.Dispatcher.InvokeAsync(async () =>
+            var temp = new CleanRow(new Core.Cleanup.CleanupItem { Title = "Temp selection check", Folders = { folder } });
+            var inside = new CleanupFolders();
+            var preview = new Window { Content = inside, Owner = main, Width = 620, Height = 420, ShowActivated = false, ShowInTaskbar = false, Background = V.Res("Bg") };
+            preview.SourceInitialized += (s, e) => MainWindow.KeepInactive(preview);   // (a click on a row asks for the keyboard)
+            preview.Show();
+            bool sample = CleanupView.NothingRunningForScreenshots;
+            CleanupView.NothingRunningForScreenshots = false;   // (these files are on the disk, not in the made-up scan)
+            try
             {
-                var preview = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title == "Preview files by size");
-                if (preview == null) { Check(false, "the Temp preview opens"); return; }
-                try
-                {
-                    var list = Children<ListView>(preview).Single();
-                    for (int i = 0; i < 100 && list.Items.Count != 4; i++) await Task.Delay(20);
-                    preview.UpdateLayout();
-                    var review = Children<Button>(preview).Single(b => Equals(b.Content, "Review selection…"));
-                    var browse = Children<Button>(list).Where(b => Equals(b.Content, "Open") && b.IsVisible).ToArray();
-                    Check(list.Items.Count == 4 && list.SelectionMode == SelectionMode.Extended && !review.IsVisible && browse.Length == 2,
-                        "Temp starts unselected and offers folder browsing without selecting files");
-                    if (browse.Length != 2) return;
-                    browse[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    for (int i = 0; i < 100 && list.Items.Count != 1; i++) await Task.Delay(20);
-                    Check(list.Items.Count == 1 && !review.IsVisible, "opening a Temp folder leaves it out of the cleanup scope");
-                    Children<Button>(preview).Single(b => Equals(b.Content, "Up one level")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    for (int i = 0; i < 100 && list.Items.Count != 4; i++) await Task.Delay(20);
-                    if (list.Items.Count != 4) return;
-                    list.SelectAll();
-                    Check(review.IsVisible && Children<TextBlock>(preview).Any(t => t.Text.StartsWith("3 files selected", StringComparison.Ordinal)),
-                        "selecting a range of Temp results includes only files inside selected folders");
-                    list.UnselectAll();
-                    Check(!review.IsVisible, "clearing the Temp selection hides its review action");
-                    CheckAlignment(preview, "Temp preview");
-                }
-                finally { preview.Close(); }
-            }).Task.Unwrap();
-            CleanupPreviewDialog.Show(main, tempPreview);
-            await checkTemp;
+                inside.Show(temp, readOnly: false, alone: true);
+                var list = inside.Files;
+                for (int i = 0; i < 100 && list.Items.Count != 4; i++) await Task.Delay(20);
+                preview.UpdateLayout();
+                var boxes = Children<CheckBox>(list).Where(box => box.IsVisible).ToArray();
+                Check(list.Items.Count == 4 && list.SelectionMode == SelectionMode.Extended && boxes.Length == 4 && boxes.Count(box => box.IsEnabled) == 2 && boxes.All(box => box.IsChecked == false),
+                    "Temp starts unmarked: a box for each folder, and a file goes with its folder");
+                list.SelectedIndex = 0;   // (without the keyboard the click itself does not pick it)
+                MainWindow.ClickRow((ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(0));
+                preview.UpdateLayout();
+                bool opened = list.Items.Count == 5;
+                MainWindow.ClickRow((ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(0));
+                preview.UpdateLayout();
+                Check(opened && list.Items.Count == 4, "a click on a Temp folder opens it, and the next one closes it");
+                MainWindow.ClickRow((ListViewItem)list.ItemContainerGenerator.ContainerFromIndex(0), 2);
+                preview.UpdateLayout();
+                Check(list.Items.Count == 5 && temp.Picked.Files == 0 && !temp.Wanted, "opening a Temp folder leaves it out of the cleanup scope");
+                list.SelectAll();
+                boxes = Children<CheckBox>(list).Where(box => box.IsVisible && box.IsEnabled).ToArray();
+                boxes[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Check(temp.Wanted && temp.Picked.Files == 3 && inside.Says.Text.Contains(" marked, "), "one box of a selected range marks only the files inside its folders");
+                boxes[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Check(!temp.Wanted && temp.Picked.Files == 0, "the same box takes the marks off again");
+                CheckAlignment(preview, "Temp folders");
+            }
+            finally
+            {
+                CleanupView.NothingRunningForScreenshots = sample;
+                preview.Close();
+            }
             var tree = await Task.Run(() => Core.Scanning.ScanEngine.Scan(new Core.Scanning.ScanOptions
-                { Path = folder, LimitToFolder = true, Method = Core.Scanning.ScanMethod.Enumerate },
+                { Path = folder, Method = Core.Scanning.ScanMethod.Enumerate },
                 new Core.Scanning.ScanProgress(), System.Threading.CancellationToken.None));
             state.SetTree(tree);
             state.OpenExploreLocation(tree.FindByPath(other));
-
-            int oldPageSize = Settings.Current.PageSize(PagedList.FilePicker);
-            Settings.Current.SetPageSize(PagedList.FilePicker, 2);
 
             async Task ChooseSource(Window dialog, FrameworkElement tool, string path)
             {
@@ -300,15 +356,14 @@ namespace Spacetide.Cli
                     for (int i = 0; i < 250 && chooser == null; i++)
                     {
                         await Task.Delay(20);
-                        chooser = dialog.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title == "Choose search locations");
+                        chooser = dialog.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title == "Choose locations");
                     }
                     Check(chooser != null, (tool == pane ? "Delete" : "Rename") + " opens the shared location chooser");
                     if (chooser == null) return;
                     try
                     {
                         Children<Button>(chooser).Single(b => Equals(b.Content, "Clear")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Children<TextBox>(chooser).Single().Text = path;
-                        Children<Button>(chooser).Single(b => Equals(b.Content, "Use locations")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await ChooseTyped(chooser, path);
                         for (int i = 0; i < 150 && chooser.IsVisible; i++) await Task.Delay(20);
                     }
                     finally { if (chooser.IsVisible) chooser.Close(); }
@@ -327,7 +382,7 @@ namespace Spacetide.Cli
                 main.UpdateLayout();
                 await main.Dispatcher.InvokeAsync(tool.UpdateLayout, DispatcherPriority.ApplicationIdle);
                 Check(!Children<UI.Controls.LocationButton>(tool).Any() &&
-                    Children<Button>(tool).Count(b => Equals(b.Content, "Add files or folders…") && b.IsVisible && b.IsEnabled) == 1,
+                    Children<Button>(main).Count(b => Equals(b.Content, "Add files or folders…") && b.IsVisible && b.IsEnabled) == 1,
                     "the tool needs only one Add action");
                 var answer = main.Dispatcher.InvokeAsync(async () =>
                 {
@@ -337,19 +392,26 @@ namespace Spacetide.Cli
                     {
                         var list = Children<ListView>(dialog).Single();
                         var location = Children<UI.Controls.LocationButton>(dialog).Single();
+                        Check(Equals(location.Content, "Choose locations…"), "Add names the location picker beside the path");
                         CheckCloseButton(dialog);
+                        for (int i = 0; i < 150 && list.Items.Count == 0; i++) await Task.Delay(20);
+                        Check(Children<GridViewColumnHeader>(list).Any(h => h.Content is string text && text.StartsWith("Size")) &&
+                            !Children<GridViewColumnHeader>(list).Any(h => h.Content is string text && text.StartsWith("On disk")), "the picker's sizes are the measure chosen in Explore");
+                        // it opens on the drives, whatever Explore shows; a folder chosen there uses the scan already made
+                        Check((string.IsNullOrEmpty(location.Target) || UI.Controls.LocationButton.CoversThisPc(location.Target)) && state.Tree == tree,
+                            "Add opens at This PC, without a location prompt or another read");
+                        await ChooseSource(dialog, tool, subfolder ? other : folder);
+                        for (int i = 0; i < 150 && !Children<TextBlock>(dialog).Any(t => t.Text.StartsWith("Using scan from ")); i++) await Task.Delay(20);
                         Check(location.Target == (subfolder ? other : folder) && state.Tree == tree &&
                             Children<TextBlock>(dialog).Any(t => t.Text.StartsWith("Using scan from ")),
-                            "Add opens the current scan without a location prompt or another read");
-                        var filters = Children<UI.Controls.ToggleSwitch>(dialog).Single();
-                        Check(!Children<UI.Controls.SizePicker>(dialog).Single().IsVisible, "Search starts with optional filters closed");
-                        filters.IsChecked = true;
-                        dialog.UpdateLayout();
+                            "a folder chosen there uses the scan already made");
                         var show = Children<UI.Controls.Picker>(dialog).Single(picker => picker.Caption == "Show");
+                        Check(show.IsVisible && Children<UI.Controls.SizePicker>(dialog).Single().IsVisible, "the kind and the size to look for stand beside the search");
                         if (deletion) Check(show.Choices.Any(choice => Equals(choice.Content, "Folders")), "Delete finder can search folders");
                         show.Choices.Single(choice => Equals(choice.Content, "Files")).IsChecked = true;
-                        for (int i = 0; i < 150 && list.Items.Count == 0; i++) await Task.Delay(20);
-                        Check(list.Items.Count == (subfolder ? 1 : 2), "the source picker limits candidates to this folder and the configured page size");
+                        int candidates = subfolder ? 1 : 5;
+                        for (int i = 0; i < 150 && list.Items.Count != candidates; i++) await Task.Delay(20);
+                        Check(list.Items.Count == candidates, "the source picker lists every file of this folder, and of no other");
                         if (subfolder)
                         {
                             var source = Children<UI.Controls.LocationButton>(dialog).Single();
@@ -361,22 +423,21 @@ namespace Spacetide.Cli
                                     for (int i = 0; i < 500 && chooser == null; i++)
                                     {
                                         await Task.Delay(20);
-                                        chooser = dialog.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.Title == "Choose search locations");
+                                        chooser = dialog.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.Title == "Choose locations");
                                     }
                                     if (chooser == null) { Check(false, "location button opens the shared chooser"); return; }
                                     try
                                     {
                                         CheckAlignment(chooser, "Location chooser");
                                         CheckCloseButton(chooser);
-                                        var folders = Children<StackPanel>(chooser).Where(row => row.IsVisible && row.ToolTip is string path &&
-                                            Children<TextBlock>(row).Any(t => t.Text == Path.GetFileName(path)) &&
-                                            Children<TextBlock>(row).Any(t => t.Text == Path.GetDirectoryName(path)));
-                                        Check(folders.Select(row => (string)row.ToolTip).OrderBy(p => p)
-                                            .SequenceEqual((apply ? new[] { other } : new[] { other, samples }).OrderBy(p => p)),
+                                        var chosen = Children<ListView>(chooser).Single(l => AutomationProperties.GetName(l) == "Chosen and recent folders");
+                                        string[] folders = chosen.Items.Cast<Places.Spot>().Where(spot => spot.Marked == true).Select(spot => spot.Path).ToArray();
+                                        bool Shows(string text) => Children<TextBlock>(chosen).Any(t => t.IsVisible && t.Text == text);
+                                        Check(folders.OrderBy(p => p).SequenceEqual((apply ? new[] { other } : new[] { other, samples }).OrderBy(p => p)) &&
+                                            folders.All(path => Shows(Path.GetFileName(path)) && Children<UI.Controls.PathText>(chosen).Any(where => where.IsVisible && where.Path == Path.GetDirectoryName(path))),
                                             "shared chooser restores the current folder selection");
                                         if (!apply) { DismissFromBackdrop(chooser, "Location chooser"); return; }
-                                        Children<TextBox>(chooser).Single().Text = samples;
-                                        Children<Button>(chooser).Single(b => Equals(b.Content, "Use locations")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                        await ChooseTyped(chooser, samples);
                                         for (int i = 0; i < 150 && chooser.IsVisible; i++) await Task.Delay(20);
                                     }
                                     finally { if (chooser.IsVisible) chooser.Close(); }
@@ -385,7 +446,7 @@ namespace Spacetide.Cli
                                 await edit;
                             }
                             await Choose(true);
-                            for (int i = 0; i < 150 && list.Items.Count != 2; i++) await Task.Delay(20);
+                            for (int i = 0; i < 150 && list.Items.Count != 3; i++) await Task.Delay(20);
                             string summary = source.ToolTip as string;
                             Check(summary != null && summary.Contains(other) && summary.Contains(samples) &&
                                 Children<TextBlock>(dialog).Any(t => t.Text == "3 matching files"), "two chosen folders exclude the unselected file");
@@ -399,47 +460,37 @@ namespace Spacetide.Cli
                             string[] Names()
                             {
                                 dialog.UpdateLayout();
-                                return Children<TextBlock>(list).Select(text => text.Text).Where(name => name.EndsWith(".tmp")).ToArray();
+                                return Children<TextBlock>(list).Select(TextAlignCheck.Words).Where(name => name.EndsWith(".tmp")).ToArray();
                             }
                             var bySize = Children<UI.Controls.SizePicker>(dialog).Single();
                             bySize.SetCustomForTest(UI.Controls.SizePicker.Comparison.AtMost, "171");
                             for (int i = 0; i < 150 && !Children<TextBlock>(dialog).Any(t => t.Text == "4 matching files"); i++) await Task.Delay(20);
-                            Check(Children<TextBlock>(dialog).Any(t => t.Text == "4 matching files") && Names().Length == 2,
-                                "the size limit counts all matches before choosing a page");
+                            Check(Children<TextBlock>(dialog).Any(t => t.Text == "4 matching files") && Names().Length == 4,
+                                "the size limit counts and lists all matches");
                             bySize.ClearFilter();
-                            for (int i = 0; i < 150 && list.Items.Count != 2; i++) await Task.Delay(20);
-                            var first = Names();
-                            var pager = Children<UI.Controls.ResultPager>(dialog).Single();
-                            // The pages belong to the list and sit under it. Add acts on the items to add, at the window's lower right.
+                            for (int i = 0; i < 150 && list.Items.Count != 5; i++) await Task.Delay(20);
+                            var every = Names();
+                            // Add acts on the items to add, at the window's lower right.
                             var primary = AddButton(dialog);
-                            var footer = (Grid)primary.Parent;
+                            var footer = (FrameworkElement)primary.Parent;
                             Check(primary.IsVisible && !primary.IsEnabled && Equals(primary.Content, "Add items") &&
                                 Math.Abs(primary.TranslatePoint(new Point(primary.ActualWidth, 0), footer).X - footer.ActualWidth) < 2 &&
-                                pager.TranslatePoint(new Point(), list).Y >= list.ActualHeight &&
-                                pager.TranslatePoint(new Point(pager.ActualWidth, 0), list).X <= list.ActualWidth + 1 &&
-                                pager.TranslatePoint(new Point(0, pager.ActualHeight), primary).Y <= -7,
-                                "paging stays under the list and clear of the Add action at the right edge");
-                            var next = Children<Button>(pager).First(b => Equals(b.Content, "Next"));
-                            var back = Children<Button>(pager).First(b => Equals(b.Content, "Previous"));
-                            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            var second = Names();
-                            Check(pager.IsEnabled && second.Length == 2 && !first.Intersect(second).Any(), "Next immediately shows the second page");
+                                primary.TranslatePoint(new Point(), list).Y >= list.ActualHeight + 7,
+                                "the Add action is at the right edge, clear of the list over it");
+                            Check(every.Length == 5 && every.Distinct().Count() == 5,
+                                "all five source names stand in one list, each once, ties too");
                             bool FirstMarked() => list.Items.Count > 0 && MarkOf(list, list.Items[0])?.IsChecked == true;
-                            bool marked = Tick(list, list.Items[0]);
-                            var shown = list.ItemsSource;
-                            next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            Check(marked && ReferenceEquals(shown, list.ItemsSource) && FirstMarked() && pager.IsVisible && !pager.IsEnabled,
-                                "the current rows, their marks and the page range remain visible while Next loads");
-                            for (int i = 0; i < 150 && ReferenceEquals(shown, list.ItemsSource); i++) await Task.Delay(20);
-                            Check(first.Concat(second).Concat(Names()).Distinct().Count() == 5 && list.Items.Count == 1 && !next.IsEnabled,
-                                "all five source names appear across three pages, including ties and a partial last page");
+                            string first = RowName(list.Items[0]);
+                            Check(Tick(list, list.Items[0]) && FirstMarked(), "the first row can be marked");
+                            bySize.SetCustomForTest(UI.Controls.SizePicker.Comparison.Exactly, "999");
+                            for (int i = 0; i < 150 && list.Items.Count != 1; i++) await Task.Delay(20);
                             Check(!FirstMarked() && Chosen(dialog) == 1 && Equals(primary.Content, "Add 1 item"),
-                                "a mark stays among the items to add while another page is shown");
-                            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            Check(second.SequenceEqual(Names()) && FirstMarked(), "Previous restores the second source page and its mark");
+                                "a mark stays among the items to add while its row is filtered out");
+                            bySize.ClearFilter();
+                            for (int i = 0; i < 150 && list.Items.Count != 5; i++) await Task.Delay(20);
+                            Check(every.SequenceEqual(Names()) && RowName(list.Items[0]) == first && FirstMarked(), "without the filter the rows are back in their order, with the mark");
                             Tick(list, list.Items[0], false);
-                            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            Check(first.SequenceEqual(Names()) && Chosen(dialog) == 0, "Previous restores the first source page");
+                            Check(Chosen(dialog) == 0, "taking the mark off takes the item off the items to add");
                         }
                         var search = Children<UI.Controls.SearchBox>(dialog).Single();
                         search.Text = subfolder ? @"^outside\.tmp$" : @"^sample-\d\.tmp$";
@@ -465,17 +516,20 @@ namespace Spacetide.Cli
                             subfolder ? "999" : "170", "172");
                         for (int i = 0; i < 150 && list.Items.Count != (subfolder ? 1 : 2); i++) await Task.Delay(20);
                         Check(list.Items.Count == (subfolder ? 1 : 2), "candidate regex and logical size apply together");
-                        Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Mark every item on this page")
+                        Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Select all")
                             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Check(Chosen(dialog) == list.Items.Count, "the header check box marks the whole page");
+                        Check(Chosen(dialog) == list.Items.Count, "the header check box marks the whole list");
                         await Accept(dialog);
                     }
                     finally { if (dialog.IsVisible) dialog.Close(); }
                 }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-                Children<Button>(tool).First(b => b.IsVisible && Equals(b.Content, "Add files or folders…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Children<Button>(main).First(b => b.IsVisible && Equals(b.Content, "Add files or folders…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await answer;
             }
 
+            // The picker measures as Explore does. The sizes looked for here are exact bytes, so Explore shows logical sizes meanwhile.
+            var measure = state.Tree.Metric;
+            state.SetMetric(Core.SizeMetric.Logical);
             await Pick(pane, true);
             for (int i = 0; i < 150 && pane.Files.Items.Count == 0; i++) await Task.Delay(20);
             state.OpenExploreLocation(tree.Root);
@@ -486,8 +540,8 @@ namespace Spacetide.Cli
             Check(pane.Files.Items.Count == 4 && pane.MethodPicker.Choices[0].IsChecked == true,
                 "files explicitly added from two folders stay in one deduplicated list with Recycle Bin selected");
             main.UpdateLayout();
-            var rows = pane.Files.Items.Cast<Core.FileErasure.Target>().Where(row => files.Take(2).Contains(row.Path)).ToArray();
-            foreach (var row in rows) pane.Files.SelectedItems.Add(row);
+            var rows = pane.Files.Items.Cast<UI.Controls.QueueRow>().Where(row => files.Take(2).Contains(row.Path)).ToArray();
+            pane.Files.Pick(rows.Select(row => row.Place));
             var hit = (ListViewItem)pane.Files.ItemContainerGenerator.ContainerFromItem(rows[0]);
             var opening = (ContextMenuEventArgs)typeof(ContextMenuEventArgs).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
                 null, new[] { typeof(object), typeof(bool), typeof(double), typeof(double) }, null).Invoke(new object[] { hit, true, 4.0, 4.0 });
@@ -498,18 +552,17 @@ namespace Spacetide.Cli
             Check(!opening.Handled && remove != null && pane.Files.Items.Count == 2 && files.Take(2).All(File.Exists),
                 "the row menu takes selected files off the list and leaves them on disk");
             await pane.AddPaths(files.Take(2).ToArray());
-            pane.Files.SelectedIndex = 0;
+            pane.Files.PickOne(0);
             Check(Equals(pane.Review.Content, "Move 1 file to Recycle Bin…") && pane.Review.Style == pane.FindResource("Danger"),
-                "the red action names the selected file count and the actual operation");
-            pane.Files.UnselectAll();
-            int oldRenamePageSize = Settings.Current.PageSize(PagedList.Rename);
-            Settings.Current.SetPageSize(PagedList.Rename, 2);
+                "the red delete action names the selected file count and the Recycle Bin destination");
+            pane.Files.Pick(0, -1);
             main.ShowView("rename");
             var rename = main.GetView<RenameView>("rename");
             await Pick(rename, false);
             for (int i = 0; i < 150 && rename.List.Items.Count < 2; i++) await Task.Delay(20);
+            state.SetMetric(measure);
             state.OpenExploreLocation(tree.FindByPath(other));
-            Check(rename.List.Items.Count == 2 && !main.PaneHeader.IsVisible, "Rename keeps its own selected paths");
+            Check(rename.List.Items.Count == 2 && !main.ScopeBand.IsVisible, "Rename keeps its own selected paths");
             string renameFolder = Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                 "SpaceTide-rename-" + Guid.NewGuid().ToString("N"))).FullName;
             string renameFile = Path.Combine(renameFolder, "sample-keyboard.tmp");
@@ -522,56 +575,44 @@ namespace Spacetide.Cli
             rename.AddStep.ContextMenu.IsOpen = false;
             replace.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             rename.Take(renameFiles);
-            for (int i = 0; i < 150 && !Children<TextBox>(rename.RuleRows).Any(box => box.IsVisible); i++) await Task.Delay(20);
-            var rule = Children<TextBox>(rename.RuleRows).First(box => box.IsVisible);
-            CheckAlignment(rename.RuleRows, "Rename Replace rule");
+            for (int i = 0; i < 150 && !Children<TextBox>(rename.EditorFields).Any(box => box.IsVisible); i++) await Task.Delay(20);
+            var rule = Children<TextBox>(rename.EditorFields).First(box => box.IsVisible);
+            CheckAlignment(rename.EditorFields, "Rename Replace rule");
             rule.Text = "sample";
             for (int i = 0; i < 150 && !rename.RenameBtn.IsEnabled; i++) await Task.Delay(20);
-            var renameNext = rename.Pages.Children.OfType<Button>().Single(b => Equals(b.Content, "Next"));
-            var renamePrevious = rename.Pages.Children.OfType<Button>().Single(b => Equals(b.Content, "Previous"));
-            string RenameRange() => rename.Pages.Children.OfType<TextBlock>().Single().Text;
-            string RowTip() => rename.List.Items.Count == 0 ? "" : (string)rename.List.Items[0].GetType().GetProperty("Tip").GetValue(rename.List.Items[0]);
+            string RowTip(int place) => (string)rename.List.Items[place].GetType().GetProperty("Tip").GetValue(rename.List.Items[place]);
             // The two files picked first are under %TEMP%. Where that is inside AppData, as it is unless someone moved
             // it, Rename leaves them alone and offers the three in Documents. With TEMP anywhere else it offers all five.
-            string fullBatch = RenameView.Protect().Files(files[0]) == null ? "Rename 5 files" : "Rename 3 files";
-            Check(rename.List.Items.Count == 2 && RenameRange() == "1–2 of 5", "the Rename preview uses its configured page size");
-            renameNext.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(RenameRange() == "3–4 of 5" && RowTip().Contains("→ -keyboard.tmp"), "the next Rename page shows its actual rows and proposed names");
-            Check(rename.ExampleName.Text == "sample-keyboard.tmp", "the first item on the new page supplies the rule example");
+            string fullBatch = RenameView.Protect().Files(files[0]) == null ? "Rename 5 files…" : "Rename 3 files…";
+            Check(rename.List.Items.Count == 5 && RowTip(2).Contains("→ -keyboard.tmp"), "the Rename list has a row for every file, with its proposed name");
+            rename.List.SelectedIndex = 2;
+            Check(rename.ExampleName.Text == "sample-keyboard.tmp", "the chosen item supplies the rule example");
+            rename.List.UnselectAll();
             rule.Text = "paging";
-            Check(rename.ExampleName.Text == "sample-paging-1.tmp", "the example prefers an item that will change on this page");
+            Check(rename.ExampleName.Text == "sample-paging-1.tmp", "with nothing chosen the example prefers an item that will change");
             rule.Text = "sample";
-            rename.List.SelectedIndex = 1;
+            rename.List.SelectedIndex = 3;
             Check(rename.ExampleName.Text == "sample-paging-1.tmp" && Equals(rename.RenameBtn.Content, fullBatch),
                 "selecting a file changes the example and keeps the full batch (" + rename.RenameBtn.Content + ")");
             rule.Text = "keyboard";
             Check(rename.ExampleName.Text == "sample-paging-1.tmp", "editing keeps the selected example even when its name stays the same");
-            Check(RenameRange() == "3–4 of 5" && RowTip().Contains("→ sample-.tmp"), "editing a rule updates the open page in place");
+            Check(rename.List.SelectedIndex == 3 && RowTip(2).Contains("→ sample-.tmp"), "editing a rule updates the open rows in place");
             rule.Text = "sample";
-            renameNext.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(RenameRange() == "5–5 of 5" && rename.List.Items.Count == 1 && !renameNext.IsEnabled &&
-                Equals(rename.RenameBtn.Content, fullBatch), "the partial last page still offers to rename the full batch (" + rename.RenameBtn.Content + ")");
-            renamePrevious.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(RenameRange() == "3–4 of 5", "Previous returns to the prior Rename page");
             rename.NameFilter.Text = "paging";
-            for (int i = 0; i < 150 && rename.Pages.Visibility == Visibility.Visible; i++) await Task.Delay(20);
-            Check(rename.Pages.Visibility == Visibility.Collapsed && rename.List.Items.Count == 2 &&
-                Equals(rename.RenameBtn.Content, "Rename 2 files"), "filtering resets the page and limits the action to all matches");
+            for (int i = 0; i < 150 && !(rename.List.Items.Count == 2 && Equals(rename.RenameBtn.Content, "Rename 2 files…")); i++) await Task.Delay(20);
+            Check(rename.List.Items.Count == 2 && Equals(rename.RenameBtn.Content, "Rename 2 files…") && rename.RenameBtn.IsEnabled,
+                "filtering limits the list and the action to all matches");
             rename.NameFilter.Text = "not-a-listed-file";
             for (int i = 0; i < 150 && rename.List.Items.Count != 0; i++) await Task.Delay(20);
-            Check(rename.List.Items.Count == 0 && rename.ExampleName.Text == "No matching items" && !rename.RenameBtn.IsEnabled,
+            Check(rename.List.Items.Count == 0 && rename.NoneListed.Heading == "Nothing matches" && !rename.RenameBtn.IsEnabled,
                 "a filter with no matches clears the step results");
             rename.NameFilter.Text = "";
-            for (int i = 0; i < 150 && !rename.Pages.IsEnabled; i++) await Task.Delay(20);
-            Check(RenameRange() == "1–2 of 5", "clearing the filter returns to the first page");
-            CheckAlignment(rename, "Paged Rename preview");
+            for (int i = 0; i < 150 && !(rename.List.Items.Count == 5 && rename.RenameBtn.IsEnabled); i++) await Task.Delay(20);
+            Check(rename.List.Items.Count == 5 && Equals(rename.RenameBtn.Content, fullBatch), "clearing the filter lists and renames every item again");
+            CheckAlignment(rename, "Rename preview");
             main.UpdateLayout();
-            Check(AboveList(rename.List, rename.ClearBtn, rename) && AboveList(rename.List, rename.Pages, rename) &&
-                rename.ClearBtn.TranslatePoint(new Point(rename.ClearBtn.ActualWidth, 0), rename).X + 12 <= rename.Pages.TranslatePoint(new Point(), rename).X &&
-                Math.Abs(rename.List.ActualWidth - renameNext.TranslatePoint(new Point(renameNext.ActualWidth, 0), rename.List).X - 12) <= 2,
-                "Clear list stays separate from paging and Next is at the right edge below the Rename preview");
             Check(AboveList(rename.List, rename.RenameBtn, rename), "Rename sits below the preview");
-            Check(AboveList(rename.List, rename.Summary, rename), "the Rename summary sits below the preview rows");
+            Check(AboveList(rename.List, rename.Summary, rename) && AboveList(rename.List, rename.ClearBtn, rename), "the count and Clear list stand under the Rename list");
             bool renameReview = false;
             var cancelRename = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
             cancelRename.Tick += (s, e) =>
@@ -582,13 +623,12 @@ namespace Spacetide.Cli
                 Children<Button>(dialog).Single(b => b.IsCancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
             cancelRename.Start();
-            bool renameEnter = PressEnter(rule);
-            for (int i = 0; i < 150 && !rename.FileTools.IsEnabled; i++) await Task.Delay(20);
+            bool renameEnter = await PressEnter(rule);
+            for (int i = 0; i < 150 && !(renameReview && rename.NameFilter.IsEnabled); i++) await Task.Delay(20);   // (the page stays as it is while the review is made)
             cancelRename.Stop();
             Check(renameEnter && renameReview && File.Exists(renameFile), "Enter opens Rename's review and Cancel leaves the name in place");
             foreach (string path in renameFiles) File.Delete(path);
             Directory.Delete(renameFolder);
-            Settings.Current.SetPageSize(PagedList.Rename, oldRenamePageSize);
             main.ShowView("delete");
             Check(pane.Files.Items.Count == 4, "returning from Rename preserves the complete deletion list");
             pane.Filter.Text = @"^sample-\d\.tmp$";
@@ -606,10 +646,10 @@ namespace Spacetide.Cli
             await Task.Delay(250); // Capture the settled page after returning from Rename.
             pane.UpdateLayout();
             double listHeight = pane.Files.ActualHeight;
-            Check(AboveList(pane.Files, pane.ClearList, pane) && AboveList(pane.Files, pane.Review, pane) &&
+            Check(AboveList(pane.Files, pane.Review, pane) &&
                 AboveList(pane.Files, pane.MethodPicker, pane),
-                "Clear list, the method and the Delete review action sit below the queue");
-            Check(AboveList(pane.Files, pane.Status, pane), "the Delete result count sits below the queue rows");
+                "the method and the Delete review action sit below the queue");
+            Check(AboveList(pane.Files, pane.Status, pane) && AboveList(pane.Files, pane.ClearList, pane), "the count and Clear list stand under the queue");
             var actionOrigin = pane.Review.TranslatePoint(new Point(), pane);
             foreach (var choice in pane.MethodPicker.Choices)
             {
@@ -632,9 +672,8 @@ namespace Spacetide.Cli
                 "Passes uses the theme text color and random writes allow optional verification");
             await main.Capture(output + ".random.png", pane);
             pane.MethodPicker.Choices[(int)Core.FileErasure.Method.ThreePass].IsChecked = true;
-            Check(pane.RequiredVerify.IsVisible && pane.RequiredVerify.IsChecked == true && !pane.RequiredVerify.IsEnabled &&
-                pane.RequiredVerify.Opacity == 1 && !pane.Verify.IsVisible && !pane.PassOptions.IsVisible,
-                "three-pass verification is shown on at full contrast and cannot be switched off");
+            Check(pane.RequiredVerify.IsVisible && pane.RequiredVerify.Opacity == 1 && !pane.Verify.IsVisible && !pane.PassOptions.IsVisible,
+                "three-pass verification is said in words at full contrast, with nothing that looks as if it could be switched off");
             CheckAlignment(pane, "Populated delete page");
             Check(Equals(pane.Review.Content, "Overwrite and delete 2 files…"), "overwrite action names the filtered batch");
             await main.Capture(output + ".three-pass.png", pane);
@@ -642,41 +681,61 @@ namespace Spacetide.Cli
             Check(pane.Verify.IsVisible && pane.Verify.IsEnabled && pane.Verify.IsChecked == false,
                 "returning to optional verification restores the user's choice");
             pane.MethodPicker.Choices[(int)Core.FileErasure.Method.ThreePass].IsChecked = true;
-            async Task Answer(bool confirm, string action, Func<string, bool> matches, bool enter = false, string locked = null)
+            // What the result in the list's place says about an item that is still there.
+            string WhyNot(string path) => pane.Picked.Outcome?.Rows().Cast<UI.Controls.OutcomeRow>().FirstOrDefault(row => row.Path == path)?.Why;
+
+            // The question names what it is about: "Overwrite and delete 2 files?". Its answer says the same.
+            async Task Answer(bool confirm, string action, Func<string, bool> matches, bool enter = false, string locked = null, string takenOut = null)
             {
-                bool reviewed = false, reported = false;
+                bool Asks(string title) => action == "Move to Recycle Bin" ? title.StartsWith("Move ") && title.EndsWith(" to Recycle Bin?") :
+                    action == "Delete permanently" ? title.StartsWith("Delete ") && title.EndsWith(" permanently?") : title.StartsWith(action + " ") && title.EndsWith("?");
+                bool reviewed = false;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
                 timer.Tick += (s, e) =>
                 {
-                    var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title == action + "?");
+                    var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && Asks(w.Title));
                     if (dialog == null && reviewed)
                     {
-                        var failure = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible &&
-                            (w.Title.StartsWith("Recycled ") || w.Title.StartsWith("Deleted ") || w.Title == "Deletion interrupted"));
+                        var failure = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title == "Deletion interrupted");
                         if (failure != null)
                         {
-                            string message = string.Join(" ", Children<TextBlock>(failure).Select(t => t.Text));
-                            reported = locked != null && message.Contains(locked) && message.Contains("in use") && failure.Title.Contains("2 of 3");
-                            Check(reported, action + (reported ? " names the item in use and counts only successes" : " reported an execution error: " + message));
+                            Check(false, action + " reported an execution error: " + string.Join(" ", Children<TextBlock>(failure).Select(t => t.Text)));
                             timer.Stop();
                             failure.Close();
                         }
                     }
                     if (dialog == null) return;
-                    string body = string.Join(" ", Children<TextBlock>(dialog).Select(t => t.Text).Concat(Children<ListBox>(dialog).SelectMany(l => l.Items.Cast<string>())));
+                    string body = string.Join(" ", Children<TextBlock>(dialog).Select(t => t.Text).Concat(Children<ListBox>(dialog).SelectMany(l => l.Items.Cast<object>()
+                        .Select(item => item is ReviewTable.Row row ? row.Path + " " + row.Detail : item as string))));
                     reviewed = matches(body) && Children<Button>(dialog).Any(b => b.IsDefault && b.IsCancel);
                     Check(!pane.ClearList.IsEnabled && !pane.Files.IsEnabled, "queue actions are disabled during " + action + " review");
                     if (!confirm) DismissFromBackdrop(dialog, "Delete confirmation");
-                    else Children<Button>(dialog).First(b => Equals(b.Content, reviewed ? action : "Cancel"))
+                    else Children<Button>(dialog).First(b => Equals(b.Content, reviewed ? dialog.Title.TrimEnd('?') : "Cancel"))
                         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 };
                 timer.Start();
-                if (enter) Check(PressEnter(pane.Filter), "Enter opens Delete's review");
+                if (enter)
+                {
+                    await PressEnter(pane.Filter);
+                    for (int i = 0; i < 50 && !pane.Files.IsKeyboardFocusWithin; i++) await Task.Delay(20);
+                    Check(!reviewed && pane.Files.IsKeyboardFocusWithin && pane.Files.PickedCount == 0, "Enter in the names filter goes on to the list, and starts nothing");
+                    Check(await PressEnter((FrameworkElement)Keyboard.FocusedElement), "Enter in the list opens Delete's review");
+                }
                 else pane.Review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 for (int i = 0; i < 500 && !pane.ListTools.IsEnabled; i++) await Task.Delay(20);
                 timer.Stop();
                 Check(reviewed, action + " confirmation includes the reviewed paths and defaults to Cancel");
-                if (locked != null) Check(reported, action + " reported the locked file");
+                if (!confirm) return;
+                var outcome = pane.Picked.Outcome;
+                string stays = locked ?? takenOut;
+                var left = outcome?.Groups.Where(group => group.Trouble).SelectMany(group => group.Items).Select(item => item.Path);
+                Check(left != null && left.SequenceEqual(stays == null ? new string[0] : new[] { stays }), action + (stays == null ? " has nothing left over" : " names the one item left over") +
+                    (left == null ? ": no result" : string.Concat(left.Select(path => "; " + Path.GetFileName(path) + ": " + WhyNot(path)))));
+                Check(pane.Retry.IsVisible == (locked != null) && (locked == null || pane.Retry.Content is string retry && retry.StartsWith("Retry 1 ")),
+                    action + " offers to retry what failed, and neither what was taken out nor what was not chosen (" + (pane.Retry.IsVisible ? pane.Retry.Content : "no Retry") + ")");
+                if (locked != null)
+                    Check(WhyNot(locked)?.Contains("in use") == true && outcome.Title.Contains("2 files") && outcome.Problem.StartsWith("1 not "),
+                        action + " says that the item is in use and counts only successes (" + outcome.Title + ", " + outcome.Problem + ", " + WhyNot(locked) + ")");
             }
             bool FileReview(string body) => files.Take(2).All(body.Contains) && !body.Contains(files[2]) &&
                 body.Contains("342") && body.Contains("3 full writes") && body.Contains("read back and verify");
@@ -689,7 +748,8 @@ namespace Spacetide.Cli
             Check(pane.Files.Items.Count == 1 && File.Exists(files[2]), "the size filter still applies after clearing the name");
             pane.SizeFilter.SetPresetForTest(0);
             pane.UpdateLayout();
-            Check(Children<TextBlock>(pane.Files).Any(t => t.Text == outsider), "each listed file renders its full path");
+            Check(Children<TextBlock>(pane.Files).Any(t => t.Text == Path.GetFileName(outsider)) && Children<PathText>(pane.Files).Any(t => t.Path == Path.GetDirectoryName(outsider)),
+                "each listed file shows its name and its folder");
             Check(pane.Files.Items.Count == 2 && File.Exists(outsider), "both hidden files remain in the queue and on disk");
             pane.Filter.Text = "no match";
             Check(pane.Files.Items.Count == 0 && pane.ClearList.IsEnabled, "Clear list stays available when all queued files are filtered out");
@@ -697,6 +757,52 @@ namespace Spacetide.Cli
             pane.Filter.Clear();
             Check(!pane.ClearList.IsEnabled && !pane.Review.IsEnabled && pane.Files.Items.Count == 0 && File.Exists(files[2]) && File.Exists(outsider),
                 "Clear list empties the whole queue and keeps the files on disk");
+
+            // 60,000 results with a reason at one of them are rows of two heights: still only those in sight are made
+            var sixty = Enumerable.Range(0, 60000).Select(i => (Core.IPickedItem)new LongResult { Path = Path.Combine(samples, i + ".tmp") }).ToArray();
+            // - after a short one too, whose rows were of two heights as well.
+            void Result(int count)
+            {
+                var result = new Outcome { Title = "Deleted" };
+                result.Groups.Add(new Outcome.Group("Deleted", $"{count:N0} files", "Deleted", "IcCheck", "Success", false, sixty.Take(count).ToArray(), item => item == sixty[3] ? "in use" : null, item => samples));
+                pane.Picked.ShowOutcome(result);
+            }
+            Result(6);
+            pane.Picked.Done.UpdateLayout();
+            pane.Picked.ShowOutcome(null);
+            Result(60000);
+            var results = pane.Picked.Done;
+            int Made()
+            {
+                int made = 0;
+                (results.ItemsSource as LazyRows<UI.Controls.OutcomeRow>)?.Each(row => made++);
+                return made;
+            }
+            results.UpdateLayout();
+            int atStart = Made();
+            results.ScrollIntoView(results.Items[results.Items.Count - 1]);
+            results.UpdateLayout();
+            bool atEnd = results.ItemContainerGenerator.ContainerFromIndex(results.Items.Count - 1) != null;
+            Check(atStart > 0 && atEnd && Made() < 1000, $"a long result makes the rows in sight only ({atStart} rows at its top, {Made()} after going to its end)");
+
+            // A group closed or opened down there: the list and the keyboard stay with its heading.
+            var parts = new Outcome { Title = "Deleted" };
+            foreach (var (name, first, count) in new[] { ("Not deleted", 0, 3), ("Deleted", 10, 3000), ("Skipped", 5000, 40) })
+                parts.Groups.Add(new Outcome.Group(name, $"{count:N0} files", name, "IcCheck", "Success", false, sixty.Skip(first).Take(count).ToArray(), item => null, item => samples));
+            pane.Picked.ShowOutcome(parts);
+            foreach (int group in new[] { 2, 2, 1, 1 })
+            {
+                int Heading() => Enumerable.Range(0, results.Items.Count).First(i => ((UI.Controls.OutcomeRow)results.Items[i]).Group == parts.Groups[group]);
+                V.GoTo(results, Heading());
+                bool open = parts.Groups[group].Open;
+                pane.Picked.FoldChosen();
+                results.UpdateLayout();
+                var row = results.ItemContainerGenerator.ContainerFromIndex(Heading()) as ListViewItem;
+                bool inSight = row != null && new Rect(results.RenderSize).Contains(row.TransformToAncestor(results).Transform(new Point(5, 5)));
+                Check(parts.Groups[group].Open != open && inSight && results.SelectedIndex == Heading() && row.IsKeyboardFocusWithin,
+                    $"\"{parts.Groups[group].Title}\" of a long result {(open ? "closes" : "opens")} under the keyboard, its heading in sight (in sight {inSight}, keyboard on {Keyboard.FocusedElement?.GetType().Name})");
+            }
+            pane.Picked.ShowOutcome(null);
 
             string nested = Directory.CreateDirectory(Path.Combine(samples, "Nested")).FullName;
             string topFile = Path.Combine(samples, "top.tmp"), nestedFile = Path.Combine(nested, "nested.tmp");
@@ -716,27 +822,38 @@ namespace Spacetide.Cli
             Check(pane.AllowDrop && drag.Handled && drag.Effects == DragDropEffects.Copy, "Delete accepts a File Explorer drag");
             pane.RaiseEvent(DragEvent(DragDrop.DropEvent));
             for (int i = 0; i < 150 && !pane.IsEnabled; i++) await Task.Delay(20);
-            var dropped = pane.Files.Items.Cast<Core.FileErasure.Target>().ToArray();
+            var dropped = pane.Listed.ToArray();
             Check(dropped.Length == 3 && dropped.Any(item => item.Path == samples && item.FileCount == 2 &&
                 item.SubfolderCount == 1 && item.Bytes == 9) && dropped.All(item => item.Path != nestedFile) && File.Exists(nestedFile),
                 "a mixed drop lists the whole folder with recursive counts and size as one item beside explicit files");
             if (dropped.Length == 3)
             {
-                pane.Files.SelectedIndex = 0;
-                var selected = pane.Files.SelectedItem;
+                // (the largest first from the start: the first click on Size turns that around)
+                pane.Files.PickOne(0);
+                string selected = ((UI.Controls.QueueRow)pane.Files.SelectedItem).Path;
                 pane.UpdateLayout();
+                long[] Sizes() => pane.Files.Items.Cast<UI.Controls.QueueRow>().Select(row => dropped.Single(item => item.Path == row.Path).Bytes).ToArray();
+                var before = Sizes();
                 Children<GridViewColumnHeader>(pane.Files).Single(header => header.Column == pane.SizeColumn)
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var sizes = pane.Files.Items.Cast<Core.FileErasure.Target>().Select(item => item.Bytes);
-                Check(ReferenceEquals(selected, pane.Files.SelectedItem) && sizes.SequenceEqual(sizes.OrderByDescending(size => size)),
-                    "Size sorts the mixed queue from largest to smallest and preserves the selection");
+                Check(before.SequenceEqual(before.OrderByDescending(size => size)) && Sizes().SequenceEqual(before.OrderBy(size => size)) &&
+                    ((UI.Controls.QueueRow)pane.Files.Items[pane.Files.PickedPlaces().Single()]).Path == selected,
+                    "the mixed queue starts with the largest, and Size turns the order around and preserves the selection");
             }
             await main.Capture(output + ".folder-queue.png", pane);
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+            string movie = Path.Combine(folder, "Movie.mp4");
+            try
+            {
+                using (var file = File.Create(movie)) file.SetLength(6 << 20);
+                await CheckMapColors(main, pane, folder, output, Check);
+            }
+            finally { File.Delete(movie); }
+
             // The next checks reuse an index of the scratch folder after the files above were replaced.
             var updated = await Task.Run(() => Core.Scanning.ScanEngine.Scan(new Core.Scanning.ScanOptions
-                { Path = folder, LimitToFolder = true, Method = Core.Scanning.ScanMethod.Enumerate },
+                { Path = folder, Method = Core.Scanning.ScanMethod.Enumerate },
                 new Core.Scanning.ScanProgress(), System.Threading.CancellationToken.None));
             state.SetTree(updated);
 
@@ -758,39 +875,45 @@ namespace Spacetide.Cli
                             await Task.Delay(20);
                         finder.UpdateLayout();
                         string label = deletion ? "Delete finder" : "Rename finder";
-                        var listed = Children<TextBlock>(list).FirstOrDefault(t => t.IsVisible && t.Text == "Already in list");
+                        string onPage = deletion ? "In Delete" : "In Rename";
+                        var listed = Children<TextBlock>(list).FirstOrDefault(t => t.IsVisible && t.Text == onPage);
                         var status = Children<GridViewColumnHeader>(list).FirstOrDefault(h => Equals(h.Content, "Status"));
                         var rows = Children<ListViewItem>(list).Where(row => row.IsVisible).ToArray();
                         Check(status != null && listed?.ToolTip is string note && note == listed.Text &&
                             listed.TranslatePoint(new Point(), status).X >= 0 &&
                             listed.TranslatePoint(new Point(listed.ActualWidth, 0), status).X <= status.ActualWidth,
-                            label + " shows Already in list in the Status column");
-                        Check(rows.Length == 3 && rows.All(row => Math.Abs(row.ActualHeight - rows[0].ActualHeight) < 0.5),
+                            label + " names the current list in the Status column");
+                        Check(listed != null && MarkOf(list, listed.DataContext) is { IsVisible: false, IsEnabled: false } &&
+                            Children<System.Windows.Shapes.Path>(list).Any(p => p.IsVisible && p.DataContext == listed.DataContext && Equals(p.ToolTip, onPage)) &&
+                            Children<PathText>(picker.Search.Listed).Any(p => p.IsVisible && p.Path == topFile),
+                            label + " shows the existing path and a checkmark in place of the disabled box");
+                        // (Delete says why under what it refuses, so that row is taller)
+                        var even = rows.Where(row => row.Content.GetType().GetProperty("Why").GetValue(row.Content) == null).ToArray();
+                        Check(rows.Length == 3 && even.Length == (deletion ? 2 : 3) && even.All(row => Math.Abs(row.ActualHeight - even[0].ActualHeight) < 0.5),
                             label + " has equal row heights with and without a status");
                         var icons = Children<UI.Controls.ItemIcon>(list).Where(p => p.IsVisible).ToList();
-                        var shields = icons.Where(p => AutomationProperties.GetName(p) == "Protected").ToList();
-                        var shield = shields.FirstOrDefault();
-                        Check(shield?.ToolTip is string hint && hint.Contains(deletion ? "can't delete" : "can't rename") &&
-                            hint == AutomationProperties.GetHelpText(shield),
-                            label + " shield exposes the reason before selection");
-                        if (shield != null && listed != null && list.Items.Count == 3)
+                        var said = Children<TextBlock>(list).Where(p => p.IsVisible && p.Text == (deletion ? "Can’t be deleted" : "Contents only")).ToList();
+                        var held = said.FirstOrDefault();
+                        Check(held?.ToolTip is string hint && hint.Contains(deletion ? "can't delete" : "can't rename"),
+                            label + " says why in the Status column, before anything is chosen");
+                        if (held != null && listed != null && list.Items.Count == 3)
                         {
                             var add = AddButton(finder);
-                            var all = Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Mark every item on this page");
-                            var child = list.Items.Cast<object>().Single(item => !ReferenceEquals(item, shield.DataContext) &&
+                            var all = Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Select all");
+                            var child = list.Items.Cast<object>().Single(item => !ReferenceEquals(item, held.DataContext) &&
                                 !ReferenceEquals(item, listed.DataContext));
                             Check(!Tick(list, listed.DataContext) && !add.IsEnabled && Chosen(finder) == 0, label + " skips an item already in the queue");
                             if (deletion)
-                                Check(!Tick(list, shield.DataContext) && !add.IsEnabled && Chosen(finder) == 0, label + " skips the protected item itself");
+                                Check(!Tick(list, held.DataContext) && !add.IsEnabled && Chosen(finder) == 0, label + " skips the protected item itself");
                             Check(Tick(list, child) && add.IsEnabled && Equals(add.Content, "Add 1 item") && Chosen(finder) == 1, "the eligible child can be added");
                             Tick(list, child, false);
                             // Delete leaves the protected folder out. Rename takes it for what is inside, which adds nothing until that is chosen.
                             all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            Check(list.SelectionMode == SelectionMode.Extended && MarkOf(list, child)?.IsChecked == true &&
+                            Check(list is UI.Controls.RangeList && MarkOf(list, child)?.IsChecked == true &&
                                 MarkOf(list, listed.DataContext)?.IsChecked == false && Chosen(finder) == (deletion ? 1 : 2) &&
                                 Equals(add.Content, "Add 1 item"), label + " marks only eligible rows from the header check box");
                             all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            Check(Chosen(finder) == 0 && !add.IsEnabled, label + " clears the page's marks from the header check box");
+                            Check(Chosen(finder) == 0 && !add.IsEnabled, label + " clears the marks from the header check box");
                             // Every match taken at once follows the rules of rows ticked one by one.
                             var every = Children<Button>(finder).Single(b => Equals(b.Content, "Add all matching"));
                             bool offered = every.IsVisible;
@@ -809,28 +932,24 @@ namespace Spacetide.Cli
                             Check(Chosen(finder) == 0 && MarkOf(list, child)?.IsChecked == false, label + " removes the results it took as one item");
                         }
                         var headers = Children<GridViewColumnHeader>(list).ToList();
-                        var name = headers.FirstOrDefault(h => Equals(h.Content, "Name"));
-                        var folderName = Children<TextBlock>(list).FirstOrDefault(t => t.IsVisible && t.Text == Path.GetFileName(samples));
-                        Check(name != null && headers.All(h => !Equals(h.Content, "Protected")) && icons.Count == rows.Length && shields.Count == 1 &&
-                            folderName != null && ReferenceEquals(folderName.DataContext, shield.DataContext) &&
-                            shield.Symbol.Shape == Visuals.Icon("ItemFolder") && MainWindow.DrawsShield(shield) &&
-                            icons.Count(MainWindow.DrawsShield) == 1 && Equals(shield.ProtectionReason, shield.ToolTip) &&
-                            shield.TranslatePoint(new Point(), name).X >= 0 &&
-                            shield.TranslatePoint(new Point(shield.ActualWidth, 0), folderName).X <= 0 &&
-                            shield.TranslatePoint(new Point(shield.ActualWidth, 0), name).X <= name.ActualWidth,
-                            label + " shows one icon per row and marks only the restricted folder's icon");
-                        if (!deletion && shield != null)
+                        var name = headers.FirstOrDefault(h => (h.Content as string)?.StartsWith("Name") == true);   // (with the sign of the order)
+                        var folderName = Children<TextBlock>(list).FirstOrDefault(t => t.IsVisible && TextAlignCheck.Words(t) == Path.GetFileName(samples));
+                        Check(name != null && headers.All(h => !Equals(h.Content, "Protected")) && icons.Count == rows.Length && said.Count == 1 &&
+                            folderName != null && ReferenceEquals(folderName.DataContext, held.DataContext) &&
+                            MainWindow.Area(held, status).Left >= 0 && MainWindow.Area(held, status).Right <= status.ActualWidth,
+                            label + " shows one icon per row and the reason at the restricted folder only");
+                        if (!deletion && held != null)
                         {
                             var add = AddButton(finder);
-                            var folderRow = (ListViewItem)list.ItemContainerGenerator.ContainerFromItem(shield.DataContext);
+                            var folderRow = (ListViewItem)list.ItemContainerGenerator.ContainerFromItem(held.DataContext);
                             Check(Children<Button>(folderRow).Where(b => b.IsVisible).All(b => Equals(b.ToolTip, "Open folder")),
                                 "a folder row carries no menu, only the arrow that opens it");
-                            Check(Tick(list, shield.DataContext) && Chosen(finder) == 1 && !add.IsEnabled &&
-                                Children<TextBlock>(finder).Any(t => t.IsVisible && t.Text.StartsWith("Renaming a folder changes only the folder’s own name.")) &&
+                            Check(Tick(list, held.DataContext) && Chosen(finder) == 1 && !add.IsEnabled &&
+                                Children<TextBlock>(finder).Any(t => t.IsVisible && t.Text == "The folder itself") &&
                                 Children<TextBlock>(finder).Any(t => t.IsVisible && t.Text.StartsWith("This folder can’t be renamed.")),
-                                "marking a protected folder says what a folder rename covers and adds nothing by itself");
-                            Set(Option(finder, "Files inside"), true);
-                            Set(Option(finder, "Include subfolders"), true);
+                                "marking a protected folder says what would be added from it, and why that is nothing");
+                            Choose(finder, "Files inside", true);
+                            Choose(finder, "Include subfolders", true);
                             await Counted(add);
                             var taken = picker.Search.Selected;
                             Check(add.IsEnabled && taken.Contains(updated.FindByPath(nestedFile)) && !taken.Contains(updated.FindByPath(samples)) &&
@@ -844,42 +963,77 @@ namespace Spacetide.Cli
                 picker.Show();
                 await answer;
             }
-            int finderPageSize = Settings.Current.PageSize(PagedList.FilePicker);
             Core.Safety.Protected.Add(samples);
             try
             {
-                var protectedRow = new TreeRow { Node = updated.FindByPath(samples) };
-                protectedRow.Refresh(updated);
-                Check(protectedRow.ProtectionReason?.Contains("protects") == true,
-                    "Explore shows a shield and reason for a protected folder");
-                Settings.Current.SetPageSize(PagedList.FilePicker, 3);
                 await CheckFinderProtection(deletion: true);
                 await CheckFinderProtection(deletion: false);
-                Settings.Current.SetPageSize(PagedList.FilePicker, 12);
                 await CheckRenameDrive(main, Check, output);
-                bool explained = false;
-                var dismiss = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
-                dismiss.Tick += (s, e) =>
-                {
-                    var skip = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible &&
-                        (w.Title.StartsWith("Skipped ") || w.Title == "Could not add this selection"));
-                    if (skip == null) return;
-                    explained = skip.Title == "Skipped 1 item" && Children<TextBlock>(skip).Any(t => t.Text.Contains(samples)) &&
-                        main.BusyOverlay.Content == null;
-                    skip.Close();
-                };
-                dismiss.Start();
-                try { await pane.AddSelection(updated, new[] { protectedRow.Node, updated.FindByPath(nestedFile) }); }
-                finally { dismiss.Stop(); }
-                Check(explained && pane.Files.Items.Cast<Core.FileErasure.Target>().Select(item => item.Path).SequenceEqual(new[] { nestedFile }),
+                await pane.AddSelection(updated, new[] { updated.FindByPath(samples), updated.FindByPath(nestedFile) });
+                main.UpdateLayout();
+                bool Explained(string text) => Children<TextBlock>(pane.Picked.Missing).Any(t => t.IsVisible && t.Text == text);
+                Check(Explained("1 item was left out") && Explained(Path.GetFileName(samples)) && Explained(Path.GetDirectoryName(samples)) && main.BusyOverlay.Content == null &&
+                    pane.Listed.Select(item => item.Path).SequenceEqual(new[] { nestedFile }),
                     "a mixed add names the protected path after review finishes and queues the eligible file");
                 pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
+            finally { Core.Safety.Protected.Remove(samples); }
+
+            pane.Map.ClickForTest(updated.FindByPath(topFile));
+            for (int i = 0; i < 200 && pane.Listed.Count() == 0; i++) await Task.Delay(20);
+            pane.Map.ClickForTest(updated.FindByPath(topFile));
+            pane.Map.ClickForTest(updated.FindByPath(samples));
+            await Task.Delay(200);
+            Check(pane.Map.IsVisible && pane.Listed.Select(item => item.Path).SequenceEqual(new[] { topFile }) && pane.Files.PickedCount == 1,
+                "a click on a file of the map adds it once, and a click on a folder only opens that folder");
+            pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            // Refresh cannot extend a selection to a different spelling, nor
+            // can a map click take a whole folder in place of a listed file.
+            string outer = Directory.CreateDirectory(Path.Combine(folder, "map outer")).FullName;
+            string innerMap = Directory.CreateDirectory(Path.Combine(outer, "map inner")).FullName;
+            string leaf = Path.Combine(innerMap, "small.tmp"), alias = Path.Combine(innerMap, "SMALL.tmp");
+            string sibling = Path.Combine(innerMap, "inside.tmp"), another = Path.Combine(outer, "outer.tmp");
+            try
+            {
+                File.WriteAllText(leaf, "1");
+                if (!File.Exists(alias)) File.WriteAllText(alias, "1");
+                File.WriteAllText(sibling, "2");
+                File.WriteAllText(another, "3");
+                pane.Picked.ResetFilters();
+                await pane.AddPaths(new[] { leaf, alias });
+                pane.Files.Pick(0, 0);
+                pane.Picked.Check(main);
+                for (int i = 0; i < 500 && pane.Picked.Locked; i++) await Task.Delay(20);
+                bool Only(string path) => pane.Files.PickedCount == 1 && pane.Picked.Batch<Core.FileErasure.Target>().Select(item => item.Path).SequenceEqual(new[] { path });
+                Check(!pane.Picked.Locked && pane.Picked.Total == 2 && Only(leaf),
+                    "Refresh keeps only the selected spelling of a name (" + pane.Files.PickedCount + " of " + pane.Picked.Total + ")");
+                Check(pane.Picked.Choose(alias) && Only(alias), "a map pick prefers the exact case of a listed name");
+                await pane.AddPaths(new[] { outer, innerMap });
+                Check(pane.Picked.Total == 4 && pane.Picked.Items[pane.Picked.ThereNumbers[0]].Path == outer &&
+                    pane.Picked.Choose(leaf) && Only(leaf), "a file clicked on the map is selected ahead of its listed parent folder");
+                Check(pane.Picked.Choose(sibling) && Only(innerMap), "where only its folders are listed, the closest one is selected");
+                pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                main.EndUndo();
+            }
             finally
             {
-                Settings.Current.SetPageSize(PagedList.FilePicker, finderPageSize);
-                Core.Safety.Protected.Remove(samples);
+                foreach (string path in new[] { leaf, alias, sibling, another }) if (File.Exists(path)) File.Delete(path);
+                Directory.Delete(innerMap);
+                Directory.Delete(outer);
             }
+
+            // The picker saw a file where there is now a folder and a folder where there
+            // is now a file. Neither may silently acquire the new meaning.
+            var expectedFile = Core.FileErasure.Review(nestedFile);
+            await pane.AddPaths(new[] { samples, topFile, nestedFile, nestedFile, Path.Combine(samples, "absent.tmp") }, new[] { topFile });
+            main.UpdateLayout();
+            var reviewedFiles = pane.Listed.ToArray();
+            Check(reviewedFiles.Length == 1 && reviewedFiles[0].Path == nestedFile && expectedFile.Same(reviewedFiles[0]) && expectedFile.OnDisk == reviewedFiles[0].OnDisk &&
+                Children<TextBlock>(pane.Picked.Missing).Any(t => t.IsVisible && t.Text == "3 items were left out"),
+                "Delete rejects both changes of kind and the missing path, keeping the reviewed file with its identity only once");
+            pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.EndUndo();
 
             await pane.AddPaths(new[] { outsider });
             byte[] ListBackground()
@@ -909,12 +1063,12 @@ namespace Spacetide.Cli
                     for (int i = 0; i < 100; i++)
                     {
                         card = main.BusyOverlay.Content as UI.Controls.BusyCard;
-                        if (card?.BusyDetail.Text.Contains("2 files") == true) break;
+                        if (card?.BusyValues.Text.Contains("2 files") == true) break;
                         await Task.Delay(25);
                     }
-                    Check(card != null && card.BusyProgress.IsIndeterminate && card.BusyDetail.Text.Contains("2 files") &&
-                        card.BusyDetail.Text.Contains("1 folder") && card.BusyDetail.Text.Contains(samples) &&
-                        Equals(card.BusyCancel.Content, "Stop review"), "Delete review shows live counts, its folder and Stop without guessing a percent");
+                    Check(card != null && card.BusyProgress.IsIndeterminate && card.BusyValues.Text.Contains("2 files") &&
+                        card.BusyValues.Text.Contains("1 folder") && card.BusyValues.Text.Contains(samples) && card.BusyText.Text == "Adding items to delete" &&
+                        Equals(card.BusyCancel.Content, "Stop"), "adding to Delete shows live counts, its folder and Stop without guessing a percent");
                     if (card == null) return;
                     if (cancel)
                     {
@@ -952,7 +1106,7 @@ namespace Spacetide.Cli
                     await review;
                     main.ShowView("delete");
                 }
-                var paths = pane.Files.Items.Cast<Core.FileErasure.Target>().Select(item => item.Path).ToArray();
+                var paths = pane.Listed.Select(item => item.Path).ToArray();
                 Check(pane.IsEnabled && main.BusyOverlay.Content == null && File.Exists(topFile) &&
                     (cancel ? paths.SequenceEqual(new[] { outsider }) : new HashSet<string>(paths).SetEquals(new[] { outsider, samples, topFile })),
                     cancel ? "stopping a review discards the new batch and keeps the previous list" : "resuming a review finishes adding the batch");
@@ -963,6 +1117,7 @@ namespace Spacetide.Cli
 
             async Task PickItems(FrameworkElement tool, string mode, params string[] paths)
             {
+                await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle);   // (the page may just have come)
                 bool deletion = tool == pane;
                 int beforeCount = rename.List.Items.Count;
                 var answer = main.Dispatcher.InvokeAsync(async () =>
@@ -1019,10 +1174,10 @@ namespace Spacetide.Cli
                         if (mode != null)
                         {
                             // The folder gives its files at every depth, and not its own name.
-                            Set(Option(finder, "The folder itself"), false);
-                            Set(Option(finder, "Files inside"), true);
-                            Set(Option(finder, "Folders inside"), false);
-                            Set(Option(finder, "Include subfolders"), true);
+                            Choose(finder, "The folder itself", false);
+                            Choose(finder, "Files inside", true);
+                            Choose(finder, "Folders inside", false);
+                            Choose(finder, "Include subfolders", true);
                         }
                         await Counted(add);
                         for (int i = 0; i < 150 && !add.IsEnabled; i++) await Task.Delay(20);
@@ -1048,11 +1203,12 @@ namespace Spacetide.Cli
                     }
                     finally { if (finder.IsVisible) finder.Close(); }
                 }).Task.Unwrap();
-                Children<Button>(tool).Single(b => b.IsEnabled && Equals(b.Content, "Add files or folders…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                main.UpdateLayout();   // (the row under the title takes the page's button with the next layout)
+                Children<Button>(main).Single(b => b.IsVisible && b.IsEnabled && Equals(b.Content, "Add files or folders…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await answer;
                 for (int i = 0; i < 150 && (deletion ? !pane.IsEnabled : rename.List.Items.Count <= beforeCount); i++) await Task.Delay(20);
             }
-            bool QueuedFiles(params string[] paths) => pane.Files.Items.Cast<Core.FileErasure.Target>()
+            bool QueuedFiles(params string[] paths) => pane.Listed
                 .Select(item => item.Path).OrderBy(path => path).SequenceEqual(paths.OrderBy(path => path));
 
             var mixed = ScanSetDialog.AddItems(main, samples, null, deleting: false);
@@ -1072,8 +1228,8 @@ namespace Spacetide.Cli
                     }
                     int Marked() => list.Items.Cast<object>().Count(row => MarkOf(list, row)?.IsChecked == true);
                     await WaitForRows(2);
-                    Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Mark every item on this page").RaiseEvent(click());
-                    Check(Chosen(dialog) == 2 && Marked() == 2 && Option(dialog, "Include subfolders")?.IsVisible == true,
+                    Children<CheckBox>(list).Single(b => AutomationProperties.GetName(b) == "Select all").RaiseEvent(click());
+                    Check(Chosen(dialog) == 2 && Marked() == 2 && Chose(dialog, "Include subfolders") != null,
                         "the items to add hold a file and a folder together");
                     Children<Button>(list).Single(b => b.IsVisible && Equals(b.ToolTip, "Open folder")).RaiseEvent(click());
                     await WaitForRows(1);
@@ -1091,12 +1247,11 @@ namespace Spacetide.Cli
                         { RoutedEvent = Keyboard.PreviewKeyDownEvent });
                     await WaitForRows(1);
                     Check(Chosen(dialog) == 0, "opening a folder by keyboard does not queue it");
-                    var typed = Children<TextBox>(dialog).Single(b => AutomationProperties.GetName(b) == "File and folder paths");
-                    typed.Text = Path.Combine(nested, "missing");
-                    Children<Button>(dialog).Single(b => AutomationProperties.GetName(b) == "Add typed paths").RaiseEvent(click());
+                    var typed = Children<UI.Controls.SearchBox>(dialog).Single();
+                    TypePath(dialog, Path.Combine(nested, "missing"));
                     for (int i = 0; i < 150 && !typed.IsEnabled; i++) await Task.Delay(20);
                     dialog.UpdateLayout();
-                    Check(Children<TextBlock>(dialog).Any(t => t.IsVisible && t.Text.StartsWith("Couldn’t open ")) && typed.Text.Length > 0 &&
+                    Check(Children<TextBlock>(dialog).Any(t => t.IsVisible && t.Text.StartsWith("Couldn't open ")) && typed.Text.Length > 0 &&
                         Chosen(dialog) == 0 && !add.IsEnabled, "an invalid path stays available to correct without queuing anything");
                 }
                 finally { dialog.Close(); }
@@ -1112,28 +1267,28 @@ namespace Spacetide.Cli
                 var answer = main.Dispatcher.InvokeAsync(async () =>
                 {
                     string title = deleting ? "Add items to Delete" : "Add items to Rename";
-                    var dialog = main.OwnedWindows.OfType<Window>().Single(w => w.IsVisible && w.Title == title);
+                    Window dialog = null;   // (it may not be there yet the first time the page has nothing else to do)
+                    for (int i = 0; i < 150 && (dialog = main.OwnedWindows.OfType<Window>().SingleOrDefault(w => w.IsVisible && w.Title == title)) == null; i++) await Task.Delay(20);
+                    Check(dialog != null, title + " opens");
+                    if (dialog == null) return;
                     try
                     {
                         dialog.UpdateLayout();
                         var list = Children<ListView>(dialog).Single();
                         var search = Children<UI.Controls.SearchBox>(dialog).Single();
-                        var typed = Children<TextBox>(dialog).Single(b => AutomationProperties.GetName(b) == "File and folder paths");
-                        var take = Children<Button>(dialog).Single(b => AutomationProperties.GetName(b) == "Add typed paths");
                         var add = AddButton(dialog);
-                        bool Offers(string label) => Option(dialog, label)?.IsVisible == true;
+                        bool Offers(string label) => Chose(dialog, label) != null;
                         async Task Taken()
                         {
-                            for (int i = 0; i < 150 && !typed.IsEnabled; i++) await Task.Delay(20);
+                            for (int i = 0; i < 150 && !search.IsEnabled; i++) await Task.Delay(20);
                             dialog.UpdateLayout();
                         }
                         Check(!Children<RadioButton>(dialog).Any(b => b.IsVisible && (Equals(b.Content, "Search") || Equals(b.Content, "Browse"))) &&
-                            search.IsVisible && list.IsVisible && typed.IsVisible, "searching, browsing and typed paths share one view");
+                            search.IsVisible && list.IsVisible && Children<TextBox>(dialog).Count(b => b.IsVisible) == 1, "searching, browsing and typed paths share one view and one box");
                         Check(!Offers("Files inside") && !add.IsEnabled && Chosen(dialog) == 0, "the empty list of items to add has no folder options");
                         if (mode == "Folder" || mode == "Files")
                         {
-                            typed.Text = Path.GetPathRoot(samples);
-                            take.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            TypePath(dialog, Path.GetPathRoot(samples));
                             await Taken();
                             Check(Chosen(dialog) == 1 && !add.IsEnabled, title + " cannot add a drive as an item");
                             if (!deleting)
@@ -1143,21 +1298,21 @@ namespace Spacetide.Cli
                                 string root = Path.GetPathRoot(samples);
                                 int rootFiles = Directory.GetFiles(root).Length, rootFolders = Directory.GetDirectories(root).Length;
                                 string Adds(int count) => count == 1 ? "Add 1 item" : $"Add {count:N0} items";
-                                bool wasDeep = Option(dialog, "Include subfolders").IsChecked == true;
-                                Set(Option(dialog, "Files inside"), true);
-                                Set(Option(dialog, "Include subfolders"), false);
+                                bool wasDeep = Chose(dialog, "Include subfolders") == true;
+                                Choose(dialog, "Files inside", true);
+                                Choose(dialog, "Include subfolders", false);
                                 await Counted(add);
                                 Check(rootFiles == 0 ? !add.IsEnabled : add.IsEnabled && Equals(add.Content, Adds(rootFiles)),
                                     "a drive can supply files for Rename");
                                 int listings = Core.Rename.FolderListing.Listed;
-                                Set(Option(dialog, "Folders inside"), true);
+                                Choose(dialog, "Folders inside", true);
                                 await Counted(add);
                                 Check(rootFolders > 0 && add.IsEnabled && Equals(add.Content, Adds(rootFiles + rootFolders)) &&
                                     Core.Rename.FolderListing.Listed == listings,
                                     "a drive's files and folders are counted from one read of the disk");
-                                Set(Option(dialog, "Folders inside"), false);
-                                Set(Option(dialog, "Files inside"), false);
-                                Set(Option(dialog, "Include subfolders"), wasDeep);
+                                Choose(dialog, "Folders inside", false);
+                                Choose(dialog, "Files inside", false);
+                                Choose(dialog, "Include subfolders", wasDeep);
                             }
                             Children<Button>(dialog).Single(b => b.IsVisible && Equals(b.Content, "Clear")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
@@ -1167,20 +1322,14 @@ namespace Spacetide.Cli
                         }
                         else
                         {
-                            typed.Text = string.Join("; ", paths);
-                            if (deleting && mode == "File")
-                            {
-                                // A path being typed stays while the list is searched, and holds Add back until it is taken.
-                                search.Text = "tmp";
-                                Check(typed.Text == paths.Single() && !add.IsEnabled &&
-                                    Children<UI.Controls.LocationButton>(dialog).Single().Target == source,
-                                    "searching keeps the path draft and the location");
-                                search.Text = "";
-                            }
-                            take.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            TypePath(dialog, string.Join("; ", paths));
                         }
                         await Taken();
-                        Check(Chosen(dialog) == paths.Length && typed.Text.Length == 0, "the items to add list every chosen item for " + mode);
+                        // (for Delete a folder brings everything inside it, so an item under another one picked with it is taken into it)
+                        int separate = deleting ? paths.Count(p => !paths.Any(q => q != p && Directory.Exists(q) &&
+                            p.StartsWith(q.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) : paths.Length;
+                        Check(Chosen(dialog) == separate && search.Text.Length == 0 && Children<UI.Controls.LocationButton>(dialog).Single().Target == source, "the items to add list every chosen item for " + mode +
+                            (separate < paths.Length ? ", each item inside a chosen folder taken into it" : ""));
                         Check(Offers("Files inside") == (!deleting && paths.Any(Directory.Exists)),
                             "only Rename offers content options for folders among the items to add");
                         if (deleting && paths.Any(Directory.Exists))
@@ -1188,26 +1337,28 @@ namespace Spacetide.Cli
                                 "Delete says that a folder brings everything inside it");
                         if (mode == "Files" || mode == "Both")
                         {
-                            var deep = Option(dialog, "Include subfolders");
-                            Check(Option(dialog, "The folder itself").IsChecked == true && Option(dialog, "Files inside").IsChecked == false &&
-                                Option(dialog, "Folders inside").IsChecked == false && !deep.IsEnabled, "folders start as folder names only");
-                            Set(Option(dialog, "Files inside"), true);
-                            if (mode == "Files") Set(Option(dialog, "The folder itself"), false);
+                            bool GoesDeep() => Choice(dialog, "Include subfolders", item => item.IsEnabled);
+                            Check(Chose(dialog, "The folder itself") == true && Chose(dialog, "Files inside") == false &&
+                                Chose(dialog, "Folders inside") == false && !GoesDeep(), "folders start as folder names only");
+                            Choose(dialog, "Files inside", true);
+                            if (mode == "Files") Choose(dialog, "The folder itself", false);
                             dialog.UpdateLayout();
-                            Check(deep.IsEnabled, "including files offers a subfolder choice");
-                            Set(deep, true);
+                            Check(GoesDeep(), "including files offers a subfolder choice");
+                            Choose(dialog, "Include subfolders", true);
                         }
                         await Counted(add);
                         CheckAlignment(dialog, "Add items " + mode);
                         CheckCloseButton(dialog);
                         Check(add.IsEnabled && Children<TextBlock>(dialog).Any(t => t.IsVisible &&
-                            t.Text.EndsWith(deleting ? " will be added to the Delete list." : " will be added to the Rename preview.")),
-                            title + " names the destination");
+                            t.Text == (deleting ? "Nothing is deleted until you confirm in Delete." : "Nothing changes until you rename in the preview.")),
+                            title + " says that adding changes nothing yet");
                         await Accept(dialog);
                     }
                     finally { if (dialog.IsVisible) dialog.Close(); }
                 }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
-                Children<Button>(tool).Single(b => Equals(b.Content, "Add files or folders…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Button AddFiles() => Children<Button>(main).SingleOrDefault(b => b.IsVisible && Equals(b.Content, "Add files or folders…"));
+                for (int i = 0; i < 100 && AddFiles() == null; i++) await Task.Delay(20);   // (the page was shown a moment ago)
+                AddFiles().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await answer;
                 for (int i = 0; i < 150 && (deleting ? !pane.IsEnabled || pane.Files.Items.Count == 0 : rename.List.Items.Count == 0); i++)
                     await Task.Delay(20);
@@ -1217,11 +1368,11 @@ namespace Spacetide.Cli
             Check(QueuedFiles(topFile), "Delete lists a file added by its path");
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await AddDirectly(pane, "Drop", samples, topFile, files[2]);
-            Check(QueuedFiles(samples, files[2]) && pane.Files.Items.Cast<Core.FileErasure.Target>().Single(t => t.Path == samples).NeedsFolderReview,
+            Check(QueuedFiles(samples, files[2]) && pane.Listed.Single(t => t.Path == samples).NeedsFolderReview,
                 "a mixed drop keeps one reviewed folder, covers its child and retains a separate file");
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await AddDirectly(pane, "Folder", samples);
-            Check(QueuedFiles(samples) && File.Exists(nestedFile) && ((Core.FileErasure.Target)pane.Files.Items[0]).NeedsFolderReview,
+            Check(QueuedFiles(samples) && File.Exists(nestedFile) && pane.Listed.Single().NeedsFolderReview,
                 "Delete previews a directly chosen folder from the open scan and keeps the final review");
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await PickItems(pane, null, topFile);
@@ -1234,6 +1385,32 @@ namespace Spacetide.Cli
             main.ShowView("rename");
             rename.ClearBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             for (int i = 0; i < 150 && rename.List.Items.Count != 0; i++) await Task.Delay(20);
+            main.ShowView("explore");
+            var folderMenu = main.GetView<ExploreView>("explore").MenuOf(updated.FindByPath(samples));
+            var toolMenu = folderMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Tools"));
+            var additions = toolMenu.Items.OfType<MenuItem>().Take(5).ToArray();
+            Check(additions.All(i => i.Icon != null) && additions.Select(i => i.Header).SequenceEqual(new[]
+                { "Add to Rename…", "Add to Copy / Move…", "Add to Delete…", "Add to Duplicates…", "Add to Recover…" }) &&
+                !ItemMenu.All(folderMenu).Any(i => Equals(i.Header, "Sort the files in here…") || Equals(i.Header, "Open its files in Rename")), "the folder tools put all five Add commands together with icons");
+            var folderQuestion = main.Dispatcher.InvokeAsync(async () =>
+            {
+                var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(Adding);
+                if (dialog == null) { Check(false, "the Rename picker opens for the folder"); return; }
+                try
+                {
+                    await Counted(AddButton(dialog));
+                    var finder = Children<FindFilesDialog>(dialog).Single();
+                    Check(main.ViewHost.Content == rename && Chosen(dialog) == 1 && finder.Picked.Items.Count == 1 &&
+                        Equals(finder.Picked.Items[0].GetType().GetProperty("Path").GetValue(finder.Picked.Items[0]), samples) &&
+                        finder.Files.IsVisible && rename.List.Items.Count == 0,
+                        "Add to Rename opens the full picker with just this folder on the right, leaving the preview alone");
+                    Children<Button>(dialog).Single(b => b.IsVisible && Equals(b.Content, "Clear")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                finally { dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
+            additions[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await folderQuestion;
+            Check(rename.List.Items.Count == 0 && File.Exists(topFile), "Canceling the folder choice changes neither the list nor its files");
             await AddDirectly(rename, "Files", samples);
             Check(rename.List.Items.Count == 2, "Rename can add files from a folder and its subfolder directly");
             rename.ClearBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1305,24 +1482,25 @@ namespace Spacetide.Cli
                     await Drop(eligible, async (prompt, add) =>
                     {
                         Check(!Children<ListView>(prompt).Any() && !Children<UI.Controls.SearchBox>(prompt).Any() && Chosen(prompt) == 1 &&
-                            Option(prompt, "The folder itself").IsChecked == true && Option(prompt, "Files inside").IsChecked == false &&
+                            Chose(prompt, "The folder itself") == true && Chose(prompt, "Files inside") == false &&
                             Equals(add.Content, "Add 1 item") && add.IsDefault,
                             "the question shows the dropped folder and the choices, with the folder itself chosen");
                         Check(Core.Rename.FolderListing.Listed == listedBefore, "a folder added as itself is not read");
-                        Set(Option(prompt, "Files inside"), true);
+                        Choose(prompt, "Files inside", true);
                         await Counted(add);
-                        Check(Equals(add.Content, "Add 2 items") && Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "Folder name and 1 file inside"),
-                            "Files inside counts the files directly in the dropped folder");
-                        Set(Option(prompt, "Include subfolders"), true);
+                        Check(Equals(add.Content, "Add 2 items") && Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "The folder itself and files inside") &&
+                            !Children<Button>(prompt).Any(b => b.IsVisible && b.Name == "ForAll"),
+                            "Files inside counts the files directly in the dropped folder, whose row says what it adds: for one folder there is no line for all");
+                        Choose(prompt, "Include subfolders", true);
                         await Counted(add);
                         Check(Equals(add.Content, "Add 4 items"), "Include subfolders counts the files at every depth");
                         listedCounting = Core.Rename.FolderListing.Listed;
-                        Set(Option(prompt, "Folders inside"), true);
+                        Choose(prompt, "Folders inside", true);
                         await Counted(add);
                         Check(Equals(add.Content, "Add 6 items") && Core.Rename.FolderListing.Listed == listedCounting,
                             "Folders inside is counted from what was already read");
                         prompt.UpdateLayout();
-                        CapturePicker(Children<Border>(prompt).First(border => border.Child is DockPanel && border.Padding.Left == 24), prompt, output + ".dropped.png");
+                        CapturePicker(Children<LayoutBorder>(prompt).First(), prompt, output + ".dropped.png");
                         await Accept(prompt);
                     });
                     for (int i = 0; i < 150 && rename.List.Items.Count != 6; i++) await Task.Delay(20);
@@ -1332,8 +1510,8 @@ namespace Spacetide.Cli
                         $"the dropped folder is added from the read that counted it ({listedCounting - listedBefore} folder reads to count, {Core.Rename.FolderListing.Listed - listedCounting} to add)");
                     await Drop(eligible, (prompt, add) =>
                     {
-                        Check(Option(prompt, "Files inside").IsChecked == true && Option(prompt, "Folders inside").IsChecked == true &&
-                            Option(prompt, "Include subfolders").IsChecked == true, "the next folder dropped is offered the last answer");
+                        Check(Chose(prompt, "Files inside") == true && Chose(prompt, "Folders inside") == true &&
+                            Chose(prompt, "Include subfolders") == true, "the next folder dropped is offered the last answer");
                         Check(!add.IsEnabled && Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text.Contains("Everything inside is already in the list.")),
                             "a dropped folder whose items are all listed adds nothing and says so");
                         return Task.CompletedTask;
@@ -1341,7 +1519,7 @@ namespace Spacetide.Cli
                     Check(rename.List.Items.Count == 6, "closing the question adds nothing");
                     await Emptied();
 
-                    // Each folder among the items to add can have a choice of its own. The boxes stay the choice of the rest.
+                    // Each folder among the items to add can have a choice of its own, and the line over them chooses for all.
                     string otherFolder = Path.Combine(eligible, "Other");
                     Directory.CreateDirectory(otherFolder);
                     File.WriteAllText(Path.Combine(otherFolder, "d.txt"), "d");
@@ -1350,19 +1528,20 @@ namespace Spacetide.Cli
                     {
                         await DropAll(new[] { dropSub, otherFolder }, async (prompt, add) =>
                         {
-                            Set(Option(prompt, "Include subfolders"), false);
-                            Set(Option(prompt, "Files inside"), false);
-                            Set(Option(prompt, "Folders inside"), false);
-                            Set(Option(prompt, "The folder itself"), true);
+                            Choose(prompt, "Include subfolders", false);
+                            Choose(prompt, "Files inside", false);
+                            Choose(prompt, "Folders inside", false);
+                            Choose(prompt, "The folder itself", true);
                             await Counted(add);
                             Button Chooser(string path) => Children<Button>(prompt).SingleOrDefault(b => b.IsVisible && Equals(b.Tag, "choose") &&
                                 AutomationProperties.GetName(b) == "Choose what to add from " + path);
                             bool Says(string text) => Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == text);
+                            string All() => Children<TextBlock>(prompt).Single(t => t.Name == "ForAllText").Text;
                             MenuItem[] Open(string path)
                             {
                                 var button = Chooser(path);
                                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                                return button.ContextMenu.Items.OfType<MenuItem>().ToArray();
+                                return button.ContextMenu.Items.OfType<MenuItem>().Where(item => item.Style != V.StyleOf("MenuHeading")).ToArray();
                             }
                             void Pick(MenuItem item, bool on)
                             {
@@ -1370,37 +1549,45 @@ namespace Spacetide.Cli
                                 item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                             }
                             Check(Chosen(prompt) == 2 && Equals(add.Content, "Add 2 items") && Chooser(dropSub) != null && Chooser(otherFolder) != null &&
-                                Says("From each folder, add"), "each folder among the items to add has a button for a choice of its own");
+                                Says("All folders") && All() == "The folder itself", "each folder among the items to add has a button for its choice, and there is one for all");
                             var first = Open(dropSub);
-                            Check(first.Select(item => (string)item.Header).SequenceEqual(new[] { "The folder itself", "Files inside", "Folders inside", "Include subfolders", "Same as the other folders" }) &&
-                                first[0].IsChecked && !first[1].IsChecked && !first[2].IsChecked && !first[3].IsEnabled && !first[4].IsEnabled,
+                            Check(first.Select(item => (string)item.Header).SequenceEqual(new[] { "The folder itself", "Files inside", "Folders inside", "Include subfolders" }) &&
+                                first[0].IsChecked && !first[1].IsChecked && !first[2].IsChecked && !first[3].IsEnabled,
                                 "a folder's own choice starts as the choice of all the folders");
                             Pick(first[1], true);
                             Pick(first[0], false);
                             await Counted(add);
-                            Check(Equals(add.Content, "Add 2 items") && Says("1 file inside") && Says("Folder name") && Says("From the other folders, add") &&
-                                Option(prompt, "The folder itself").IsChecked == true && Option(prompt, "Files inside").IsChecked == false &&
-                                first[3].IsEnabled && first[4].IsEnabled,
-                                "one folder gives its files while the other gives its own name, and the boxes below keep the choice of the rest");
+                            Check(Equals(add.Content, "Add 2 items") && Says("Files inside") && Says("The folder itself") && All() == "Different choices" && first[3].IsEnabled,
+                                "one folder gives its files while the other gives its own name, and the line for all says that they differ");
                             Pick(first[3], true);
                             await Counted(add);
-                            Check(Equals(add.Content, "Add 3 items") && Says("2 files inside"), "a folder's own choice can take in its subfolders");
+                            Check(Equals(add.Content, "Add 3 items") && Says("Files inside, with subfolders") && Says("2 items"), "a folder's own choice can take in its subfolders");
                             Chooser(dropSub).ContextMenu.IsOpen = false;
                             var second = Open(otherFolder);
                             Pick(second[1], true);
                             await Counted(add);
-                            Check(Equals(add.Content, "Add 5 items") && Says("Folder name and 2 files inside"), "a second folder has another choice of its own");
-                            Set(Option(prompt, "Folders inside"), true);
-                            await Counted(add);
-                            Check(Equals(add.Content, "Add 5 items"), "the choice below leaves folders with their own choice as they are");
-                            Set(Option(prompt, "Folders inside"), false);
-                            Pick(second[4], false);
-                            await Counted(add);
-                            Check(Equals(add.Content, "Add 3 items") && Says("Folder name") && Says("2 files inside"),
-                                "Same as the other folders gives a folder the choice below again");
+                            Check(Equals(add.Content, "Add 5 items") && Says("The folder itself and files inside") && Says("3 items"), "a second folder has another choice of its own");
+                            Pick(second[1], false);
                             Chooser(otherFolder).ContextMenu.IsOpen = false;
+                            await Counted(add);
+                            Check(Equals(add.Content, "Add 3 items") && Says("The folder itself") && Says("Files inside, with subfolders"), "and gives it up again");
                             prompt.UpdateLayout();
-                            CapturePicker(Children<Border>(prompt).First(border => border.Child is DockPanel && border.Padding.Left == 24), prompt, output + ".own-choice.png");
+                            CapturePicker(Children<LayoutBorder>(prompt).First(), prompt, output + ".own-choice.png");
+                            // (what the two have in common is nothing: that is what all start from)
+                            Choose(prompt, "Folders inside", true);
+                            await Counted(add);
+                            Check(All() == "Folders inside" && Children<TextBlock>(prompt).Count(t => t.IsVisible && t.Name == "ChooseText" && t.Text == "Folders inside") == 2,
+                                "the line for all chooses for every folder, also for those with a choice of their own");
+                            Choose(prompt, "Folders inside", false);
+                            Choose(prompt, "The folder itself", true);
+                            var again = Open(dropSub);
+                            Pick(again[1], true);
+                            Pick(again[3], true);
+                            Pick(again[0], false);
+                            Chooser(dropSub).ContextMenu.IsOpen = false;
+                            await Counted(add);
+                            Check(Equals(add.Content, "Add 3 items") && Says("The folder itself") && Says("Files inside, with subfolders") && All() == "Different choices",
+                                "after that a folder can be given its own again");
                             await Accept(prompt);
                         });
                         for (int i = 0; i < 150 && rename.List.Items.Count != 3; i++) await Task.Delay(20);
@@ -1410,20 +1597,31 @@ namespace Spacetide.Cli
                         // A folder given as itself, and the folder it is in giving its folders: it comes once.
                         await DropAll(new[] { dropSub, dropDeep }, async (prompt, add) =>
                         {
-                            Set(Option(prompt, "Folders inside"), true);
+                            Choose(prompt, "Folders inside", true);
                             await Counted(add);
-                            Check(Option(prompt, "The folder itself").IsChecked == true && Equals(add.Content, "Add 2 items"),
+                            Check(Chose(prompt, "The folder itself") == true && Equals(add.Content, "Add 2 items"),
                                 "a folder given as itself is not counted again among the folders inside the one it is in");
-                            Set(Option(prompt, "Folders inside"), false);
+                            Choose(prompt, "Folders inside", false);
                             await Counted(add);
                         });
                         await Drop(dropSub, (prompt, add) =>
                         {
-                            Check(Option(prompt, "The folder itself").IsChecked == true && Option(prompt, "Files inside").IsChecked == false &&
-                                Option(prompt, "Include subfolders").IsChecked == false,
+                            Check(Chose(prompt, "The folder itself") == true && Chose(prompt, "Files inside") == false &&
+                                Chose(prompt, "Include subfolders") == false,
                                 "the next folder dropped is offered the choice of all the folders, not one folder's own");
                             return Task.CompletedTask;
                         });
+                        // Two files whose names differ only in a dot at the end, which Windows' usual form of a path leaves out.
+                        string dotted = dropFile + ".";
+                        File.WriteAllText(@"\\?\" + dotted, "with a dot");
+                        try
+                        {
+                            await DropAll(new[] { dotted, dropSub }, (prompt, add) => Accept(prompt));
+                            for (int i = 0; i < 150 && rename.List.Items.Count != 2; i++) await Task.Delay(20);
+                            Check(new HashSet<string>(Renaming()).SetEquals(new[] { dotted, dropSub }), "a file dropped on Rename together with a folder is the one of exactly that name (" + string.Join(", ", Renaming().Select(Path.GetFileName)) + ")");
+                            await Emptied();
+                        }
+                        finally { File.Delete(@"\\?\" + dotted); }
                     }
                     finally
                     {
@@ -1434,7 +1632,8 @@ namespace Spacetide.Cli
 
                     // A dropped folder that a scan the app holds knows. A small one is still listed from the disk, so a
                     // file made after the scan counts. A large one is counted from the scan without the disk being read,
-                    // and listed from the disk when Add is chosen: what joins Rename is what is there then.
+                    // and brought up to date when Add is chosen: what joins Rename is what is there then. Where Windows'
+                    // record of changes reaches back to the scan, only the folders something happened in are read.
                     string wide = Path.Combine(eligible, "Wide");
                     int many = UI.Views.FindFilesDialog.ScanCountFolders + 4;
                     for (int i = 0; i < many; i++)
@@ -1447,7 +1646,7 @@ namespace Spacetide.Cli
                     try
                     {
                         held = await Task.Run(() => Core.Scanning.ScanEngine.Scan(
-                            new Core.Scanning.ScanOptions { Path = eligible, LimitToFolder = true, KeepRefreshState = false }, new Core.Scanning.ScanProgress(), CancellationToken.None));
+                            new Core.Scanning.ScanOptions { Path = eligible, KeepRefreshState = false }, new Core.Scanning.ScanProgress(), CancellationToken.None));
                         heldScans[eligible] = held;
                         File.WriteAllText(Path.Combine(dropSub, "later.txt"), "l");
                         File.WriteAllText(Path.Combine(wide, "f000", "later.txt"), "l");
@@ -1455,27 +1654,27 @@ namespace Spacetide.Cli
                         File.Delete(Path.Combine(wide, "f002", "x.txt"));
                         await Drop(dropSub, async (prompt, add) =>
                         {
-                            Set(Option(prompt, "The folder itself"), false);
-                            Set(Option(prompt, "Files inside"), true);
-                            Set(Option(prompt, "Include subfolders"), true);
+                            Choose(prompt, "The folder itself", false);
+                            Choose(prompt, "Files inside", true);
+                            Choose(prompt, "Include subfolders", true);
                             await Counted(add);
-                            Check(Equals(add.Content, "Add 3 items") && Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "3 files inside") &&
-                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "3 items will be added to the Rename preview."),
+                            Check(Equals(add.Content, "Add 3 items") && Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "Files inside, with subfolders") &&
+                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text.StartsWith("3 items")),
                                 "a small folder that a held scan knows is listed from the disk: a file made after the scan is counted");
                         });
                         int listedHeld = 0, listedOnAdd = 0;
                         await Drop(wide, async (prompt, add) =>
                         {
                             // Its own files are one listing of the folder. Every depth is 261 folders: that is what the scan saves.
-                            Set(Option(prompt, "The folder itself"), false);
-                            Set(Option(prompt, "Files inside"), true);
+                            Choose(prompt, "The folder itself", false);
+                            Choose(prompt, "Files inside", true);
                             await Counted(add);
                             listedHeld = Core.Rename.FolderListing.Listed;
-                            Set(Option(prompt, "Include subfolders"), true);
+                            Choose(prompt, "Include subfolders", true);
                             await Counted(add);
                             Check(Equals(add.Content, $"Add {many:N0} items") && Core.Rename.FolderListing.Listed == listedHeld &&
-                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == $"{many:N0} files inside, scanned just now") &&
-                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == $"About {many:N0} items will be added to the Rename preview."),
+                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text == "Scanned just now") &&
+                                Children<TextBlock>(prompt).Any(t => t.IsVisible && t.Text.StartsWith($"About {many:N0} items")),
                                 "a large folder that a held scan knows is counted from the scan, and the disk is not read to count it");
                             await Accept(prompt);
                             listedOnAdd = Core.Rename.FolderListing.Listed;
@@ -1483,8 +1682,35 @@ namespace Spacetide.Cli
                         for (int i = 0; i < 250 && rename.List.Items.Count != many + 1; i++) await Task.Delay(20);
                         var taken = new HashSet<string>(Renaming(), StringComparer.OrdinalIgnoreCase);
                         Check(taken.Count == many + 1 && taken.Contains(Path.Combine(wide, "f000", "later.txt")) && taken.Contains(Path.Combine(wide, "f001", "later.txt")) &&
-                            !taken.Contains(Path.Combine(wide, "f002", "x.txt")) && listedOnAdd - listedHeld == many + 1,
-                            $"Add lists that folder from the disk once, and Rename takes what is there now ({taken.Count:N0} files, {listedOnAdd - listedHeld:N0} folders read)");
+                            !taken.Contains(Path.Combine(wide, "f002", "x.txt")) && listedOnAdd - listedHeld == (held.JournalId != 0 ? 3 : many + 1),
+                            $"Add lists from the disk once what changed in that folder, and Rename takes what is there now ({taken.Count:N0} files, {listedOnAdd - listedHeld:N0} folders read)");
+                        await Emptied();
+
+                        // New folders in it, and a folder inside it that is given too: a small one, listed from the disk, gives nothing twice.
+                        held = await Task.Run(() => Core.Scanning.ScanEngine.Scan(
+                            new Core.Scanning.ScanOptions { Path = eligible, KeepRefreshState = false }, new Core.Scanning.ScanProgress(), CancellationToken.None));
+                        heldScans[eligible] = held;
+                        File.WriteAllText(Path.Combine(wide, "f003", "later.txt"), "l");
+                        File.Delete(Path.Combine(wide, "f000", "later.txt"));
+                        string fresh = Directory.CreateDirectory(Path.Combine(wide, "g000", "deeper")).FullName;
+                        File.WriteAllText(Path.Combine(fresh, "new.txt"), "n");
+                        await DropAll(new[] { wide, Path.Combine(wide, "f005") }, async (prompt, add) =>
+                        {
+                            Choose(prompt, "The folder itself", false);
+                            Choose(prompt, "Files inside", true);
+                            Choose(prompt, "Include subfolders", true);
+                            await Counted(add);
+                            listedHeld = Core.Rename.FolderListing.Listed;
+                            await Accept(prompt);
+                            listedOnAdd = Core.Rename.FolderListing.Listed;
+                        });
+                        for (int i = 0; i < 250 && rename.List.Items.Count != many + 2; i++) await Task.Delay(20);
+                        taken = new HashSet<string>(Renaming(), StringComparer.OrdinalIgnoreCase);
+                        // (its top, f000, f003, g000 and what is in that)
+                        int expected = held.JournalId != 0 ? 5 : many + 3;
+                        Check(taken.Count == many + 2 && rename.List.Items.Count == many + 2 && taken.Contains(Path.Combine(wide, "f003", "later.txt")) && taken.Contains(Path.Combine(fresh, "new.txt")) &&
+                            taken.Contains(Path.Combine(wide, "f005", "x.txt")) && !taken.Contains(Path.Combine(wide, "f000", "later.txt")) && listedOnAdd - listedHeld == expected,
+                            $"... with the new folders in it, and nothing twice of a folder inside it that is given too ({taken.Count:N0} files, {rename.List.Items.Count:N0} rows, {listedOnAdd - listedHeld:N0} folders read)");
                         await Emptied();
                     }
                     finally
@@ -1507,7 +1733,7 @@ namespace Spacetide.Cli
             main.ShowView("delete");
             await PickItems(pane, null, samples);
             for (int i = 0; i < 150 && (!pane.IsEnabled || pane.Files.Items.Count == 0); i++) await Task.Delay(20);
-            var added = pane.Files.Items.Cast<Core.FileErasure.Target>().ToArray();
+            var added = pane.Listed.ToArray();
             Check(added.Length == 1 && added[0].Path == samples && added[0].NeedsFolderReview &&
                 added[0].Contents == "2 files, 1 subfolder" && File.Exists(nestedFile),
                 "Add queues the indexed folder with recursive counts without scanning its contents again");
@@ -1521,8 +1747,8 @@ namespace Spacetide.Cli
                 Check(changed, "a folder must be re-reviewed when a nested file arrives");
             }
             await pane.AddPaths(new[] { topFile });
-            await Answer(true, "Overwrite and delete", body => body.Contains(samples) && body.Contains("1 selected folder") &&
-                body.Contains("1 subfolder") && body.Contains("3 files") && !body.Contains(topFile));
+            await Answer(true, "Overwrite and delete", body => body.Contains(samples) && body.Contains("1 folder, 1 subfolder, 3 files") &&
+                !body.Contains(topFile));
             Check(!Directory.Exists(samples) && pane.Files.Items.Count == 0 && File.Exists(outsider),
                 "confirmed overwrite deletes the entire reviewed folder tree and drops the covered queue row");
 
@@ -1535,6 +1761,7 @@ namespace Spacetide.Cli
             string recycle = Directory.CreateDirectory(Path.Combine(folder, "Recycle")).FullName;
             string recycleChild = Path.Combine(Directory.CreateDirectory(Path.Combine(recycle, "Nested")).FullName, "sample.tmp");
             File.WriteAllText(recycleChild, "recycle");
+            Settings.Current.LogicalSize = true;   // (seven bytes is what the file holds, not what it takes on the disk)
             var folderFinder = ScanSetDialog.AddItems(main, recycle, null, deleting: true);
             var findFolder = main.Dispatcher.InvokeAsync(async () =>
             {
@@ -1543,7 +1770,6 @@ namespace Spacetide.Cli
                 try
                 {
                     await StartUncached(dialog, Check);
-                    Children<UI.Controls.ToggleSwitch>(dialog).Single().IsChecked = true;
                     var show = Children<UI.Controls.Picker>(dialog).Single(picker => picker.Caption == "Show");
                     show.Choices.Single(choice => Equals(choice.Content, "Folders")).IsChecked = true;
                     Children<UI.Controls.SizePicker>(dialog).Single().SetCustomForTest(UI.Controls.SizePicker.Comparison.Exactly, "7");
@@ -1551,7 +1777,7 @@ namespace Spacetide.Cli
                     for (int i = 0; i < 150 && !(list.Items.Count == 1 && RowName(list.Items[0]) == "Nested"); i++)
                         await Task.Delay(20);
                     dialog.UpdateLayout();
-                    Check(list.Items.Count == 1 && Children<TextBlock>(list).Any(t => t.Text == "Nested"),
+                    Check(list.Items.Count == 1 && Children<TextBlock>(list).Any(t => TextAlignCheck.Words(t) == "Nested"),
                         "the folder finder matches aggregate size and shows the folder");
                     if (list.Items.Count != 1) return;
                     Check(Tick(list, list.Items[0]) && Equals(AddButton(dialog).Content, "Add 1 item"), "the folder that was found can be marked");
@@ -1561,8 +1787,9 @@ namespace Spacetide.Cli
             }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
             bool selectedFolder = folderFinder.Show();
             await findFolder;
+            Settings.Current.LogicalSize = false;
             if (selectedFolder) await pane.AddSelection(folderFinder.Search.Tree, folderFinder.Search.Selected);
-            Check(selectedFolder && pane.Files.Items.Cast<Core.FileErasure.Target>().Any(item =>
+            Check(selectedFolder && pane.Listed.Any(item =>
                 item.Path == Path.GetDirectoryName(recycleChild) && item.Contents == "1 file, 0 subfolders"),
                 "a folder found by a search becomes a folder row");
             pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1587,9 +1814,81 @@ namespace Spacetide.Cli
                 using (File.Open(group[1], FileMode.Open, FileAccess.Read, FileShare.Read))
                     await Answer(true, bin ? "Move to Recycle Bin" : "Delete permanently",
                         body => group.All(body.Contains), locked: group[1]);
-                Check(pane.Files.Items.Count == 1 && ((Core.FileErasure.Target)pane.Files.Items[0]).Path == group[1] &&
+                Check(QueuedFiles(group[1]) &&
                     File.Exists(group[1]) && !File.Exists(group[0]) && !File.Exists(group[2]),
                     "a lock leaves only the failed file in the queue and does not stop the rest of the batch");
+                pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (bin)
+                    foreach (var item in Core.Recover.RecycleBinList.ForDrive(Path.GetPathRoot(folder)).Items)
+                        if (item.Present && group.Contains(item.Original)) Check(Core.Recover.RecycleBinList.PutBack(item, out _), "restore recycled test file");
+                foreach (string path in group) File.Delete(path);
+            }
+
+            // Several items at once: one held back and one removed as the run begins.  The rest go first, then the card
+            // says it waits for the held one, which goes once resumed; the removed one stays on the disk and in the list.
+            foreach (bool bin in new[] { true, false })
+            {
+                string[] group = new[] { "hold-a.tmp", "hold-b.tmp", "hold-c.tmp", "hold-d.tmp" }.Select(name => Path.Combine(folder, name)).ToArray();
+                foreach (string path in group) File.WriteAllText(path, "scratch");
+                await pane.AddPaths(group);
+                pane.MethodPicker.Choices[(int)(bin ? Core.FileErasure.Method.Recycle : Core.FileErasure.Method.Delete)].IsChecked = true;
+                bool shown = false, waited = false, resumed = false;
+                string counted = null;
+                DispatcherTimer watch = null;
+                UI.Views.DeleteFilesView.BeforeRunForTests = card =>
+                {
+                    card.UpdateLayout();
+                    Button ButtonOf(string name, string style)
+                    {
+                        int index = card.BusyItems.Items.Cast<UI.Controls.BusyItem>().ToList().FindIndex(item => item.Name == name);
+                        return card.BusyItems.ItemContainerGenerator.ContainerFromIndex(index) is DependencyObject row
+                            ? Children<Button>(row).FirstOrDefault(b => b.Style == card.Resources[style]) : null;
+                    }
+                    var hold = ButtonOf("hold-b.tmp", "ItemPause");
+                    var remove = ButtonOf("hold-c.tmp", "ItemRemove");
+                    shown = card.BusyItems.Items.Count == 4 && hold != null && remove != null;
+                    hold?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    remove?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    // Resume a second item exactly between the failed claim and queuing it for later.
+                    UI.Views.DeleteFilesView.HeldForTests = name =>
+                    {
+                        if (name != "hold-d.tmp" || resumed) return;
+                        card.Dispatcher.Invoke(() =>
+                        {
+                            resumed = true;
+                            ButtonOf(name, "ItemPause")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        });
+                    };
+                    ButtonOf("hold-d.tmp", "ItemPause")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var started = System.Diagnostics.Stopwatch.StartNew();
+                    watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+                    watch.Tick += (s, e) =>
+                    {
+                        if (!File.Exists(group[0]) && !File.Exists(group[3]) && card.BusyText.Text == "Waiting for paused items")
+                        {
+                            waited = File.Exists(group[1]) && File.Exists(group[2]);
+                            counted = card.BusyItemsText.Text;
+                        }
+                        else if (started.ElapsedMilliseconds < 8000) return;
+                        watch.Stop();
+                        ButtonOf("hold-b.tmp", "ItemPause")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    };
+                    watch.Start();
+                };
+                try { await Answer(true, bin ? "Move to Recycle Bin" : "Delete permanently", body => group.All(body.Contains), takenOut: group[2]); }
+                finally
+                {
+                    watch?.Stop();
+                    UI.Views.DeleteFilesView.BeforeRunForTests = null;
+                    UI.Views.DeleteFilesView.HeldForTests = null;
+                }
+                Check(resumed && !File.Exists(group[3]), "resuming an item as its turn arrives still processes it");
+                var listed = pane.Listed.Select(item => item.Path).ToArray();
+                Check(shown && waited && counted == "2 of 4 done, 1 paused, 1 removed" &&
+                    !File.Exists(group[0]) && !File.Exists(group[1]) && File.Exists(group[2]) && !File.Exists(group[3]) &&
+                    listed.Length == 1 && listed[0] == group[2] && WhyNot(group[2]) == "You took it out of this run.",
+                    (bin ? "Move to Recycle Bin" : "Delete permanently") + ": an item held back goes once resumed after the rest, and one removed stays on the disk and listed" +
+                    $" (its buttons {shown}, waited {waited}, counted {counted}, listed {listed.Length}, result {WhyNot(group[2])})");
                 pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (bin)
                     foreach (var item in Core.Recover.RecycleBinList.ForDrive(Path.GetPathRoot(folder)).Items)
@@ -1619,6 +1918,12 @@ namespace Spacetide.Cli
             }
             foreach (string path in reviewed) File.Delete(path);
 
+            void MarkExtra(DuplicatesView page, string keep)
+            {
+                page.SelectTools.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                page.SelectTools.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, keep)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                page.SelectTools.ContextMenu.IsOpen = false;
+            }
             string duplicatesFolder = Directory.CreateDirectory(Path.Combine(folder, "Copies")).FullName;
             string secondLocation = Directory.CreateDirectory(Path.Combine(folder, "More copies")).FullName;
             string bothLocations = Core.ScanSet.Canonical(new[] { duplicatesFolder, secondLocation });
@@ -1634,31 +1939,42 @@ namespace Spacetide.Cli
             main.ShowView("dupes");
             await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle);
             var dupes = main.GetView<DuplicatesView>("dupes");
-            Check(!dupes.SizeControls.IsVisible && dupes.ShowOptions.IsVisible && dupes.UseExistingScan.IsVisible, "Duplicates starts with a compact location row");
-            dupes.ShowOptions.IsChecked = true;
+            Check(dupes.ChooseBtn.IsVisible && dupes.ScopeButton.IsVisible && dupes.ScopeButton.Target == null && !dupes.FindBtn.IsEnabled,
+                "Duplicates starts with its own empty location picker");
+            dupes.SetLocations(duplicatesFolder);
             main.UpdateLayout();
-            Check(dupes.SizeControls.IsVisible && dupes.UseExistingScan.IsVisible && dupes.SkipSystem.IsVisible,
-                "Filters reveals size and system folder choices alongside scan reuse");
+            Check(!dupes.ChooseBtn.IsVisible && dupes.ScopeButton.IsVisible && dupes.ShowOptions.IsVisible && dupes.FindBtn.IsEnabled,
+                "Choosing a location enables the search in the compact row");
+            Check(dupes.FindBtn.IsVisible && dupes.FindBtn.Style == V.StyleOf("Primary") && dupes.FindTools.Parent == dupes.StartSearch &&
+                !main.PaneHeader.IsAncestorOf(dupes.FindBtn), "Find duplicates starts in the center with no search command in the page header");
+            dupes.ShowOptions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.UpdateLayout();
+            var options = dupes.ShowOptions.ContextMenu.Items.OfType<MenuItem>().Select(item => (item.Header as string).Split(':')[0]).ToArray();
+            Check(options.Take(options.Length - 2).SequenceEqual(Children<UI.Controls.SizePicker>(dupes).Single().Choices.Select(choice => (string)choice.Content)) &&
+                options.Skip(options.Length - 2).SequenceEqual(new[] { "Skip system folders", "Use existing scan" }) && dupes.LeastSize.Text.Length > 0,
+                "the smallest size (" + dupes.LeastSize.Text + ") says itself beside the location, and its menu has the sizes, system folders and scan reuse");
+            dupes.ShowOptions.ContextMenu.IsOpen = false;
             var minimumSize = Children<UI.Controls.SizePicker>(dupes).Single();
             await EditSize(main, minimumSize, accept: true, minimumOnly: true);
             Check(minimumSize.TryRange(out long threshold, out _) && threshold == UI.Controls.SizePicker.Megabyte,
                 "Duplicates uses the applied custom minimum");
+            Check(new UI.Controls.SizePicker(minimumOnly: true) { Saved = Settings.Current.DuplicatesLeast }.TryRange(out long again, out _) && again == threshold, "and has it again the next time SpaceTide starts");
             dupes.SetLocations(duplicatesFolder);
             dupes.SkipSystem.IsChecked = false; // The generated copies are under AppData on a default Windows installation.
             dupes.Main.Focusable = true;
-            Check(PressEnter(dupes.Main) && !dupes.ScopeButton.IsEnabled, "Enter starts the Duplicate files search");
+            Check(await PressEnter(dupes.Main) && !dupes.ScopeButton.IsEnabled, "Enter starts the Duplicate files search");
             for (int i = 0; i < 250 && !dupes.ScopeButton.IsEnabled; i++) await Task.Delay(20);
             Check(dupes.ScopeButton.IsEnabled, "Duplicate files completes the keyboard-started search");
-            Check(dupes.ResultSummary.Text.StartsWith("1 set containing 2 files") &&
-                dupes.ResultSummary.Text.Contains(Core.Format.Bytes(2 * UI.Controls.SizePicker.Megabyte)),
+            Check(dupes.ResultSummary.Text.StartsWith("1 set, 2 files") &&
+                Children<TextBlock>(dupes).Any(t => t.IsVisible && t.Text == Core.Format.Bytes(2 * UI.Controls.SizePicker.Megabyte)),
                 "Duplicate files finds new copies in the first selected location without an Explore refresh");
             main.UpdateLayout();
-            Check(AboveList(dupes.Results, dupes.SelectTools, dupes), "Duplicate selection tools sit below the results");
-            Check(AboveList(dupes.Results, dupes.ResultSummary, dupes) && AboveList(dupes.ResultSummary, dupes.SelectionText, dupes) &&
-                AboveList(dupes.Results, dupes.ClearList, dupes), "the Duplicate files footer separates the summary and instruction and offers Clear list");
+            Check(AboveList(dupes.SelectTools, dupes.Results, dupes) && AboveList(dupes.Results, dupes.ResultSummary, dupes) && AboveList(dupes.Results, dupes.ClearList, dupes),
+                "the summary, the marking tools and Clear list are in the head of the results");
+            Check(AboveList(dupes.Results, dupes.Marked, dupes), "what is marked is said below the results");
             dupes.SetLocations(bothLocations);
             await dupes.RunSearchForTest();
-            Check(dupes.ResultSummary.Text.StartsWith("2 sets containing 4 files") &&
+            Check(dupes.ResultSummary.Text.StartsWith("2 sets, 4 files") &&
                 state.Trees.TryGetValue(bothLocations, out var sharedDuplicateIndex) &&
                 sharedDuplicateIndex.FindByPath(moreCopies[1]) >= 0 && ReferenceEquals(state.Tree, oldDuplicateIndex),
                 "Duplicate files publishes a complete multi-location scan without replacing Explore");
@@ -1668,14 +1984,14 @@ namespace Spacetide.Cli
             using (var file = File.OpenWrite(moreCopies[1])) file.WriteByte(1);
             dupes.UseExistingScan.IsChecked = true;
             await dupes.RunSearchForTest();
-            Check(dupes.ResultSummary.Text.StartsWith("1 set containing 2 files") &&
-                dupes.ResultSummary.Text.Contains("Using scan from") &&
+            Check(dupes.ResultSummary.Text.StartsWith("1 set, 2 files") &&
+                dupes.SourceNote.Text.Contains("Using scan from") &&
                 state.Trees.TryGetValue(bothLocations, out var reusedDuplicates) && reusedDuplicates.FindByPath(laterCopy) < 0,
                 "Duplicate files reuses both cached locations, shows the scan date and checks current contents");
             dupes.UseExistingScan.IsChecked = false;
             await dupes.RunSearchForTest();
-            Check(dupes.ResultSummary.Text.StartsWith("1 set containing 3 files") &&
-                !dupes.ResultSummary.Text.Contains("Using scan from"),
+            Check(dupes.ResultSummary.Text.StartsWith("1 set, 3 files") &&
+                !dupes.SourceNote.Text.Contains("Using scan from"),
                 "the current-files search includes a copy added after the shared scan");
             File.Delete(laterCopy);
             using (var file = File.OpenWrite(moreCopies[1])) file.WriteByte(0);
@@ -1684,14 +2000,14 @@ namespace Spacetide.Cli
                 CheckBox[] Marks() => Children<CheckBox>(dupes.Results).Where(box => box.IsVisible).ToArray();
                 dupes.UpdateLayout();
                 var marks = Marks();
-                Check(!dupes.CopyActions.IsVisible && marks.Length == 3 && marks.All(box => box.IsChecked == false &&
+                Check(!dupes.RemoveBtn.IsEnabled && !dupes.LinkBtn.IsEnabled && marks.Length == 3 && marks.All(box => box.IsChecked == false &&
                     box.DataContext is DupRow row && row.File != null), "only individual copies have checkboxes and actions wait for a mark");
                 if (marks.Length == 3)
                 {
                     var copy = (DupRow)marks[0].DataContext;
                     marks[0].SetCurrentValue(ToggleButton.IsCheckedProperty, true);
                     dupes.Results.SelectedItem = marks[1].DataContext;
-                    Check(copy.Marked && marks[1].IsChecked == false && dupes.CopyActions.IsVisible,
+                    Check(copy.Marked && marks[1].IsChecked == false && dupes.RemoveBtn.IsEnabled && dupes.LinkBtn.IsEnabled,
                         "browsing another row leaves the checked copy marked");
                     var header = Children<GridViewColumnHeader>(dupes.Results).Single(h => h.Column == dupes.PathColumn);
                     header.RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
@@ -1700,35 +2016,52 @@ namespace Spacetide.Cli
                     Check(marks.Count(box => box.IsChecked == true && box.DataContext is DupRow row && row.File == copy.File) == 1,
                         "sorting keeps the same copy checked");
                     foreach (var box in marks) box.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
-                    Check(dupes.CopyActions.IsVisible && dupes.SelectionText.Text.Contains("One copy will be kept") &&
-                        dupes.Results.Items.OfType<DupRow>().Count(row => row.KeepVisibility == Visibility.Visible) == 1,
-                        "checking every copy keeps one member of the set");
+                    dupes.UpdateLayout();
+                    var kept = marks.Where(box => box.IsChecked == false).ToArray();
+                    Check(dupes.RemoveBtn.IsEnabled && kept.Length == 1 && !kept[0].IsEnabled && marks.Count(box => box.IsEnabled) == 2 &&
+                        kept[0].DataContext is DupRow keptRow && !keptRow.Marked && keptRow.Status == "Keep" &&
+                        dupes.Results.Items.OfType<DupRow>().Count(row => row.File != null && row.Status == "Keep") == 1 &&
+                        dupes.Marked.Text.StartsWith("2 copies marked") && dupes.Marked.Text.EndsWith(Core.Format.Bytes(4 * UI.Controls.SizePicker.Megabyte) + " Frees"),
+                        "checking every copy leaves the last one unchecked, marked keep and locked, so a checked copy never says keep");
+                    var freed = marks.First(box => box.IsChecked == true);
+                    freed.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                    dupes.UpdateLayout();
+                    Check(freed.IsEnabled && kept[0].IsEnabled && marks.All(box => box.IsEnabled),
+                        "unchecking another copy frees the kept one, to keep that one instead");
+                    Check(dupes.ClearMarks.IsVisible && !dupes.Strip.IsAncestorOf(dupes.ClearMarks) &&
+                        MainWindow.Area(dupes.ClearMarks, dupes).Right < MainWindow.Area(dupes.ClearList, dupes).Left,
+                        "the list has room between Clear marks and Clear list");
                     dupes.ClearMarks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    Check(marks.All(box => box.IsChecked == false) && !dupes.CopyActions.IsVisible, "Clear marks unchecks the copies and hides their actions");
+                    Check(marks.All(box => box.IsChecked == false) && !dupes.RemoveBtn.IsEnabled && !dupes.LinkBtn.IsEnabled && !dupes.ClearMarks.IsVisible, "Clear marks unchecks the copies and disables their actions");
+                    dupes.Results.PickOne(1);
+                    ((UIElement)dupes.Results.ItemContainerGenerator.ContainerFromIndex(1)).RaiseEvent(
+                        new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(main), 0, Key.Space) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    Check(((DupRow)dupes.Results.Items[1]).Marked && dupes.RemoveBtn.IsEnabled, "Space marks the copy the keyboard is on");
+                    dupes.ClearMarks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 }
-                Children<Button>(dupes.SelectTools).Single(button => Equals(button.Content, "Mark"))
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                MarkExtra(dupes, "Newest");
                 Check(dupes.RemoveBtn.IsEnabled && dupes.LinkBtn.IsEnabled && Marks().Count(box => box.IsChecked == true) == 2,
                     "the keep rule checks extra copies and enables both actions");
                 dupes.UpdateLayout();
                 Check(AboveList(dupes.Results, dupes.RemoveBtn, dupes) && AboveList(dupes.Results, dupes.LinkBtn, dupes),
                     "Duplicate removal and hard-link actions sit below the results");
+                Check(dupes.FindTools.Parent == dupes.FileSearch && AboveList(dupes.Results, dupes.FindBtn, dupes) &&
+                    dupes.FindBtn.Style == V.StyleOf("Primary") && dupes.RemoveBtn.Style == V.StyleOf("Danger"),
+                    "the results footer offers blue search and red removal together");
                 CheckAlignment(dupes, "Marked duplicates");
                 await main.Capture(output + ".duplicates.png");
                 double previousWidth = main.Width;
                 main.Width = main.MinWidth;
                 await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle);
                 dupes.ClearMarks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var button = dupes.MarkTools.More;
-                Check(button.IsVisible && !dupes.KeepRule.IsVisible && dupes.SelectTools.ActualHeight <= button.ActualHeight + 5,
-                    "marking controls share one line at minimum width");
-                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var oldest = button.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Keep oldest"));
-                oldest.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                button.ContextMenu.IsOpen = false;
+                Check(dupes.SelectTools.IsVisible && dupes.ResultSummary.IsVisible && Math.Abs(dupes.ResultHeader.ActualHeight - UI.Controls.ListTop.Line - UI.Controls.ListTop.BoxLine) < 1 &&
+                    Math.Abs(Middle(dupes.SelectTools) - Middle(dupes.Tabs)) <= 2 && dupes.SelectTools.TranslatePoint(new Point(), dupes.Tabs).X >= dupes.Tabs.ActualWidth && AboveList(dupes.Results, dupes.ResultSummary, dupes),
+                    "the tabs and the marking tools share one line at minimum width, the count stands under the list");
+                double Middle(FrameworkElement part) => part.TranslatePoint(new Point(0, part.ActualHeight / 2), dupes).Y;
+                MarkExtra(dupes, "Oldest");
                 main.Width = previousWidth;
                 await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle);
-                Check(dupes.KeepRule.Choices[1].IsChecked == true && Marks().Count(box => box.IsChecked == true) == 2 &&
+                Check(dupes.Results.Items.OfType<DupRow>().First().Status == "Keep oldest" && Marks().Count(box => box.IsChecked == true) == 2 &&
                     dupes.RemoveBtn.IsEnabled && dupes.LinkBtn.IsEnabled, "the compact marking menu applies the chosen rule and keeps it across resizing");
                 dupes.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(dupes.Results.Items.Count == 0 && !dupes.RemoveBtn.IsEnabled && !dupes.LinkBtn.IsEnabled &&
@@ -1737,33 +2070,27 @@ namespace Spacetide.Cli
             }
             dupes.SetLocations(secondLocation);
             await dupes.RunSearchForTest();
-            Check(dupes.ResultSummary.Text.StartsWith("1 set containing 2 files") &&
-                dupes.ResultSummary.Text.Contains(Core.Format.Bytes(3 * UI.Controls.SizePicker.Megabyte)),
+            Check(dupes.ResultSummary.Text.StartsWith("1 set, 2 files") &&
+                Children<TextBlock>(dupes).Any(t => t.IsVisible && t.Text == Core.Format.Bytes(3 * UI.Controls.SizePicker.Megabyte)),
                 "switching locations searches the new selection and discards the first selection's results");
             dupes.SetLocations(bothLocations);
             await dupes.RunSearchForTest();
-            Check(dupes.ResultSummary.Text.StartsWith("2 sets containing 4 files") && ReferenceEquals(state.Tree, oldDuplicateIndex),
+            Check(dupes.ResultSummary.Text.StartsWith("2 sets, 4 files") && ReferenceEquals(state.Tree, oldDuplicateIndex),
                 "adding a location searches both selections without changing Explore's index");
 
-            Children<Button>(dupes.SelectTools).Single(b => Equals(b.Content, "Mark")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            MarkExtra(dupes, "Newest");
             var marked = dupes.Results.Items.OfType<DupRow>().Where(row => row.File?.Selected == true).Select(row => row.File.Path).ToArray();
             var generated = copies.Concat(moreCopies).ToArray();
             if (marked.Length != 2 || !marked.All(generated.Contains)) throw new InvalidOperationException("Expected two generated test copies.");
-            bool warned = false;
             var answerCopies = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
             answerCopies.Tick += (sender, args) =>
             {
                 var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(window => window.IsVisible);
                 if (dialog == null) return;
-                if (dialog.Title == "Move copies to the Recycle Bin?" &&
-                    Children<ListBox>(dialog).SelectMany(l => l.Items.OfType<string>()).OrderBy(p => p).SequenceEqual(marked.OrderBy(p => p)))
-                    Children<Button>(dialog).Single(b => Equals(b.Content, "Move to Recycle Bin")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                else
-                {
-                    string body = string.Join(" ", Children<TextBlock>(dialog).Select(t => t.Text));
-                    warned = dialog.Title == "Some copies were skipped" && body.Contains(marked[0]) && body.Contains("in use");
-                    dialog.Close();
-                }
+                if (dialog.Title == "Move 2 marked copies to the Recycle Bin?" &&
+                    Children<ListView>(dialog).SelectMany(l => l.Items.OfType<GoingCopy>()).Select(c => c.Path).OrderBy(p => p).SequenceEqual(marked.OrderBy(p => p)))
+                    Children<Button>(dialog).Single(b => Equals(b.Content, "Move 2 copies to Recycle Bin")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else dialog.Close();
             };
             answerCopies.Start();
             try
@@ -1771,23 +2098,41 @@ namespace Spacetide.Cli
                 using (File.Open(marked[0], FileMode.Open, FileAccess.Read, FileShare.None)) await dupes.RecycleForTest();
             }
             finally { answerCopies.Stop(); }
+            dupes.UpdateLayout();
+            Check(dupes.BackToList.IsVisible && !dupes.Panes.SideShown && !dupes.ClearMarks.IsVisible && dupes.Map.Lighting.IsCompleted,
+                "duplicate results use the full width with a way back to the list");
+            var told = Children<ListView>(dupes.DoneHost).Single().Items.OfType<GoingCopy>().ToArray();
+            bool warned = told.Length == 2 && told[0].Path == marked[0] && told[0].Result.Contains("in use") && told[1].Path == marked[1] && told[1].Done != null &&
+                dupes.DoneTitle.Text.StartsWith("Moved 1 copy to the Recycle Bin") && dupes.DoneTitle.Text.Contains("1 was skipped");
+            var resultFilter = dupes.ResultHeader.Box;
+            string originalFilter = dupes.FilterBox.Text;
+            resultFilter.Text = Path.GetFileName(marked[0]);
+            await main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var filtered = Children<ListView>(dupes.DoneHost).Single().Items.OfType<GoingCopy>().ToArray();
+            Check(dupes.BackToList.IsVisible && filtered.Length == 1 && filtered[0].Path == marked[0],
+                "the results filter narrows the completed run without leaving it");
+            dupes.BackToList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(dupes.ResultHeader.Box == dupes.FilterBox && dupes.FilterBox.Text == originalFilter,
+                "Back restores the list's own filter");
+            Check(dupes.Results.Items.OfType<DupRow>().Count(row => row.File != null) == 2, "going back lists the set whose copy was skipped, without the one that is gone");
             Check(warned && generated.All(path => File.Exists(path) == (path != marked[1])),
                 "Duplicates identifies the locked copy and recycles just the verified copy in the other group");
             foreach (var item in Core.Recover.RecycleBinList.ForDrive(Path.GetPathRoot(folder)).Items)
                 if (item.Present && marked.Contains(item.Original)) Check(Core.Recover.RecycleBinList.PutBack(item, out _), "restore recycled duplicate");
 
-            var log = main.Dispatcher.InvokeAsync(() =>
-            {
-                var dialog = main.OwnedWindows.OfType<Window>().SingleOrDefault(window => window.IsVisible && window.Title == "Action log");
-                dialog?.Close();
-                return dialog != null;
-            }, DispatcherPriority.ApplicationIdle);
-            main.ActionLog.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(main.StatusBar.IsAncestorOf(main.ActionLog) && await log, "the window footer opens the Action log");
+            await FoldersSideBySide(main, folder, Check);
+
+            // The menu of a file in the action log opens its folders first (each greyed out once its folder is gone), then copies its paths.
+            main.NavLog.IsChecked = true;
+            var log = main.GetView<LogView>("log");
+            string logMenu = await log.ItemMenuForTest();
+            Check(main.StatusBar.IsAncestorOf(main.NavLog) && log.IsVisible, "the status line opens the action log");
+            Check(!logMenu.StartsWith("wrong", StringComparison.Ordinal),
+                "a file's menu in the action log opens the original and the other folder before copying paths: " + logMenu);
             main.ShowView("delete");
 
             await FinderScans(main, folder, Check);
-            Settings.Current.SetPageSize(PagedList.FilePicker, oldPageSize);
+            await PickNamesFromLinux(main, Check);
             state.SetTree(previous, previousFolder);
             if (File.Exists(topFile)) File.Delete(topFile);
             if (File.Exists(nestedFile)) File.Delete(nestedFile);
@@ -1807,7 +2152,7 @@ namespace Spacetide.Cli
             File.WriteAllLines(output + ".delete.txt", report);
         }
 
-        static void CapturePicker(FrameworkElement card, Window finder, string path)
+        internal static void CapturePicker(FrameworkElement card, Window finder, string path)
         {
             var dpi = VisualTreeHelper.GetDpi(card);
             var transform = card.TransformToAncestor(finder);
@@ -1822,6 +2167,58 @@ namespace Spacetide.Cli
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(bitmap));
             using (var file = File.Create(path)) png.Save(file);
+        }
+
+        // With a tiny file selected, zooming back out should leave a map to pick the next file from.
+        static async Task CheckMapColors(MainWindow main, DeleteFilesView pane, string folder, string output, Action<bool, string> check)
+        {
+            var builder = new Core.TreeBuilder(8, 256, false);
+            int root = builder.AddNode(-1, folder, Core.NodeFlags.Directory);
+            int samples = builder.AddNode(root, "Samples", Core.NodeFlags.Directory);
+            int small = builder.AddNode(samples, "top.tmp", Core.NodeFlags.None);
+            int large = builder.AddNode(root, "Movie.mp4", Core.NodeFlags.None);
+            int other = builder.AddNode(root, "Pictures.zip", Core.NodeFlags.None);
+            builder.Size[small] = builder.Alloc[small] = new FileInfo(Path.Combine(folder, "Samples", "top.tmp")).Length;
+            builder.Size[large] = builder.Alloc[large] = new FileInfo(Path.Combine(folder, "Movie.mp4")).Length;
+            builder.Size[other] = builder.Alloc[other] = 4 << 20;
+            var scan = Core.FileTree.Build(builder, root, folder);
+            AppState.I.SetTree(scan);
+            var map = pane.Map;
+            var chart = map.ChartForTest;
+            async Task Draw()
+            {
+                await main.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                await chart.Lighting;
+                await main.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            await Draw();
+            map.ClickForTest(large);
+            for (int i = 0; i < 200 && pane.Files.Items.Count != 1; i++) await Task.Delay(20);
+            await Draw();
+            map.Open(samples);
+            map.ClickForTest(small);
+            for (int i = 0; i < 200 && pane.Files.Items.Count != 2; i++) await Task.Delay(20);
+            await Draw();
+            check(chart.Zoomed && chart.LeafArea(small) > 0.9 && map.Title == "Where the listed items are",
+                "the selected file is highlighted inside its folder");
+            map.Open(root);
+            await Draw();
+            await main.Capture(output + ".map.png", pane);
+            check(!chart.Zoomed && chart.LeafArea(large) > 0.4 && chart.ShowsLight && map.Title == "Add from the map" &&
+                pane.Picked.Batch<Core.FileErasure.Target>().Select(item => item.Path).SequenceEqual(new[] { scan.GetPath(small) }),
+                "zooming out past the selected file keeps the map in color without changing the deletion selection");
+            map.RestForTest = false;
+            await Draw();
+            check(chart.LeafArea(small) > 0.9 && chart.LeafArea(large) == 0 && map.Title == "Where the listed items are",
+                "hiding everything else still isolates the selected file");
+            map.RestForTest = true;
+            await Draw();
+            map.ClickForTest(large);
+            await Draw();
+            check(map.Title == "Where the listed items are" && chart.ShowsLight && pane.Files.Items.Count == 2 &&
+                pane.Picked.Batch<Core.FileErasure.Target>().Select(item => item.Path).SequenceEqual(new[] { scan.GetPath(large) }),
+                "clicking a visible tile restores highlighting without adding a duplicate");
+            pane.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
 
         static async Task CheckRenameDrive(MainWindow main, Action<bool, string> check, string output)
@@ -1866,13 +2263,21 @@ namespace Spacetide.Cli
                             check(Children<UI.Controls.ItemIcon>(container).Single().Symbol.Shape == Visuals.Icon("ItemDrive") &&
                                 Children<TextBlock>(container).Any(t => t.IsVisible && t.Text == "Contents only"),
                                 "a drive keeps its kind and offers only its contents for renaming");
-                            check(Tick(list, row) && Chosen(window) == 1 && !add.IsEnabled && Option(window, "The folder itself").IsChecked == true &&
-                                Children<TextBlock>(window).Any(t => t.IsVisible && t.Text.StartsWith("A drive can’t be renamed.")),
-                                "the drive itself adds nothing and says why");
+                            // A drive stands for what is in it: its files at first, without a word about what can't be done.
+                            bool ticked = Tick(list, row);
+                            await Counted(add);
+                            window.UpdateLayout();
+                            string[] Warnings() => Children<TextBlock>(window).Where(t => t.IsVisible && t.Name == "Detail" && t.Text.Length > 0 && Equals((t.Foreground as SolidColorBrush)?.Color, (window.TryFindResource("Text") as SolidColorBrush)?.Color)).Select(t => t.Text).ToArray();
+                            check(ticked && Chosen(window) == 1 && Equals(add.Content, "Add 1 item") && add.IsEnabled && Chose(window, "The folder itself") == null &&
+                                Chose(window, "Files inside") == true && Chose(window, "Include subfolders") == true && Warnings().Length == 0,
+                                "a drive adds the files on it, has no choice for the drive itself and no warning");
+                            Choose(window, "Files inside", false);
+                            await Counted(add);
+                            check(!add.IsEnabled && Chose(window, "Files inside") == false && Warnings().SequenceEqual(new[] { "Nothing is chosen for this drive." }),
+                                "with every choice of a drive unticked it adds nothing and says so");
                             string mode = listed ? "Folders inside with subfolders" : "Folders inside";
-                            Set(Option(window, "The folder itself"), false);
-                            Set(Option(window, "Folders inside"), true);
-                            Set(Option(window, "Include subfolders"), listed);
+                            Choose(window, "Folders inside", true);
+                            Choose(window, "Include subfolders", listed);
                             await Counted(add);
                             for (int i = 0; i < 150 && !add.IsEnabled; i++) await Task.Delay(20);
                             check(add.IsEnabled && Equals(add.Content, "Add 2 items"), mode + " counts only eligible folders");
@@ -1894,6 +2299,100 @@ namespace Spacetide.Cli
                 if (previous == null) scans.Remove(target);
                 else scans[target] = previous;
             }
+        }
+
+        // Linux takes any character but "/" in a name. No path call does, and ticking such a row must not fail over it.
+        static async Task PickNamesFromLinux(MainWindow main, Action<bool, string> check)
+        {
+            const string drive = @"Q:\";
+            var builder = new Core.TreeBuilder(8, 256, false);
+            int root = builder.AddNode(-1, drive, Core.NodeFlags.Directory);
+            int folder = builder.AddNode(root, "what \"else\"", Core.NodeFlags.Directory);
+            foreach (var (parent, name) in new[] { (folder, "a|b.txt"), (folder, "plain.txt"), (root, "c<d>.txt") })
+            {
+                int file = builder.AddNode(parent, name, Core.NodeFlags.None);
+                builder.Size[file] = builder.Alloc[file] = 100;
+            }
+            var tree = Core.FileTree.Build(builder, root, drive);
+            var scans = AppState.I.Trees;
+            scans.TryGetValue(drive, out var previous);
+            scans[drive] = tree;
+            try
+            {
+                foreach (bool deleting in new[] { false, true })
+                {
+                    var picker = ScanSetDialog.AddItems(main, drive, null, deleting);
+                    var answer = main.Dispatcher.InvokeAsync(async () =>
+                    {
+                        var window = main.OwnedWindows.OfType<Window>().Single(Adding);
+                        try
+                        {
+                            var list = Children<ListView>(window).Single();
+                            for (int i = 0; i < 150 && list.Items.Count == 0; i++) await Task.Delay(20);
+                            window.UpdateLayout();
+                            bool ticked = list.Items.Count == 2 && list.Items.Cast<object>().ToArray().All(row => Tick(list, row));
+                            var add = AddButton(window);
+                            await Counted(add);
+                            check(ticked && Chosen(window) == 2 && Equals(add.Content, "Add 2 items"),
+                                (deleting ? "Delete" : "Rename") + " takes a folder and a file whose names only Linux writes from the list (" + add.Content + ")");
+                            var search = Children<UI.Controls.SearchBox>(window).Single();
+                            search.Text = "b.txt";
+                            for (int i = 0; i < 150 && list.Items.Count != 1; i++) await Task.Delay(20);
+                            object found = list.Items.Count == 1 ? list.Items[0] : null;
+                            check(found != null && RowName(found) == "a|b.txt" && Equals(found.GetType().GetProperty("Where").GetValue(found), "what \"else\""),
+                                "... and a search finds what is in that folder, and says so");
+                        }
+                        finally { if (window.IsVisible) window.Close(); }
+                    }, DispatcherPriority.ApplicationIdle).Task.Unwrap();
+                    picker.Show();
+                    await answer;
+                }
+            }
+            finally
+            {
+                if (previous == null) scans.Remove(drive);
+                else scans[drive] = previous;
+            }
+        }
+
+        /// <summary>Two folders with the same files: found, compared, and the copies of one of them handed to Delete.</summary>
+        static async Task FoldersSideBySide(MainWindow main, string scratch, Action<bool, string> check)
+        {
+            var page = main.GetView<DuplicatesView>("dupes");
+            var delete = main.GetView<DeleteFilesView>("delete");
+            string first = Directory.CreateDirectory(Path.Combine(scratch, "Alike first")).FullName;
+            string second = Directory.CreateDirectory(Path.Combine(scratch, "Alike second")).FullName;
+            foreach (string place in new[] { first, second })
+                foreach (int size in new[] { 4, 5 })
+                    using (var file = File.Create(Path.Combine(place, size + ".bin"))) file.SetLength(size * UI.Controls.SizePicker.Megabyte);
+            using (var file = File.Create(Path.Combine(first, "alone.bin"))) file.SetLength(UI.Controls.SizePicker.Megabyte);
+            async Task<bool> Until(Func<bool> done)
+            {
+                for (int i = 0; i < 250 && !done(); i++) await Task.Delay(20);
+                return done();
+            }
+
+            main.ShowView("dupes");
+            page.SetLocations(Core.ScanSet.Canonical(new[] { first, second }));
+            await page.RunSearchForTest();
+            page.FoldersTab.IsChecked = true;
+            check(await Until(() => page.CompareBtn.IsEnabled && page.CompareBtn.IsVisible) && page.ResultSummary.Text.StartsWith("1 set, 2 folders, " + Core.Format.Bytes(9 * UI.Controls.SizePicker.Megabyte)),
+                "the tab Folders lists two folders with the same files as one set, with what one of them takes");
+            page.CompareBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => Children<FolderCompare>(page).Any(view => view.IsVisible));
+            var compare = Children<FolderCompare>(page).Single();
+            string[] states = compare.List.Items.OfType<FolderCompare.Line>().Select(line => line.State).ToArray();
+            check(compare.AlikeText.Text == "90% alike" && states.Length == 3 && states[0].StartsWith("Only ") && states.Skip(1).All(state => state == "Same"),
+                "comparing them lists every file of both, what differs first");
+            compare.DeleteMenu().Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            string right = compare.RightPath.Path;
+            bool listed = await Until(() => delete.IsVisible && delete.Files.Items.Count == 2);
+            check(listed && delete.Files.Items.Cast<UI.Controls.QueueRow>().All(row => Core.ScanSet.Contains(right, row.Path)) && Directory.GetFiles(first).Length + Directory.GetFiles(second).Length == 5,
+                "the same files of one folder go to the list of Delete, and nothing is deleted yet");
+            delete.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            page.FilesTab.IsChecked = true;
+            Directory.Delete(first, true);
+            Directory.Delete(second, true);
         }
 
         static async Task FinderScans(MainWindow main, string scratch, Action<bool, string> check)
@@ -1949,7 +2448,6 @@ namespace Spacetide.Cli
                 foreach (var path in parts)
                 {
                     var part = Settings.Current.ScanOptionsFor(path);
-                    part.LimitToFolder = true;
                     var indexed = await Task.Run(() => Core.Scanning.ScanEngine.Scan(part, new Core.Scanning.ScanProgress(), default));
                     state.Trees[path] = indexed;
                     if (path == first)
@@ -1958,7 +2456,6 @@ namespace Spacetide.Cli
                         check(partial.Missing == second && partial.Parts.Count == 1 && partial.Parts[0].Tree == indexed,
                             "only the unscanned location needs a disk read");
                         var supplement = Settings.Current.ScanOptionsFor(partial.Missing);
-                        supplement.LimitToFolder = true;
                         var fresh = await Task.Run(() => partial.Scan(target, supplement, new Core.Scanning.ScanProgress(), default));
                         check(fresh.Target == second && partial.Tree.FindByPath(one) >= 0 && partial.Tree.FindByPath(two) >= 0,
                             "one new scan completes the selection without relabeling the older results");
@@ -1968,7 +2465,7 @@ namespace Spacetide.Cli
                     withMissing, options.Metric, options.RecentDays);
                 incomplete.MissingParts = new[] { absent };
                 state.SetTree(incomplete);
-                var add = ScanSetDialog.AddItems(main, null, null, deleting: false);
+                var add = ScanSetDialog.AddItems(main, withMissing, null, deleting: false);
                 var dismiss = main.Dispatcher.InvokeAsync(async () =>
                 {
                     var window = main.OwnedWindows.OfType<Window>().Single(Adding);
@@ -1977,7 +2474,7 @@ namespace Spacetide.Cli
                         await WaitFor(() => Children<Button>(window).Any(b => b.IsVisible && Equals(b.Content, "Scan now")));
                         check(add.Search?.Source == withMissing && Children<TextBlock>(window).Any(t => t.IsVisible &&
                             t.Text.Contains("Scan now") && t.Text.Contains("Finder missing")),
-                            "a partial Explore scan starts at the same location and offers to read only its missing folder");
+                            "locations scanned but for one offer to read only that one");
                         Children<Button>(window).Single(b => Equals(b.ToolTip, "Close (Esc)")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         check(!window.IsVisible, "the header closes Add without starting a scan");
                     }
@@ -1997,6 +2494,32 @@ namespace Spacetide.Cli
                 });
                 File.Delete(later);
                 foreach (var path in parts) state.Trees.Remove(path);
+
+                using (var let = new System.Threading.ManualResetEventSlim())
+                {
+                    bool reached = false;
+                    Core.Scanning.ScanEngine.StartedForTests = path => { if (path == second && !let.IsSet) { reached = true; let.Wait(10_000); } };
+                    await Find(async (window, finder) =>
+                    {
+                        Button Reads(string words) => Children<Button>(window).SingleOrDefault(b => b.IsVisible && b.IsEnabled && Equals(b.Content, words));
+                        await WaitFor(() => Reads("Scan now") != null);
+                        Reads("Scan now").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await WaitFor(() => reached);
+                        Reads("Stop scan").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        let.Set();
+                        await WaitFor(() => Reads("Scan now") != null);
+                        check(finder.Tree == null && state.Trees.TryGetValue(target, out var kept) && kept.MissingParts.SequenceEqual(new[] { second }) && kept.FindByPath(one) >= 0 &&
+                            Children<TextBlock>(window).Any(t => t.IsVisible && t.Text.StartsWith("Choose Scan now") && t.Text.Contains("Finder second")),
+                            "a stopped read of two locations keeps the finished one and offers to read the other");
+                        Reads("Scan now").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await WaitFor(() => finder.Tree != null);
+                        check(finder.Tree?.FindByPath(one) >= 0 && finder.Tree.FindByPath(two) >= 0 && state.Trees.ContainsKey(second),
+                            "reading on after a stop reads only what was missing");
+                    });
+                    Core.Scanning.ScanEngine.StartedForTests = null;
+                    foreach (var path in new[] { second, target }) state.Trees.Remove(path);
+                    foreach (var path in new[] { second, target }) File.Delete(Core.ScanCache.FileFor(path));
+                }
 
                 var scanned = await Find(async (window, finder) =>
                 {
@@ -2079,6 +2602,26 @@ namespace Spacetide.Cli
                         "stopping a refresh restores the previous finder results and keeps the shared scan");
                 });
 
+                await Find(async (window, finder) =>
+                {
+                    await WaitFor(() => finder.Tree != null);
+                    var list = Children<ListView>(window).Single();
+                    var refresh = Children<Button>(window).Single(b => Equals(b.Content, "Refresh scan"));
+                    var before = finder.Tree;
+                    // both folders gone for the moment, as on a drive that was unplugged
+                    foreach (string path in parts) Directory.Move(path, path + " away");
+                    try
+                    {
+                        refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await WaitFor(() => Equals(refresh.Content, "Refresh scan") || Equals(refresh.Content, "Scan now"));
+                    }
+                    finally { foreach (string path in parts) Directory.Move(path + " away", path); }
+                    await WaitFor(() => list.Items.Count > 0);
+                    string why = Children<TextBlock>(window).FirstOrDefault(t => t.IsVisible && t.Text.Contains("Finder first"))?.Text;
+                    check(before != null && ReferenceEquals(finder.Tree, before) && list.Items.Count > 0 && Equals(refresh.Content, "Refresh scan"),
+                        "a refresh that cannot read the locations keeps what was found before (" + why + ")");
+                });
+
                 // The on-disk file has already gone. A search reads the scan as it is now, so one that has
                 // changed since the last opening gives the new count.
                 await Find(async (window, finder) =>
@@ -2116,32 +2659,20 @@ namespace Spacetide.Cli
                 await Find(async (window, finder) =>
                 {
                     var list = Children<ListView>(window).Single();
-                    var pager = Children<UI.Controls.ResultPager>(window).Single();
-                    var next = Children<Button>(pager).Single(b => Equals(b.Content, "Next"));
                     var search = Children<UI.Controls.SearchBox>(window).Single();
                     search.Text = "tied-";
                     await WaitFor(() => Children<TextBlock>(window).Any(t => t.Text == "41 matching items"));
-                    // Only the first pages are in order so far: taking every match reads the rest, without a row for each.
                     var add = AddButton(window);
                     Children<Button>(window).Single(b => Equals(b.Content, "Add all matching")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await WaitFor(() => Chosen(window) == 1);
                     await Counted(add);
                     check(Chosen(window) == 1 && Equals(add.Content, "Add 41 items") && finder.Selected.Distinct().Count() == 41,
-                        "Add all matching takes every page of results as one item to add");
+                        "Add all matching takes every result as one item to add");
                     bool one = Tick(list, list.Items[0], false);
                     await Counted(add);
                     check(one && Equals(add.Content, "Add 40 items") && finder.Selected.Length == 40, "a row can be left out of the results taken whole");
-                    var seen = new List<string>();
-                    for (int page = 0; page < 21; page++)
-                    {
-                        window.UpdateLayout();
-                        seen.AddRange(Children<TextBlock>(list).Where(t => t.Text.StartsWith("tied-")).Select(t => t.Text));
-                        if (!next.IsEnabled) break;
-                        next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        await WaitFor(() => pager.IsEnabled);
-                    }
-                    check(!next.IsEnabled && seen.Count == 41 && seen.Distinct().Count() == 41,
-                        "expanding the ordered pages keeps every size tie exactly once through the last page");
+                    var seen = list.Items.Cast<object>().Select(RowName).ToArray();
+                    check(seen.Length == 41 && seen.Distinct().Count() == 41, "one long list has every size tie exactly once");
                 });
             }
             finally

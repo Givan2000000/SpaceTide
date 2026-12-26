@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace Spacetide.Core.Cleanup
@@ -38,6 +39,20 @@ namespace Spacetide.Core.Cleanup
             readonly long _cutoff;
             internal Entry Root { get; }
 
+#if TESTS
+            /// <summary>A folder of the made-up drive, for a picture.</summary>
+            internal FilePreview(FileTree tree, string folder)
+            {
+                foreach (int file in tree.Descendants(tree.FindByPath(folder)))
+                    if (!tree.IsDir(file)) _files.Add(new Candidate { Path = tree.GetPath(file), Size = tree.Size[file] });
+                _order = ParallelSort.Positions(_files.Count);
+                Array.Sort(_order, (a, b) => string.CompareOrdinal(_files[a].Path, _files[b].Path));
+                _offsets = new long[_order.Length + 1];
+                for (int i = 0; i < _order.Length; i++) _offsets[i + 1] = _offsets[i] + _files[_order[i]].Size;
+                Root = new Entry(folder, _offsets[_order.Length], 0, _order.Length, true);
+            }
+#endif
+
             internal FilePreview(CleanupItem item, CancellationToken ct)
             {
                 string folder = Path.GetFullPath(item.Folders[0]).TrimEnd('\\');
@@ -55,6 +70,20 @@ namespace Spacetide.Core.Cleanup
                 _offsets = new long[_order.Length + 1];
                 for (int i = 0; i < _order.Length; i++) _offsets[i + 1] = _offsets[i] + _files[_order[i]].Size;
                 Root = new Entry(folder, _offsets[_order.Length], 0, _order.Length, true);
+            }
+
+            /// <summary>The folder with this path; null when nothing in it can be cleaned.</summary>
+            internal Entry? Find(string path)
+            {
+                var at = Root;
+                while (at.End > at.First && at.Path.Length < path.Length)
+                {
+                    var next = Array.Find(Children(at), entry => entry.IsFolder &&
+                        (path + "\\").StartsWith(entry.Path + "\\", StringComparison.Ordinal));
+                    if (next.Path == null) return null;
+                    at = next;
+                }
+                return at.End > at.First && at.Path == path ? at : (Entry?)null;
             }
 
             internal Entry[] Children(Entry folder)

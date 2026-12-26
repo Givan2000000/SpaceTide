@@ -34,6 +34,8 @@ namespace Spacetide.Core
             public string Rights { get; internal set; }
             public string Scope { get; internal set; }
             public string Mask { get; internal set; }
+            public string Whose => Account == Sid ? Sid : Account + "\n" + Sid;
+            public string Meant => Rights + "\n" + Mask;
             public event PropertyChangedEventHandler PropertyChanged;
 
             internal Entry(SecurityIdentifier sid)
@@ -66,7 +68,11 @@ namespace Spacetide.Core
         static extern int RtlNtStatusToDosError(int status);
 
         static readonly Func<byte[], int, FilePermissions> Decode = (data, length) => new FilePermissions(new RawSecurityDescriptor(data, 0));
-        internal static FilePermissions Read(string path) => new Reader().ReadDescriptor(path, Decode);
+
+        /// <summary>The permissions of one item.  <paramref name="say"/> puts what is shown of each entry into the
+        /// reader's language; without it, it is in English.</summary>
+        internal static FilePermissions Read(string path, Func<string, string> say = null) =>
+            new Reader().ReadDescriptor(path, say == null ? Decode : (data, length) => new FilePermissions(new RawSecurityDescriptor(data, 0), say));
 
         internal sealed unsafe class Reader
         {
@@ -194,6 +200,7 @@ namespace Spacetide.Core
 
             static int OpenRelative(IntPtr parent, char* name, int chars, uint access, uint options, out IntPtr handle)
             {
+                if ((uint)chars > Native.MaxNameChars) { handle = IntPtr.Zero; return Native.STATUS_NAME_TOO_LONG; }
                 var us = new Native.UNICODE_STRING
                 {
                     Length = (ushort)(chars * 2),
@@ -233,15 +240,16 @@ namespace Spacetide.Core
             }
         }
 
-        internal FilePermissions(RawSecurityDescriptor descriptor)
+        internal FilePermissions(RawSecurityDescriptor descriptor, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             _descriptor = descriptor;
             Owner = descriptor.Owner;
             InheritanceEnabled = (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0;
             var acl = descriptor.DiscretionaryAcl;
             Entries = new Entry[acl?.Count ?? 0];
-            if (acl == null) EmptyMessage = "No access list. Discretionary permissions place no restrictions on this item.";
-            else if (acl.Count == 0) EmptyMessage = "Empty access list. No access is granted by this list.";
+            if (acl == null) EmptyMessage = Say("No access list. Discretionary permissions place no restrictions on this item.");
+            else if (acl.Count == 0) EmptyMessage = Say("Empty access list. No access is granted by this list.");
             for (int i = 0; i < Entries.Length; i++)
             {
                 var ace = acl[i];
@@ -249,35 +257,37 @@ namespace Spacetide.Core
                 var sid = known?.SecurityIdentifier;
                 string type = ace.AceType switch
                 {
-                    AceType.AccessAllowed => "Allow",
-                    AceType.AccessDenied => "Deny",
-                    AceType.AccessAllowedObject => "Allow (object)",
-                    AceType.AccessDeniedObject => "Deny (object)",
-                    AceType.AccessAllowedCallback => "Allow (callback)",
-                    AceType.AccessDeniedCallback => "Deny (callback)",
-                    AceType.AccessAllowedCallbackObject => "Allow (object callback)",
-                    AceType.AccessDeniedCallbackObject => "Deny (object callback)",
+                    AceType.AccessAllowed => Say("Allow"),
+                    AceType.AccessDenied => Say("Deny"),
+                    AceType.AccessAllowedObject => Say("Allow (object)"),
+                    AceType.AccessDeniedObject => Say("Deny (object)"),
+                    AceType.AccessAllowedCallback => Say("Allow (callback)"),
+                    AceType.AccessDeniedCallback => Say("Deny (callback)"),
+                    AceType.AccessAllowedCallbackObject => Say("Allow (object callback)"),
+                    AceType.AccessDeniedCallbackObject => Say("Deny (object callback)"),
                     _ => ace.AceType.ToString(), // retain object-specific and callback types as such
                 };
-                string scope = ((ace.AceFlags & AceFlags.Inherited) != 0 ? "Inherited" : "Explicit") + " (" + AppliesTo(ace.AceFlags) + ")";
+                string scope = string.Format(Say((ace.AceFlags & AceFlags.Inherited) != 0 ? "Inherited ({0})" : "Explicit ({0})"), AppliesTo(ace.AceFlags, say));
                 if (ace is ObjectAce obj)
                 {
-                    if ((obj.ObjectAceFlags & ObjectAceFlags.ObjectAceTypePresent) != 0) scope += " (object " + obj.ObjectAceType + ")";
-                    if ((obj.ObjectAceFlags & ObjectAceFlags.InheritedObjectAceTypePresent) != 0) scope += " (child object " + obj.InheritedObjectAceType + ")";
+                    if ((obj.ObjectAceFlags & ObjectAceFlags.ObjectAceTypePresent) != 0) scope += " " + string.Format(Say("(object {0})"), obj.ObjectAceType);
+                    if ((obj.ObjectAceFlags & ObjectAceFlags.InheritedObjectAceTypePresent) != 0) scope += " " + string.Format(Say("(child object {0})"), obj.InheritedObjectAceType);
                 }
                 Entries[i] = new Entry(sid)
                 {
                     Type = type, Scope = scope,
                     Inherited = (ace.AceFlags & AceFlags.Inherited) != 0, Qualifier = (ace as QualifiedAce)?.AceQualifier,
                     AccessMask = known?.AccessMask ?? 0,
-                    Rights = known == null ? "Unrecognized access entry" : DescribeRights(known.AccessMask),
-                    Mask = known == null ? null : $"Access mask 0x{known.AccessMask:X8}"
+                    Rights = known == null ? Say("Unrecognized access entry") : DescribeRights(known.AccessMask, say),
+                    Mask = known == null ? null : string.Format(Say("Access mask {0}"), $"0x{known.AccessMask:X8}")
                 };
+                if (sid == null && say != null) Entries[i].SetAccount(say("Unspecified account"));
             }
         }
 
-        static string AppliesTo(AceFlags flags)
+        static string AppliesTo(AceFlags flags, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             bool self = (flags & AceFlags.InheritOnly) == 0;
             string children = (flags & (AceFlags.ContainerInherit | AceFlags.ObjectInherit)) switch
             {
@@ -286,33 +296,34 @@ namespace Spacetide.Core
                 AceFlags.ContainerInherit | AceFlags.ObjectInherit => "subfolders and files",
                 _ => null,
             };
-            if (children == null) return self ? "this item only" : "inherit only, no child scope";
-            string scope = self ? "this folder, " + children : children + " only";
-            return (flags & AceFlags.NoPropagateInherit) != 0 ? scope + ", one level deep" : scope;
+            if (children == null) return self ? Say("this item only") : Say("inherit only, no child scope");
+            string scope = string.Format(Say(self ? "this folder, {0}" : "{0} only"), Say(children));
+            return (flags & AceFlags.NoPropagateInherit) != 0 ? string.Format(Say("{0}, one level deep"), scope) : scope;
         }
 
-        static string DescribeRights(int mask)
+        static string DescribeRights(int mask, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             var rights = (FileSystemRights)mask;
-            if (rights == FileSystemRights.FullControl) return "Full control";
+            if (rights == FileSystemRights.FullControl) return Say("Full control");
             switch (rights & ~FileSystemRights.Synchronize)
             {
-                case FileSystemRights.Modify: return "Modify";
-                case FileSystemRights.ReadAndExecute: return "Read and execute";
-                case FileSystemRights.Read: return "Read";
-                case FileSystemRights.Write: return "Write";
-                case FileSystemRights.Write | FileSystemRights.ReadPermissions: return "Write and read permissions";
+                case FileSystemRights.Modify: return Say("Modify");
+                case FileSystemRights.ReadAndExecute: return Say("Read and execute");
+                case FileSystemRights.Read: return Say("Read");
+                case FileSystemRights.Write: return Say("Write");
+                case FileSystemRights.Write | FileSystemRights.ReadPermissions: return Say("Write and read permissions");
             }
             var names = new List<string>();
             uint bits = unchecked((uint)mask);
             foreach (var (flag, name) in RightNames)
             {
                 if ((bits & flag) == 0) continue;
-                names.Add(name);
+                names.Add(Say(name));
                 bits &= ~flag;
             }
             if (bits != 0) names.Add($"0x{bits:X8}");
-            return names.Count == 0 ? "No rights" : string.Join(", ", names);
+            return names.Count == 0 ? Say("No rights") : string.Join(", ", names);
         }
 
         // Directory and file meanings share the same bits. A single inheritable rule can apply to both.

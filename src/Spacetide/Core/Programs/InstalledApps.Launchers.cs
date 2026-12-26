@@ -61,21 +61,22 @@ namespace Spacetide.Core.Programs
         }
 
         /// <summary>
-        /// Whether an app is a game: one a game launcher installed (Battle.net, Epic), or one that lives where game stores
-        /// put their games or uninstalls through one (Steam, Ubisoft Connect, GOG, EA, the Xbox app, Riot).  The
-        /// launchers themselves are apps: Steam's own entry has its own uninstaller and lives in Steam, not steamapps.
+        /// The store or launcher a game came from, "" for what is no game: one a game launcher installed (Battle.net, Epic), or
+        /// one that lives where game stores put their games or uninstalls through one (Steam, Ubisoft Connect, GOG, EA, the
+        /// Xbox app, Riot).  The launchers themselves are apps: Steam's own entry has its own uninstaller and lives in
+        /// Steam, not steamapps.
         /// </summary>
-        internal static bool LooksLikeGame(InstalledApp a)
+        static string StoreOf(InstalledApp a)
         {
-            if (a.Launcher.Length > 0) return true;
+            if (a.Launcher.Length > 0) return a.Launcher;
             string un = a.UninstallString, at = a.InstallLocation.Length > 0 ? a.InstallLocation : a.DiskFolder;
             bool Has(string s, string part) => s.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
-            return Has(un, "steam://uninstall/") || Has(at, @"\steamapps\common\")
-                || Has(un, "uplay://uninstall/") || Has(at, @"\Ubisoft Game Launcher\games\")
-                || Has(at, @"\GOG Games\") || a.Publisher.Equals("GOG.com", StringComparison.OrdinalIgnoreCase)
-                || Has(at, @"\EA Games\")
-                || Has(at, @"\XboxGames\")
-                || (Has(un, "RiotClientServices.exe") && Has(un, "--uninstall-product"));
+            return Has(un, "steam://uninstall/") || Has(at, @"\steamapps\common\") ? "Steam" :
+                Has(un, "uplay://uninstall/") || Has(at, @"\Ubisoft Game Launcher\games\") ? "Ubisoft Connect" :
+                Has(at, @"\GOG Games\") || a.Publisher.Equals("GOG.com", StringComparison.OrdinalIgnoreCase) ? "GOG" :
+                Has(at, @"\EA Games\") ? "EA" :
+                Has(at, @"\XboxGames\") ? "Xbox" :
+                Has(un, "RiotClientServices.exe") && Has(un, "--uninstall-product") ? "Riot" : "";
         }
 
         /// <summary>The apps of <paramref name="before"/> that are not in <paramref name="after"/>: uninstalled since
@@ -110,7 +111,7 @@ namespace Spacetide.Core.Programs
                 if (app.UninstallString.IndexOf("Blizzard Uninstaller.exe", StringComparison.OrdinalIgnoreCase) < 0) continue;
                 SplitCommand(app.UninstallString, out string exe, out string args);
                 if (!IsExe(exe, "Blizzard Uninstaller.exe")) continue;
-                var match = Regex.Match(args, @"(?:^|\s)--uid=""?([A-Za-z0-9_.-]+)""?(?=\s|$)", RegexOptions.IgnoreCase);
+                var match = Regex.Match(args, @"(?:^|\s)--uid=""?([A-Za-z0-9_.-]+)""?(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 string uid = match.Groups[1].Value;
                 if (!IsGameId(uid)) continue;
                 SetBattleNetAction(app, launcher, uid);
@@ -349,7 +350,7 @@ namespace Spacetide.Core.Programs
 #if TESTS   // the developer copy only: tests and screenshots use it
         internal static List<InstalledApp> EpicGamesForTest(string manifests, string launcher) => EpicGames(manifests, launcher);
         internal static void AddEpicGamesForTest(List<InstalledApp> list, List<InstalledApp> games) => AddEpicGames(list, games);
-        internal static bool LooksLikeGameForTest(InstalledApp a) => LooksLikeGame(a);
+        internal static bool LooksLikeGameForTest(InstalledApp a) => StoreOf(a).Length > 0;
 #endif
     }
 }

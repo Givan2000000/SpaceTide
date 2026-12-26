@@ -1,0 +1,227 @@
+<UserControl x:Class="Spacetide.UI.Views.GrowthView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <UserControl.Resources>
+        <DataTemplate x:Key="FolderName">
+            <DockPanel ToolTip="{Binding Path}" Background="Transparent">
+                <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
+                <TextBlock FlowDirection="LeftToRight" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </DataTemplate>
+        <Style x:Key="ChangeText" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Text" Value="{Binding ChangeText}" />
+            <Setter Property="ui:Visuals.Ink" Value="{Binding ChangeInk}" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+        </Style>
+        <DataTemplate x:Key="FolderShare">
+            <c:FolderShareBar Height="16" TotalFraction="{Binding Proportion}" Fill="{Binding ColumnInk}" />
+        </DataTemplate>
+        <DataTemplate x:Key="FolderPlace">
+            <c:PathText Ink="Text2" Path="{Binding Folder, Mode=OneWay}" ToolTip="{Binding FullFolder}" />
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid>
+        <!-- in the row under the title (Bar) -->
+        <Grid Visibility="Collapsed">
+            <c:LocationButton x:Name="Locations" Click="ChooseLocation_Click" />
+        </Grid>
+        <DockPanel>
+            <!-- while several locations are scanned, those that are done -->
+            <c:LocationStrip x:Name="LiveLocations" DockPanel.Dock="Bottom" Visibility="Collapsed" Margin="12,6,4,6" />
+            <Grid>
+                <ContentControl x:Name="Empty" Visibility="Collapsed" />
+                <DockPanel x:Name="Main">
+                    <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+                        <c:ChosenCard x:Name="Chosen" />
+                    </Border>
+                    <c:NoteBar x:Name="OneScan" DockPanel.Dock="Bottom" Alone="True" Key="changes.one-scan" />
+                    <c:RoomGrid x:Name="Parts">
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="PanesRow" MinHeight="190" />
+                            <RowDefinition x:Name="TimeRow" Height="272" />
+                        </Grid.RowDefinitions>
+                        <c:TwoPanes x:Name="Panes" Key="changes" Labels="Folders|Charts" Usual="0.4" LeastList="515" SidePlain="True">
+                            <c:TwoPanes.List>
+                                <DockPanel>
+                                    <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                                        <c:ListTop.Box>
+                                            <c:SearchBox x:Name="Search" Tag="{ui:Tr 'Filter by name'}" ToolTip="{x:Null}" FilterChanged="Filter_Changed" />
+                                        </c:ListTop.Box>
+                                        <c:OneLine>
+                                            <!-- the list's title, once there are two to choose from -->
+                                            <c:Picker x:Name="Shown" Quiet="True" Tag="{DynamicResource IcSwap}"
+                                                      ToolTip="{ui:Tr 'Folders that grew or shrank between two scans, or where files were written recently, even on your first scan.'}">
+                                                <RadioButton GroupName="growth-shown" Content="{ui:Tr 'What changed'}" IsChecked="True" Checked="Shown_Changed" />
+                                                <RadioButton x:Name="ShowRecent" GroupName="growth-shown" Content="{ui:Tr 'Recently written data'}" Checked="Shown_Changed" />
+                                            </c:Picker>
+                                            <TextBlock x:Name="Heading" c:OneLine.Drop="1" Style="{StaticResource PaneTitle}" />
+                                            <Border x:Name="Directions" Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                                <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
+                                                    <RadioButton x:Name="AllWays" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'All'}" IsChecked="True" Checked="Filter_Changed" />
+                                                    <RadioButton x:Name="GrewWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Grew'}" Checked="Filter_Changed" />
+                                                    <RadioButton x:Name="ShrankWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Shrank'}" Checked="Filter_Changed" />
+                                                </StackPanel>
+                                            </Border>
+                                            <c:FilterMenu x:Name="Filters" c:OneLine.Drop="1">
+                                                <c:Picker x:Name="Least" Caption="{ui:Tr 'Change'}" />
+                                            </c:FilterMenu>
+                                            <c:Picker x:Name="Periods" Caption="{ui:Tr 'Written in'}" Quiet="True" Tag="{DynamicResource IcCalendar}" Visibility="Collapsed" />
+                                            <Button x:Name="ColumnsButton" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" c:OneLine.Drop="2" Content="{ui:Tr 'Columns'}"
+                                                    ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                                        </c:OneLine>
+                                    </c:ListTop>
+                                    <c:ListFoot>
+                                        <c:OneLine>
+                                            <TextBlock x:Name="Counted" Style="{StaticResource ListFact}" />
+                                            <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" c:OneLine.Drop="2" />
+                                            <TextBlock x:Name="ShortSummary" Style="{StaticResource ListFact}" c:OneLine.Instead="2" c:OneLine.Drop="1" />
+                                            <!-- the changes too small for this list, how many there are -->
+                                            <Button x:Name="ShowSmaller" Style="{StaticResource StatusCommand}" HorizontalAlignment="Right" Click="ShowSmaller_Click" />
+                                        </c:OneLine>
+                                    </c:ListFoot>
+                                    <c:NoteBar x:Name="Note" DockPanel.Dock="Top" />
+                                    <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+                                    <Grid>
+                                        <c:RowList x:Name="List" ItemContainerStyle="{StaticResource BarRow}" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_Open" KeyDown="List_KeyDown">
+                                            <c:RowList.View>
+                                                <GridView>
+                                                    <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="190" CellTemplate="{StaticResource FolderName}" />
+                                                    <GridViewColumn x:Name="BarColumn" Header="{ui:Tr 'Size proportion'}" Width="128" CellTemplate="{StaticResource FolderShare}" />
+                                                    <GridViewColumn x:Name="ChangeColumn" Header="{ui:Tr 'Change'}" ui:GridColumns.Right="True" Width="88">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Style="{StaticResource ChangeText}" FontWeight="SemiBold" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="BeforeColumn" Header="{ui:Tr 'Before'}" ui:GridColumns.Right="True" Width="80">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding BeforeText}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="AfterColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="80">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding AfterText}" HorizontalAlignment="Right" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="FolderColumn" Header="{ui:Tr 'Folder'}" Width="180" CellTemplate="{StaticResource FolderPlace}" />
+                                                </GridView>
+                                            </c:RowList.View>
+                                        </c:RowList>
+                                        <c:RowList x:Name="RecentList" ItemContainerStyle="{StaticResource BarRow}" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_Open" KeyDown="List_KeyDown"
+                                                  Visibility="Collapsed">
+                                            <c:RowList.View>
+                                                <GridView>
+                                                    <GridViewColumn x:Name="RecentName" Header="{ui:Tr 'Name'}" Width="190" CellTemplate="{StaticResource FolderName}" />
+                                                    <GridViewColumn x:Name="RecentBar" Header="{ui:Tr 'Size proportion'}" Width="128" CellTemplate="{StaticResource FolderShare}" />
+                                                    <GridViewColumn x:Name="WrittenColumn" Header="{ui:Tr 'Recently written'}" ui:GridColumns.Right="True" Width="110">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding WrittenText}" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="AgeColumn" Header="{ui:Tr 'Last change'}" Width="104">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding AgeText}" Foreground="{DynamicResource Text2}" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="RecentFolder" Header="{ui:Tr 'Folder'}" Width="180" CellTemplate="{StaticResource FolderPlace}" />
+                                                </GridView>
+                                            </c:RowList.View>
+                                        </c:RowList>
+                                        <c:NoMatches x:Name="Hint" Sign="{DynamicResource IcHistory}" />
+                                    </Grid>
+                                </DockPanel>
+                            </c:TwoPanes.List>
+                            <c:TwoPanes.Side>
+                                <DockPanel>
+                                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
+                                    <c:Pane>
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                                                <DockPanel>
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseMap_Click" />
+                                                    <c:OneLine x:Name="MapHead">
+                                                        <TextBlock x:Name="MapTitle" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
+                                                    </c:OneLine>
+                                                </DockPanel>
+                                            </Border>
+                                            <c:MapKey x:Name="MapKey" DockPanel.Dock="Bottom" />
+                                            <c:ChangeMap x:Name="Map" />
+                                        </DockPanel>
+                                    </c:Pane>
+                                </DockPanel>
+                            </c:TwoPanes.Side>
+                        </c:TwoPanes>
+                        <!-- the size over time, over the whole width -->
+                        <DockPanel x:Name="TimePane" Grid.Row="1">
+                            <Thumb DockPanel.Dock="Top" Style="{StaticResource PaneGrip}" DragDelta="Grip_DragDelta" DragCompleted="Grip_DragCompleted" MouseDoubleClick="Grip_DoubleClick"
+                                       ToolTip="{ui:Tr 'Drag to resize. Double-click to restore the usual sizes.'}" />
+                            <c:Pane>
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Margin="12,0,6,0" Height="34">
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseTime_Click" />
+                                        <c:OverflowGroup x:Name="Ranges" Plain="True" DockPanel.Dock="Right" Margin="12,0,8,0" ReserveWidth="760" MenuTip="{ui:Tr 'How much of the history the chart shows'}">
+                                            <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                                <StackPanel Style="{StaticResource SegmentRow}" x:Name="Spans" Orientation="Horizontal" />
+                                            </Border>
+                                        </c:OverflowGroup>
+                                        <c:Picker x:Name="Shapes" DockPanel.Dock="Right" Tag="{DynamicResource IcShapes}" Caption="{ui:Tr 'Chart'}" Quiet="True" />
+                                        <c:OneLine>
+                                            <TextBlock x:Name="TimeTitle" Style="{StaticResource PaneTitle}" c:OneLine.Drop="1" Text="{ui:Tr 'Size over time'}" />
+                                            <StackPanel x:Name="Ends" Orientation="Horizontal" Margin="8,0,0,0" />
+                                        </c:OneLine>
+                                        <TextBlock x:Name="Context" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,0,0"
+                                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                    </DockPanel>
+                                    <Border x:Name="LayerPane" DockPanel.Dock="Right" Width="334" BorderBrush="{DynamicResource SectionLine}" BorderThickness="2,0,0,0" Visibility="Collapsed">
+                                        <ListView x:Name="LayerList" ItemContainerStyle="{StaticResource BarRow}" MouseLeftButtonUp="Layer_Click" KeyDown="Layer_KeyDown" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  AutomationProperties.Name="{ui:Tr 'Largest folders over time'}">
+                                            <ListView.View>
+                                                <GridView>
+                                                    <GridViewColumn x:Name="LayerName" Header="{ui:Tr 'Folder'}" Width="170">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <DockPanel ToolTip="{Binding Path}" Background="Transparent">
+                                                                    <Border Width="10" Height="10" Background="{Binding Ink}" Margin="0,1,8,0" />
+                                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                                </DockPanel>
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="LayerNow" Header="{ui:Tr 'Now'}" ui:GridColumns.Right="True" Width="68">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding NowText}" HorizontalAlignment="Right" Foreground="{DynamicResource Text2}" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="LayerChange" Header="{ui:Tr 'Change'}" ui:GridColumns.Right="True" Width="74">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Style="{StaticResource ChangeText}" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                </GridView>
+                                            </ListView.View>
+                                        </ListView>
+                                    </Border>
+                                    <c:TideChart x:Name="Chart" Margin="4,0,8,6" />
+                                </DockPanel>
+                            </c:Pane>
+                        </DockPanel>
+                    </c:RoomGrid>
+                </DockPanel>
+            </Grid>
+        </DockPanel>
+    </Grid>
+</UserControl>

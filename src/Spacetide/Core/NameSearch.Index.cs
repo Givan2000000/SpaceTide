@@ -26,7 +26,8 @@ namespace Spacetide.Core
             readonly Order _order;
             readonly bool _descending;
             readonly SizeMetric _metric;
-            readonly long _min, _max;
+            readonly string _filters;
+            readonly DateTime _day;   // (date:today is another day tomorrow)
 
             public RegexResultKey(Query query, Kind kind, Order order, bool descending, SizeMetric metric)
             {
@@ -34,12 +35,12 @@ namespace Spacetide.Core
                 _order = order;
                 _descending = descending;
                 _metric = metric;
-                _min = query.RegexMin;
-                _max = query.RegexMax;
+                _filters = query.Before;
+                _day = DateTime.Today;
             }
 
             public bool Equals(RegexResultKey other) => _kind == other._kind && _order == other._order &&
-                _descending == other._descending && _metric == other._metric && _min == other._min && _max == other._max;
+                _descending == other._descending && _metric == other._metric && _filters == other._filters && _day == other._day;
         }
 
         sealed class RegexResult

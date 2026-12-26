@@ -1148,13 +1148,16 @@ namespace Spacetide.Core.Recover
             return littleEnd || (even * 10 > pairs * 6 && odd * 10 < pairs);
         }
 
-        /// <summary>Whether these bytes read as text: nothing in them is a byte no text has.</summary>
+        /// <summary>Whether these bytes read as text: nothing in them is a byte no text has.  An escape is one text can
+        /// have (a build's log keeps its colours by it), and so is a last character that only ends it: the end mark of
+        /// old programs, or the zero Windows' own text boxes put behind a formatted document.</summary>
         internal static bool IsText(byte[] b, int at, int n, bool wide, bool littleEnd, bool last)
         {
             for (int i = at; i + (wide ? 1 : 0) < at + n; i += wide ? 2 : 1)
             {
                 int c = wide ? (littleEnd ? b[i] | b[i + 1] << 8 : b[i] << 8 | b[i + 1]) : b[i];
-                if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r' || c == '\f' || (c == 0x1A && last && i >= at + n - 2)) continue;
+                if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == 0x1B ||
+                    ((c == 0x1A || (c == 0 && i > at)) && last && i >= at + n - 2)) continue;
                 return false;
             }
             return n > 0;

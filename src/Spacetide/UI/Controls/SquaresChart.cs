@@ -43,8 +43,8 @@ namespace Spacetide.UI.Controls
             if (total <= 0 || h < 30) return;
             // about 1,500 squares, each large enough to point at
             _side = Snap(Math.Max(9, Math.Min(22, Math.Sqrt(w * h / 1500))) * (Detail == 0 ? 0.75 : Detail == 2 ? 1.5 : 1));
-            _cols = Math.Max(1, (int)(w / _side));
-            _rows = Math.Max(1, (int)(h / _side));
+            _cols = Math.Max(1, (int)((w - 7) / _side));   // (with room for the line round what is chosen)
+            _rows = Math.Max(1, (int)((h - 7) / _side));
             int n = _cols * _rows;
             _ox = Snap((w - _cols * _side) / 2);
             _oy = Snap(HeadH + (h - _rows * _side) / 2);
@@ -53,7 +53,7 @@ namespace Spacetide.UI.Controls
                 _path = Curve(_cols, _rows);
                 _pathCols = _cols;
             }
-            _unit = "Each square is " + Format.Bytes(total / n);
+            _unit = string.Format(Words.Get("Each square is {0}"), Format.Bytes(total / n));
             if (_owner.Length != n)
             {
                 _owner = new int[n];
@@ -192,17 +192,21 @@ namespace Spacetide.UI.Controls
                 int i = _cellAt[x + y * _cols];
                 return i > 0 && i < Cells.Count && Shows(Cells[i], node);
             }
-            double half = (_side >= 12 ? 2 * Px : Px) / 2, t = 2;
-            for (int y = 0; y < _rows; y++)
-                for (int x = 0; x < _cols; x++)
-                {
-                    if (!In(x, y)) continue;
-                    double l = _ox + x * _side - half, top = _oy + y * _side - half;
-                    if (!In(x - 1, y)) dc.DrawRectangle(UpBrush, null, new Rect(l - t / 2, top - t / 2, t, _side + t));
-                    if (!In(x + 1, y)) dc.DrawRectangle(UpBrush, null, new Rect(l + _side - t / 2, top - t / 2, t, _side + t));
-                    if (!In(x, y - 1)) dc.DrawRectangle(UpBrush, null, new Rect(l - t / 2, top - t / 2, _side + t, t));
-                    if (!In(x, y + 1)) dc.DrawRectangle(UpBrush, null, new Rect(l - t / 2, top + _side - t / 2, _side + t, t));
-                }
+            double half = (_side >= 12 ? 2 * Px : Px) / 2;
+            foreach (var pen in new[] { Theme.SelectEdge, SelectPen })
+            {
+                double t = pen.Thickness;
+                for (int y = 0; y < _rows; y++)
+                    for (int x = 0; x < _cols; x++)
+                    {
+                        if (!In(x, y)) continue;
+                        double left = _ox + x * _side - half - t / 2, top = _oy + y * _side - half - t / 2;
+                        if (!In(x - 1, y)) dc.DrawRectangle(pen.Brush, null, new Rect(left, top, t, _side + t));
+                        if (!In(x + 1, y)) dc.DrawRectangle(pen.Brush, null, new Rect(left + _side, top, t, _side + t));
+                        if (!In(x, y - 1)) dc.DrawRectangle(pen.Brush, null, new Rect(left, top, _side + t, t));
+                        if (!In(x, y + 1)) dc.DrawRectangle(pen.Brush, null, new Rect(left, top + _side, _side + t, t));
+                    }
+            }
             return true;
         }
 
@@ -299,21 +303,21 @@ namespace Spacetide.UI.Controls
                     {
                         int own = _owner[x + y * _cols];
                         if (x + 1 < _cols && _owner[x + 1 + y * _cols] != own)
-                            dc.DrawRectangle(Ink, null, new Rect(_ox + (x + 1) * _side - gap, _oy + y * _side - gap / 2, gap, _side));
+                            dc.DrawRectangle(Theme.Muted, null, new Rect(_ox + (x + 1) * _side - gap, _oy + y * _side - gap / 2, gap, _side));
                         if (y + 1 < _rows && _owner[x + (y + 1) * _cols] != own)
-                            dc.DrawRectangle(Ink, null, new Rect(_ox + x * _side - gap / 2, _oy + (y + 1) * _side - gap, _side, gap));
+                            dc.DrawRectangle(Theme.Muted, null, new Rect(_ox + x * _side - gap / 2, _oy + (y + 1) * _side - gap, _side, gap));
                     }
             }
             if (!ShowNames) return;
             foreach (var t in _tags)
             {
-                var ft = Line(NameOf(t.Node), 11.5, OnDark, Math.Max(36, t.Room), semibold: true);
+                var ft = Line(NameOf(t.Node), 12, Brushes.White, Math.Max(36, t.Room), semibold: true);
                 if (ft.Width < 14) continue;
                 double x = Math.Max(2, Math.Min(ActualWidth - ft.Width - 14, t.X - ft.Width / 2 - 6));
                 var pill = new Rect(x, t.Y - ft.Height / 2 - 2, ft.Width + 12, ft.Height + 4);
                 // a small plate in the folder's own colour, darkened: readable on any square under it
                 LayoutMetrics.DrawBox(dc, BrushFor((Visuals.Shade(t.Color, -0.68) & 0x00FFFFFFu) | 0xE6000000u), pill, 5);
-                dc.DrawText(ft, new Point(pill.X + 6, pill.Y + 2));
+                dc.Write(ft, new Point(pill.X + 6, pill.Y + 2));
             }
         }
     }

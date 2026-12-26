@@ -93,12 +93,5 @@ namespace Spacetide.Cli
             }
             return r;
         }
-
-        public static void Print(StringBuilder sb, Result r, string labelA, string labelB)
-        {
-            sb.AppendLine($"Compared {r.Compared:N0} entries present in both.  Only in {labelA}: {r.OnlyA:N0} ({Format.Bytes(r.OnlyABytes)}).  " +
-                          $"Only in {labelB}: {r.OnlyB:N0} ({Format.Bytes(r.OnlyBBytes)}).  Different: {r.Different:N0}.");
-            foreach (var s in r.Samples) sb.AppendLine("  " + s);
-        }
     }
 }

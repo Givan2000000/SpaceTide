@@ -1,0 +1,71 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Views.CleanupFolders"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+            <c:OneLine>
+                <TextBlock x:Name="Heading" Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Choose folders'}" TextTrimming="CharacterEllipsis" />
+                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close. The marks stay.'}" Click="Close_Click" />
+            </c:OneLine>
+        </Border>
+        <c:ListFoot>
+            <c:OneLine>
+                <TextBlock x:Name="Says" Style="{StaticResource ListFact}" />
+                <c:Took x:Name="Spent" c:OneLine.Drop="1" VerticalAlignment="Center" />
+                <Button x:Name="AsAdmin" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Restart as administrator…'}"
+                        ToolTip="{ui:Tr 'Restart SpaceTide as administrator to clean Windows Temp.'}" Click="AsAdmin_Click" Visibility="Collapsed" />
+            </c:OneLine>
+        </c:ListFoot>
+        <Grid>
+            <ListView x:Name="Files" SelectionMode="Extended" ItemContainerStyle="{StaticResource BarRow}"
+                      PreviewKeyDown="Files_KeyDown">
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn x:Name="MarkColumn">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox x:Name="Box" IsChecked="{Binding Marked, Mode=OneWay}" IsEnabled="{Binding IsFolder}" Click="Box_Click" Focusable="False" HorizontalAlignment="Left"
+                                              AutomationProperties.Name="{Binding Name}" ToolTip="{Binding MarkTip}" ToolTipService.ShowOnDisabled="True" />
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding HasBox}" Value="False">
+                                            <Setter TargetName="Box" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="{Binding Indent}">
+                                        <Border x:Name="Opener" DockPanel.Dock="Left" Width="18" Background="Transparent">
+                                            <Path Style="{x:Static ui:Reading.Shapes}" Data="{Binding Sign}" Width="9" Height="9" Stretch="Uniform" Fill="{DynamicResource Text2}" HorizontalAlignment="Left" Margin="2,0,0,0" />
+                                        </Border>
+                                        <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                        <c:NameText NameOfItem="{Binding Name}" ToolTip="{Binding Path}" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="66">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Files}" Foreground="{DynamicResource Text2}" TextAlignment="Right" />
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                    </GridView>
+                </ListView.View>
+            </ListView>
+            <TextBlock x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" Style="{StaticResource Sub}" TextWrapping="Wrap" TextAlignment="Center" IsHitTestVisible="False" />
+        </Grid>
+    </DockPanel>
+</UserControl>

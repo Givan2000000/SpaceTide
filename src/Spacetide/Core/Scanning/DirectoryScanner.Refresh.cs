@@ -25,8 +25,9 @@ namespace Spacetide.Core.Scanning
         /// <summary>Whole-drive scans: how far the drive's used space may move away from the scan total (compared with
         /// the last full scan) before a refresh is distrusted.  Measured noise over half an hour was about 20 MB.</summary>
         public const long SpaceDriftLimit = 256L << 20;
-        /// <summary>The folders of this many largest files (of at least <see cref="LargeFileBytes"/>) are looked at on every
-        /// refresh: a virtual disk or database can be held open for days, which the change journal never mentions.</summary>
+        /// <summary>The folders of this many largest files (of at least <see cref="LargeFileBytes"/>) are looked at on a
+        /// refresh: a virtual disk or database can be held open for days, which the change journal mentions once and may
+        /// have forgotten.  While it has not (<see cref="UsnJournal.KnowsAllOpenFiles"/>), only those of system files.</summary>
         public const int LargestFilesWatched = 1000;
         public const long LargeFileBytes = 16L << 20;
         /// <summary>Test hook: spare room given to the copied scan (-1 = normal), to force the arrays to grow mid-refresh.</summary>
@@ -46,6 +47,7 @@ namespace Spacetide.Core.Scanning
         public static string WhyNotRefreshable(FileTree old, VolumeInfo vol)
         {
             if (old == null) return "there is no earlier scan";
+            old.SettleJournal();
             if (old.FileId == null || old.JournalId == 0) return "the earlier scan did not record a change-journal position";
             if (vol == null || !vol.IsNtfs || !vol.IsLocal) return "the drive is not a local NTFS drive";
             if (old.ScanMethod == null || !old.ScanMethod.StartsWith("Directory enumeration", StringComparison.Ordinal))
@@ -77,7 +79,7 @@ namespace Spacetide.Core.Scanning
             var sw = Stopwatch.StartNew();
             progress.Method = "Change journal";
             progress.Phase = "Checking what changed";
-            var changes = UsnJournal.ReadSince(vol.Root, old.JournalId, old.JournalUsn, old.OpenFiles, out whyNot);
+            var changes = UsnJournal.ReadSince(vol.Root, old.JournalId, old.JournalUsn, old.OpenFiles, out whyNot, collectWritten: true);
             bool bridged = false;
             if (changes == null)
             {
@@ -120,16 +122,25 @@ namespace Spacetide.Core.Scanning
             var watchedIds = new HashSet<long>(old.OpenFiles.Values);
             foreach (long folder in changes.OpenFiles.Values) watchedIds.Add(folder);
             var watched = new List<int>();
+            // Windows shows the new size of a file with several names only at the name it was written through, and the
+            // journal names the folder of its first one: the folders of all its names are listed again.
+            var written = changes.WrittenFiles;
+            var namesWritten = new List<int>();
             using (var inListBuf = new NativeScratch<byte>(n))
             {
                 byte* inList = inListBuf.Ptr;
                 using (var watchedNodeBuf = new NativeScratch<byte>(n))
                 {
                     byte* watchedNode = watchedNodeBuf.Ptr;
-                    MarkFoldersOfLargestFiles(old, alive, watchedNode);
+                    MarkFoldersOfLargestFiles(old, alive, watchedNode, !bridged && UsnJournal.KnowsAllOpenFiles(vol.Root, changes.End, old.FullScanAt));
                     for (int i = 0; i < n; i++)
                     {
-                        if ((alive != null && !alive[i]) || (oflags[i] & NodeFlags.Directory) == 0) continue;
+                        if (alive != null && !alive[i]) continue;
+                        if ((oflags[i] & NodeFlags.Directory) == 0)
+                        {
+                            if ((oflags[i] & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) != 0 && written.Contains(oids[i])) namesWritten.Add(i);
+                            continue;
+                        }
                         dirCount++;
                         if ((oflags[i] & NotListable) != 0) continue;
                         if (!changes.Parents.Contains(oids[i]))
@@ -138,25 +149,22 @@ namespace Spacetide.Core.Scanning
                             continue;
                         }
                         changed++;
-                        for (int v = i; v >= 0 && inList[v] == 0; v = oparent[v])
-                        {
-                            inList[v] = 1;
-                            list.Add(v);
-                            if (v == root) break;
-                        }
+                        ListAgain(old, i, inList, list);
                     }
+                }
+                foreach (int name in namesWritten)
+                {
+                    int folder = oparent[name];
+                    if (folder < 0 || inList[folder] != 0 || (oflags[folder] & NotListable) != 0) continue;
+                    changed++;
+                    ListAgain(old, folder, inList, list);
                 }
                 // of the watched folders, only those whose listing differs from the scan need to be applied
                 progress.Phase = "Checking files that are being written";
                 foreach (int w in FoldersThatDiffer(old, watched, threads, bufferSize, ct))
                 {
                     grew++;
-                    for (int v = w; v >= 0 && inList[v] == 0; v = oparent[v])
-                    {
-                        inList[v] = 1;
-                        list.Add(v);
-                        if (v == root) break;
-                    }
+                    ListAgain(old, w, inList, list);
                 }
                 long watchMs = sw.ElapsedMilliseconds - journalMs;
                 if (list.Count == 0)
@@ -198,6 +206,7 @@ namespace Spacetide.Core.Scanning
                     long filesListed = 0;
                     int removedDirs = 0, failed = 0;
                     var pool = new System.Collections.Concurrent.ConcurrentBag<Worker>();
+                    var calls = StuckCalls.Mine;
                     var oldDirs = new List<int>();
                     var matched = new List<bool>();
                     try
@@ -214,7 +223,9 @@ namespace Spacetide.Core.Scanning
                             {
                                 int node = nodes[k];
                                 if ((bflags[node] & NodeFlags.Exists) == 0) return; // removed by its parent's listing
+                                if (node != root && (bflags[node] & NodeFlags.Junction) != 0) return; // a link now, as its parent's listing says
                                 progress.WaitWhilePaused(ct);
+                                using var working = calls?.Enter();
                                 if (!pool.TryTake(out Worker w)) w = new Worker { Buffer = Marshal.AllocHGlobal(bufferSize) };
                                 try { results[k] = ListForRefresh(b, node, root, rootPath, old.FileId[node], w, bufferSize); }
                                 finally { pool.Add(w); }
@@ -386,7 +397,7 @@ namespace Spacetide.Core.Scanning
                                 var ts = new Thread[workers];
                                 for (int i = 0; i < workers; i++)
                                 {
-                                    ts[i] = new Thread(s.WorkerLoop) { IsBackground = true, Name = "refresh-" + i, Priority = progress.WorkerPriority };
+                                    ts[i] = new Thread(StuckCalls.Shared(s.WorkerLoop)) { IsBackground = true, Name = "refresh-" + i, Priority = progress.WorkerPriority };
                                     ts[i].Start();
                                 }
                                 foreach (var t in ts) t.Join();
@@ -462,8 +473,20 @@ namespace Spacetide.Core.Scanning
                 : $"the drive's used space moved {Format.Bytes(Math.Abs(drift))} {(drift > 0 ? "more" : "less")} than the changed folders explain";
         }
 
-        /// <summary>Marks the folders that hold the largest files of the scan.</summary>
-        static void MarkFoldersOfLargestFiles(FileTree old, bool[] alive, byte* mark)
+        /// <summary>Puts a folder and those above it on the list of folders to list again, each once.</summary>
+        static void ListAgain(FileTree old, int folder, byte* inList, List<int> list)
+        {
+            for (int v = folder; v >= 0 && inList[v] == 0; v = old.Parent[v])
+            {
+                inList[v] = 1;
+                list.Add(v);
+                if (v == old.Root) break;
+            }
+        }
+
+        /// <summary>Marks the folders that hold the largest files of the scan: with <paramref name="openFilesKnown"/> only
+        /// system files, as Windows records nothing of its page file and restore points.</summary>
+        static void MarkFoldersOfLargestFiles(FileTree old, bool[] alive, byte* mark, bool openFilesKnown)
         {
             var big = new List<KeyValuePair<long, int>>();
             var flags = old.Flags;
@@ -472,6 +495,7 @@ namespace Spacetide.Core.Scanning
             for (int i = 0; i < old.Count; i++)
             {
                 if ((alive != null && !alive[i]) || (flags[i] & NodeFlags.Directory) != 0) continue;
+                if (openFilesKnown && (flags[i] & NodeFlags.System) == 0) continue;
                 long bytes = Math.Max(alloc[i], size[i]);
                 if (bytes >= LargeFileBytes) big.Add(new KeyValuePair<long, int>(bytes, i));
             }
@@ -496,10 +520,12 @@ namespace Spacetide.Core.Scanning
             var differ = new List<int>();
             if (folders.Count == 0) return differ;
             var pool = new System.Collections.Concurrent.ConcurrentBag<Worker>();
+            var calls = StuckCalls.Mine;
             try
             {
                 Parallel.For(0, folders.Count, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = ct }, k =>
                 {
+                    using var working = calls?.Enter();
                     int node = folders[k];
                     if (!pool.TryTake(out Worker w)) w = new Worker { Buffer = Marshal.AllocHGlobal(bufferSize) };
                     bool same;
@@ -562,12 +588,18 @@ namespace Spacetide.Core.Scanning
                     if (link != ((f & NodeFlags.Junction) != 0)) return false;
                     continue; // a folder's contents are its own business: the journal names it when they change
                 }
-                if (old.Modified[c] != e.Mtime) return false;
-                // a secondary name of a hard-linked file carries no size in the scan (it is counted at another name)
-                if ((f & NodeFlags.LinkDuplicate) == 0 && (old.Size[c] != e.Size || old.Alloc[c] != e.Alloc)) return false;
+                if (SameFile(old, c, e.Size, e.Alloc, e.Mtime)) continue;
+                // Windows does not keep every name of a file with several up to date: the scan has what the file itself said
+                if ((f & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) == 0 ||
+                    !Native.QueryFile(old.GetPath(c), out long size, out long alloc, out long modified) || !SameFile(old, c, size, alloc, modified)) return false;
             }
             return true;
         }
+
+        /// <summary>The scan has this size and date for the file. (A secondary name of a hard-linked file carries no size in
+        /// the scan: it is counted at another name.)</summary>
+        static bool SameFile(FileTree old, int file, long size, long alloc, long modified) =>
+            old.Modified[file] == modified && ((old.Flags[file] & NodeFlags.LinkDuplicate) != 0 || (old.Size[file] == size && old.Alloc[file] == alloc));
 
         static int FindOldDir(TreeBuilder b, List<int> oldDirs, Dictionary<long, int> byId, long fileId)
         {
@@ -615,7 +647,7 @@ namespace Spacetide.Core.Scanning
             int st = OpenByPathStatus(path, out IntPtr h);
             if (st != 0)
             {
-                r.Status = DeviceLost(st) ? 4 : st == Native.STATUS_ACCESS_DENIED ? 1 : 2;
+                r.Status = Native.DeviceGone(st) ? 4 : st == Native.STATUS_ACCESS_DENIED ? 1 : 2;
                 return r;
             }
             try
@@ -634,7 +666,7 @@ namespace Spacetide.Core.Scanning
                     if (status == Native.STATUS_NO_MORE_FILES || status == Native.STATUS_NO_SUCH_FILE) break;
                     if (status != Native.STATUS_SUCCESS)
                     {
-                        r.Status = DeviceLost(status) ? 4 : status == Native.STATUS_ACCESS_DENIED && w.Count == 0 ? 1 : 3;
+                        r.Status = Native.DeviceGone(status) ? 4 : status == Native.STATUS_ACCESS_DENIED && w.Count == 0 ? 1 : 3;
                         return r;
                     }
                     Parse(w, (byte*)w.Buffer, Native.FileIdFullDirectoryInformation);

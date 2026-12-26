@@ -19,13 +19,25 @@ namespace Spacetide.Cli
         /// <param name="folder">Also: the index written to a file in this folder and read from there, unbuffered, as a
         /// drive is read - the scan's time on that drive, no administrator rights needed - every scan compared entry for
         /// entry with the scan from memory.  The file is deleted again.</param>
-        public static bool Run(StringBuilder sb, int records, int repeat, string folder = null, int readers = 0, bool deleted = false, bool sparse = false)
+        public static bool Run(StringBuilder sb, int records, int repeat, string folder = null, int readers = 0, bool deleted = false, bool sparse = false, int runClusters = 0)
         {
             NtfsMftScanner.WorkersOverride = readers;   // as many readers as a PC of fewer processors has (0: this PC's)
             // one byte array holds the whole made-up drive, and .NET Framework allows up to 2 GB in one
             records = Math.Max(10_000, Math.Min(records, 2_000_000));
             var clock = Stopwatch.StartNew();
             var img = Make(records, out var made, deleted, sparse);
+            if (runClusters > 0)
+            {
+                // Stress run lookup without changing a single record or the physical placement.
+                long first = img.MftRuns[0][1], clusters = img.MftRuns[0][2];
+                img.MftRuns = new long[(clusters + runClusters - 1) / runClusters][];
+                for (int i = 0; i < img.MftRuns.Length; i++)
+                {
+                    long at = (long)i * runClusters;
+                    img.MftRuns[i] = new[] { at, first + at, Math.Min(runClusters, clusters - at) };
+                }
+                sb.AppendLine($"Index map split into {img.MftRuns.Length:N0} runs at {runClusters:N0} clusters each.");
+            }
             sb.AppendLine($"A made-up NTFS index of {records:N0} records ({Format.Bytes((long)records * Rec)}): {made.Folders:N0} folders, {made.Files:N0} files, " +
                           $"{made.Links:N0} further names (hard links; {made.ExtNames:N0} of them in extension records), {made.ShortNames:N0} files with a separate 8.3 name, " +
                           $"{made.Free:N0} records not in use, {made.Stale:N0} extension records left from earlier files. Made in {clock.ElapsedMilliseconds:N0} ms.");
@@ -138,7 +150,7 @@ namespace Spacetide.Cli
                 try
                 {
                     if (sparse) img.Bitmap = null;
-                    reference = NtfsMftScanner.ScanImage(img, keepState: true);
+                    reference = NtfsMftScanner.ScanImage(img, keepState: true, managedParser: true);
                 }
                 finally { img.Bitmap = bitmap; }
                 bool ok = true;

@@ -288,7 +288,7 @@ namespace Spacetide.Core.Scanning
                     var w = workers[i];
                     try
                     {
-                        var thread = new Thread(() => DeletedLoop(w, parts, progress)) { IsBackground = true, Name = "mft-deleted-" + i };
+                        var thread = new Thread(StuckCalls.Shared(() => DeletedLoop(w, parts, progress))) { IsBackground = true, Name = "mft-deleted-" + i };
                         thread.Start();
                         threads[i] = thread;
                     }

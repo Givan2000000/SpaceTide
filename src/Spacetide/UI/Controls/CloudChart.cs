@@ -20,7 +20,8 @@ namespace Spacetide.UI.Controls
             public Rect Box;
         }
 
-        const int MaxWords = 70;
+        const int MaxWords = 70, FewNames = 24;
+        const double Smallest = 10.5;   // letters
         readonly List<Word> _words = new List<Word>();
         int _left;
 
@@ -104,21 +105,65 @@ namespace Spacetide.UI.Controls
             _count = c;
             _most = most;
             _now = now;
-            _placed = _blocker = 0;
-            _fullWidth = _fullHeight = double.MaxValue;
+            double usual = _big;
+            // a few names fill the chart as many do: as large as all of them have room together
+            for (double scale = c <= FewNames ? 2 : 0; scale > 0.4; scale *= 0.85)
+            {
+                Start(usual * scale);
+                Place(all: true);
+                if (_next == _count) return;
+            }
+            var letters = new int[Math.Min(c, FewNames)];
+            var shares = new double[letters.Length];
+            for (int k = 0; k < letters.Length; k++)
+            {
+                int ch = Tree.ChildList[s + k];
+                letters[k] = NameOf(ch).Length;
+                shares[k] = Math.Sqrt(Tree.MetricOf(ch) / (double)most);
+            }
+            Start(usual * Fitting(usual, area.Size, letters, shares));
             Place();
         }
 
-        /// <summary>Tries the next names for a slice of time, and leaves the rest for when the window is idle.</summary>
-        void Place()
+        /// <summary>
+        /// How much smaller than usual the names are where the first of them are about as large as each other: three huge ones
+        /// would fill the chart and hide all the rest.  From the letters alone, as measuring is what costs time.
+        /// </summary>
+        internal static double Fitting(double big, Size area, int[] letters, double[] shares)
+        {
+            double scale = 1;
+            for (; scale > 0.25; scale *= 0.9)
+            {
+                double all = 0;
+                for (int k = 0; k < letters.Length; k++)
+                {
+                    double font = Smallest + (big * scale - Smallest) * shares[k];
+                    all += (Math.Min(area.Width * 0.9, font * 0.56 * letters[k]) + 12) * (font * 1.9 + 4);
+                }
+                if (all <= area.Width * area.Height * 0.6) break;
+            }
+            return scale;
+        }
+
+        void Start(double big)
+        {
+            _big = big;
+            Cells.RemoveRange(1, Cells.Count - 1);   // (the head stays)
+            _words.Clear();
+            _next = _placed = _blocker = 0;
+            _fullWidth = _fullHeight = double.MaxValue;
+        }
+
+        /// <summary>Tries the next names for a slice of time, and leaves the rest for when the window is idle; or all of them, up
+        /// to the first that finds no room in full.</summary>
+        void Place(bool all = false)
         {
             var clock = Stopwatch.StartNew();
-            const double small = 10.5;
             var area = _area;
             double areaRight = area.Right, areaBottom = area.Bottom;
             for (; _next < _count && _words.Count < MaxWords; _next++)
             {
-                if (clock.ElapsedMilliseconds >= SliceMs)
+                if (!all && clock.ElapsedMilliseconds >= SliceMs)
                 {
                     int generation = _generation;
                     Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => PlaceMore(generation)));
@@ -132,12 +177,13 @@ namespace Spacetide.UI.Controls
                     _next = _count;
                     break;
                 }
-                double font = small + (_big - small) * Math.Sqrt(m / (double)_most);
+                double font = Smallest + (_big - Smallest) * Math.Sqrt(m / (double)_most);
                 uint color = Visuals.NodeColor(Tree, ch, Mode, k, 0, _now, Palette);
                 if (Theme.IsLight) color = Visuals.Shade(color, -0.3);   // a pale hue would be lost on the white card
                 var name = Line(NameOf(ch), font, BrushFor(color), area.Width * 0.9, semibold: true);
                 var bytes = ShowNames && font >= 14 ? Text(Format.Bytes(m), Math.Max(10, Math.Min(15, font * 0.42)), InkSoft) : null;
                 double bw = Math.Max(name.Width, bytes?.Width ?? 0) + 12, bh = name.Height + (bytes != null ? bytes.Height - 2 : 0) + 4;
+                if (all && name.Width > area.Width * 0.85) return;
                 if (bw >= _fullWidth && bh >= _fullHeight) continue;
                 // outwards along a spiral from the middle, to the first place where the word is clear of the others
                 Rect box = Rect.Empty;
@@ -158,6 +204,7 @@ namespace Spacetide.UI.Controls
                 }
                 if (box.IsEmpty)
                 {
+                    if (all) return;
                     // no room left for a word this size: a smaller one may still fit
                     if (bw <= _fullWidth && bh <= _fullHeight) { _fullWidth = bw; _fullHeight = bh; }
                     continue;
@@ -191,12 +238,12 @@ namespace Spacetide.UI.Controls
 
         protected override void DrawOver(DrawingContext dc)
         {
-            DrawHead(dc, ActualWidth, _left > 0 ? $"The larger the name, the more space ({_left:N0} smaller items hidden)" : Words.Get("The larger the name, the more space"));
+            DrawHead(dc, ActualWidth, _left > 0 ? string.Format(Words.Get("The larger the name, the more space ({0} smaller items hidden)"), _left.ToString("N0")) : Words.Get("The larger the name, the more space"));
             foreach (var word in _words)
             {
                 double y = word.Box.Y + 2;
-                dc.DrawText(word.Name, new Point(word.Box.X + (word.Box.Width - word.Name.Width) / 2, y));
-                if (word.Size != null) dc.DrawText(word.Size, new Point(word.Box.X + (word.Box.Width - word.Size.Width) / 2, y + word.Name.Height - 2));
+                dc.Write(word.Name, new Point(word.Box.X + (word.Box.Width - word.Name.Width) / 2, y));
+                if (word.Size != null) dc.Write(word.Size, new Point(word.Box.X + (word.Box.Width - word.Size.Width) / 2, y + word.Name.Height - 2));
             }
         }
     }

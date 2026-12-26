@@ -1,0 +1,240 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Views.CleanupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls" xmlns:v="clr-namespace:Spacetide.UI.Views"
+             Background="Transparent">
+    <UserControl.Resources>
+        <Style x:Key="CleanRows" TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Heading}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Elevated}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <DataTemplate x:Key="SizeCell">
+            <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" ToolTip="{Binding SizeTip}" />
+        </DataTemplate>
+        <DataTemplate x:Key="NoteCell">
+            <TextBlock x:Name="Words" Text="{Binding Note}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding NoteTip}" />
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Mind}" Value="True">
+                    <Setter TargetName="Words" Property="Foreground" Value="{DynamicResource Text}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <!-- the row's own action -->
+        <Style x:Key="Act" TargetType="Button" BasedOn="{StaticResource RowChip}">
+            <Setter Property="IsEnabled" Value="{Binding CanAct}" />
+            <Setter Property="ToolTip" Value="{Binding ActTip}" />
+            <EventSetter Event="Click" Handler="Act_Click" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Shield}" Value="True">
+                    <Setter Property="ContentTemplate">
+                        <Setter.Value>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="{DynamicResource IcShield}" Width="13" Height="13" Stretch="Uniform" Margin="0,1,6,-1" VerticalAlignment="Center"
+                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <TextBlock Text="{Binding}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Act}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel>
+        <!-- what is marked, and the button that asks once more -->
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <DockPanel x:Name="Strip">
+                <Button x:Name="Clean" Style="{StaticResource Danger}" DockPanel.Dock="Right" MinWidth="150" VerticalAlignment="Center" Click="Clean_Click" />
+                <c:ChosenCard x:Name="Marked" Margin="0,0,12,0" />
+            </DockPanel>
+        </Border>
+        <c:TwoPanes x:Name="Panes" Key="clean" Labels="Cleanup results|Details" Usual="0.5" WholeList="1080" LeastList="480" SidePlain="True">
+            <c:TwoPanes.List>
+                <Grid>
+                    <DockPanel x:Name="Listing">
+                        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+                            <c:OneLine x:Name="ListTools">
+                                <Button x:Name="MarkSuggested" Style="{StaticResource StripButton}" Tag="{DynamicResource IcSparkle}" Content="{ui:Tr 'Mark suggested'}" Click="MarkSuggested_Click"
+                                        ToolTip="{ui:Tr 'Mark what Windows and your apps make again by themselves'}" />
+                                <Button x:Name="MarkMenu" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcCheck}" Content="{ui:Tr 'Mark'}" />
+                                <Button x:Name="ColumnsButton" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                                        ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
+                            </c:OneLine>
+                        </c:ListTop>
+                        <c:ListFoot>
+                            <c:OneLine>
+                                <TextBlock x:Name="Found" Style="{StaticResource ListFact}" />
+                                <TextBlock x:Name="CanBe" c:OneLine.Drop="3" Style="{StaticResource ListFact}" />
+                                <c:Took x:Name="Spent" c:OneLine.Drop="1" VerticalAlignment="Center" />
+                                <Button x:Name="MeasureAgain" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Measure again'}" ToolTip="{ui:Tr 'Measure every item once more (F5)'}"
+                                        Click="MeasureAgain_Click" />
+                                <Button x:Name="ClearMarks" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Clear marks'}" Click="ClearMarks_Click" IsEnabled="False" />
+                                <Button x:Name="AsAdmin" c:OneLine.Drop="2" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Click="AsAdmin_Click" />
+                            </c:OneLine>
+                        </c:ListFoot>
+                        <c:ActiveFilterBar x:Name="Filtered" DockPanel.Dock="Top" />
+                        <Grid>
+                            <c:RowList x:Name="Items" SelectionMode="Extended" ItemContainerStyle="{StaticResource CleanRows}"
+                                      AutomationProperties.Name="{ui:Tr 'Cleanup options'}" SelectionChanged="Selection_Changed" MouseLeftButtonUp="Items_Click" MouseDoubleClick="Rows_DoubleClick" PreviewKeyDown="Rows_KeyDown">
+                                <c:RowList.View>
+                                    <GridView>
+                                        <GridViewColumn x:Name="MarkColumn">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox x:Name="Box" IsChecked="{Binding Marked, Mode=OneWay}" IsEnabled="{Binding CanMark}" Click="Box_Click" Focusable="False" HorizontalAlignment="Left" Margin="0,-2"
+                                                              AutomationProperties.Name="{Binding Name}" ToolTip="{Binding NoteTip}" ToolTipService.ShowOnDisabled="True" />
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding HasBox}" Value="False">
+                                                            <Setter TargetName="Box" Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel>
+                                                        <Path x:Name="Arrow" DockPanel.Dock="Left" Style="{x:Static ui:Reading.Shapes}" Data="{Binding Sign}" Width="9" Height="9" Stretch="Uniform"
+                                                              Fill="{DynamicResource Text2}" Margin="3,1,10,-1" Visibility="Collapsed" />
+                                                        <c:ItemIcon x:Name="Icon" DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
+                                                        <DockPanel HorizontalAlignment="Left">
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Also}" Margin="8,0,0,0" Foreground="{DynamicResource Text2}" />
+                                                            <TextBlock x:Name="Title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding NameTip}" />
+                                                        </DockPanel>
+                                                    </DockPanel>
+                                                    <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding Heading}" Value="True">
+                                                            <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
+                                                            <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
+                                                            <Setter TargetName="Title" Property="FontWeight" Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </DataTemplate.Triggers>
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
+                                        <GridViewColumn x:Name="NoteColumn" Header="{ui:Tr 'Note'}" Width="84" CellTemplate="{StaticResource NoteCell}" />
+                                        <GridViewColumn x:Name="WhatColumn" Header="{ui:Tr 'What it is'}" Width="280">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding What}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding WhatTip}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="ActColumn" Header="{ui:Tr 'Action'}" Width="120">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource Act}" Content="{Binding Act}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="PlaceColumn" Header="{ui:Tr 'Folder'}" Width="220">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Path}" FlowDirection="LeftToRight" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" />
+                                                </DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                    </GridView>
+                                </c:RowList.View>
+                            </c:RowList>
+                            <c:NoMatches x:Name="Empty" />
+                        </Grid>
+                    </DockPanel>
+                    <!-- without the pane at the right: the folders of an item, or what a run freed, in the list's place -->
+                    <Border x:Name="OverList" Background="{DynamicResource CardBg}" Visibility="Collapsed" />
+                </Grid>
+            </c:TwoPanes.List>
+            <c:TwoPanes.Side>
+                <DockPanel>
+                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
+                    <c:SideStack x:Name="Stack" Key="clean.below" Usual="0.6" LeastUpper="250" LeastLower="120">
+                        <c:SideStack.Upper>
+                            <DockPanel>
+                                <StackPanel x:Name="Chosen" c:Pane.Part="True" DockPanel.Dock="Top" Visibility="Collapsed">
+                                    <Border Style="{StaticResource PaneHead}">
+                                        <c:OneLine>
+                                            <TextBlock x:Name="ChosenName" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="ChosenSize" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                            <TextBlock x:Name="ChosenFiles" c:OneLine.Drop="2" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                            <TextBlock x:Name="ChosenNote" c:OneLine.Drop="1" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                            <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close (Esc)'}" Click="CloseChosen_Click" />
+                                        </c:OneLine>
+                                    </Border>
+                                    <TextBlock x:Name="ChosenText" TextWrapping="Wrap" Margin="14,8,12,6" />
+                                    <c:OneLine x:Name="ChosenPlace" Margin="14,0,8,0" Height="30">
+                                        <TextBlock x:Name="ChosenPath" FlowDirection="LeftToRight" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text2}" />
+                                        <Button x:Name="MorePlaces" Style="{StaticResource Chip}" Click="MorePlaces_Click" Margin="10,0,0,0" />
+                                        <Button HorizontalAlignment="Right" c:OneLine.Drop="1" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolderOpen}" Content="{ui:Tr 'Open in File Explorer'}" Click="OpenPlace_Click" Margin="8,0,0,0" />
+                                        <Button HorizontalAlignment="Right" c:OneLine.Drop="2" Style="{StaticResource StripButton}" Tag="{DynamicResource IcCopy}" Content="{ui:Tr 'Copy path'}" Click="CopyPlace_Click" Margin="8,0,0,0" />
+                                        <Button x:Name="InExplore" HorizontalAlignment="Right" c:OneLine.Drop="3" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolder}" Content="{ui:Tr 'Show in Explore'}" Click="InExplore_Click" />
+                                    </c:OneLine>
+                                    <c:OneLine x:Name="ChosenActs" Margin="14,8,12,6">
+                                        <Button x:Name="ChosenAct" Click="ChosenAct_Click" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" />
+                                        <TextBlock x:Name="ActHint" c:OneLine.Drop="1" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                    </c:OneLine>
+                                    <Border Height="2" Margin="0,4,0,0" Background="{DynamicResource SectionLine}" />
+                                </StackPanel>
+                                <Grid x:Name="Beside">
+                                    <DockPanel x:Name="Picture">
+                                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                                            <TextBlock Style="{StaticResource PaneTitle}" Text="{ui:Tr 'What can be cleaned'}" />
+                                        </Border>
+                                        <c:MapKey x:Name="MapKey" DockPanel.Dock="Bottom" />
+                                        <v:CleanMap x:Name="Map" Margin="14,0,12,0" />
+                                    </DockPanel>
+                                    <v:CleanupFolders x:Name="Folders" Visibility="Collapsed" />
+                                    <v:CleanupOutcome x:Name="Outcome" Visibility="Collapsed" />
+                                </Grid>
+                            </DockPanel>
+                        </c:SideStack.Upper>
+                        <c:SideStack.Lower>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseTools_Click" />
+                                        <TextBlock Style="{StaticResource PaneTitle}" Text="{ui:Tr 'With Windows\' own tools'}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </Border>
+                                <ListView x:Name="Tools" SelectionMode="Single" ItemContainerStyle="{StaticResource CleanRows}"
+                                          AutomationProperties.Name="{ui:Tr 'With Windows\' own tools'}" SelectionChanged="Selection_Changed" MouseDoubleClick="Rows_DoubleClick" PreviewKeyDown="Rows_KeyDown">
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn x:Name="ToolColumn" Header="{ui:Tr 'Name'}" Width="220">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <c:OneLine Background="Transparent" ToolTip="{Binding NameTip}">
+                                                            <TextBlock Text="{Binding ShortName}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding InBrackets}" ui:Visuals.Ink="Text2" Margin="5,0,0,0" c:OneLine.Drop="1" />
+                                                        </c:OneLine>
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                            <GridViewColumn x:Name="ToolSizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
+                                            <GridViewColumn x:Name="ToolNoteColumn" Header="{ui:Tr 'Note'}" Width="76" CellTemplate="{StaticResource NoteCell}" />
+                                            <GridViewColumn x:Name="ToolActColumn" Header="{ui:Tr 'Windows tool'}" Width="130">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Style="{StaticResource Act}" Content="{Binding Act}" />
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+                            </DockPanel>
+                        </c:SideStack.Lower>
+                    </c:SideStack>
+                </DockPanel>
+            </c:TwoPanes.Side>
+        </c:TwoPanes>
+    </DockPanel>
+</UserControl>

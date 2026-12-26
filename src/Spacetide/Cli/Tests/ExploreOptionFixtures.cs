@@ -127,6 +127,21 @@ namespace Spacetide.Cli
                   !Shown(regex, aJs) && !Shown(regex, cJs) && Shown(regex, main),
                 "a regular expression that does not parse hides nothing and says why; one that does, matches");
 
+            // names that each keep this expression busy until its time limit
+            using (var slowNames = new TreeBuilder(20000, 1 << 21, false))
+            {
+                int slowRoot = slowNames.AddNode(-1, @"S:\", NodeFlags.Directory);
+                for (int i = 0; i < 16000; i++) slowNames.Size[slowNames.AddNode(slowRoot, i == 0 ? "short.txt" : new string('a', 60) + i + "!", NodeFlags.None)] = 10;
+                var slowTree = FileTree.Build(slowNames, slowRoot, @"S:\");
+                var slowClock = System.Diagnostics.Stopwatch.StartNew();
+                var slowFiles = new ItemFilter { Regex = true, HideFiles = "short;^(a+)+$" }.Evaluate(slowTree);
+                var slowOnly = new ItemFilter { Regex = true, OnlyFiles = "^(a+)+$" }.Evaluate(slowTree);
+                slowClock.Stop();
+                check(slowFiles.Problem == NameSearch.Query.TooSlow && slowOnly.Problem == NameSearch.Query.TooSlow && !slowFiles.Hide.Any(h => h) && !slowOnly.Hide.Any(h => h) &&
+                      slowClock.Elapsed.TotalSeconds < 10,
+                    $"a regular expression that takes too long ends at the first name it hangs on, hides nothing and says so ({slowClock.Elapsed.TotalSeconds:0.0} s for 16,000 such names)");
+            }
+
             var none = new ItemFilter();
             var paused = new ItemFilter { HideFiles = "*.iso", Paused = true };
             check(!none.Active && none.RuleCount == 0 && paused.RuleCount == 1 && !paused.Active && new ItemFilter { HideHidden = true }.Active,
@@ -176,6 +191,45 @@ namespace Spacetide.Cli
             check(mismatch == 0 && bigView.MetricOf(bigRoot) == expect[bigRoot],
                 $"every folder of an 18,000-entry view adds up as counted one file at a time ({bigView.FilteredFiles:N0} files hidden, {mismatch} differences)");
 
+            // A sparse scan can put files before their parents and in different worker ranges.
+            using (var sparse = new TreeBuilder(66000, 1024, false))
+            {
+                int largeFile = sparse.AddNode(-1, "largeFile.bin", NodeFlags.None);
+                int inside = sparse.AddNode(-1, "inside.bin", NodeFlags.None);
+                int other = sparse.AddNode(-1, "other.bin", NodeFlags.None);
+                int removed = sparse.AddNode(-1, "removed.bin", NodeFlags.None);
+                const long huge = (1L << 42) + 3;
+                sparse.Size[largeFile] = huge;
+                sparse.Alloc[largeFile] = huge + 4093;
+                sparse.Size[inside] = sparse.Alloc[inside] = 17;
+                sparse.Size[other] = sparse.Alloc[other] = 29;
+                sparse.Size[removed] = sparse.Alloc[removed] = 37;
+                sparse.ReserveNodes(65536);
+                int top = sparse.AddNode(-1, @"Z:\", NodeFlags.Directory);
+                const NodeFlags link = NodeFlags.Directory | NodeFlags.Reparse | NodeFlags.Junction;
+                int show = sparse.AddNode(top, "keep", link);
+                int omit = sparse.AddNode(top, "omit", link);
+                int cut = sparse.AddNode(top, "deleted", link);
+                int nested = sparse.AddNode(omit, "nested", NodeFlags.Directory);
+                sparse.Parent[largeFile] = sparse.Parent[other] = show;
+                sparse.Parent[inside] = nested;
+                sparse.Parent[removed] = cut;
+                var scan = FileTree.Build(sparse, top, @"Z:\", SizeMetric.Logical);
+                scan.Remove(cut);
+                var hide = new bool[scan.Count];
+                hide[top] = hide[other] = hide[omit] = hide[removed] = true;
+                var view = scan.WithHidden(hide);
+                check(view.Flags[show] == (NodeFlags.Exists | link) && view.Flags[omit] == NodeFlags.None &&
+                      view.Flags[cut] == NodeFlags.None && !Shown(view, nested) && !Shown(view, inside) && !Shown(view, removed) &&
+                      view.Files[top] == 1 && view.Dirs[top] == 1 && view.FilteredFiles == 2 && view.FilteredBytes == 46,
+                    "a sparse view keeps the root and only visible junctions and excludes a deleted subtree from hidden counts");
+                check(view.Size[top] == huge && view.Alloc[top] == huge + 4093 && view.Size[show] == huge &&
+                      view.Size[largeFile] == huge && view.Alloc[largeFile] == huge + 4093 && scan.Size[top] == huge + 46 &&
+                      scan.Has(omit, NodeFlags.Junction) && !hide[inside] && hide[top],
+                    "filtering preserves exact sizes above 4 TiB and leaves the source scan and filter mask unchanged");
+            }
+
+
             // ---- settings.ini
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "settings.ini");
@@ -184,9 +238,9 @@ namespace Spacetide.Cli
             var ours = new[] { "TreemapGlowLight", "TreemapCushionLight", "TreemapBrightness", "TreemapCushionHeight", "TreemapCushionFalloff", "TreemapGrid",
                 "TreemapGridColour", "TreemapSelectionColour", "BarColoring", "BarLevelColours", "ScanPriority", "ExploreHideFolders", "ExploreHideFiles",
                 "ExploreOnlyFiles", "ExploreFilterRegex", "ExploreHideSize", "ExploreHideAgeDays", "ExploreHideHidden", "ExploreHideSystem", "ExploreFilterPaused" };
-            check(fresh.TreemapLight.IsDefault && fresh.Bars == BarColoring.Levels && fresh.BarLevels.SequenceEqual(ShareBars.DefaultLevels) &&
+            check(fresh.TreemapLight.IsDefault && fresh.Bars == BarColoring.Kinds && fresh.BarLevels.All(c => c == 0) &&
                   fresh.ScanPriority == ScanPriority.Normal && fresh.ExploreFilter.RuleCount == 0 &&
-                  fresh.Entries().Where(kv => ours.Contains(kv.Key)).Select(kv => kv.Key + "=" + kv.Value).SequenceEqual(new[] { "BarColoring=Levels" }),
+                  fresh.Entries().Where(kv => ours.Contains(kv.Key)).Select(kv => kv.Key + "=" + kv.Value).SequenceEqual(new[] { "BarColoring=Kinds" }),
                 "only the new bar color default needs an explicit value for older settings");
 
             var s = fresh;
@@ -221,7 +275,7 @@ namespace Spacetide.Cli
             check(Math.Abs(g.X - 0.5) < 1e-3 && Math.Abs(g.Y + 0.25) < 1e-3 && Math.Abs(c.X + 0.75) < 1e-3 && Math.Abs(c.Y - 1) < 1e-3 &&
                   l.Brightness == 120 && l.Height == 30 && l.Falloff == 90 && l.Grid && l.GridColour == 0xFF102030 && l.SelectionColour == 0xFFFF8000,
                 "the treemap's light, brightness, heights, grid and outline are kept");
-            check(back.Bars == BarColoring.Levels && back.BarLevels[2] == 0xFF123456 && back.BarLevels[0] == ShareBars.DefaultLevels[0] && back.ScanPriority == ScanPriority.Low,
+            check(back.Bars == BarColoring.Levels && back.BarLevels[2] == 0xFF123456 && back.BarLevels[0] == 0 && back.ScanPriority == ScanPriority.Low,
                 "the bar colours and the scan priority are kept");
             check(ItemFilter.Split(f1.HideFolders).SequenceEqual(new[] { "node_modules", @"C:\Windows\WinSxS" }) && f1.HideFiles == "*.tmp; Thumbs.db" &&
                   f1.OnlyFiles == "*.mp4" && f1.Regex && f1.SizeValue == 1.5 && f1.SizeUnit == 3 && f1.SizeLarger && f1.AgeDays == 90 && f1.AgeNewer &&
@@ -234,7 +288,7 @@ namespace Spacetide.Cli
             check(odd.TreemapLight.Brightness == TreemapLighting.MaxBrightness && odd.TreemapLight.Falloff == TreemapLighting.MinFalloff &&
                   odd.TreemapLight.GlowLightX == TreemapLighting.GlowX && odd.TreemapLight.CushionLightX == TreemapLighting.CushionRange &&
                   odd.TreemapLight.CushionLightY == -TreemapLighting.CushionRange && odd.TreemapLight.GridColour == 0 &&
-                  odd.BarLevels.SequenceEqual(ShareBars.DefaultLevels) && odd.ExploreFilter.AgeDays == 0 && odd.ExploreFilter.SizeUnit == 2 &&
+                  odd.BarLevels.All(c => c == 0) && odd.ExploreFilter.AgeDays == 0 && odd.ExploreFilter.SizeUnit == 2 &&
                   odd.ScanPriority == ScanPriority.Normal,
                 "values edited by hand are kept in range, and what cannot be read is left as it comes");
 
@@ -242,9 +296,10 @@ namespace Spacetide.Cli
             lamp.SetPad(TileGradient.Cushion, 3, -3);
             var corner = lamp.Pad(TileGradient.Cushion);
             lamp.Reset();
-            check(corner.X == 1 && corner.Y == -1 && lamp.IsDefault && ShareBars.Save(ShareBars.DefaultLevels) == null &&
+            check(corner.X == 1 && corner.Y == -1 && lamp.IsDefault && ShareBars.Save(new uint[ShareBars.LevelCount]) == null &&
+                  ShareBars.Read("00D8E8,FF197F,123456,883EFF,13DE68,128EFF,FB5737,C5EC25").SequenceEqual(new uint[] { 0, 0, 0xFF123456, 0, 0, 0, 0, 0 }) &&
                   ShareBars.Read(ShareBars.Save(new uint[] { 0xFF000001, 0xFF000002, 0xFF000003, 0xFF000004, 0xFF000005, 0xFF000006, 0xFF000007, 0xFF000008 }))[7] == 0xFF000008,
-                "the light stays on its pad, Restore defaults restores it, and the bar colours read back as written");
+                "the light stays on its pad, Restore defaults restores it, the bar colours read back as written, and those an earlier version saved without a choice are the theme's");
         }
     }
 }

@@ -40,9 +40,9 @@ namespace Spacetide.Core.Recover
         public long ReadMs, ClassifyMs;
 
         const uint End = 0xFFFFFFFF, Bad = 0xFFFFFFF7;
-        /// <summary>The allocation table is held in memory whole (4 bytes a cluster): enough for a 2 TB exFAT drive
-        /// with 32 KB clusters.</summary>
-        const long MaxClusters = 64L << 20;
+        /// <summary>The allocation table is held in memory whole (4 bytes a cluster, so up to 1 GB): enough for a 32 TB
+        /// exFAT drive with the 128 KB clusters Windows gives a large one.</summary>
+        const long MaxClusters = 256L << 20;
         const int MaxFolderBytes = 256 << 20;
 
         readonly FatVolume.ReadAt _read;
@@ -77,7 +77,8 @@ namespace Spacetide.Core.Recover
         {
             var v = FatVolume.Open(read, out why);
             if (v == null) return null;
-            if (v.ClusterCount > MaxClusters) { why = $"too many clusters ({v.ClusterCount:N0}) to hold its allocation table in memory"; return null; }
+            string tooMany = $"too many clusters ({v.ClusterCount:N0}) to hold its allocation table in memory";
+            if (v.ClusterCount > MaxClusters) { why = tooMany; return null; }
             var f = new FatDeleted(read) { Type = v.Type, ClusterSize = v.ClusterSize, ClusterCount = v.ClusterCount, _bps = v.BytesPerSector };
             f.Files.Root = root.TrimEnd('\\');
             f.Files.Folders = new List<string> { f.Files.Root };
@@ -92,6 +93,7 @@ namespace Spacetide.Core.Recover
                 f.Walk(ct, progress);
             }
             catch (FatException ex) { why = ex.Message; return null; }
+            catch (OutOfMemoryException) { why = tooMany; return null; }
             f.ReadMs = sw.ElapsedMilliseconds;
             sw.Restart();
             if (progress != null) progress.Read.Phase = "Checking space";
@@ -326,9 +328,10 @@ namespace Spacetide.Core.Recover
                     }
                     else bytes = ReadRuns(Chain(d.First, mark: true));
                 }
-                catch (IOException) when (!ct.IsCancellationRequested)
+                catch (Exception ex) when ((ex is IOException || (ex is FatException && d.Folder != 0)) && !ct.IsCancellationRequested)
                 {
-                    // A folder the drive would not give - a bad sector, on the kind of drive files are looked for on.
+                    // A folder the drive would not give - a bad sector, on the kind of drive files are looked for on -
+                    // or whose chain of clusters is damaged (a card pulled out while it was written to).
                     // The search goes on without that one folder instead of ending for the whole drive.
                     Unread++;
                     continue;
@@ -374,6 +377,8 @@ namespace Spacetide.Core.Recover
                 _read(Offset(c), cluster, ClusterSize);
                 // a folder begins with an entry for itself ("."), naming its own first cluster
                 if (bytes.Count == 0 && !BeginsAsFolder(cluster, d.First)) return null;
+                // (a folder that ended with its cluster full: what lies behind it is something else)
+                if (bytes.Count > 0 && !GoesOn(cluster)) break;
                 _seen.Add(c);
                 bytes.Add(cluster);
                 bool ends = false;
@@ -392,6 +397,26 @@ namespace Spacetide.Core.Recover
             for (int i = 1; i < 11; i++)
                 if (d[i] != ' ') return false;
             return U16(d, 26) == (first & 0xFFFF);
+        }
+
+        /// <summary>Whether a cluster behind a deleted folder's holds more of its entries: no other folder's beginning, and
+        /// up to the first free entry only what an entry can hold.  Taken for entries, another file's contents gave
+        /// files that never were, under names of their bytes.</summary>
+        static bool GoesOn(byte[] d)
+        {
+            if (IsDotEntry(d, 0)) return false;
+            for (int at = 0; at < d.Length && d[at] != 0; at += 32)
+            {
+                if ((d[at + 11] & 0xC0) != 0) return false;                             // no such attributes
+                if ((d[at + 11] & 0x3F) == 0x0F)                                        // a long name's part: both always 0
+                {
+                    if (d[at + 12] != 0 || U16(d, at + 26) != 0) return false;
+                    continue;
+                }
+                for (int i = 0; i < 11; i++)
+                    if (d[at + i] < 0x20 && !(i == 0 && d[at] == 0x05)) return false;   // (05 stands for a first letter E5)
+            }
+            return true;
         }
 
         /// <summary>A file's chain as the table still has it: exactly <paramref name="n"/> clusters, then the end.</summary>

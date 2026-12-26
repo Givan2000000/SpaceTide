@@ -108,7 +108,11 @@ namespace Spacetide.Core.Duplicates
         /// <paramref name="destAt"/> on) or into the hash.  <paramref name="scratch"/> holds <see cref="MaxRead"/> bytes,
         /// aligned for reads that bypass the cache.</summary>
         public static bool Fill(List<Piece> plan, VolumeRead read, byte* scratch, byte[] dest, int destAt, XxHash64 hash,
-            CancellationToken ct, Action<int> done = null)
+            CancellationToken ct, Action<int> done = null) =>
+            Fill(plan, read, scratch, dest, destAt, hash, ct, done, null);
+
+        internal static bool Fill(List<Piece> plan, VolumeRead read, byte* scratch, byte[] dest, int destAt, XxHash64 hash,
+            CancellationToken ct, Action<int> done, ContentHash content)
         {
             foreach (var p in plan)
             {
@@ -121,6 +125,7 @@ namespace Spacetide.Core.Duplicates
                     destAt += p.Take;
                 }
                 hash?.Update(scratch + p.Skip, p.Take);
+                content?.Update(scratch + p.Skip, p.Take);
                 done?.Invoke(p.Take);
             }
             return true;
@@ -171,11 +176,15 @@ namespace Spacetide.Core.Duplicates
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool GetFileInformationByHandle(SafeFileHandle h, out BY_HANDLE_FILE_INFORMATION info);
 
+        /// <summary>Of a file or a folder.</summary>
         internal static (uint, ulong)? Identity(string path)
         {
-            using var h = Native.CreateFileW(LongPath(path), 0, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
+            using var h = Native.CreateFileW(LongPath(path), 0, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
             return Identity(h);
         }
+
+        /// <summary>One folder reached by two ways: a letter made with SUBST, a share of this PC, a junction.</summary>
+        internal static bool SameFolder(string a, string b) => Identity(a) is (uint, ulong) one && Identity(b) is (uint, ulong) other && one == other;
 
         internal static (uint, ulong)? Identity(SafeFileHandle h) => Identity(h, out _);
 
@@ -183,6 +192,11 @@ namespace Spacetide.Core.Duplicates
         {
             size = -1;
             if (h.IsInvalid || !GetFileInformationByHandle(h, out var info)) return null;
+            return Identity(info, out size);
+        }
+
+        internal static (uint, ulong)? Identity(in BY_HANDLE_FILE_INFORMATION info, out long size)
+        {
             size = ((long)info.SizeHigh << 32) | info.SizeLow;
             ulong id = ((ulong)info.IndexHigh << 32) | info.IndexLow;
             return id == 0 ? null : (info.VolumeSerialNumber, id);
@@ -503,7 +517,7 @@ namespace Spacetide.Core.Duplicates
 
         // A search retries a partial failure by path. Keep the progress already reported for its prefix.
         internal bool TryHash(Worker w, string path, long size, bool whole, int probe, byte[] ends, DupProgress progress,
-            CancellationToken ct, out ulong hash, out bool check, out long alreadyCounted)
+            CancellationToken ct, out ulong hash, out bool check, out long alreadyCounted, ContentHash hasher = null)
         {
             hash = 0;
             check = false;
@@ -523,17 +537,19 @@ namespace Spacetide.Core.Duplicates
                 if (read == null) return Normal(vol.Off ?? "the drive could not be read directly");
                 byte* scratch = w.Buffer;
                 if (scratch == null) return Normal("no memory");
-                var x = new XxHash64();
+                hasher ??= new ContentHash(ContentHash.Preference);
                 bool ok;
                 if (whole)
                 {
                     var plan = Plan(map.Head, vol.Cluster, vol.Sector, 0, size);
                     if (plan == null) return Normal("not stored plainly");
-                    ok = Fill(plan, read, scratch, null, 0, x, ct, n =>
+                    hasher.Reset(size);
+                    ok = Fill(plan, read, scratch, null, 0, null, ct, n =>
                     {
                         added += n;
                         Interlocked.Add(ref progress.BytesHashed, n);
-                    });
+                    }, hasher);
+                    if (ok) hash = hasher.Digest();
                 }
                 else
                 {
@@ -543,7 +559,7 @@ namespace Spacetide.Core.Duplicates
                     ok = Fill(head, read, scratch, ends, 0, null, ct) && Fill(tail, read, scratch, ends, probe, null, ct);
                     if (ok)
                     {
-                        x.Update(ends, 0, 2 * probe);
+                        fixed (byte* p = ends) hash = hasher.Hash(p, 2 * probe);
                         Interlocked.Add(ref progress.BytesHashed, 2 * probe);
                     }
                 }
@@ -552,7 +568,6 @@ namespace Spacetide.Core.Duplicates
                     alreadyCounted = added;
                     return Normal("a read failed");
                 }
-                hash = x.Digest();
             }
             Interlocked.Increment(ref _raw);
             check = !vol.Trusted;

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using Spacetide.Core;
+using Spacetide.Core.Duplicates;
 using Spacetide.Core.Scanning;
 
 namespace Spacetide.Cli
@@ -36,8 +37,10 @@ namespace Spacetide.Cli
                 HistoryDamageFixture(sb);
                 CompareScansFixture(sb);
                 CompareSavedFilesFixture(sb);
+                CompareWithoutIgnoredFixture(sb);
                 ScanSetFixtures.Run(sb, Path.Combine(dir, "sets"), (ok, what) => Check(sb, ok, what));
                 CacheBlocksFixture(sb, Path.Combine(dir, "cache-blocks"));
+                SavedScanMovesOn(sb, Path.Combine(dir, "moves-on"));
                 SharedNamesFixture(sb, Path.Combine(dir, "shared-names"));
                 NameStoreFixtures.Run(sb, Path.Combine(dir, "name-store"), (ok, what) => Check(sb, ok, what));
                 var rnd = new Random(2);
@@ -72,6 +75,91 @@ namespace Spacetide.Cli
                 $"thinning rule: {all.Count:N0} snapshots become {kept.Count} ({lastDay} for the last day, {lastMonth} for the last month, {older} weekly, none older than a year)");
             Check(sb, Snapshots.ToDelete(all, now, 0).Count < drop.Count, "with no age limit the weekly snapshots are kept for good");
             Check(sb, Snapshots.ToDelete(all, now, 0, thinOut: false).Count == 0, "without thinning and age limit nothing is deleted");
+        }
+
+        /// <summary>A check that finds nothing new moves the saved scan on in its file; whatever else changed, and any
+        /// other file, has it saved whole.</summary>
+        static void SavedScanMovesOn(StringBuilder sb, string target)
+        {
+            var builder = new TreeBuilder(200, 4096, false);
+            int root = builder.AddNode(-1, "root", NodeFlags.Directory);
+            for (int i = 0; i < 150; i++)
+            {
+                int node = builder.AddNode(root, "file" + i, NodeFlags.None);
+                builder.Size[node] = 1000 - i;
+                builder.Alloc[node] = 4096 * (1 + i % 7);
+            }
+            var tree = FileTree.Build(builder, root, target);
+            tree.JournalId = 77;
+            tree.JournalUsn = 1000;
+            tree.OpenFiles = new Dictionary<long, long> { [5] = 6, [7] = 8 };
+            tree.Notes.Add("a note");
+            string file = ScanCache.FileFor(target);
+            // the file as it is, and whether the save put another in its place
+            (byte[] Bytes, bool Whole) Saved(FileTree t)
+            {
+                var before = File.Exists(file) ? RawFiles.Identity(file) : null;
+                ScanCache.Save(t);
+                return (File.ReadAllBytes(file), before == null || RawFiles.Identity(file) != before);
+            }
+            void Checked(FileTree t, int minutes, long usn)
+            {
+                t.ScannedAt = t.ScannedAt.AddMinutes(minutes);
+                t.JournalUsn = usn;
+                t.OpenFiles = new Dictionary<long, long>(t.OpenFiles);
+            }
+            string Says(FileTree of)
+            {
+                var t = ScanCache.Load(file, 30);
+                return (t.ScannedAt == of.ScannedAt && t.JournalUsn == of.JournalUsn && t.JournalId == 77 && t.Notes.SequenceEqual(of.Notes) &&
+                        t.OpenFiles.OrderBy(f => f.Key).SequenceEqual(of.OpenFiles.OrderBy(f => f.Key)) && t.Count == of.Count &&
+                        t.Names.ToManagedArray().SequenceEqual(of.Names.ToManagedArray()) && t.Alloc[t.Root] == of.Alloc[of.Root] && t.Size[t.Root] == of.Size[of.Root])
+                    ? "" : $" the file says {t.ScannedAt:O}/{t.JournalUsn}/{t.OpenFiles.Count}/{t.Alloc[t.Root]}, not {of.ScannedAt:O}/{of.JournalUsn}/{of.OpenFiles.Count}/{of.Alloc[of.Root]};";
+            }
+            var first = Saved(tree);
+            string wrong = first.Whole ? "" : " not saved;";
+            Checked(tree, 5, 2000);
+            var second = Saved(tree);
+            int differ = first.Bytes.Length != second.Bytes.Length ? int.MaxValue : Enumerable.Range(0, first.Bytes.Length).Count(i => first.Bytes[i] != second.Bytes[i]);
+            if (second.Whole) wrong += " saved whole after a check;";
+            if (differ == 0 || differ > 16) wrong += $" {differ} bytes changed;";
+            wrong += Says(tree);
+            var opened = ScanCache.Load(file, 30);          // and one that was opened
+            Checked(opened, 7, 3000);
+            if (Saved(opened).Whole) wrong += " an opened scan saved whole;";
+            wrong += Says(opened);
+            Check(sb, wrong == "", $"a check that found nothing new writes its time and position into the saved scan ({differ} of {first.Bytes.Length:N0} bytes)" + wrong);
+
+            wrong = "";
+            void Whole(string what, FileTree t) { if (!Saved(t).Whole) wrong += $" not whole: {what};"; wrong += Says(t); }
+            Checked(tree, 60, 9000);
+            Whole("the file is another scan's by now", tree);
+            tree.OpenFiles = new Dictionary<long, long> { [5] = 6 };
+            Whole("another file is open", tree);
+            tree.OpenFiles = new Dictionary<long, long> { [5] = 9 };
+            Whole("the open file is in another folder", tree);
+            tree.SortChildren(tree.Metric == SizeMetric.Logical ? SizeMetric.OnDisk : SizeMetric.Logical);
+            Whole("sorted by the other size", tree);
+            var removed = ScanCache.Load(file, 30);
+            removed.Remove(removed.ChildList[removed.ChildStart[removed.Root]]);
+            Checked(removed, 1, 9100);
+            Whole("a file was removed", removed);
+            File.Delete(file);
+            Checked(removed, 1, 9200);
+            Whole("the file is gone", removed);
+            Checked(removed, 1, 9300);
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                Whole("the file is being read by an earlier version", removed);
+            var bytes = File.ReadAllBytes(file);
+            File.WriteAllBytes(file, bytes.Take(bytes.Length - 9).ToArray());
+            Checked(removed, 1, 9400);
+            Whole("the file was cut off", removed);
+            Checked(removed, 1, 9500);
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (Saved(removed).Whole) wrong += " saved whole while the file was being read;";
+            wrong += Says(removed);
+            Check(sb, wrong == "", "...and a scan that differs in more, or whose file is another, is saved whole" + wrong);
+            File.Delete(file);
         }
 
         static void CacheBlocksFixture(StringBuilder sb, string target)
@@ -404,6 +492,16 @@ namespace Spacetide.Cli
             Check(sb, AllLoad(R, saved, out string why), "every scan of the chain loads exactly as saved (odd names, long paths, a case-only rename)" + (why == null ? "" : " - " + why));
             Check(sb, list.Where(i => !i.IsKeyframe).All(i => i.Bytes * 4 < list.Last().Bytes), "deltas are a fraction of a keyframe (" + ChainShape(R) + ")");
 
+            var watch = Snapshots.WatchIndex(R);
+            Snapshots.TrimStateCache();
+            GC.Collect();
+            Check(sb, !watch.IsAlive, "idle scan history releases its index of snapshot headers");
+            var changes = list.Where(i => !i.IsKeyframe).ToList();
+            var course = Snapshots.Follow(changes, new[] { R }, CancellationToken.None);
+            Check(sb, changes.Count > 0 && changes.Select((info, i) => course.Sizes[i]?[0] ==
+                saved[Path.GetFileName(info.File)].ByPath[R].Alloc).All(ok => ok),
+                "Changes follows a list of deltas after their base headers have left memory");
+
             void Remove(string what, Func<List<Snapshots.Info>, Snapshots.Info> pick)
             {
                 var l = Snapshots.List(R);
@@ -604,6 +702,7 @@ namespace Spacetide.Cli
                         if (l.Count > 0)
                         {
                             Snapshots.Load(l[0]);
+                            if (reads % 4 == 0) Snapshots.TrimStateCache();
                             reads++;
                         }
                     }
@@ -691,14 +790,14 @@ namespace Spacetide.Cli
                     {
                         var a = Snapshots.Load(from);
                         var b = Snapshots.Load(to);
-                        var want = Snapshots.Compare(a, b, min);
+                        var want = PlainlyCompared(a, b, min);
                         var got = Snapshots.CompareSaved(from, to, min, out var earlier, out var later);
                         exact &= earlier.File == a.Info.File && earlier.TotalAlloc == a.Info.TotalAlloc &&
                             later.File == b.Info.File && later.UsedBytes == b.Info.UsedBytes && earlier.Taken == a.Info.Taken &&
-                            later.Taken == b.Info.Taken && want.Select(c => (c.Path, c.Node, c.Then, c.Now))
-                                .SequenceEqual(got.Select(c => (c.Path, c.Node, c.Then, c.Now)));
+                            later.Taken == b.Info.Taken && got.TrueForAll(c => c.Node == -1) &&
+                            want.SequenceEqual(got.Select(c => (c.Path.ToUpperInvariant(), c.Then, c.Now)).OrderBy(c => c.Item1, StringComparer.Ordinal));
                     }
-            Check(sb, exact, "saved-file comparisons match the ordered rows and scan dates in both directions across legacy and current histories");
+            Check(sb, exact, "saved-file comparisons match a plain one, with the scan dates, in both directions across legacy and current histories");
             Snapshots.ClearCaches();
             string missing = Path.Combine(dir, "20990101-010101.snap");
             bool BeforeOrAfterMissing(string from, string to)
@@ -708,6 +807,49 @@ namespace Spacetide.Cli
             }
             Check(sb, BeforeOrAfterMissing(missing, files[1]) && BeforeOrAfterMissing(files[1], missing),
                 "a missing file at either end of a saved comparison is reported");
+            Snapshots.DeleteDrive(root);
+        }
+
+        /// <summary>The same comparison, folder by folder as it is described: what changed, without what one child explains.</summary>
+        static List<(string, long, long)> PlainlyCompared(Snapshots.Data then, Snapshots.Data now, long least)
+        {
+            long Of(Snapshots.Data data, string path) => data.ByPath.TryGetValue(path, out var entry) ? entry.Alloc : 0;
+            var paths = then.ByPath.Keys.Union(now.ByPath.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+            long Change(string path) => Of(now, path) - Of(then, path);
+            bool Explained(string path) => paths.Any(child => child.LastIndexOf('\\') == path.Length && child.StartsWith(path + "\\", StringComparison.OrdinalIgnoreCase) &&
+                Change(child) != 0 && Math.Abs(Change(child)) >= least * 0.8 && Math.Sign(Change(child)) == Math.Sign(Change(path)) && Math.Abs(Change(child)) >= Math.Abs(Change(path)) * 0.8);
+            return paths.Where(path => Math.Abs(Change(path)) >= least && !Explained(path)).Select(path => (path.ToUpperInvariant(), Of(then, path), Of(now, path)))
+                .OrderBy(c => c.Item1, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>An ignored folder that grew is no row, and the folder it is in changed by what else is in it.</summary>
+        static void CompareWithoutIgnoredFixture(StringBuilder sb)
+        {
+            const string root = @"T:\WithoutIgnored", work = root + @"\work", skip = work + @"\skip";
+            const long mb = 1L << 20;
+            FileTree Scanned(int skipped, int own, int image, int day)
+            {
+                var b = new TreeBuilder(16, 256, false);
+                int top = b.AddNode(-1, root, NodeFlags.Directory), folder = b.AddNode(top, "work", NodeFlags.Directory);
+                int inner = b.AddNode(b.AddNode(folder, "skip", NodeFlags.Directory), "deep", NodeFlags.Directory);
+                foreach (var (parent, name, size) in new[] { (inner, "big", skipped), (folder, "own", own), (folder, "disk.img", image) })
+                {
+                    int file = b.AddNode(parent, name, NodeFlags.None);
+                    b.Alloc[file] = b.Size[file] = size * mb;
+                }
+                var tree = FileTree.Build(b, top, root);
+                tree.ScannedAt = new DateTime(2026, 5, day);
+                return tree;
+            }
+            FileTree before = Scanned(100, 10, 7, 1), after = Scanned(900, 60, 7, 2);
+            string from = Snapshots.Save(before), to = Snapshots.Save(after);
+            var rules = new IgnoredPaths(new[] { skip, work + @"\disk.img" });
+            bool Only(List<Snapshots.Change> rows, long then, long now) => rows.FindAll(c => !rules.Hides(c.Path)) is var shown &&
+                shown.Count == 1 && shown[0].Path == work && shown[0].Then == then * mb && shown[0].Now == now * mb;
+            Check(sb, Only(Snapshots.Compare(after, after.Root, from, new string[0], mb, out _, out _, ignored: rules), 10, 60) &&
+                Only(Snapshots.CompareSaved(from, to, mb, out _, out _, ignored: rules), 17, 67) &&
+                Snapshots.Compare(after, after.Root, from, new string[0], mb, out _, out _).Single().Path == skip + @"\deep",
+                "a comparison leaves ignored paths out of the folders they are in, and tells of the change beside them");
             Snapshots.DeleteDrive(root);
         }
 

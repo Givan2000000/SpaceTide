@@ -24,6 +24,7 @@ namespace Spacetide.Core.Recover
         readonly long[] _holes;                 // pairs (from, to) in the file's own clusters: not its own any more
         readonly bool _allowGaps;
         List<long> _withReadErrors;             // includes the original holes, allocated only after a failed cluster
+        DeletedFiles.Refused _refused;
         internal long Unreadable { get; private set; }
         internal long[] Unavailable() => _withReadErrors?.ToArray() ?? _holes;
         long _bufAt = -1, _pos;
@@ -133,7 +134,7 @@ namespace Spacetide.Core.Recover
             // (never into a stretch that is another file's)
             clusters = (int)Math.Min(clusters, nextHole - at);
             long lcn = _d.RunLcn[_d.RunStart[_i] + _run] + (at - _before[_run]);
-            clusters = DeletedFiles.ReadPrefix(_read, lcn, clusters, _buf, _allowGaps);
+            clusters = DeletedFiles.ReadPrefix(_read, lcn, clusters, _buf, ref _refused, _allowGaps);
             if (clusters == 0)
             {
                 if (_withReadErrors == null) _withReadErrors = new List<long>(_holes);

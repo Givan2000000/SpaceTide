@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using Spacetide.Core;
 using Spacetide.Core.Scanning;
 
 namespace Spacetide.UI.Controls
@@ -12,7 +13,7 @@ namespace Spacetide.UI.Controls
     // Leave space for results and navigation on the minimum-height window.
     public sealed class ProgressListHeight : IValueConverter
     {
-        internal static double ForHeight(double height) => Math.Max(74, Math.Min(176, (height - 420) * 0.36));
+        internal static double ForHeight(double height) => Math.Round(Math.Max(74, Math.Min(176, (height - 420) * 0.36)));
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
             value is double height ? ForHeight(height) : 100;
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
@@ -22,6 +23,8 @@ namespace Spacetide.UI.Controls
     {
         LiveScan _scan;
         Row[] _rows;
+        /// <summary>The locations were opened or closed with a click.</summary>
+        internal Action Opened;
         public LocationProgress() { InitializeComponent(); }
 
         internal void Show(LiveScan scan)
@@ -48,7 +51,7 @@ namespace Spacetide.UI.Controls
                 else if (method.Length != 0 && method != label) mixed = true;
             }
             if (mixed) label = Words.Get("Mixed scan methods");
-            Summary.Text = (label.Length == 0 ? "" : label + " · ") + $"{finished:N0} of {scan.Parts.Length:N0} locations finished";
+            Summary.Text = (label.Length == 0 ? "" : label + ": ") + string.Format(Words.Get("{0} of {1} locations finished"), finished.ToString("N0"), scan.Parts.Length.ToString("N0"));
             if (_rows != null && Rows.Visibility == Visibility.Visible)
                 foreach (var row in _rows) row.Update();
         }
@@ -56,10 +59,14 @@ namespace Spacetide.UI.Controls
         static string MethodLabel(Core.FileTree ready, ScanProgress progress)
         {
             string method = ready?.ScanMethod ?? progress?.Method;
-            return string.IsNullOrEmpty(method) ? "" : method == "Change journal" ? method : Core.Format.ScanName(method);
+            return string.IsNullOrEmpty(method) ? "" : Words.Get(method == "Change journal" ? method : Core.Format.ScanName(method));
         }
 
-        void Toggle_Click(object sender, RoutedEventArgs e) => Expand(Rows.Visibility != Visibility.Visible);
+        void Toggle_Click(object sender, RoutedEventArgs e)
+        {
+            Expand(Rows.Visibility != Visibility.Visible);
+            Opened?.Invoke();
+        }
 
         void Expand(bool expanded)
         {
@@ -77,15 +84,16 @@ namespace Spacetide.UI.Controls
             public bool Held { get; private set; }
             public Row(LiveScan.Part part) { _part = part; }
             public string Path => _part.Path;
+            public override string ToString() => Path;
             public string Method { get; private set; } = "";
             public string Step { get; private set; }
             public string Elapsed { get; private set; }
             public string Latest { get; private set; }
-            public string Detail => Path + "  " + (Method.Length == 0 ? "" : Method + " · ") + Step +
+            public string Detail => Path + "  " + (Method.Length == 0 ? "" : Method + ", ") + Step +
                 (string.IsNullOrEmpty(Latest) ? "" : Environment.NewLine + Latest);
             public double Fraction { get; private set; }
             public bool Unknown { get; private set; }
-            public string Percent => HasFraction ? Fraction.ToString("P0") : "";
+            public string Percent => HasFraction ? Format.Done(Fraction) : "";
             bool HasFraction { get; set; }
             public Visibility Meter { get; private set; }
             public event PropertyChangedEventHandler PropertyChanged;
@@ -93,19 +101,19 @@ namespace Spacetide.UI.Controls
             internal void Update()
             {
                 var progress = _part.Progress;
-                string elapsed = progress == null ? "—" : Core.Format.Duration(progress.DriveElapsed);
+                string elapsed = progress == null ? Core.Format.Unknown : Core.Format.Duration(progress.DriveElapsed);
                 string status = _part.Status;
                 bool finished = status == "Ready";
                 bool paused = status == "Paused";
                 bool active = progress != null && !finished && status != "Unavailable";
                 string method = MethodLabel(_part.Ready, progress);
-                string step = finished ? "Finished" : status;
-                if (active && !paused && progress.Phase != "Starting") step = progress.Phase;
+                string step = Words.Get(finished ? "Finished" : status);
+                if (active && !paused && progress.Phase != "Starting") step = ScanProgress.Said(progress.Phase, Words.Get);
                 string latest = active ? progress.CurrentPath : "";
                 double fraction = active ? progress.Fraction : 0;
                 var meter = active ? Visibility.Visible : Visibility.Collapsed;
                 string time = _estimate.Update(fraction, paused || !active, step);
-                if (time.Length != 0) step += " · " + time;
+                if (time.Length != 0) step += ", " + time;
                 bool hasFraction = fraction >= 0;
                 bool unknown = !hasFraction && !paused;
                 fraction = Math.Max(0, fraction);

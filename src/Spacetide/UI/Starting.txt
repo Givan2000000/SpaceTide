@@ -1,0 +1,183 @@
+UI.Settings:.cctor .ctor Load ReadProfile Read WaitForSave ReadOnce Lines ReadTransferOptions ReadExclusions ReadUndoLimit Int ReadTransferLimit ReadPasteJobs ReadCopyThreads ReadHashAlgorithm Bool ReadTransferAppearance BarNamed Dbl set_CheckEveryHours Appearance ReadExplore ReadLook ReadUpdates Entries AppLookText AppLook get_OwnLook WriteExplore WriteLook WriteUpdates Apply ApplyTransferOptions get_Current ScanOptionsFor get_ScaleFactor get_SizeFactor ClampZoom add_SaveFailed
+UI.Charts:ReadOrder .cctor C BuildOrder
+UI.ChartAppearance:.ctor ImportPreviousCustom get_DefaultDetail get_SavedPresets .cctor ApplyTo ColoursOf
+Core.ItemFilter:.ctor Read Clear Write get_Active get_RuleCount get_SizeBytes Split Problem
+UI.TreemapLighting:.ctor Read ReadPoint Clamp Colour Write
+Core.IgnoredPaths:.cctor .ctor Hides Apply
+Core.ScanSet:SortRoots IsSet Parts Canonical Contains Label FileKey Describe IsDriveRoot ShortKey
+Core.AppData:add_HoldEnded get_PortablePreferences
+UI.DividerSizes:.cctor Apply
+UI.Words:At .cctor Keyed Initialize Resolve Preference FromRight Look Get Label Alone Unended Age Unbroken Parted
+UI.ShareBars:Read Save get_BehindRows Row Toned .cctor Frozen
+UI.ChartDisplay:MaxLevels
+UI.Controls.SunburstChart:.cctor .ctor get_VisualChildrenCount GetVisualChild set_Mode set_ShowNames Refresh add_NodeClicked add_NodeContextMenu add_NodeOpened SetData
+UI.Theme:Find .cctor Sea WithControls Luminance Clear Mix Ratio Contrast Ground Over WindowsClassic Make Calm Skin WithOwn PlateVeil Apply PickedRow B PickedItemInk PathGround Pointed PlateOf ItemInk MarkColours Gradient RecolorLive Live add_Changed MapBox
+UI.Theme+Palette:.ctor Of get_Kinds get_Hover get_Press
+UI.Hues:Plain Apart Linear Lab .cctor Kinds Fit Split Way Join Deep
+Core.ScanSchedule:ToString
+Core.Format:.cctor ScanName Bytes Duration Age FromFileTime Percent
+Core.Organize.OrganizeRun:.cctor add_Undone
+Core.Snapshots:.cctor Save SavePart FromTree KeyOf get_MinDirBytes ChildKey PathHash EntryHash Mix SaveState DirFor IndexOf CleanTemp Refresh ReadIndex Choose Encode EncodeBody WritePaths WriteSnap WriteContents HeaderBytes ReplaceWith CachePut Retention WriteIndex IsHistoryDir
+App:InitializeLanguage InitializeRegion CheckRuntime HasNet48 StartDesktop ApplyLook
+Core.Region:.cctor Use Preference InText
+UI.MainWindow:ScanArgument Arg .cctor .ctor NameRefresh InitializeComponent System.Windows.Markup.IComponentConnector.Connect Nav_Checked RegisterLayout MoveByTopRows WatchKeys WatchUndo ApplyScale ApplyCaption ApplySidebar PlacePages FitSidebarRoom ApplyMinimumSize RoomOnScreen get_SmallestWidth PrepareTestWindow RefreshStartupReminder ShowKeyRow get_FastScanOn UpdateAdminNotice RestorePlacement TakeDrops WatchForRest ApplyMemoryUse ShowAccessStatus UpdateStatus get_Ignored get_ScanAlsoInExplore UpdateBrowseLocation FitPlace get_PageUnder NameFind get_SearchField UpdateNavigation get_ShowsFolder
+Core.ShellIntegration:NormalizeArg RepairIfMoved
+UI.MainWindow+OpeningScan:.ctor OptionsFor
+Core.Scanning.LiveScan:.ctor For Clear
+Core.Scanning.ScanEngine:NormalizePath Scan FullScan ScanCore ScanMounted ListsFolder CanUseMftIfElevated LeaveOutPause
+Core.Copy.CopyPlan:Full Trim
+Core.Scanning.LiveScan+Part:.ctor
+Core.Scanning.LiveScan+FolderListings:.ctor
+UI.MainWindow+RunningScan:.ctor Start .cctor
+Core.Scanning.ScanProgress:.ctor
+Core.WorkPause:.ctor get_Held Wait
+UI.Reading:SetFont .cctor Face Apply get_Texts get_Flow get_Shapes SetLetters Drawn Write
+Core.ScanHistory:.ctor IncludeSavedScans .cctor Summary Finish Dispose
+Core.StuckCalls:Apart Guard get_Mine .cctor .ctor Enter Shared Dispose
+Core.Wsl:TryParse
+Core.Scanning.ScanSource:.ctor Open Verify Available Dispose
+Core.Duplicates.RawFiles:LongPath
+UI.Visuals:ThemeChanged .cctor FromArgb Icon ChooseWording GetWordings Shade WidthOf OfWords
+Core.VolumeInfo:ForPath Query .ctor IsLetterRoot QueryDevice ReadAnsi get_RecommendedThreads get_IsLocal VolumeName
+Core.FileTypes:.cctor Pack Add Slot Of ShortName Name
+Core.Scanning.DirectoryScanner:IsVolumeRoot Scan .ctor OpenByPathStatus NtPath WorkerLoop UpdatePreference ProcessDirectory ListAndRecord Parse .cctor OpenByName PublishFolder InPreferredFolder DedupeHardLinks
+UI.LayoutMetrics:Apply
+Core.Elevation:get_IsAdministrator
+Core.Scanning.UsnJournal:Query OpenVolume OpenFilesForScan .cctor History ReadSince
+Core.TreeBuilder:.ctor AddNode ReserveNodes EnsureNodes SetName ReserveNames EnsureNames ReserveWide PathOf Dispose
+Core.Scanning.UsnJournal+Changes:.ctor
+Core.Letters:Narrow CopyNarrow TryNarrow Text CopyTo
+UI.IconThemes:Apply .cctor Live
+UI.IconThemes+Symbol:.ctor Live Get Update
+Core.Native:OpenDirectory DeviceGone FileIdOf FinalPath
+Core.Scanning.LiveRecords:.ctor Close
+Core.NativeArena:Create .ctor .cctor Release CanUseFileBacking TryCreateFileBacked MapNewFile RemoveLeftovers TrimWorkingSet
+Core.Scanning.DirectoryScanner+Worker:.ctor
+UI.ProgressEstimate:.ctor
+UI.Controls.LocationButton:.cctor .ctor OnPropertyChanged SetTarget SetSummary ShowLabel HeaderLabel IsDrive ShowParts add_DrivesNoted Label UseInHeader CoversThisPc get_Trail Fit remove_DrivesNoted
+Core.DriveLabel:Follow .cctor
+UI.Controls.PathText:.ctor set_Ink .cctor Read get_Path MeasureOverride get_More ArrangeOverride
+UI.Controls.Plate:.cctor .ctor OnRender get_Shade Solid Dark
+UI.ButtonMenu:.cctor Under
+UI.Views.V:SignOn Icon Text StyleOf OnClick Button FirstList
+UI.Controls.PageTabs:.ctor .cctor OnInitialized MeasureOverride Fill get_Names Waits Stays GetFold get_Tool ArrangeOverride
+UI.Loading:.cctor GetPending Observe
+UI.TrExtension:.ctor ProvideValue
+UI.Controls.OneLine:.cctor .ctor MeasureOverride get_Over get_Kept Row GetDrop GetInstead Says Between IsCommand GetFlat Left ArrangeOverride get_Close Keyless
+UI.PackedPages+Page:Finalize
+UI.Controls.Level:.cctor Add
+UI.Controls.TwoPanes:.ctor set_ListPlain set_Key set_Aside set_Labels set_Usual set_LeastSide set_List EndInit ReadShare get_Saved Place get_SideShown get_Over get_ListColumn MeasureOverride set_SideFirst set_LeastList add_Placed set_SideUseful get_Taken get_SideLast
+UI.Controls.Pane:.ctor get_VisualChildrenCount GetVisualChild set_Plain .cctor
+UI.ColumnFit:Load
+UI.Controls.SectionMoves:.ctor Read Show
+UI.Controls.DrawnTask:.cctor
+UI.Moving:.cctor
+UI.Controls.RingGauge:.cctor
+UI.Controls.LocationProgress:.ctor InitializeComponent System.Windows.Markup.IComponentConnector.Connect
+UI.Controls.ProgressListHeight:.ctor Convert ForHeight
+UI.Controls.WaitingTasks:.ctor InitializeComponent System.Windows.Markup.IComponentConnector.Connect add_Ordered add_Resizing add_Resized Show ShowChosen
+UI.Controls.OrderedList:.ctor add_Moved
+UI.Views.OrderDrag:.ctor Attach
+UI.SheetButton:.ctor
+UI.Controls.MemoryReadout:.ctor .cctor Watch Show ReadUsage Written KeepRoom
+UI.Controls.MemoryHistory:.ctor Add
+UI.Controls.MenuPopup:.ctor .cctor Floating
+UI.Controls.Took:.ctor set_Letters set_Text
+UI.AppState:.cctor .ctor add_FolderChanged add_TreeChanged add_DataChanged get_CanGoBack Last get_PageBack get_CanGoForward SetTree Now ForgetFolders Remember ShowsFolder OpenExploreLocation RequestFolder get_KnowsFolders add_SelectionChanged add_AppsChanged get_BrowseTarget Leave LoadAppsAsync EnsureAppListWatcher
+Core.Programs.InstalledApps:.cctor .ctor DriveInfoSafe Attach MatchByName ForNode Containing Load ReadHive ReadEntry Str CleanPath ExePath AddFolderOf
+Core.StuckCalls+Entry:Dispose Settle
+Core.FileTree:Build BuildChildren FinishBuild .ctor .cctor AttachDirMaps SortChildren TrimWorkingSet get_Target GetName FindByPath IsDir IsAncestorOrSelf MetricOf Capacity ShownName IsAlive GetPath WholeCapacity CopyPathToScratch
+UI.DropPointer:Attach
+Core.CompactFlags:FromAndIndex .ctor
+Core.CompactLengths:From
+Core.CompactLongs:From FromRaw ApplyOverflowBatch TrimOverflow
+Core.CompactFileIds:From
+UI.Controls.SearchBox:add_FilterChanged .cctor get_OfFiles get_InList OnApplyTemplate ShowTerms ShowNotice
+UI.MainWindow:FitStatus ApplySimple EnsureNavMap ListPage ApplySidebarColors FitOwnTabs SetWorkMode ApplyTaskAnimation System.Windows.Markup.IStyleConnector.Connect PageRoom_SizeChanged PlaceStart PlaceRow_SizeChanged get_LeastEnd OnLoaded RunTestModeAsync ShowFinishedScan TrimWorkingSet QueueScanHistory QueueHistory StatusScope ShowUpdating NotRefreshed InFiles Facts BrowseFolderChanged ShowScanLocation SharesFolder ShowView RestLater IsSheet RevealNavItem LowerSheet GetView StandGuide ShowGuide ViewLocationChanged PlaceExplorePath ShowBands FollowTop ShowCurrentCard
+UI.Settings:get_TasksChoices ReadRetention OnDisk ChartColoringFor LastChange get_MovementTime FolderWeight NoteShown Save Take EntriesForSave WriteNext Write WriteLocked
+Core.Snapshots+State:Build .cctor .ctor Sorted
+UI.Views.ToolList:Read
+Core.Snapshots+DirIndex:.ctor Sorted Get Put
+Core.Snapshots+RootLock:.ctor .cctor CreateMutex Fnv Dispose
+Core.Snapshots+Writer:.ctor VarU Room Text Compress
+Core.Snapshots+Info:.ctor get_Ident
+UI.Views.ExploreView:.ctor InitializeComponent System.Windows.Markup.IComponentConnector.Connect .cctor Metric_Checked System.Windows.Markup.IStyleConnector.Connect Color_Checked ApplyMainDisplays DisplayFor BuildChartShortcuts RefreshChartShortcuts FitToolbar NameShortcuts UpdateChartButton IsShortcut FitLegend UpdateLegendVisibility FitLegendEntries ListenToFilters UpdateFilterBars FilterChips > get_Searching InitFiles SetUpColumns get_TreeColumns ApplyColumns LocationHasApps ChosenColumns UsualColumns get_ScanningLocations get_DriveList TwinOfMeasure LongestChanges KindsOpened Listen ApplyToolbarMode UpdateChartHeader ApplyPaneLayout Place
+UI.TreeRowList:.ctor Reset FoldsFor MakeRow UpdateChevron Expand SortedCopy NoteKinds Find Reveal
+UI.TreeRowCollection:.ctor GetEnumerator Clear Replace Changed Add Cache IndexOf Cached InsertChildren get_Item add_CollectionChanged System.Collections.IEnumerable.GetEnumerator get_Count System.Collections.IList.get_Item System.Collections.IList.IndexOf IndexOfNode get_Realized System.Collections.IList.Contains
+UI.TransferSettingsFile:Read
+UI.Controls.Picker:.ctor set_Quiet set_Explained set_Caption get_Choices ChoicesChanged ShowChosen SelectionChanged MeasureOverride
+UI.Controls.PathTrail:.ctor Folder Show Step
+UI.Controls.ListTop:.ctor set_Corner set_Head set_Page set_Box MeasureOverride KeepRoom get_Lines HeadRoom Room ArrangeOverride
+UI.Controls.FilterMenu:.ctor set_On Light
+UI.Controls.PinList:.ctor InitializeComponent System.Windows.Markup.IComponentConnector.Connect Refresh Fill
+UI.Controls.RowBar:.cctor .ctor OnRender get_Share get_Within get_Ink GetPastBoxes get_PickedInk Draw Redraw
+UI.Controls.ItemIcon:.cctor Frozen .ctor MeasureOverride OnRender get_Symbol Draw
+UI.Controls.ActiveFilterBar:.ctor set_Title set_Summary Show SameFilters
+UI.Controls.RangeItem:.cctor
+UI.SortHeading:.cctor .ctor Show get_Text
+UI.GridColumns:.cctor .ctor Add Room Fill SetSorts Show Arrange ContentChanged Measure Heading TextWidth GetRight WithArrow OnColumnChanged FitColumns ScrollOf ReachBars FitHeading Widen OnLoaded FitAhead Shed get_Beside Own Viewport
+UI.Controls.TypeAhead:.cctor
+UI.Controls.PaneEdge:.ctor set_Pane set_AtStart
+UI.Controls.TreemapChart:.ctor OnPropertyChanged get_VisualChildrenCount GetVisualChild .cctor MakeGlow set_Mode set_ShowNames Refresh add_NodeClicked add_NodeContextMenu Spacetide.UI.Controls.IFolderChart.add_NodeOpened add_DrillDown add_ResetZoom Light SetData SetHighlight get_ByExtension get_Mode OnRender ReadsFirst Layout LayoutChildren Weight LevelAt get_Groups Place Squarify OnlyFolder IsLit ToneAt Stands ColourGroup KindOf GroupColour BatchColours LightNow Rasterize Strength Tinted
+UI.Controls.TreemapChart+Tiles:.ctor get_Item
+UI.Controls.IcicleChart:.ctor
+UI.Controls.CellChart:.ctor OnPropertyChanged get_VisualChildrenCount GetVisualChild set_Mode set_ShowNames Refresh add_NodeClicked add_NodeContextMenu add_NodeOpened
+UI.Controls.BarsChart:.ctor
+UI.Controls.BubbleChart:.ctor
+UI.Controls.FlowChart:.ctor
+UI.Controls.SquaresChart:.ctor
+UI.Controls.ScatterChart:.ctor .cctor
+UI.Controls.CloudChart:.ctor .cctor MakeSpiral
+UI.Controls.SpreadChart:.ctor .cctor MakeKindIndex set_By
+UI.Controls.FolderMapChart:.ctor .cctor get_Levels
+UI.Controls.SectionHandle:.ctor .cctor
+UI.Controls.OverflowGroup:.ctor set_Strip set_ReserveWidth set_Label set_MenuTip get_Items MeasureOverride ArrangeOverride
+UI.Controls.ChosenCard:.ctor ShowItem SizeOf Show Fill MeasureOverride ArrangeOverride OnRender
+UI.Controls.NameText:.ctor .cctor MeasureOverride get_NameOfItem Fit
+UI.Controls.RowPin:.cctor Drawn .ctor MeasureOverride get_Shown get_Pinned get_Near OnRender
+UI.Controls.FolderShareBar:.cctor
+UI.Controls.MapZoom:ShowWords
+UI.ExploreScope:.cctor .ctor get_Tree add_TreeChanged add_FolderChanged add_SelectionChanged add_DataChanged add_AppsChanged get_Folder Shown get_Selected get_ExploreRoot get_CanGoUp
+UI.FileDrag:Attach
+UI.Views.ItemMenu:.cctor SetPicked
+UI.HeaderSort:.ctor .cctor Column Title HasKey Set UpdateHeaders
+UI.Controls.ChartKeys:.ctor
+UI.Controls.RowOnChart:.ctor
+Core.FolderKinds:add_Ready .cctor Present Of Make .ctor Walk
+UI.Views.ExploreView:UpdateArrangement StopPanePreview FitPaneMinimums PaneMinimums RestorePanels ArrangePanels PanelLayout DrawDividers ShowChart ResetTreemapInput GiveFolder UpdateZoomMarker SyncChartColoring OnTreeChanged ShowEmptyState Beside HoldPlace SyncMeasure SortOrder get_ListRoot ShortName UpdateColumnHeaders FollowSearch ShowPanes OnFolderChanged FollowListRoot BuildCrumbs BuildLegend AddChip LegendMarker AddLegendEntry SyncList UpdateFullInfo Chosen get_Bar OnKindsReady ExpandCurrentFolder ShowFirstLayout SyncListNow RevealAndSelect
+UI.TreeDetails:Create
+UI.TreeRow:.ctor Refresh DriveNote Raise set_IsExpanded get_TypeText get_LogicalText get_Waiting get_FoldersText RefreshKind add_PropertyChanged get_CanOpen get_BarShare get_BarWithin get_BarInk get_Kind get_Changed get_Tip get_ChevronVisibility get_Indent get_Name get_Icon get_Node get_NameWeight get_NameInk get_TagTip get_Tag get_Pinned get_ChevronAngle get_SizeText get_PercentTip get_TotalPercent get_PercentText
+Core.Organize.Organizer:HasFileDate
+Core.Safety:.cctor InitWindowsDir Profiles MakeOrganizeNever ResolveProfileChildren RealPath CanDelete IsSystem
+Core.SafetyFast:Profiles RealPath .cctor RootLength
+Core.Copy.CopyNative:NtPath Create
+Core.SafetyReasons:Say .cctor Match
+UI.Controls.ItemSymbol:.cctor .ctor For RootOf FolderOf Of
+UI.Controls.ChosenCard+Cell:.ctor
+UI.Controls.Tank:.ctor
+UI.Controls.LetterWidths:Of .cctor .ctor get_Item
+UI.Said:.ctor Convert
+UI.MainWindow:EndUndo UpdateTransferBar KeysBack ShowPeek get_ScanInPeek ShowTasks TasksGone Pauses ScannedNote MissingNote Toast StartWarmUp WatchForUpdates OfferUpdate HideUpdate ApplyEdge WindowsNotification OnActivated Top_SizeChanged DispatchQueue RefreshActivityCounts Counts RememberScan TidyAfterSave SnapshotTrees
+UI.WarmUp:Behind Start
+UI.UpdateNotice:add_Changed .cctor get_Offer Start
+UI.UpdateInstall:add_Changed
+UI.Pins:add_Changed remove_Changed KeysOf
+UI.MovedAway:Look
+UI.PasteHere:Look .cctor
+UI.Controls.TabOrder:Prepare
+UI.Controls.Tips:Prepare
+UI.BackgroundTasks:Apply get_KeepsRunning Stop SetStartWithWindows WriteTrayStart
+SingleInstance:Listen Receive
+UI.Views.ExploreView:TreeList_SelectionChanged ToolsNeed InvalidateMeasures PlaceFigures ChartSplit_SizeChanged
+UI.Controls.TreemapChart+Grouping:.ctor Of
+UI.Controls.TreemapChart+LayoutLevel:.ctor
+UI.Controls.TreemapChart:PaleAt FadeRamp PaintRows FillRect DrawLabels IsDark DrawHeading Chain Fitting Write Text DrawOverlay OnRenderSizeChanged
+UI.PageBar:Free
+UI.Views.ExploreView+TreeCells:SelectTemplate
+UI.Views.ZoomFolderMatch:.ctor Convert
+UI.AdminDrop:Allow
+Core.Programs.AppListWatcher:ForInstalledApps .ctor add_Changed Start WatchRegistry Ask
+Core.Programs.InstalledApp:.ctor
+Core.ScanCache:TrySave Save FileFor get_Dir
+Core.Copy.CopyHistory:PathHash
+UI.Views.SettingsView:CheckPasteCopy

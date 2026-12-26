@@ -21,7 +21,8 @@ namespace Spacetide.UI
     {
         /// <summary>
         /// Every list and menu a control opens stands <see cref="ButtonMenu.Gap"/> clear of it - under it, over it
-        /// when there is no room under it, and a submenu beside its menu - measured where Windows put each one.  A
+        /// when there is no room under it, and a submenu beside its menu - measured where Windows put each one.  On a page
+        /// from right to left it begins at the right end of its control and a submenu opens to the left.  A
         /// popup is kept on a screen, so the window is put on the screen meanwhile (its top left, not activated) and
         /// back afterwards.  Writes <c>&lt;output&gt;.menus.txt</c>, which ends with MENU GAPS PASSED, and a picture of
         /// each (<c>&lt;output&gt;.menu-&lt;name&gt;.png</c>).
@@ -32,6 +33,14 @@ namespace Spacetide.UI
             bool passed = true;
             double homeLeft = Left, homeTop = Top;
             var hwnd = new WindowInteropHelper(this).Handle;
+            string Beside(bool onwards) => onwards != Reading.FromRight ? "right of" : "left of";   // the way the page is read
+            const double Shadow = 8;   // a menu's room for it, beside its card
+            // onwards, or back where the window has no room for this card there
+            bool Onwards(FrameworkElement menu, FrameworkElement card)
+            {
+                Rect a = Screen(menu), b = Screen(card), window = Screen(this);
+                return (Reading.FromRight ? a.Left - window.Left : window.Right - a.Right) >= b.Width;
+            }
 
             async Task Settle()
             {
@@ -65,7 +74,7 @@ namespace Spacetide.UI
             }
 
             // the room between what was pressed and the card that opened, in the units of the page, and on which side
-            void Measure(string name, FrameworkElement from, FrameworkElement card, string side, bool sideways = false, bool monitorEdge = false)
+            void Measure(string name, FrameworkElement from, FrameworkElement card, string side, bool sideways = false, bool monitorEdge = false, bool lined = false)
             {
                 if (from == null || card == null || !card.IsVisible)
                 {
@@ -84,10 +93,19 @@ namespace Spacetide.UI
                 var window = Screen(this);
                 window.Inflate(1, 1);
                 bool inside = window.Contains(b);
-                bool ok = (inside || monitorEdge) && where == side && Math.Abs(gap - ButtonMenu.Gap) <= 1 / unit + 0.01;
+                double wanted = sideways ? 0 : ButtonMenu.Gap;   // (a submenu touches its menu)
+                bool ok = (inside || monitorEdge) && where == side && Math.Abs(gap - wanted) <= 1 / unit + 0.01;
                 if (!inside && !monitorEdge) report.Add($"FAIL {name} extends outside the window: {b} in {window}");
+                if (lined)   // its first edge is the control's; where the window ends too soon for that, it ends where the window does
+                {
+                    double beside = (Reading.FromRight ? a.Right - b.Right : b.Left - a.Left) / unit;
+                    double room = (Reading.FromRight ? a.Right - window.Left : window.Right - a.Left) / unit - card.ActualWidth;
+                    double end = (Reading.FromRight ? b.Left - window.Left : window.Right - b.Right) / unit;
+                    if (Math.Abs(beside) > 1 / unit + 0.01 && (room > Shadow + 1 || end > Shadow + 2))
+                    { ok = false; report.Add($"FAIL {name} begins {beside:0.##} from where its control begins, {end:0.##} from the window's end"); }
+                }
                 passed &= ok;
-                report.Add($"{(ok ? "PASS" : "FAIL")} {name}: {where} it, {gap:0.##} apart ({px:0} px; wanted {side} it, {ButtonMenu.Gap} apart)");
+                report.Add($"{(ok ? "PASS" : "FAIL")} {name}: {where} it, {gap:0.##} apart ({px:0} px; wanted {side} it, {wanted} apart)");
                 Picture(name, from, card);
             }
 
@@ -144,64 +162,67 @@ namespace Spacetide.UI
                     await PlaceWindow(screenLeft + 40, (info.rcWork.Top + info.rcWork.Bottom) / 2.0 / scale.DpiScaleY - y);
                 }
 
-                // Explore's toolbar: Expand, the measure ("File count"), Tree options and its Units, Layout, the charts, Export
+                // Explore: Expand, Columns, the menus View (and its Units) and Options, the charts
                 ShowView("explore");
                 await Settle();
                 var page = GetView<ExploreView>("explore");
-                foreach (var (name, button) in new (string, ButtonBase)[] { ("Expand", page.DepthButton), ("Tree options", page.TreeOptions),
-                    ("Layout", page.LayoutButton), ("Charts", page.ViewMore), ("Export", page.ExportBtn) })
+                Settings.Current.ExploreTreeWidth = 60;   // (room for every button of the list's line)
+                page.ApplyPaneLayout();
+                await Settle();
+                foreach (var (name, button) in new (string, ButtonBase)[] { ("Expand", page.DepthButton), ("Columns", page.ColumnsButton),
+                    ("View", ViewMenu), ("Options", OwnMenu), ("Charts", page.ViewMore) })
                 {
                     if (!button.IsVisible) { report.Add($"---- {name}: not on the page"); continue; }
                     var menu = await Press(button);
                     var card = CardIn(menu);
                     // In the stacked layout the chart selector can be too tall for the lower pane.
-                    bool above = button == page.ExportBtn;
+                    bool above = false;
                     if (button == page.ViewMore && card != null)
                     {
                         var room = Screen(this);
                         var anchor = Screen(button);
                         above = room.Bottom - anchor.Bottom < Math.Min(Screen(card).Height + 2 * ButtonMenu.Gap * scale.DpiScaleY, anchor.Top - room.Top);
                     }
-                    Measure(name, button, card, above ? "over" : "under");
-                    if (name == "Tree options" && menu != null)
+                    Measure(name, button, card, above ? "over" : "under", lined: button != page.ViewMore);
+                    if (name == "View" && menu != null)
                     {
-                        var units = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Units"));
+                        var units = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, Words.Get("Units")));
                         units.IsSubmenuOpen = true;
                         await Settle();
                         var popup = (Popup)units.Template.FindName("PART_Popup", units);
                         var parentCard = CardIn(menu);
                         var childCard = CardIn(popup);
-                        Measure("Tree options, Units", parentCard, childCard, "right of", sideways: true);
+                        bool onwards = Onwards(parentCard, childCard);
+                        Measure("View, Units", parentCard, childCard, Beside(onwards), sideways: true);
 
                         var parentBounds = Screen(parentCard);
                         var childBounds = Screen(childCard);
                         var rowBounds = Screen(units);
                         var across = new POINT
                         {
-                            X = (int)((parentBounds.Right + childBounds.Left) / 2),
+                            X = (int)((Reading.FromRight == onwards ? parentBounds.Left + childBounds.Right : parentBounds.Right + childBounds.Left) / 2),
                             Y = (int)((rowBounds.Top + rowBounds.Bottom) / 2)
                         };
                         var popupSource = (HwndSource)PresentationSource.FromVisual(childCard);
                         var hit = popup.Child.InputHitTest(popup.Child.PointFromScreen(new Point(across.X, across.Y)));
                         bool crosses = hit != null && WindowFromPoint(across) == popupSource.Handle;
                         passed &= crosses;
-                        report.Add($"{(crosses ? "PASS" : "FAIL")} Tree options, Units receives pointer input in the gap");
+                        report.Add($"{(crosses ? "PASS" : "FAIL")} View, Units receives pointer input at the edge of its menu");
                         units.IsSubmenuOpen = false;
                     }
                     if (menu != null) menu.IsOpen = false;
                     await Settle();
                 }
-                // Also require the chart selector to open below the button with the chart above the tree.
-                void PositionChart(string label) => page.LayoutMenu().Items.OfType<MenuItem>()
-                    .Single(i => Equals(i.Header, Words.Get(label))).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                PositionChart("Above tree");
+                // Also require the chart selector to open below the button with the chart above the folders.
+                void PositionChart(string label) => Pick(page.ChartOptionsForTest, Words.Get("Chart position"), Words.Get(label));
+                PositionChart("Above the folders");
                 await Settle();
                 var charts = await Press(page.ViewMore);
-                Measure("Charts above tree", page.ViewMore, CardIn(charts), "under");
+                Measure("Charts above the folders", page.ViewMore, CardIn(charts), "under");
                 if (charts != null) charts.IsOpen = false;
-                PositionChart("Below tree");
+                PositionChart("Below the folders");
                 await Settle();
-                var edge = new ContextMenu { PlacementTarget = page.ExportBtn };
+                var edge = new ContextMenu { PlacementTarget = MaxBtn };   // (at the right end of the window)
                 var row = new MenuItem { Header = "Formats" };
                 row.Items.Add(new MenuItem { Header = "Image" });
                 edge.Items.Add(row);
@@ -209,13 +230,44 @@ namespace Spacetide.UI
                 await Settle();
                 row.IsSubmenuOpen = true;
                 await Settle();
-                Measure("Right edge submenu", CardIn(edge), CardIn((Popup)row.Template.FindName("PART_Popup", row)), "left of", sideways: true);
+                Measure("Submenu at the window's edge", CardIn(edge), CardIn((Popup)row.Template.FindName("PART_Popup", row)), Beside(false), sideways: true);
                 row.IsSubmenuOpen = false;
                 edge.IsOpen = false;
                 await Settle();
 
                 var context = new ContextMenu { PlacementTarget = this, Placement = PlacementMode.MousePoint };
                 context.Items.Add(new MenuItem { Header = "Open" });
+                // the longest one, of a file in the treemap, in a window as small as it gets and wherever it is clicked: whole, no scroll bar
+                double width = Width, height = Height;
+                Width = MinWidth;
+                Height = MinHeight;
+                page.ShowChart(ChartKind.Treemap);
+                await Settle();
+                var tree = AppState.I.Tree;
+                foreach (int node in new[] { Enumerable.Range(0, tree.Count).First(n => tree.IsAlive(n) && !tree.IsDir(n) && tree.Size[n] > 0),
+                    tree.Children(tree.Root).First(n => tree.IsAlive(n) && tree.IsDir(n)) })
+                    foreach (double part in new[] { 0.02, 0.5, 0.98 })
+                    {
+                        var menu = page.TreemapMenu(node, new Point());
+                        menu.PlacementTarget = this;
+                        menu.Placement = PlacementMode.MousePoint;
+                        MenuPopup.FromPointer(menu, new Point(ActualWidth / 2, ActualHeight * part));
+                        menu.IsOpen = true;
+                        await Settle();
+                        var body = Find<ScrollViewer>(menu, _ => true);
+                        var bounds = Screen(CardIn(menu));
+                        bool whole = body.ScrollableHeight == 0 && bounds.Top >= info.rcWork.Top && bounds.Bottom <= info.rcWork.Bottom;
+                        passed &= whole;
+                        report.Add($"{(whole ? "PASS" : "FAIL")} The menu of a {(tree.IsDir(node) ? "folder" : "file")} at {part:P0} of a window {ActualHeight:0} high is whole: " +
+                            $"{menu.Items.Count} rows, {bounds.Height:0} px, {body.ScrollableHeight:0} left to scroll");
+                        if (part == 0.5) Picture("item" + (tree.IsDir(node) ? "folder" : "file"), page.ChartCard, CardIn(menu));
+                        menu.IsOpen = false;
+                        await Settle();
+                    }
+                Width = width;
+                Height = height;
+                await Settle();
+
                 foreach (double y in new[] { ActualHeight - 4, 4 })
                 {
                     var point = new Point(ActualWidth - 4, y);
@@ -232,7 +284,7 @@ namespace Spacetide.UI
                     report.Add($"{(correct ? "PASS" : "FAIL")} Right-click at {anchor} opens inside the window ({bounds}) and resets on close");
                 }
 
-                var measure = Descendants<Picker>(page).First(p => p.Choices.Contains(page.MetricFiles));
+                var measure = page.Measures;
                 var face = Find<Button>(measure, _ => true);
                 var list = Find<Popup>(measure, _ => true);
                 face.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -249,77 +301,65 @@ namespace Spacetide.UI
                 if (flipped != null) flipped.IsOpen = false;
                 await PlaceWindow(screenLeft + 40, screenTop + 40);
 
-                // the title bar's "Updating" card
+                // the status line's "Updating" card
                 var chip = UpdatingChip.Visibility;
                 UpdatingChip.Visibility = Visibility.Visible;
                 await Settle();
                 UpdatingPopup.IsOpen = true;
                 await Settle();
-                Measure("Updating", UpdatingChip, CardIn(UpdatingPopup), "under");
+                Measure("Updating", UpdatingChip, CardIn(UpdatingPopup), "over");
                 UpdatingPopup.IsOpen = false;
                 UpdatingChip.Visibility = chip;
 
-                // the status bar's way of running tasks, which opens upwards.  Opening it the item's way makes the menu
-                // bar take the mouse, and with no mouse to take (a check on a desktop of its own has none) it closes again
-                // at once: its popup is opened here by itself, through a one-way binding for the while, and put back.
-                var taskButton = WorkMode.Template.FindName("Face", WorkMode) as FrameworkElement;
-                var tasks = WorkMode.Template.FindName("PART_Popup", WorkMode) as Popup;
-                await MiddleOfScreen(taskButton);
-                if (tasks != null)
+                // how many tasks run at once: low in the window, it opens upwards
+                bool tasksOpen = _tasksOpen;
+                _tasksOpen = true;
+                ShowTasks();
+                await Settle();
+                await MiddleOfScreen(WorkMode);
+                var tasks = await Press(WorkMode);
+                bool under = CardIn(tasks) is Border modes && Screen(WorkMode).Bottom + Screen(modes).Height + 2 * ButtonMenu.Gap * scale.DpiScaleY <= Screen(this).Bottom;
+                Measure("Tasks at once", WorkMode, CardIn(tasks), under ? "under" : "over");
+                if (tasks != null) tasks.IsOpen = false;
+                await Settle();
+                _tasksOpen = tasksOpen;
+                ShowTasks();
+
+                // Rename: "Add a rule" stands under the rules. After many it is low in the window, and its menu opens over it.
+                ShowView("rename");
+                var rename = GetView<RenameView>("rename");
+                async Task Rules(int count)
                 {
-                    tasks.SetBinding(Popup.IsOpenProperty, new System.Windows.Data.Binding(nameof(MenuItem.IsSubmenuOpen))
-                        { Source = WorkMode, Mode = System.Windows.Data.BindingMode.OneWay });
-                    tasks.SetCurrentValue(Popup.IsOpenProperty, true);
+                    rename.PrepareForRender("|" + string.Join("|", Enumerable.Repeat("tidy", count)));
+                    await rename.RenderSteps;
                     await Settle();
                 }
-                Measure("Tasks (status bar)", taskButton, CardIn(tasks), "over");
-                if (tasks != null)
+                await Rules(60);
+                var adding = await Press(rename.AddStep);
+                Measure("Rename, Add a rule after many", rename.AddStep, CardIn(adding), "over");
+                if (adding != null) adding.IsOpen = false;
+                await Rules(1);
+                foreach (var button in new[] { rename.Presets, rename.AddStep })
                 {
-                    tasks.SetCurrentValue(Popup.IsOpenProperty, false);
-                    tasks.ClearValue(Popup.IsOpenProperty);   // the template's binding again
-                }
-
-                // Rename: both buttons open above the rule editor
-                ShowView("rename");
-                await Settle();
-                var rename = GetView<RenameView>("rename");
-                foreach (var (name, side) in new[] { ("+ Add a rule", "over"), ("Presets…", "over") })
-                {
-                    var button = rename.AddRule.Children.OfType<Button>().FirstOrDefault(b => Equals(b.Content, name));
-                    if (button != null) await MiddleOfScreen(button);
-                    var menu = button == null ? null : await Press(button);
-                    Measure("Rename, " + name, button, CardIn(menu), side);
-                    if (name == "Presets…" && menu != null)
+                    await MiddleOfScreen(button);   // (the task list above left the window's top over the edge of the monitor)
+                    var menu = await Press(button);
+                    Measure("Rename, " + button.Content, button, CardIn(menu), "under");
+                    if (button == rename.Presets && menu != null)
                     {
-                        var extensions = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Extensions"));
+                        var extensions = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, Words.Get("Extensions")));
                         extensions.IsSubmenuOpen = true;
                         await Settle();
                         var popup = (Popup)extensions.Template.FindName("PART_Popup", extensions);
-                        Measure("Rename presets, Extensions", CardIn(menu), CardIn(popup), "right of", sideways: true);
+                        Measure("Rename presets, Extensions", CardIn(menu), CardIn(popup), Beside(Onwards(CardIn(menu), CardIn(popup))), sideways: true);
                         extensions.IsSubmenuOpen = false;
                     }
                     if (menu != null) menu.IsOpen = false;
                     await Settle();
                 }
-
-                // Move the same controls to the top without rebuilding the view.
-                await PlaceWindow(screenLeft + 40, screenTop + 40);
-                SetArranging(true);
-                await Settle();
-                rename.DragRulesToList(false);
-                SetArranging(false);
-                await Settle();
-                foreach (var button in new[] { rename.AddStep, rename.Presets })
-                {
-                    var menu = await Press(button);
-                    Measure("Rename above list, " + button.Content, button, CardIn(menu), "under");
-                    menu.IsOpen = false;
-                    await Settle();
-                }
-                var rule = rename.AddStep.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "New name"));
+                var rule = rename.AddStep.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Build whole name")));
                 rule.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await Settle();
-                var insert = Find<Button>(rename, b => Equals(b.Content, "Insert variable…"));
+                var insert = Find<Button>(rename, b => Equals(b.Content, Words.Get("Insert variable")));
                 var variables = await Press(insert);
                 Measure("Insert variable", insert, CardIn(variables), "under");
                 var scroller = Find<ScrollViewer>(variables, _ => true);
@@ -344,7 +384,7 @@ namespace Spacetide.UI
                 ShowView("recover");
                 await Settle();
                 var recover = GetView<RecoverView>("recover");
-                recover.DateFilter.PickForTest("Custom range");
+                recover.DateFilter.PickForTest(Words.Get("Custom range"));
                 await Settle();
                 recover.DateFrom.IsDropDownOpen = true;
                 await Settle();
@@ -376,7 +416,7 @@ namespace Spacetide.UI
                 Measure("Calendar selection", recover.DateFrom, CardIn(calendar), "under");
                 var chosen = Tile(leapDay);
                 bool arrows = chosen.IsKeyboardFocused;
-                KeyPress(chosen, Key.Right);
+                KeyPress(chosen, Reading.Along(Key.Right));
                 arrows &= Tile(new DateTime(2024, 3, 1)).IsKeyboardFocused && recover.DateFrom.SelectedDate == leapDay;
                 Click(dates.Month);
                 Click(dates.Next);
@@ -396,7 +436,7 @@ namespace Spacetide.UI
                 passed &= datesOk;
                 report.Add($"{(datesOk ? "PASS" : "FAIL")} Calendar browsing {browsed}, invalid year {invalid}, leap day {picked}, " +
                     $"arrow across months {arrows}, Escape {cancelled}, Today {today}, Clear {cleared}");
-                recover.DateFilter.PickForTest("Any time");
+                recover.DateFilter.PickForTest(Words.Get("Any time"));
                 ShowView("explore");
             }
             catch (Exception e)

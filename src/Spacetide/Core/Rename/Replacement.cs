@@ -49,9 +49,11 @@ namespace Spacetide.Core.Rename
         /// <summary>
         /// The replacement read as .NET reads it.  <paramref name="problem"/> names a $3 or ${name} the pattern has no
         /// group for: .NET would put "$3" in the name as it is, which nobody means (a $ itself is written $$).
+        /// <paramref name="say"/> puts it into the reader's language; without it the problem is in English.
         /// </summary>
-        public static Replacement Read(Regex regex, string with, out string problem)
+        public static Replacement Read(Regex regex, string with, out string problem, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             problem = null;
             with = with ?? "";
             var numbers = regex.GetGroupNumbers();
@@ -71,8 +73,10 @@ namespace Spacetide.Core.Rename
                 Flush();
                 tokens.Add(new Token { Kind = kind, Group = group, Text = other });
             }
-            string Missing(string what) => "The replacement's " + what + " stands for a group the pattern does not have (it has " +
-                                           (numbers.Length <= 1 ? "none" : (numbers.Length - 1).ToString(CultureInfo.InvariantCulture)) + "). For a $ itself, write $$.";
+            string Missing(string what) => numbers.Length <= 1
+                ? string.Format(Say("The replacement's {0} stands for a group the pattern does not have (it has none). For a $ itself, write $$."), what)
+                : string.Format(Say("The replacement's {0} stands for a group the pattern does not have (it has {1}). For a $ itself, write $$."),
+                    what, (numbers.Length - 1).ToString(CultureInfo.InvariantCulture));
             for (int i = 0; i < with.Length; i++)
             {
                 char c = with[i];
@@ -128,7 +132,7 @@ namespace Spacetide.Core.Rename
                         }
                         problem = problem ?? Missing("${" + name + "}");
                     }
-                    else problem = problem ?? "Close the replacement group with }. For a $ itself, write $$.";
+                    else problem = problem ?? Say("Close the replacement group with }. For a $ itself, write $$.");
                 }
                 text.Append('$');   // what follows is read on as it is
             }

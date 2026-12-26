@@ -1,9 +1,13 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Spacetide.Core;
 using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
@@ -11,21 +15,24 @@ namespace Spacetide.UI.Views
     /// <summary>
     /// Every preference in one place, in sections listed beside the page: one section shows at a time, and the search
     /// over them finds a setting in any of them.  Each row is one sentence and one control; changes apply at once and
-    /// are saved to settings.ini.  The page keeps its search, focus and scroll position when a setting changes elsewhere.
+    /// are saved automatically.  Every section looks alike: its settings in one column, which scrolls, and beside them,
+    /// always in sight, what they change as it is now.  In a small window that picture stands over the settings, shorter.
+    /// The page keeps its search, focus and scroll position when a setting changes elsewhere.
     /// </summary>
-    public sealed partial class SettingsView : UserControl, IActivatable
+    public sealed partial class SettingsView : UserControl, IActivatable, IPageBar
     {
         readonly MainWindow _main;
 
         /// <summary>A section of the page: its place in the list beside it, and how it puts its cards on the page.</summary>
         sealed class Category
         {
-            public string Key, Name, Icon, About;
+            public string Key, Name, Icon, Ink;
             public Action<Panel> Add;
+            public Func<bool, FrameworkElement> Preview;   // what its settings change, as it is now; the short form where there is little room
             public RadioButton Nav;
             public TextBlock NavCount;       // how many settings the search found in it
             public bool Reusable;            // these cards have no folds and CanReuse checks their live values
-            public FrameworkElement PageTitle, SearchTitle;
+            public FrameworkElement SearchTitle;
             public int NavFound = -1;
             public readonly Decorator Slot = new Decorator { Visibility = Visibility.Collapsed };
             public StackPanel Group;         // its part of the search's results
@@ -39,30 +46,58 @@ namespace Spacetide.UI.Views
         static string _shown = "general";
         bool _syncingNav;
 
-        const double NavWidth = 206, Gap = 28;
+        // The settings and their preview side by side need this much room; the settings have their share of it, up to a line that is
+        // still easily read from its name to its control, and the preview is shown whole where it is not lower than this.
+        const double PreviewBeside = 900, SettingsShare = 0.56, WidestSettings = 756, WidestPreview = 760, WholePreview = 560, LeastHeight = 380;
 
-        readonly SearchBox _search = new SearchBox { Tag = Words.Get("Search settings (Ctrl+F)"), OffersRegex = false, VerticalAlignment = VerticalAlignment.Center };
-        readonly StackPanel _nav = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = V.Space(top: 18) };
-        readonly StackPanel _body = new StackPanel { MaxWidth = V.ReadingPage, HorizontalAlignment = HorizontalAlignment.Left };
+        readonly SearchBox _search = new SearchBox { Tag = Words.Get("Filter settings") + "|" + Words.Get("Filter"), OffersRegex = false, ToolTip = null };
+        readonly StackPanel _nav = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+        readonly StackPanel _body = new StackPanel();
         readonly ScrollViewer _scroll;
+        readonly TextBlock _where = new TextBlock { FontWeight = FontWeights.SemiBold }, _title = V.Text("", "PaneTitle");
+        readonly TextBlock _summary = V.Text("", brush: V.Res("Muted"));
+        readonly Pane _beside = new Pane { Margin = new Thickness(Pane.Line, 0, 0, 0) };
+        readonly Decorator _besideSlot = new Decorator { Margin = V.Space(16, 6, 16, 12), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        // (as high for every section, so that the settings under it stay in their place)
+        readonly Border _above = new Border { Padding = V.Space(16, 0, 16, 12), BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = V.Res("Line"), Height = 190 };
+        readonly Grid _room = new Grid();
         bool _searched;   // the cards were built to be searched: every section's, nothing folded away
         readonly List<CardInfo> _cards = new List<CardInfo>();
         Category _building;   // the section whose cards are being made
 
+        public PageBar Bar { get; }
+
         public SettingsView(MainWindow main)
         {
             _main = main;
+            // A menu editor can change the Explorer commands while Settings is open.
+            Loaded += (s, e) =>
+            {
+                _main.Activated += CheckExplorerCommands;
+                FolderKinds.Ready += KindsReady;
+            };
+            Unloaded += (s, e) =>
+            {
+                _main.Activated -= CheckExplorerCommands;
+                FolderKinds.Ready -= KindsReady;
+                ForgetPreview();
+                _takenOff.Clear();   // what was taken off the ignore list can be put back until the page is left
+            };
             _categories = new[]
             {
-                NewSection("general", "General", "IcCog", "Startup, background tasks and Windows integration.", AddGeneral, reusable: true),
-                NewSection("appearance", "Appearance", "IcSparkle", "Colors, icons, layout, zoom and motion.", AddAppearance, reusable: true),
-                NewSection("sizes", "Sizes and lists", "IcSizes", "File sizes, dates and the number of results per page.", AddSizes, reusable: true),
-                NewSection("explore", "Explore", "IcFolderOpen", "Folder highlights, proportion bars and filters.", AddExploreSettings),
-                NewSection("charts", "Charts", "IcPie", "Chart shortcuts, palettes and detail in Explore.", AddCharts, reusable: true),
-                NewSection("scanning", "Scanning", "IcBolt", "Scan speed, refresh and access to files.", AddScanning, reusable: true),
-                NewSection("ignore", "Ignore list", "IcShield", "Exclude files and folders throughout SpaceTide.", AddIgnoreList),
-                NewSection("schedule", "Scheduled scans", "IcCalendar", "When to check for changes and which locations to scan.", AddSchedule, reusable: true),
-                NewSection("data", "History and data", "IcHistory", "Saved scans, undo history and other data on this PC.", AddData),
+                NewSection("general", "General", "IcCog", "Text2", AddGeneral, GeneralPreview, reusable: true),
+                NewSection("transfers", "Copy / Move", "IcCopy", "Success", AddTransfers, TransfersPreview, reusable: true),
+                NewSection("theme", "Theme", "IcSparkle", "Accent", AddTheme, small => Scene(null, new LookPreview(small)), reusable: true),
+                NewSection("text", "Text and size", "IcText", "ItemInkCode", AddText, small => Scene(null, new LookPreview(small)), reusable: true),
+                NewSection("layout", "Layout", "IcArrange", "ItemInkArchives", AddLayout, LayoutPreview, reusable: true),
+                NewSection("motion", "Motion", "IcPulse", "Accent2", AddMotion, MotionPreview, reusable: true),
+                NewSection("sizes", "Sizes and dates", "IcSizes", "Warning", AddSizes, SizesPreview, reusable: true),
+                NewSection("explore", "Explore", "IcFolderOpen", "FolderIcon", AddExploreSettings, ExplorePreview),
+                NewSection("charts", "Charts", "IcPie", "ItemInkImages", AddCharts, ShowChart),
+                NewSection("scanning", "Scanning", "IcSpeed", "Warning", AddScanning, ScanningPreview, reusable: true),
+                NewSection("ignore", "Ignore list", "IcShield", "DangerText", AddIgnoreList, IgnorePreview),
+                NewSection("schedule", "Scheduled scans", "IcCalendar", "Accent2", AddSchedule, SchedulePreview, reusable: true),
+                NewSection("data", "History and data", "IcHistory", "Success", AddData, DataPreview),
             };
             foreach (var c in _categories)
             {
@@ -70,103 +105,156 @@ namespace Spacetide.UI.Views
                 if (group != null)
                 {
                     var label = V.Text(Words.Get(group), "Label");
-                    label.Margin = V.Space(left: 12, top: _nav.Children.Count == 0 ? 0 : 16, bottom: 5);
+                    label.Margin = V.Space(left: 21, top: _nav.Children.Count == 0 ? 4 : 14, bottom: 5);
                     _nav.Children.Add(label);
                 }
                 _nav.Children.Add(NavItem(c));
                 _body.Children.Add(c.Slot);
             }
 
-            var titles = new StackPanel();
-            titles.Children.Add(V.Text(Words.Get("Settings"), "H1"));
-            var sub = V.Text(Words.Get("Changes save automatically."), "Sub");
-            sub.Margin = V.Space(top: 4);
-            titles.Children.Add(sub);
-            // as wide as the list and the cards under it: the search box ends where they do (the scroll bar's room too)
-            var head = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
-            head.ColumnDefinitions.Add(new ColumnDefinition());
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(320) });
-            head.Children.Add(titles);
-            _search.Margin = V.Space(left: 24);
-            AutomationProperties.SetName(_search, Words.Get("Search settings"));
-            Grid.SetColumn(_search, 1);
-            head.Children.Add(_search);
+            AutomationProperties.SetName(_search, Words.Get("Filter settings"));
             _search.FilterChanged += (s, e) =>
             {
-                if (Searching != _searched) SetSearchMode();
-                else if (_searched && EditorKind() != _shownEditor) Build();
+                _looksAt = null;
+                // When the chart changes, keep the other sections that are still current.
+                if (Searching != _searched || (_searched && EditorKind() != _shownEditor)) SetSearchMode();
                 else Filter();
+                _scroll.ScrollToTop();   // other results, the best ones first
             };
             _search.PreviewKeyDown += (s, e) =>
             {
                 if ((e.Key == Key.Enter || e.Key == Key.Down) && _searched && FocusFirstResult()) e.Handled = true;
             };
-
-            var content = new Border { Padding = V.Space(left: (int)Gap, right: 24, bottom: 24), Child = _body };
-            _scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-
-            _scroll.ScrollChanged += (s, e) => { if (e.OriginalSource == _scroll) QueueViewport(); };
-
-            // the page: the heading over the list of sections and the section, the two in the middle of a wide window
-            var page = new SettingsGrid(head);
-            page.SetResourceReference(MarginProperty, "SettingsInset");
-            page.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            page.ColumnDefinitions.Add(new ColumnDefinition());
-            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            page.RowDefinitions.Add(new RowDefinition());
-            Grid.SetColumn(head, 1);
-            Grid.SetColumnSpan(head, 2);
-            page.Children.Add(head);
-            var navigation = new ScrollViewer
+            var arrow = V.Icon("IcChevronRight", 9, V.Res("Muted"));
+            arrow.Margin = V.Space(left: 9, top: 1, right: 9, bottom: -1);   // (on the middle of the letters)
+            var name = V.Text(Words.Get("Settings"));
+            Bar = new PageBar
             {
-                Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
+                Start = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { name, arrow, _where } },
+                Top = new ListTop { Box = _search },
             };
-            var sections = SectionGrid.Create("settings", "Categories|Settings", 22, navigation, _scroll);
-            // Keep the grip alongside the categories even when a search leaves the page mostly empty.
-            var divider = sections.ColumnDivider;
-            divider.VerticalAlignment = VerticalAlignment.Top;
-            divider.Margin = _nav.Margin;
-            divider.SetResourceReference(BackgroundProperty, "CardLine");
-            void FitDivider(object sender, SizeChangedEventArgs e)
+
+            // (the bar lies in the room at the end of the rows: they are as wide whether a section scrolls or not)
+            var content = new Border { Child = _body };
+            content.SetResourceReference(Border.PaddingProperty, "SettingsPagePadding");
+            _scroll = new ScrollViewer { Content = content, Style = V.StyleOf("PageScroll"), Resources = { ["PageBarMargin"] = new Thickness(-12, 0, 0, 0) } };
+            _scroll.ScrollChanged += (s, e) =>
             {
-                divider.Height = Math.Min(_nav.ActualHeight, Math.Max(0, navigation.ActualHeight - _nav.Margin.Top));
-            }
-            _nav.SizeChanged += FitDivider;
-            navigation.SizeChanged += FitDivider;
-            Grid.SetRow(sections, 1);
-            Grid.SetColumn(sections, 1);
-            Grid.SetColumnSpan(sections, 2);
-            page.Children.Add(sections);
-            Content = page;
+                if (e.OriginalSource != _scroll) return;
+                QueueViewport();
+                KeepIgnoreHead();
+            };
+            _scroll.SizeChanged += (s, e) => FitIgnoreHint();
+            _search.GotKeyboardFocus += (s, e) => BuildAhead();
+            // what a search found is of many sections: the preview goes with the setting in hand
+            _body.GotKeyboardFocus += (s, e) =>
+            {
+                if (!_searched || !(e.NewFocus is DependencyObject at)) return;
+                _looksAt = Array.Find(_categories, c => c.Group?.IsAncestorOf(at) == true) ?? _looksAt;
+                PlacePreview();
+            };
+
+            _summary.Margin = V.Space(left: 14);
+            _summary.TextTrimming = TextTrimming.CharacterEllipsis;
+            _summary.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_above, Dock.Top);
+            _room.Children.Add(new Pane { Child = Part(new DockPanel { Children = { _title, _summary } }, new DockPanel { Children = { _above, _scroll } }, 16) });
+            _beside.Child = Part(V.Text(Words.Get("Preview"), "PaneTitle"), new Grid { ClipToBounds = true, Children = { _besideSlot } }, 16);
+            Grid.SetColumn(_beside, 1);
+            _room.Children.Add(_beside);
+            _room.ColumnDefinitions.Add(new ColumnDefinition());
+            _room.ColumnDefinitions.Add(new ColumnDefinition());
+            _room.SizeChanged += (s, e) => PlacePreview();
+            DockPanel.SetDock(Bar.Top, Dock.Top);
+            var navigation = new DockPanel
+            {
+                Children = { Bar.Top, new ScrollViewer
+                {
+                    Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
+                } },
+            };
+            // each name on one line, with room for the count of what a search found in it
+            _nav.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var panes = new TwoPanes();
+            panes.BeginInit();
+            (panes.Key, panes.Labels, panes.Usual, panes.LeastList, panes.LeastSide) = ("settings", "Categories|Settings", 0.16, Math.Min(260, Math.Ceiling(_nav.DesiredSize.Width) + 28), 440);
+            (panes.List, panes.Side, panes.SidePlain) = (navigation, _room, true);
+            panes.EndInit();
+            Content = panes;
+            TakeDropsForIgnoreList();
         }
 
-        sealed class SettingsGrid : Grid
+        static DockPanel Part(FrameworkElement title, UIElement content, int indent)
         {
-            readonly Grid _heading;
-            readonly ColumnDefinition _spacer = new ColumnDefinition();
-
-            public SettingsGrid(Grid heading)
-            {
-                _heading = heading;
-                ColumnDefinitions.Add(_spacer);
-            }
-
-            protected override Size MeasureOverride(Size available)
-            {
-                const double pageWidth = NavWidth + Gap + V.ReadingPage;
-                double room = available.Width - Margin.Left - SystemParameters.VerticalScrollBarWidth;
-                double left = double.IsPositiveInfinity(room) ? 0 : Math.Max(0, Math.Floor((room - pageWidth) / 2));
-                var spacer = new GridLength(left);
-                if (_spacer.Width != spacer) _spacer.Width = spacer;
-                double width = Math.Max(0, Math.Min(pageWidth, room - left));
-                if (_heading.Width != width) _heading.Width = width;
-                return base.MeasureOverride(available);
-            }
+            var head = new Border { Style = V.StyleOf("PaneHead"), Height = ListTop.Alone, Padding = V.Space(left: indent, right: indent), Child = title };
+            DockPanel.SetDock(head, Dock.Top);
+            return new DockPanel { Children = { head, content } };
         }
 
-        static Category NewSection(string key, string name, string icon, string about, Action<Panel> add, bool reusable = false) =>
-            new Category { Key = key, Name = Words.Get(name), Icon = icon, About = Words.Get(about), Add = add, Reusable = reusable };
+        Category _looksAt;   // while the page is searched: the section of the setting in hand
+        (Category Section, object Chart, bool Beside, bool Small) _shows;
+        bool _previewQueued;
+
+        /// <summary>What the section on show changes, beside its settings or, in a narrow window, shorter and over them.</summary>
+        void PlacePreview()
+        {
+            double width = _room.ActualWidth, height = _room.ActualHeight;
+            if (width == 0) return;
+            bool beside = width >= PreviewBeside;
+            double settings = beside ? Math.Min(WidestSettings, Math.Floor(width * SettingsShare)) : width;
+            _room.ColumnDefinitions[0].Width = beside ? new GridLength(settings) : new GridLength(1, GridUnitType.Star);
+            _room.ColumnDefinitions[1].Width = beside ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            _besideSlot.Width = beside ? Math.Min(WidestPreview, width - settings - 43) : 0;
+            bool above = !beside && !_searched && height >= LeastHeight;
+            Show(_beside, beside);
+            Show(_above, above);
+            var section = !beside && !above ? null : !_searched ? Shown : _looksAt ?? Array.Find(_categories, c => c.Found > 0);
+            var shows = (section, section?.Key == "charts" ? (object)_shownEditor : null, beside, !beside || height < WholePreview);
+            if (shows.Equals(_shows)) return;
+            ForgetPreview();
+            _shows = shows;
+            Show((FrameworkElement)_beside.Child, section != null);   // (a search that finds nothing has nothing to show)
+            if (section == null) return;
+            var preview = section.Preview(shows.Item4);
+            if (beside)
+            {
+                _besideSlot.VerticalAlignment = section.Key == "motion" ? VerticalAlignment.Stretch : VerticalAlignment.Top;
+                _besideSlot.Child = preview;
+            }
+            else _above.Child = preview;
+        }
+
+        /// <summary>Nothing of it is kept while it is not seen.</summary>
+        void ForgetPreview()
+        {
+            _shows = default;
+            _besideSlot.Child = _above.Child = null;
+            _besideChart = null;
+        }
+
+        /// <summary>The preview made again: something was changed.  Once, however much changes with it.</summary>
+        void RefreshPreview()
+        {
+            if (_previewQueued) return;
+            _previewQueued = true;
+            // (figures read off the window's thread can be there before a page just opened is loaded)
+            Dispatcher.BeginInvoke(IsLoaded ? DispatcherPriority.DataBind : DispatcherPriority.Input, new Action(() =>
+            {
+                _previewQueued = false;
+                if (!IsLoaded) return;
+                if (_besideChart != null)   // the same chart, drawn anew
+                {
+                    _besideChart.Update();
+                    return;
+                }
+                ForgetPreview();
+                PlacePreview();
+            }));
+        }
+
+        static Category NewSection(string key, string name, string icon, string ink, Action<Panel> add, Func<bool, FrameworkElement> preview, bool reusable = false) =>
+            new Category { Key = key, Name = Words.Get(name), Icon = icon, Ink = ink, Add = add, Reusable = reusable, Preview = preview };
 
         public void Activated()
         {
@@ -175,6 +263,7 @@ namespace Spacetide.UI.Views
             {
                 foreach (var c in _categories)
                     if (c != Shown) Discard(c);
+                PlacePreview();
                 QueueViewport();
             }
         }
@@ -193,8 +282,27 @@ namespace Spacetide.UI.Views
             _scroll.ScrollToTop();
         }
 
+        /// <summary>Made again after a choice on it changed what it shows, with the keyboard where it was.</summary>
+        void Rebuild()
+        {
+            string group = (Keyboard.FocusedElement as RadioButton)?.GroupName;
+            Build();
+            if (string.IsNullOrEmpty(group)) return;
+            _scroll.UpdateLayout();
+            (FindChecked(_body, group))?.Focus();
+        }
+
+        static RadioButton FindChecked(DependencyObject root, string group)
+        {
+            if (root is RadioButton radio) return radio.GroupName == group && radio.IsChecked == true ? radio : null;
+            for (int i = 0, count = VisualTreeHelper.GetChildrenCount(root); i < count; i++)
+                if (FindChecked(VisualTreeHelper.GetChild(root, i), group) is RadioButton found) return found;
+            return null;
+        }
+
         void ShowCard(string section, string heading)
         {
+            heading = Words.Get(heading);
             ShowCategory(section);
             _scroll.UpdateLayout();
             var card = _cards.Find(c => c.Heading == heading)?.Card;
@@ -213,6 +321,12 @@ namespace Spacetide.UI.Views
 #if TESTS
         internal ScrollViewer Scroller => _scroll;
         internal SearchBox SearchField => _search;
+        /// <summary>What the section's settings change, beside them or over them; null while there is none.</summary>
+        internal FrameworkElement ShownPreview => (FrameworkElement)(_besideSlot.Child ?? _above.Child);
+        internal Grid Room => _room;
+        internal int SectionsReady => _categories.Count(c => c.Group != null);
+        /// <summary>The line over the settings: the section on show, or what a search found.</summary>
+        internal IEnumerable<string> HeadTexts => new[] { _title.Text, _summary.Text };
         internal IEnumerable<string> CategoryKeys { get { foreach (var c in _categories) yield return c.Key; } }
 #endif
 
@@ -226,12 +340,13 @@ namespace Spacetide.UI.Views
 
         RadioButton NavItem(Category c)
         {
-            var name = new TextBlock { Text = c.Name, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            var name = new TextBlock { Text = c.Name, Style = V.StyleOf("OwnInk"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
             var item = new RadioButton
             {
                 Style = V.StyleOf("SettingsSection"), GroupName = "settings-section", Content = name,
-                Margin = V.Space(top: 1, bottom: 1), ToolTip = c.About, IsChecked = c.Key == _shown,
+                IsChecked = c.Key == _shown,
             };
+            item.SetResourceReference(BorderBrushProperty, c.Ink);
             item.SetResourceReference(TagProperty, c.Icon);
             AutomationProperties.SetName(item, c.Name);
             AutomationProperties.SetAutomationId(item, "settings-section-" + c.Key);
@@ -251,8 +366,7 @@ namespace Spacetide.UI.Views
         {
             var name = (TextBlock)c.Nav.Content;
             c.Nav.Content = null;
-            c.NavCount = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8) };
-            c.NavCount.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            c.NavCount = new TextBlock { Style = V.StyleOf("OwnInk"), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8) };
             var content = new DockPanel();
             DockPanel.SetDock(c.NavCount, Dock.Right);
             content.Children.Add(c.NavCount);
@@ -287,7 +401,7 @@ namespace Spacetide.UI.Views
                     c.NavCount.Text = n.ToString();
                 }
                 if (c.NavCount != null) Show(c.NavCount, n > 0);
-                AutomationProperties.SetItemStatus(c.Nav, n == 1 ? "1 setting found" : n + " settings found");
+                AutomationProperties.SetItemStatus(c.Nav, n == 1 ? Words.Get("1 setting found") : string.Format(Words.Get("{0} settings found"), n));
             }
             _syncingNav = false;
         }
@@ -302,24 +416,6 @@ namespace Spacetide.UI.Views
             _scroll.ScrollToVerticalOffset(Math.Max(0, at.Y - 8));
         }
 
-        /// <summary>The top of a section: its name and what it holds, by its icon.</summary>
-        static FrameworkElement PageHeading(Category c)
-        {
-            var row = new DockPanel { Margin = V.Space(top: 18, bottom: 2) };
-            row.Children.Add(new LayoutBorder(11)
-            {
-                Width = 40, Height = 40, Background = V.Res("AccentSoft"), VerticalAlignment = VerticalAlignment.Center,
-                Child = V.Icon(c.Icon, 19, V.Res("AccentHover")),
-            });
-            var text = new StackPanel { Margin = V.Space(left: 14), VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(V.Text(c.Name, "H2"));
-            var about = V.Text(c.About, "Sub");
-            about.Margin = V.Space(top: 2);
-            text.Children.Add(about);
-            row.Children.Add(text);
-            return row;
-        }
-
         // ------------------------------------------------------------------ building blocks
 
         /// <summary>A card of the page, with what the search needs of it.</summary>
@@ -328,32 +424,19 @@ namespace Spacetide.UI.Views
             public Border Card;
             public string Heading;
             public Category Section;
-            public Func<FrameworkElement> Example;
-            public FrameworkElement Sample;
             public readonly List<(SettingRow Row, Border Line)> Rows = new List<(SettingRow Row, Border Line)>();
         }
 
-        Border Section(string icon, string title, params FrameworkElement[] rows) => Section(icon, title, null, rows);
-
-        Border Section(string icon, string title, Func<FrameworkElement> example, params FrameworkElement[] rows)
+        Border Section(string title, params FrameworkElement[] rows)
         {
             var card = new Border { Style = V.StyleOf("Card") };
             card.SetResourceReference(MarginProperty, "SectionMargin");
             card.SetResourceReference(Border.PaddingProperty, "SectionPadding");
+            card.SetResourceReference(Border.BorderThicknessProperty, "SectionEdge");
             var sp = new StackPanel();
-            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(bottom: 4) };
-            head.Children.Add(new LayoutBorder(8)
-            {
-                Width = 28, Height = 28, Background = V.Res("AccentSoft"), VerticalAlignment = VerticalAlignment.Center,
-                Child = V.Icon(icon, 14, V.Res("AccentHover")),
-            });
             title = Words.Get(title);
-            var t = V.Text(title, "H3", size: 15);
-            t.Margin = V.Space(left: 11);
-            t.VerticalAlignment = VerticalAlignment.Center;   // level with the middle of its icon
-            head.Children.Add(t);
-            sp.Children.Add(head);
-            var info = new CardInfo { Card = card, Heading = title, Section = _building, Example = example };
+            sp.Children.Add(new Border { BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = V.Res("Line"), Padding = V.Space(top: 6, bottom: 8), Child = V.Text(title, "H3", size: 14) });
+            var info = new CardInfo { Card = card, Heading = title, Section = _building };
             bool first = true;
             foreach (var row in rows)
             {
@@ -377,7 +460,7 @@ namespace Spacetide.UI.Views
             return card;
         }
 
-        Border Section(string icon, string title, List<FrameworkElement> rows) => Section(icon, title, rows.ToArray());
+        Border Section(string title, List<FrameworkElement> rows) => Section(title, rows.ToArray());
 
         /// <summary>The rows under a collapsed group, each with the line over it.</summary>
         sealed class MoreRows : StackPanel
@@ -407,8 +490,8 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>
-        /// One setting: its name and sentence on the left, its control on the right - or, where the row is too narrow
-        /// for both side by side (a small window, a wide control), its control under them.
+        /// One setting: its name and sentence on the left, its control on the right - or its control under them, where the
+        /// sentence would need more than two lines beside it (a narrow page, a wide control).
         /// </summary>
         sealed class SettingRow : Panel
         {
@@ -424,7 +507,7 @@ namespace Spacetide.UI.Views
             internal bool TitleMarked, AboutMarked;   // the search's words are marked in its name, in its sentence
             bool _stacked;
 
-            const double Space = 24, LeastText = 230, Under = 10;
+            const double Space = 24, LeastText = 230, Under = 10, Line = 17, Small = 60;
 
             internal SettingRow(string title, string about, FrameworkElement control, bool wide)
             {
@@ -434,7 +517,7 @@ namespace Spacetide.UI.Views
                 Children.Add(Title);
                 if (!string.IsNullOrEmpty(about))
                 {
-                    About = new TextBlock { Text = AboutText, Style = V.StyleOf("Caption"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = V.Space(top: 3), LineHeight = 17 };
+                    About = new TextBlock { Text = AboutText, Style = V.StyleOf("Caption"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = V.Space(top: 3), LineHeight = Line };
                     Children.Add(About);
                 }
                 Control = control;
@@ -452,14 +535,20 @@ namespace Spacetide.UI.Views
                 var full = new Size(available.Width, double.PositiveInfinity);
                 Control.Measure(Wide ? full : new Size(double.PositiveInfinity, double.PositiveInfinity));
                 var control = Control.DesiredSize;
-                _stacked = !Wide && available.Width - control.Width - Space < LeastText;
+                double room = available.Width - control.Width - Space;
+                _stacked = !Wide && room < LeastText;
+                if (!Wide && !_stacked && About != null && control.Width > Small)   // (a check box leaves the sentence its room)
+                {
+                    About.Measure(new Size(room, double.PositiveInfinity));
+                    _stacked = About.DesiredSize.Height > 2.5 * Line + About.Margin.Top;
+                }
                 if (_stacked)
                 {
                     Control.Measure(full);
                     control = Control.DesiredSize;
                 }
                 bool under = Wide || _stacked;
-                var label = under ? full : new Size(available.Width - control.Width - Space, double.PositiveInfinity);
+                var label = under ? full : new Size(room, double.PositiveInfinity);
                 Title.Measure(label);
                 About?.Measure(label);
                 double textWidth = Math.Max(Title.DesiredSize.Width, About?.DesiredSize.Width ?? 0);
@@ -472,7 +561,8 @@ namespace Spacetide.UI.Views
             {
                 var control = Control.DesiredSize;
                 bool under = Wide || _stacked;
-                double top = under ? 0 : (final.Height - TextHeight) / 2;
+                // (a name alone stands on the line of its button's words, which sit a little above the middle)
+                double top = under ? 0 : (final.Height - TextHeight - (About == null ? 2 : 0)) / 2;
                 double width = under ? final.Width : Math.Max(0, final.Width - control.Width - Space);
                 Title.Arrange(new Rect(0, top, width, Title.DesiredSize.Height));
                 About?.Arrange(new Rect(0, top + Title.DesiredSize.Height, width, About.DesiredSize.Height));
@@ -493,11 +583,36 @@ namespace Spacetide.UI.Views
             return row;
         }
 
-        /// <summary>A row whose content takes the whole width under its title (lists).</summary>
-        static FrameworkElement Wide(string title, FrameworkElement content)
+        /// <summary>A row whose content takes the whole width under its title (lists, samples to choose from).</summary>
+        static FrameworkElement Wide(string title, FrameworkElement content, string about = null)
         {
             content.Margin = V.Space(top: 8);
-            return new SettingRow(title, null, content, wide: true);
+            return new SettingRow(title, about, content, wide: true);
+        }
+
+        /// <summary>A setting was changed: it is saved straight away, and the preview shows it.</summary>
+        void Changed()
+        {
+            S.Save();
+            RefreshPreview();
+        }
+
+        /// <summary>One of several, each shown as what it looks like over its name.</summary>
+        FillPanel Tiles<T>(string group, double width, T current, Action<T> set, IEnumerable<(string Label, T Value, FrameworkElement Sample)> options, bool even = false)
+        {
+            var tiles = new FillPanel { MinItemWidth = width, Gap = 4, FitContent = true, ShareRow = true, Even = even };
+            foreach (var (label, value, sample) in options)
+            {
+                var tile = new RadioButton { Style = V.StyleOf("PickTile"), GroupName = "settings-" + group, Content = sample, Tag = label, IsChecked = Equals(value, current) };
+                AutomationProperties.SetName(tile, label);
+                tile.Checked += (s, e) =>
+                {
+                    set(value);
+                    Changed();
+                };
+                tiles.Children.Add(tile);
+            }
+            return tiles;
         }
 
         static FrameworkElement Pair(FrameworkElement text, FrameworkElement button)
@@ -510,22 +625,27 @@ namespace Spacetide.UI.Views
             return sp;
         }
 
-        static ToggleSwitch Toggle(bool value, Action<bool> set)
+        /// <summary>On or off.</summary>
+        CheckBox Toggle(bool value, Action<bool> set)
         {
-            var c = new ToggleSwitch { IsChecked = value };
-            c.Checked += (s, e) => { set(true); Settings.Current.Save(); };
-            c.Unchecked += (s, e) => { set(false); Settings.Current.Save(); };
+            var c = new CheckBox { IsChecked = value };
+            c.Checked += (s, e) => { set(true); Changed(); };
+            c.Unchecked += (s, e) => { set(false); Changed(); };
             return c;
         }
 
-        /// <summary>A segmented choice whose every change is saved straight away.</summary>
-        static Border Choice<T>(string group, T current, Action<T> set, params (string Label, T Value)[] options)
+        const int SideBySide = 460;
+
+        /// <summary>One of several words: side by side, so that each is seen and one click away, or a drop-down where they are wider than this.</summary>
+        FrameworkElement Choice<T>(string group, T current, Action<T> set, params (string Label, T Value)[] options)
         {
-            var host = V.Segments("settings-" + group, current, v =>
+            void Take(T value)
             {
-                set(v);
-                Settings.Current.Save();
-            }, options);
+                set(value);
+                Changed();
+            }
+            if (options.Sum(option => option.Label.Length * 7 + 22) > SideBySide) return Picker.Of("", "settings-" + group, current, Take, options);
+            var host = V.Segments("settings-" + group, current, Take, options);
             host.HorizontalAlignment = HorizontalAlignment.Stretch;   // the row places it
             return host;
         }

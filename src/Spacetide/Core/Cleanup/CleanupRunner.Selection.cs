@@ -20,9 +20,29 @@ namespace Spacetide.Core.Cleanup
 
                 internal FolderSelection(FilePreview preview) { _preview = preview; }
 
+                /// <summary>The same choice in a newer listing of the place: its folders by their paths.  One that is gone, or has
+                /// nothing to clean any more, is left out.  (An entry counts files of its own listing: it means others in another one.)</summary>
+                internal FolderSelection In(FilePreview preview)
+                {
+                    var same = new FolderSelection(preview);
+                    foreach (var (folder, include) in Rules)
+                        if (preview.Find(folder.Path) is Entry now) same._rules.Add((now, include));
+                    return same;
+                }
+
                 internal int Files => _rules.Sum(r => (r.Folder.End - r.Folder.First) * (r.Include ? 1 : -1));
                 internal long Bytes => _rules.Sum(r => r.Include ? r.Folder.Bytes : -r.Folder.Bytes);
                 internal IEnumerable<(Entry Folder, bool Include)> Rules => _rules.OrderBy(r => r.Folder.Path, StringComparer.Ordinal);
+
+                /// <summary>Everything in the location, or nothing of it; what was chosen inside is forgotten.</summary>
+                internal void SetAll(bool include)
+                {
+                    _rules.Clear();
+                    if (include && _preview.Root.End > 0) _rules.Add((_preview.Root, true));
+                }
+
+                /// <summary>No folder inside is left out.</summary>
+                internal bool All => _rules.Count == 1 && _rules[0].Include && _rules[0].Folder.Path == _preview.Root.Path;
 
                 static bool Below(string path, string parent) => path.Length > parent.Length &&
                     path[parent.Length] == '\\' && path.StartsWith(parent, StringComparison.Ordinal);

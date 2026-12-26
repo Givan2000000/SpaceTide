@@ -4,8 +4,10 @@ using System.Windows.Media;
 
 namespace Spacetide.UI
 {
-    /// <summary>Switch the spacing and corners together. Dynamic resources reach cached pages and popups
-    /// without rebuilding them or changing the user's zoom, column widths or divider sizes.</summary>
+    /// <summary>The spacing and corners, all switched together.  The usual layout sets a page's parts side by side from
+    /// edge to edge, with a line between them; the classic one keeps a thin margin and a box round each part.  The corners
+    /// also follow the look in use (Theme.Look).  Dynamic resources reach cached pages and popups without rebuilding them
+    /// or changing the user's zoom, column widths or divider sizes.</summary>
     internal static class LayoutMetrics
     {
         static ResourceDictionary _current;
@@ -23,49 +25,79 @@ namespace Spacetide.UI
             void Space(string key, Thickness normal, Thickness tight) => metrics[key] = classic ? tight : normal;
             void Corners(string key, CornerRadius normal) => metrics[key] = classic ? new CornerRadius(0) : normal;
 
+            // small corners as they are asked for, those of controls no larger than the look allows, and the round ends
+            // of windows and menus
+            double most = Theme.Look.Corner;
             foreach (int radius in new[] { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18 })
-                Corners("Radius" + radius, new CornerRadius(radius));
+                Corners("Radius" + radius, new CornerRadius(System.Math.Min(radius, radius < 10 ? most : most * 1.6)));
+            double button = Theme.Look.Shape == ButtonShape.Pill ? 14 : most;
+            Corners("ButtonCorners", new CornerRadius(button));
+            Corners("ButtonEndCorners", new CornerRadius(0, button, button, 0));
+            Corners("PaneCorners", new CornerRadius(0));
+            // the box over a list has round ends where the look has round corners at all
+            Corners("SearchCorners", new CornerRadius(System.Math.Min(16, most * 2.4)));
+            // the band along the bottom of a card that floats (PopCard), inside its line
+            double foot = System.Math.Max(0, System.Math.Min(10, most * 1.6) - 1);
+            Corners("PopFootCorners", new CornerRadius(0, 0, foot, foot));
+            // the head and the foot of a card with corners of 6, inside its line
+            double inner = System.Math.Min(5, most);
+            Corners("HeadCorners", new CornerRadius(inner, inner, 0, 0));
+            Corners("FootCorners", new CornerRadius(0, 0, inner, inner));
             Corners("SwatchCorners", new CornerRadius(2.5));
             Corners("SampleCorners", new CornerRadius(3.5));
-            Corners("JoinedCorners", new CornerRadius(8, 0, 8, 8));
-            Corners("FooterCorners", new CornerRadius(0, 0, 11, 11));
-            Corners("BarStartCorners", new CornerRadius(9, 0, 0, 9));
-            Corners("BarEndCorners", new CornerRadius(0, 9, 9, 0));
-            metrics["SwitchRadius"] = classic ? 0d : 6d;
-            metrics["ClipCards"] = !classic;
+            Corners("FooterCorners", new CornerRadius(0));
+            Corners("BarStartCorners", new CornerRadius(most, 0, 0, most));
+            Corners("BarEndCorners", new CornerRadius(0, most, most, 0));
+            Space("CardEdge", new Thickness(0, 0, 0, 1), new Thickness(1));
 
-            Space("NavMargin", new Thickness(10, 2, 10, 2), new Thickness(0));
-            Space("NavPadding", new Thickness(12, 9, 12, 9), new Thickness(12, 5, 12, 5));
-            Space("NavMarkMargin", new Thickness(0, 9, 0, 9), new Thickness(0));
-            Space("NavLabelMargin", new Thickness(18, 10, 8, 4), new Thickness(10, 6, 8, 3));
-            Space("PageMargin", new Thickness(24, 18, 24, 24), new Thickness(8));
-            Space("ListMargin", new Thickness(24, 18, 24, 18), new Thickness(8));
-            Space("LocationMargin", new Thickness(24, 12, 24, 0), new Thickness(6, 5, 6, 0));
-            Space("ExploreToolsMargin", new Thickness(24, 14, 24, 12), new Thickness(6, 4, 6, 5));
-            Space("ExploreMargin", new Thickness(24, 0, 24, 18), new Thickness(6, 0, 6, 6));
-            Space("ScanMargin", new Thickness(24, 14, 24, 16), new Thickness(6));
+            Space("NavMargin", new Thickness(0), new Thickness(0));
+            Space("NavPadding", new Thickness(12, 5, 12, 5), new Thickness(12, 5, 12, 5));
+            Space("NavLabelMargin", new Thickness(12, 9, 12, 4), new Thickness(12, 6, 12, 3));
+            Space("PageMargin", new Thickness(0), new Thickness(8));
+            Space("ListMargin", new Thickness(0), new Thickness(8));
+            // (the classic margin is narrower than a scroll bar: the bar lies over the edge, clear of the cards)
+            Space("PageBarMargin", new Thickness(0), new Thickness(-9, 0, -3, 0));
+            Space("ExploreToolsMargin", new Thickness(0), new Thickness(6, 4, 6, 5));
             Space("TreeFooterPadding", new Thickness(10, 4, 10, 4), new Thickness(5, 0, 5, 0));
-            Space("ChartPadding", new Thickness(10), new Thickness(4));
-            Space("ChartToolsMargin", new Thickness(2, 0, 2, 8), new Thickness(0, 0, 0, 4));
-            Space("ChartFooterMargin", new Thickness(4, 8, 2, 0), new Thickness(0, 4, 0, 0));
+            Space("ChartPadding", new Thickness(8), new Thickness(4));
+            Space("ChartFooterMargin", new Thickness(4, 6, 2, 4), new Thickness(0, 4, 0, 0));
 
-            Space("CardPadding", new Thickness(18), new Thickness(10));
-            Space("HeroPadding", new Thickness(28, 22, 28, 22), new Thickness(12, 10, 12, 10));
-            Space("SummaryPadding", new Thickness(24, 14, 24, 14), new Thickness(12, 8, 12, 8));
-            Space("UsagePadding", new Thickness(20, 16, 20, 16), new Thickness(10, 8, 10, 8));
-            Space("SectionMargin", new Thickness(0, 18, 0, 0), new Thickness(0, 8, 0, 0));
-            Space("SectionPadding", new Thickness(18, 14, 18, 6), new Thickness(10, 8, 10, 2));
-            Space("SettingMargin", new Thickness(0, 11, 0, 11), new Thickness(0, 6, 0, 6));
+            Space("CardPadding", new Thickness(14, 10, 14, 10), new Thickness(10));
+            // The last section already has bottom padding. Only Classic needs space outside its frame.
+            Space("SettingsPagePadding", new Thickness(16, 0, 20, 0), new Thickness(16, 0, 20, 16));
+            Space("SectionMargin", new Thickness(0), new Thickness(0, 8, 0, 0));
+            Space("SectionPadding", new Thickness(0, 6, 0, 10), new Thickness(10, 6, 10, 2));
+            Space("SectionEdge", new Thickness(0), new Thickness(1));
+            Space("SettingMargin", new Thickness(0, 8, 0, 8), new Thickness(0, 6, 0, 6));
             Space("HeadingActionMargin", new Thickness(0), new Thickness(0, 3, 0, 0));
-            Space("ActionPadding", new Thickness(12, 5, 12, 7), new Thickness(9, 2, 9, 4));
-            Space("GhostPadding", new Thickness(8, 5, 8, 7), new Thickness(6, 2, 6, 4));
-            Space("SegmentPadding", new Thickness(12, 5, 12, 5), new Thickness(9, 2, 9, 4));
-            Space("SegmentFramePadding", new Thickness(3), new Thickness(1));
-            Space("InputPadding", new Thickness(8, 6, 8, 6), new Thickness(6, 3, 6, 3));
-            Space("HeaderPadding", new Thickness(8, 7, 8, 7), new Thickness(8, 4, 8, 4));
-            Space("RowPadding", new Thickness(0, 1, 0, 1), new Thickness(0));
+            bool round = Theme.Look.Shape == ButtonShape.Pill, edged = Theme.Look.Edged;   // (round ends need room beside the words)
+            // (the letters reach further up from their line than down: a unit more under them brings the capitals to the middle)
+            Space("ActionPadding", new Thickness(round ? 15 : 12, 4, round ? 15 : 12, 5), new Thickness(9, 3, 9, 4));
+            Space("GhostPadding", new Thickness(round ? 12 : 8, 4, round ? 12 : 8, 5), new Thickness(6, 3, 6, 4));
+            // two commands of a line beside each other: without an edge round them their own room is gap enough
+            metrics["CommandGap"] = edged ? 8d : 2d;
+            metrics["ButtonGap"] = new Thickness(0, 0, edged ? 8 : 2, 0);
+            const double between = 4, side = between / 2;   // (the gap comes out of the choices' own room: a switch is as wide as without it, and in every button style)
+            Space("SegmentPadding", new Thickness(10 - side, edged ? 2 : 4, 10 - side, edged ? 3 : 5), new Thickness(9 - side, edged ? 2 : 4, 9 - side, edged ? 3 : 5));
+            // (what is chosen and what is pointed at never touch; the last choice's gap is taken back by its row)
+            metrics["SegmentGap"] = new Thickness(0, 0, between, 0);
+            metrics["SegmentRowMargin"] = new Thickness(0, 0, -between, 0);
+            metrics["SegmentEdge"] = new Thickness(edged ? 1 : 0);
+            metrics["SegmentFramePadding"] = new Thickness(edged ? classic ? 1 : 2 : 0);
+            Corners("SegmentCorners", edged ? new CornerRadius(System.Math.Min(6, most)) : new CornerRadius(button));
+            Space("InputPadding", new Thickness(8, 4, 8, 4), new Thickness(6, 3, 6, 3));
+            // (a cell starts 6 units into its column, WPF's own margin: with these the headings start on the same line)
+            Space("HeaderPadding", new Thickness(4, 5, 8, 6), new Thickness(4, 4, 8, 4));
+            Space("NumberHeaderPadding", new Thickness(4, 5, 6, 6), new Thickness(4, 4, 6, 4));   // ends where the numbers under it do
+            double room = Settings.Current.RowRoom switch { RowRoom.Compact => classic ? 0 : 1, RowRoom.Roomy => classic ? 3 : 6, _ => classic ? 0 : 3 };
+            // (what stands in the first column, and its heading, begin where the signs over the list do)
+            metrics["RowPadding"] = new Thickness(classic ? 4 : 15, room, 0, room);
+            metrics["HeaderRowMargin"] = new Thickness(classic ? 6 : 17, 0, 2, 0);
+            metrics["RowChipPadding"] = room < 2 ? new Thickness(6, -2, 6, 0) : new Thickness(7, 0, 7, 2);   // (a small button never touches the one in the next row)
             Space("TreeOutline", new Thickness(2), new Thickness(2, 1, 2, 1));
-            metrics["FieldHeight"] = classic ? 27d : 35d;
+            metrics["FieldHeight"] = 28d;
+            metrics["IconButtonSize"] = classic ? 27d : 28d;
+            metrics["StripHeight"] = classic ? 42d : 46d;
 
             var dictionaries = Application.Current.Resources.MergedDictionaries;
             if (_current == null) dictionaries.Add(metrics);
@@ -75,7 +107,7 @@ namespace Spacetide.UI
     }
 
     /// <summary>The code-built equivalent of a Border with a dynamic corner radius in XAML.</summary>
-    internal sealed class LayoutBorder : Border
+    internal class LayoutBorder : Controls.Plate
     {
         public LayoutBorder(int radius) : this("Radius" + radius) { }
         public LayoutBorder(string key) => SetResourceReference(CornerRadiusProperty, key);

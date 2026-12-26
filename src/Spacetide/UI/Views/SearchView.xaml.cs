@@ -1,11 +1,15 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Spacetide.Core;
 using Spacetide.Core.Rename;
@@ -14,352 +18,331 @@ using Spacetide.UI.Controls;
 namespace Spacetide.UI.Views
 {
     /// <summary>
-    /// Search: every file and folder of the scan by name, as you type.  The names are already in memory, so this is
-    /// immediate where Windows Search has to look them up (see <see cref="NameSearch"/>).  Words, patterns with * and
-    /// ?, or - with the .* button, or written /between slashes/ - a regular expression.  What was found is marked in
-    /// each name (each group of a regular expression in a colour of its own), and a long name is shortened at the
-    /// front rather than lose it at the end.  A click on a column header puts all that was found in that column's
-    /// order (not only the rows shown), in step with the Best match / Largest / Newest switch.
+    /// What a search of Explore found, in the place of its folders: every file and folder of the scan by name, as it is typed.
+    /// The names are already in memory, so this is immediate where Windows Search has to look them up (see <see cref="NameSearch"/>).
+    /// Words, patterns with * and ?, or - with the .* button, or written /between slashes/ - a regular expression.  What was found
+    /// is marked in each name (each group of a regular expression in a colour of its own), and a long name loses letters where it
+    /// was not.  All that was found is one list: its first rows are there at once, the rest is put in order right after them.
     /// </summary>
-    public partial class SearchView : UserControl, IActivatable, IDetachable, IFolderTarget
+    public partial class SearchView : UserControl, IDetachable
     {
-        public sealed class Row
+        /// <summary>One thing found, in two lines: its name, and the folder it is in.  The texts are made as they are shown.</summary>
+        public sealed class Row : INotifyPropertyChanged
         {
+            /// <summary>How far the bar of the largest one goes, of the row's width.</summary>
+            const double Reach = 0.72;
+
+            readonly SearchView _list;
             readonly FileTree _tree;
             readonly NameSearch.Query _query;
-            public readonly int Node;
-            string _name, _folder, _size, _age;
             NameLine _line;
 
-            internal Row(FileTree tree, int node, NameSearch.Query query)
-            {
-                _tree = tree;
-                Node = node;
-                _query = query;
-            }
+            internal Row(SearchView list, int place) => (_list, _tree, _query, Place) = (list, list._tree, list._query, place);
 
-            // Column sizing samples names, sizes and ages. Only visible rows need paths, icons and highlights.
-            public string Name => _name ??= _tree.GetName(Node);
-            public string SizeText => _size ??= Format.Bytes(_tree.MetricOf(Node));
-            public string AgeText => _age ??= Settings.Current.LastChange(_tree.Modified[Node]);
-            internal void ClearAge() => _age = null;
-            public NameLine Line => _line ??= Marked(Name, _query);
-            public string Folder => _folder ??= FileTree.FolderOf(_tree.GetPath(Node));
-            public ItemSymbol Icon => ItemSymbol.For(_tree, Node, Name);
+            public event PropertyChangedEventHandler PropertyChanged;
+
+            internal int Place { get; }
+            /// <summary>-1 for a row looked at before its turn came: the rest of a long list is still being put in order.</summary>
+            public int Node => _list._hits is List<int> hits && Place < hits.Count ? hits[Place] : -1;
+
+            /// <summary>All of the list is in order and counted: what the row says now, or how long its bar is.</summary>
+            internal void Settle(bool isNew) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(isNew ? "" : nameof(BarShare)));
+            FileCategory Kind => _tree.IsDir(Node) ? FileCategory.Folder : FileTypes.Of(_tree, Node);
+            public string Name => Node < 0 ? "" : _tree.GetName(Node);
+            public string Path => Node < 0 ? "" : _tree.GetPath(Node);
+            public override string ToString() => Name;
+            public string Folder => FileTree.FolderOf(Path);
+            public string SizeText => Node < 0 ? "" : Format.Bytes(_tree.MetricOf(Node));
+            public string AgeText => Node < 0 ? "" : Settings.Current.LastChange(_tree.Modified[Node]);
+            public NameLine Line => Node < 0 ? null : _line ??= NameLine.Of(Name, _query);
+            public ItemSymbol Icon => Node < 0 ? null : ItemSymbol.For(_tree, Node, Name);
+            public double BarShare => Node < 0 ? 0 : Math.Min(1, _tree.MetricOf(Node) / (double)Math.Max(1, _list.Largest)) * Reach;
+            public double BarWithin => 0;
+            public Brush BarInk => Node >= 0 && ShareBars.BehindRows ? ShareBars.Row(0, Kind, _tree.Modified[Node]) : null;
         }
 
+        /// <summary>What all that was found comes to.</summary>
+        internal sealed class Found
+        {
+            public int Files, Folders, Largest = -1;
+            public long Bytes;
+            /// <summary>The sizes of the largest files found, and how much each kind of file comes to; each file counted once.</summary>
+            public long[] Top, Kinds;
+            /// <summary>What was found and everything in the folders found: in colour in the charts.</summary>
+            public BitArray Lit;
+            /// <summary>What each folder holds of it, for the maps on show: whoever draws them takes it.</summary>
+            public FileTree.LitFolders InFolders;
+        }
+
+        /// <summary>A search as it was asked: what is in the box, where, and in which order.</summary>
+        readonly struct Asking
+        {
+            internal readonly string Text;
+            internal readonly Lazy<NameSearch.FolderScope> Within;
+            internal readonly NameSearch.Order Order;
+            internal readonly bool Descending;
+            readonly int _folder, _sizeFormat;
+
+            internal Asking(SearchView view)
+            {
+                Text = view.Asked();
+                Within = view._within;
+                Order = view.Order;
+                Descending = view.Descending;
+                _folder = view._scope;
+                _sizeFormat = view._sizeFormat;
+            }
+
+            internal bool SameButOrder(Asking other) =>
+                Text == other.Text && _folder == other._folder && _sizeFormat == other._sizeFormat;
+        }
+
+        /// <summary>So many rows are there with the first answer; the whole order follows.</summary>
+        const int FirstFew = 500;
+
         readonly MainWindow _main;
+        readonly DependencyObject _page;
+        readonly SearchBox _box;
         readonly GridColumns _columns;
         readonly HeaderSort _sort;
         readonly TypingPace _typing;
-        readonly Action _unwatch;
-        List<Row> _rows = new List<Row>();
-        CancellationTokenSource _cts;
+        readonly DispatcherTimer _settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        LazyRows<Row> _rows = NoRows;
+        CancellationTokenSource _cts, _rest;
+        Task _gathering = Task.CompletedTask;
         Key _resultKey;
-        readonly struct SearchOptions
-        {
-            internal readonly string Asked;
-            internal readonly Lazy<NameSearch.FolderScope> Within;
-            internal readonly NameSearch.Kind Kind;
-            internal readonly NameSearch.Order Order;
-            internal readonly bool Descending;
-
-            internal SearchOptions(SearchView view)
-            {
-                Asked = view.Asked();
-                Within = view._within;
-                Kind = view.Kind;
-                Order = view.Order;
-                Descending = view._sort.Descending;
-            }
-        }
-        SearchOptions _shown;
         bool _syncing;
+
+        // what is shown
+        Asking _shown;
+        FileTree _tree;
+        int _version;
+        NameSearch.Query _query;
+        List<int> _hits;       // the first few, then all of them
+        int _total;
+        long _largest;
+        Found _found;
         /// <summary>The scan's names as one string, held on to while the search is a regular expression (so that it is
         /// not made again at every key pressed), and let go of with it.</summary>
         NameSearch.NameText _text;
 
-        public SearchView(MainWindow main)
+        // what is searched
+        Lazy<NameSearch.FolderScope> _within;
+        FileTree _scopeTree;
+        int _scope = -1, _scopeVersion, _sizeFormat;
+        FileDateStyle _fileDates;
+
+        static LazyRows<Row> NoRows => new LazyRows<Row>(0, null, null);
+
+        /// <summary>Something else was found, or everything that was found has been counted.</summary>
+        internal event Action FoundChanged;
+        /// <summary>Other rows are chosen.</summary>
+        internal event Action Chosen;
+        /// <summary>The page shows its folders instead, with what is chosen here marked in them.</summary>
+        internal event Action FoldersWanted;
+        /// <summary>A map is on show that has what was found in color.</summary>
+        internal Func<bool> MapShown;
+
+        /// <param name="page">The page the list is on, whose bar moves while it searches.</param>
+        /// <param name="box">The box of the page, in the row under the title.</param>
+        internal SearchView(MainWindow main, DependencyObject page, SearchBox box)
         {
             _main = main;
+            _page = page;
+            _box = box;
             _typing = new TypingPace(200, Run);
             InitializeComponent();
-            Pages.Turn += TurnPage;
+            IEnumerable<string> Texts(Func<Row, string> text) => GridColumns.Sample(Math.Min(FirstFew, _rows.Count)).Select(i => text(_rows[i]));
             _columns = new GridColumns(List, "search")
-                .Add(NameColumn, "name", min: 180, max: 420, texts: () => _rows.Select(r => r.Name), pad: 22 + 28)   // + the icon
-                .Add(SizeColumn, "size", min: 78, max: 120, texts: () => _rows.Select(r => r.SizeText), semiBold: true)
-                .Add(AgeColumn, "age", min: 96, max: 170, texts: () => _rows.Select(r => r.AgeText))
-                .Add(FolderColumn, "folder", min: 180);
-            // the column headers sort too, in step with the Best match / Largest / Newest switch
-            _sort = new HeaderSort(List, (key, descending) =>
-            {
-                _syncing = true;
-                SortBest.IsChecked = false;
-                SortSize.IsChecked = key == "size" && descending;
-                SortNew.IsChecked = key == "age" && descending;
-                _syncing = false;
-                Run();
-            })
+                .Add(NameColumn, "name", min: 150, max: 420, texts: () => Texts(r => r.Name), pad: 22 + 28)   // + the icon
+                .Add(SizeColumn, "size", min: 74, max: 120, texts: () => Texts(r => r.SizeText), semiBold: true)
+                .Add(AgeColumn, "age", min: 90, max: 212, texts: () => ExploreView.LongestChanges().Concat(Texts(r => r.AgeText))).Fill(NameColumn).GiveWay(AgeColumn);
+            // the column headers sort too, in step with the choice over the list
+            _sort = new HeaderSort(List, (key, descending) => Arrange())
                 .Column(NameColumn, "name", descendingFirst: false)
                 .Column(SizeColumn, "size", descendingFirst: true)
-                .Column(AgeColumn, "age", descendingFirst: true)
-                .Column(FolderColumn, "folder", descendingFirst: false);
-            Query.PreviewKeyDown += Query_PreviewKeyDown;
-            Query.LostKeyboardFocus += (s, e) => _resultKey = Key.None;
-            _unwatch = AppState.I.Watch(onTree: () => { if (IsVisible) RefreshScope(false); }, onData: () => { if (IsVisible) RefreshScope(false); });
-            ListSelection.Attach(List, main, () => _shownTree, PickedNodes, Move, Run);
+                .Column(AgeColumn, "age", descendingFirst: true);
+            Filters.Own = FillFilters;
+            List.PicksChanged += () => Chosen?.Invoke();
+            List.FilesDragged = () => { if (Current) FileDrag.Start(List, _tree, PickedNodes()); };
+            List.SetValue(ItemMenu.PickedProperty, new Func<(FileTree, IList<int>)>(() => Current ? (_tree, PickedNodes()) : default));
+            _box.PreviewKeyDown += Box_PreviewKeyDown;
+            _box.LostKeyboardFocus += Box_LostKeyboardFocus;
             // a search left on screen with results for a moment is one worth offering again
-            _settle.Tick += (s, e) =>
-            {
-                _settle.Stop();
-                RecentSearches.Add(_shown.Asked);
-            };
-            RecentSearches.Changed += ShowRecent;
+            _settle.Tick += (s, e) => Used();
         }
-
-        readonly DispatcherTimer _settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
 
         public void Detach()
         {
-            _typing.Stop();
-            _cts?.Cancel();
-            _pageLoad?.Cancel();
-            _resultKey = Key.None;
-            _unwatch?.Invoke();
+            Stop();
             _columns.Detach();
-            RecentSearches.Changed -= ShowRecent;
-            _settle.Stop();
+            _box.PreviewKeyDown -= Box_PreviewKeyDown;
+            _box.LostKeyboardFocus -= Box_LostKeyboardFocus;
             _text = null;
         }
 
-        /// <summary>The recent searches under the hint, while the box is empty.</summary>
-        void ShowRecent()
+        void Stop()
         {
-            var recent = RecentSearches.All;
-            bool show = recent.Count > 0 && Query.Text.Trim().Length == 0;
-            RecentPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            RecentList.Children.Clear();
-            if (!show) return;
-            foreach (string q in recent)
-            {
-                // the text as a TextBlock: a plain string would lose its first underscore (IMG_2024), read as a shortcut key
-                var b = new Button { Content = new TextBlock { Text = q }, Padding = V.Space(10, 4, 10, 4), FontSize = 12.5, Margin = V.Space(right: 6, bottom: 6), ToolTip = "Search for " + q + " again" };
-                b.Click += (s, e) =>
-                {
-                    Query.RegexEnabled = false;
-                    Query.Text = q;   // (a regular expression is kept /between slashes/, and found as one again)
-                    Query.CaretIndex = q.Length;
-                    Run();
-                    Query.Focus();
-                };
-                var menu = new ContextMenu();
-                var remove = new MenuItem { Header = Words.Get("Remove from recent searches") };
-                remove.Click += (s, e) => RecentSearches.Remove(q);
-                menu.Items.Add(remove);
-                b.ContextMenu = menu;
-                RecentList.Children.Add(b);
-            }
+            _typing.Stop();
+            _settle.Stop();
+            _cts?.Cancel();
+            _rest?.Cancel();
+            _resultKey = Key.None;
         }
 
-        void ClearRecent_Click(object sender, RoutedEventArgs e) => RecentSearches.Clear();
+        // ------------------------------------------------------------------ what is asked
 
         /// <summary>The search as asked: what is in the box - /between slashes/ when the .* button makes it a regular
         /// expression, so that it is one again wherever it is typed or offered next.</summary>
         string Asked()
         {
-            string text = Query.Text.Trim();
-            bool slashed = text.Length > 2 && text[0] == '/' && text[text.Length - 1] == '/';
-            return Query.RegexEnabled && text.Length > 0 && !slashed ? "/" + text + "/" : text;
+            string text = _box.Text.Trim();
+            return _box.RegexEnabled && text.Length > 0 && !Slashed(text) ? "/" + text + "/" : text;
         }
 
-        /// <summary>The search in the box is being used (a result opened, Enter, sent to Rename...): it goes to the recent ones.</summary>
-        void Used(string asked = null)
+        static bool Slashed(string text) => text.Length > 2 && text[0] == '/' && text[text.Length - 1] == '/';
+
+        /// <summary>The search is being used (a result opened, Enter, sent to Rename...): it goes to the recent ones.</summary>
+        void Used()
         {
             _settle.Stop();
-            RecentSearches.Add(asked ?? _shown.Asked);
+            RecentSearches.Add(_shown.Text);
         }
 
-        readonly BrowseScope _location = new BrowseScope();
-        internal BrowseScope LocationScope => _location;
-        Lazy<NameSearch.FolderScope> _within;
-        int _scope = -1;
-        FileTree _scopeTree;
-        int _scopeVersion, _sizeFormat;
-        FileDateStyle _fileDates;
-
-        void Locations_Click(object sender, RoutedEventArgs e) => _main.ChooseLocations("search", _location.Target);
-
-        public void SetFolder(int node)
+        /// <summary>What is in the box changed: the search follows once the typing pauses.</summary>
+        internal void Typed()
         {
-            var tree = AppState.I.Tree;
-            if (tree == null || node < 0 || !tree.IsDir(node)) return;
-            _location.Set(tree, node);
-            Activated();
-            _main.UpdateNavigation();
-        }
-
-        public void Activated() => RefreshScope(true);
-
-        void RefreshScope(bool focus)
-        {
-            var t = AppState.I.Tree;
-            if (t != _scopeTree)
-            {
-                _pageLoad?.Cancel();
-                _hits = null;
-                Pages.Update(0, _pageSize, 0);
-                _rows = new List<Row>();
-                List.ItemsSource = null; // row IDs belong to the previous index
-                Bar.Visibility = Visibility.Hidden;
-                ListSelection.ShowActions(ResultActions, false, reserveSpace: false);
-                _shown = default;
-                _shownTree = null;
-                _text = null;
-                _resultKey = Key.None;
-            }
-            if (t == null)
-            {
-                _typing.Stop();
-                _cts?.Cancel();
-                _settle.Stop();
-                Main.Visibility = Visibility.Collapsed;
-                Empty.Visibility = Visibility.Visible;
-                Empty.Content = V.NeedScan(_main, Words.Get("Search the Explore scan"), Words.Get("Choose drives or folders to scan, then search their files and folders here."), "search");
-                Locations.SetTarget(null);
-                _scopeTree = null;
-                _within = null;
-                _text = null;
-                return;
-            }
-            Main.Visibility = Visibility.Visible;
-            Empty.Visibility = Visibility.Collapsed;
-            int scope = _location.Resolve(t);
-            Locations.SetFolder(t, scope, SetFolder);
-            Subtitle.Text = ListSelection.ScanSummary(t, scope, includeFolders: true);
-            int pageSize = Settings.Current.PageSize(PagedList.Search);
-            bool datesChanged = _fileDates != Settings.Current.FileDates;
-            _fileDates = Settings.Current.FileDates;
-            if (t != _scopeTree || scope != _scope || t.Version != _scopeVersion || _sizeFormat != Format.SizeFormatKey || pageSize != _pageSize)
-            {
-                _pageSize = pageSize;
-                _scopeTree = t;
-                _scope = scope;
-                _scopeVersion = t.Version;
-                _sizeFormat = Format.SizeFormatKey;
-                _within = scope == t.Root ? null : new Lazy<NameSearch.FolderScope>(() => NameSearch.FolderScope.ForFolder(t, scope));
-                if (!_typing.IsEnabled) Run(); // the pending edit will use the latest scan and scope
-            }
-            else if (datesChanged)
-            {
-                // Keep the search, its sort order and the current page.
-                foreach (var row in _rows) row.ClearAge();
-                List.Items.Refresh();
-                _columns.ContentChanged();
-            }
-            if (focus) FocusQuery();
-        }
-
-        public void FocusQuery() => Dispatcher.BeginInvoke(new Action(() =>
-        {
-            Query.Focus();
-            Query.SelectAll();
-        }), DispatcherPriority.Input);
-
-        void Query_TextChanged(object sender, EventArgs e)
-        {
-            _typing.Stop();
-            _settle.Stop();
-            _cts?.Cancel();
-            _pageLoad?.Cancel();
-            MatchActions.IsEnabled = Pages.IsEnabled = false;
-            _resultKey = Key.None;
-            if (string.IsNullOrWhiteSpace(Query.Text) || Query.InvalidQuery) Run();
+            Stop();
+            if (string.IsNullOrWhiteSpace(_box.Text) || _box.InvalidQuery) Run();
             else _typing.Start();
         }
 
-        void Options_Changed(object sender, RoutedEventArgs e)
+        /// <summary>What is in the box is searched for now.</summary>
+        internal void Ask() => Run();
+
+        /// <summary>Searches again where the scan, the folder or the way sizes are written is another one.</summary>
+        internal void Follow(int folder)
         {
-            if (!IsLoaded) return;
-            Run();
+            var t = AppState.I.Tree;
+            bool datesChanged = _fileDates != Settings.Current.FileDates;
+            _fileDates = Settings.Current.FileDates;
+            if (t == _scopeTree && folder == _scope && (t == null || t.Version == _scopeVersion) && _sizeFormat == Format.SizeFormatKey)
+            {
+                if (!datesChanged) return;
+                List.Items.Refresh();   // the same rows in the same order, their dates written another way
+                _columns.ContentChanged();
+                return;
+            }
+            if (t != _scopeTree)
+            {
+                Stop();
+                Clear();   // the rows belong to the scan before
+                _text = null;
+            }
+            _scopeTree = t;
+            _scope = folder;
+            _scopeVersion = t?.Version ?? 0;
+            _sizeFormat = Format.SizeFormatKey;
+            _within = t == null || folder == t.Root ? null : new Lazy<NameSearch.FolderScope>(() => NameSearch.FolderScope.ForFolder(t, folder));
+            if (t != null) SizeColumn.Header = Words.Get(t.Metric == SizeMetric.Logical ? "Size" : "On disk");
+            _sort.UpdateHeaders();
+            if (!_typing.IsEnabled && _box.Text.Trim().Length > 0) Run();   // (what is still being typed will use the new scan and folder)
         }
 
-        /// <summary>Best match, Largest, Newest: the same as a click on the column's header (none for the best match).</summary>
-        void Sort_Changed(object sender, RoutedEventArgs e)
+        void Clear()
+        {
+            _hits = null;
+            _found = null;
+            _total = 0;
+            _tree = null;
+            _shown = default;
+            List.ItemsSource = _rows = NoRows;
+            FoundChanged?.Invoke();
+        }
+
+        /// <summary>The order asked for: the column whose header was clicked, or the choice over the list, else the best match.</summary>
+        NameSearch.Order Order => SortFolder.IsChecked == true ? NameSearch.Order.Folder
+            : _sort.Key == "size" ? NameSearch.Order.Size : _sort.Key == "age" ? NameSearch.Order.Changed
+            : _sort.Key == "name" ? NameSearch.Order.Name : NameSearch.Order.Best;
+
+        // (the folder has no header of its own to turn its order round)
+        bool Descending => SortFolder.IsChecked == true ? _foldersDown : _sort.Descending;
+        bool _foldersDown;
+
+        /// <summary>The choices of the order in the Options, with both ways round, as every list has them.</summary>
+        internal void AddOrders(PageMenu menu)
+        {
+            Orders.AddTo(menu.Items);
+            if (Order == NameSearch.Order.Best) return;
+            void Turn(bool descending)
+            {
+                if (SortFolder.IsChecked == true) _foldersDown = descending;
+                else _sort.Set(_sort.Key, descending);
+                Arrange();
+            }
+            menu.Line();
+            menu.Choice(Words.Get("Largest, newest or Z first"), Descending, () => Turn(true));
+            menu.Choice(Words.Get("Smallest, oldest or A first"), !Descending, () => Turn(false));
+        }
+
+        void Order_Checked(object sender, RoutedEventArgs e)
         {
             if (_syncing || _sort == null) return;
-            if (ReferenceEquals(sender, SortSize)) _sort.Set("size", true);
-            else if (ReferenceEquals(sender, SortNew)) _sort.Set("age", true);
-            else _sort.Set(null, false);
+            _foldersDown = false;
+            string key = (string)((RadioButton)sender).Tag;
+            _syncing = true;
+            _sort.Set(_sort.HasKey(key) ? key : null, descending: key is "size" or "age");
+            _syncing = false;
             if (IsLoaded) Run();
         }
 
-        /// <summary>Down goes into the results; Enter shows the chosen one (or the first) in Explore.</summary>
-        void Query_PreviewKeyDown(object sender, KeyEventArgs e)
+        // a header was clicked: the choice over the list says the same, or the name of the column where it has no word for that order
+        void Arrange()
         {
-            if (e.Key != Key.Down && e.Key != Key.Enter) return;
-            if (_typing.IsEnabled || _cts != null)
-            {
-                _resultKey = e.Key;
-                e.Handled = true;
-                if (_typing.IsEnabled) Run();
-                return;
-            }
-            if (_rows.Count == 0) return;
-            GoToResult(e.Key);
-            e.Handled = true;
+            if (_syncing) return;
+            _syncing = true;
+            if (_sort.Key != null)
+                foreach (RadioButton choice in Orders.Choices)
+                    choice.IsChecked = Equals(choice.Tag, _sort.Key) && (_sort.Descending == (_sort.Key != "name"));
+            if (_sort.Key != null && Orders.Chosen.Length == 0) Orders.ShowValue(_sort.Header);
+            _syncing = false;
+            Run();
         }
 
-        void GoToResult(Key key)
-        {
-            if (key == Key.Down)
-            {
-                List.SelectedIndex = Math.Max(0, List.SelectedIndex);
-                List.ScrollIntoView(List.SelectedItem);
-                List.UpdateLayout();
-                (List.ItemContainerGenerator.ContainerFromIndex(List.SelectedIndex) as ListViewItem)?.Focus();
-            }
-            else
-            {
-                Used();
-                Actions.ShowInExplore((List.SelectedItem as Row ?? _rows[0]).Node);
-            }
-        }
-
-        NameSearch.Kind Kind => KindFiles.IsChecked == true ? NameSearch.Kind.Files : KindFolders.IsChecked == true ? NameSearch.Kind.Folders : NameSearch.Kind.All;
-
-        NameSearch.Query Asking => Query.ReadQuery();
-
-        /// <summary>The order asked for: the column whose header was clicked (or the switch), else the best match.</summary>
-        NameSearch.Order Order => _sort.Key == "size" ? NameSearch.Order.Size : _sort.Key == "age" ? NameSearch.Order.Changed
-                                : _sort.Key == "name" ? NameSearch.Order.Name : _sort.Key == "folder" ? NameSearch.Order.Folder : NameSearch.Order.Best;
+        // ------------------------------------------------------------------ searching
 
         async void Run()
         {
             _typing.Stop();
-            var t = AppState.I.Tree;
             _cts?.Cancel();
-            _pageLoad?.Cancel();
-            MatchActions.IsEnabled = Pages.IsEnabled = false;
-            var q = Asking;
-            var options = new SearchOptions(this);
+            _rest?.Cancel();
+            var t = AppState.I.Tree;
+            var q = _box.ReadQuery();
+            var asking = new Asking(this);
             if (t == null || q.IsEmpty || q.Problem != null)
             {
                 _text = null;
-                Show(t, null, 0, 0, q, null, options);
+                Show(t, null, 0, TimeSpan.Zero, q, null, asking);
                 return;
             }
-            using var loading = Loading.Begin(this, Words.Get("Searching file names"));
+            using var loading = Loading.Begin(_page, Words.Get("Searching file names"));
             using var cts = _cts = new CancellationTokenSource();
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int total = 0;
             List<int> hits;
             NameSearch.NameText text = null;
             string problem = null;
+            var took = TimeSpan.Zero;   // the search alone: what a busy window adds to it is not part of it
             try
             {
-                int pageSize = _pageSize;
-                hits = await Task.Run(() => NameSearch.FindIn(t, options.Within?.Value, q, options.Kind, pageSize, out total, out text,
-                    cts.Token, options.Order, options.Descending), cts.Token);
+                hits = await Task.Run(() =>
+                {
+                    var search = System.Diagnostics.Stopwatch.StartNew();
+                    var found = NameSearch.FindIn(t, asking.Within?.Value, q, NameSearch.Kind.All, FirstFew, out total, out text,
+                        cts.Token, asking.Order, asking.Descending);
+                    took = search.Elapsed;
+                    return found;
+                }, cts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -369,7 +352,7 @@ namespace Spacetide.UI.Views
             catch (TimeoutException ex)
             {
                 hits = null;
-                problem = ex.Message + " Try a simpler one.";
+                problem = Words.Get(ex.Message) + " " + Words.Get("Try a simpler one.");
             }
             finally { if (_cts == cts) _cts = null; }
             if (cts.IsCancellationRequested || !ReferenceEquals(t, AppState.I.Tree))
@@ -378,270 +361,353 @@ namespace Spacetide.UI.Views
                 return;
             }
             _text = text;
-            Show(t, hits, total, clock.ElapsedMilliseconds, q, problem, options);
+            Show(t, hits, total, took, q, problem, asking);
             _typing.Took(clock.ElapsedMilliseconds);   // with the list laid out: the next key waits as long, if it is long
 #if TESTS
             ListsShown++;
 #endif
+            if (total > 0) _gathering = Gather();
         }
+
+        /// <summary>Whether the list is the answer to a search, and not still waiting for the first one.</summary>
+        internal bool Answered => _query?.IsEmpty == false;
 
 #if TESTS
         /// <summary>For --typing-times: the list on show is the one for these words, and nothing more waits.</summary>
-        internal bool ShowsResultsFor(string words) => !_typing.IsEnabled && _cts == null && _shown.Asked == words.Trim();
+        internal bool ShowsResultsFor(string words) => !_typing.IsEnabled && _cts == null && _shown.Text == words.Trim();
         internal int ListsShown { get; private set; }
+        internal Task GatheringForTest => _gathering;
+        internal int TotalForTest => _total;
 #endif
 
-        void Show(FileTree t, List<int> hits, int total, long ms, NameSearch.Query q, string problem, SearchOptions options)
+        /// <summary>All that was found, in the order of the list, for whoever needs it away from the window.  What is on screen
+        /// stays first, also among equals.</summary>
+        Func<CancellationToken, List<int>> AllMatches()
         {
-            _shown = options;
-            _shownQuery = q.WithoutPathCache();
+            var first = _hits;
+            if (first.Count == _total) return _ => first;
+            var tree = _tree;
+            var query = _query;
+            var asking = _shown;
+            return stop =>
+            {
+                var all = NameSearch.FindIn(tree, asking.Within?.Value, query, NameSearch.Kind.All, int.MaxValue, out _, stop, asking.Order, asking.Descending);
+                NameSearch.KeepFirst(first, all);
+                return all;
+            };
+        }
+
+        /// <summary>Puts all that was found in order, and counts what it comes to: right after its first rows are shown, away from
+        /// the window, and given up at the next key.</summary>
+        async Task Gather()
+        {
+            using var stop = _rest = new CancellationTokenSource();
+            var token = stop.Token;
+            var tree = _tree;
+            var read = AllMatches();
+            using var activity = Loading.Begin(_page, Words.Get("Ordering the remaining search results"), delayBar: true);
+            bool inFolders = MapShown?.Invoke() == true;
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.Loaded);   // (it takes every processor, and drawing the rows beside it took three times as long)
+                token.ThrowIfCancellationRequested();
+                var (all, found) = await Task.Run(() =>
+                {
+                    var matches = read(token);
+                    return (matches, Weigh(tree, matches, inFolders, token));
+                }, token);
+                if (token.IsCancellationRequested || !Current) return;
+                bool pending = !PicksReady;
+                _hits = all;
+                _found = found;
+                _largest = tree.MetricOf(found.Largest);
+                // rows looked at before their turn came (a jump to the end within these moments), and bars drawn beside another largest one
+                _rows.Each(row => row.Settle(row.Place >= FirstFew));
+                if (pending && List.PickedCount == 1) Chosen?.Invoke();
+                FoundChanged?.Invoke();
+            }
+            catch (OperationCanceledException) { }
+            catch (TimeoutException ex) { _main.Toast(Words.Get(ex.Message), kind: NoteKind.Problem); }
+            finally { if (_rest == stop) _rest = null; }
+        }
+
+        /// <summary>What was found comes to so much.  What lies in a folder that was found too is counted with it, once.</summary>
+        static Found Weigh(FileTree t, List<int> matches, bool inFolders, CancellationToken stop)
+        {
+            var found = new Found { Lit = new BitArray(t.Count) };
+            var lit = found.Lit;
+            long largest = -1;
+            long[] kinds = new long[Enum.GetValues(typeof(FileCategory)).Length], top = new long[12];
+            void Rank(long bytes)
+            {
+                if (bytes <= top[top.Length - 1]) return;
+                int at = top.Length - 1;
+                for (; at > 0 && top[at - 1] < bytes; at--) top[at] = top[at - 1];
+                top[at] = bytes;
+            }
+            for (int i = 0; i < matches.Count; i++)
+            {
+                if ((i & 32767) == 0) stop.ThrowIfCancellationRequested();
+                int node = matches[i];
+                lit[node] = true;
+                long bytes = t.MetricOf(node);
+                if (t.IsDir(node)) found.Folders++;
+                else
+                {
+                    found.Files++;
+                    Rank(bytes);
+                }
+                if (bytes > largest) (largest, found.Largest) = (bytes, node);
+            }
+            var inside = new Stack<int>();
+            for (int i = 0; i < matches.Count; i++)
+            {
+                if ((i & 32767) == 0) stop.ThrowIfCancellationRequested();
+                int node = matches[i];
+                bool counted = false;
+                if (found.Folders > 0)
+                    for (int up = t.Parent[node]; up >= 0 && !counted; up = t.Parent[up]) counted = lit[up] && t.IsDir(up);
+                if (counted) continue;
+                found.Bytes += t.MetricOf(node);
+                if (t.IsDir(node)) inside.Push(node);
+                else kinds[(int)FileTypes.Of(t, node)] += t.MetricOf(node);
+            }
+            while (inside.Count > 0)
+            {
+                stop.ThrowIfCancellationRequested();
+                int folder = inside.Pop();
+                for (int i = t.ChildStart[folder], end = i + t.ChildCount[folder]; i < end; i++)
+                {
+                    int child = t.ChildList[i];
+                    lit[child] = true;
+                    if (t.IsDir(child)) inside.Push(child);
+                    else kinds[(int)FileTypes.Of(t, child)] += t.MetricOf(child);
+                }
+            }
+            (found.Kinds, found.Top) = (kinds, top);
+            if (inFolders) found.InFolders = new FileTree.LitFolders(t, lit, stop);
+            return found;
+        }
+
+        // ------------------------------------------------------------------ what is shown
+
+        /// <summary>The scan is still the one the list is of.</summary>
+        internal bool Current => _tree != null && _tree == AppState.I.Tree && _tree.Version == _version;
+        internal bool Any => _total > 0;
+        internal Found Everything => _found;
+        internal FileTree Tree => _tree;
+        long Largest => _largest;
+
+        /// <summary>"219 found"; nothing while there is nothing.</summary>
+        internal string FoundText => _total == 0 ? "" : string.Format(Words.Get("{0} found"), _total.ToString("N0"));
+
+        void Show(FileTree t, List<int> hits, int total, TimeSpan time, NameSearch.Query q, string problem, Asking asking)
+        {
+            bool same = asking.SameButOrder(_shown), sorted = same && total > 0 && total == _total && Current && t == _tree;
+            int chosen = sorted && List.PickedCount == 1 && PickedNodes() is { Count: 1 } one ? one[0] : -1;
+            _shown = asking;
+            _query = q.WithoutPathCache();
+            _tree = t;
+            _version = t?.Version ?? 0;
             _hits = hits;
             _total = total;
-            _shownTreeVersion = t?.Version ?? 0;
-            _pageOffset = 0;
-            _shownTree = t;
-            ShowPage();
-            _columns.ContentChanged();
-            MatchActions.IsEnabled = Pages.IsEnabled = true;
+            _found = null;
+            _largest = 0;
+            if (total > 0)
+                foreach (int node in hits) _largest = Math.Max(_largest, t.MetricOf(node));
+            // (a row beyond the first few says what it is once the whole order is there: Gather)
+            List.ItemsSource = _rows = total == 0 ? NoRows : new LazyRows<Row>(total, i => new Row(this, i), row => row.Place);
+            if (chosen >= 0 && hits.IndexOf(chosen) is var place && place >= 0) List.PickOne(place);   // (another order of the same answer)
+            if (!sorted) _columns.ContentChanged(sameList: same);
+            problem ??= q.Problem;
             bool searched = !q.IsEmpty;
-            problem = problem ?? q.Problem;
-            Hint.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Summary.Text = searched && problem == null && total > 0 ? FoundText : "";   // (else the page says it, in the place of the list)
+            Summary.ToolTip = q.IsRegex && _box.PatternNotice != null ? Words.Get(_box.PatternNotice)
+                : Settings.Current.ExploreFilter.Active ? Words.Get("Search also finds what the filters of Explore leave out.") : null;
+            if (searched && problem == null) Time.Show(time);
+            else Time.Text = "";
+            ShowHint(t, q, searched, problem);
+            ShowFilters(q);
+            _settle.Stop();
+            if (total > 0) _settle.Start();
+            FoundChanged?.Invoke();
+            var key = _resultKey;
+            _resultKey = Key.None;
+            if (key != Key.None && total > 0 && IsVisible) GoToResults();
+        }
+
+        void ShowHint(FileTree t, NameSearch.Query q, bool searched, string problem)
+        {
+            // (nothing is said before the first answer is there)
+            Hint.Visibility = _total == 0 && searched ? Visibility.Visible : Visibility.Collapsed;
+            if (_total > 0 || !searched) return;
             bool scanning = t?.LiveSession != null;
-            HintTitle.Text = problem != null ? Words.Get("That pattern cannot be used") : searched ? (scanning ? Words.Get("No matches yet") : Words.Get("Nothing found")) : Words.Get("Search this location");
-            string what = _shown.Kind == NameSearch.Kind.Files ? "file" : _shown.Kind == NameSearch.Kind.Folders ? "folder" : Words.Get("file or folder");
-            HintText.Text = problem != null ? problem
-                : searched && scanning ? Words.Get("Matches appear as the scan finds them.")
-                : searched ? "No " + what + " in this location" + (q.IsRegex ? " matches this pattern." : q.HasFilters ? " matches these filters." : " matches your search.")
-                : Query.RegexEnabled ? @"Enter a regular expression. For example, \.mp4$ finds names ending in .mp4." : Words.Get("Enter part of a file or folder name. Use *.mp4 to find MP4 files.");
-            // (what else can be asked, in a quieter line under it - only while nothing is asked yet)
-            HintMore.Visibility = problem == null && !searched && !Query.RegexEnabled ? Visibility.Visible : Visibility.Collapsed;
+            HintTitle.Text = Words.Get(problem != null ? NoMatches.Faulty : scanning ? "No matches yet" : "Nothing found");
+            HintText.Text = problem ?? Words.Get(scanning ? "Matches appear as the scan finds them."
+                : q.HasFilters ? "No file or folder in this location matches these filters." : q.IsRegex ? "No file or folder in this location matches this pattern."
+                : "No file or folder in this location matches your search.");
             // Nothing found, and what was typed reads like the other kind of search: a regular expression typed as words
             // (\d, ^, [ ...: as words a backslash is a folder and a | is "either", which such a pattern seldom is), or *.mp4
             // typed with .* on.  One click searches that way.
-            string typed = Query.Text.Trim();
-            string kindFilter = _shown.Kind == NameSearch.Kind.Files ? "Files only"
-                : _shown.Kind == NameSearch.Kind.Folders ? "Folders only" : null;
-            ActiveFilters.Show(() => { Query.Text = ""; KindAll.IsChecked = true; },
-                (kindFilter, () => KindAll.IsChecked = true, null),
-                (typed.Length == 0 ? null : "Search: " + typed, () => Query.Text = "", null));
-            bool slashed = typed.Length > 2 && typed[0] == '/' && typed[typed.Length - 1] == '/';
-            _otherWayRegex = !q.IsRegex && typed.IndexOfAny(new[] { '\\', '^', '$', '[', '(', '{', '|', '+' }) >= 0;
-            bool asWords = q.IsRegex && !slashed && problem != null && typed.IndexOfAny(new[] { '*', '?' }) >= 0 && typed.IndexOfAny(new[] { '\\', '(', '[', '|' }) < 0;
-            OtherWay.Visibility = searched && _rows.Count == 0 && (_otherWayRegex || asWords) ? Visibility.Visible : Visibility.Collapsed;
-            OtherWay.Content = _otherWayRegex ? Words.Get("Try as a regular expression") : Words.Get("Try as a wildcard pattern");
-            string note = Query.PatternNotice != null ? " · " + Query.PatternNotice : q.IsRegex ? " (regular expression)" : "";
-            Summary.Text = !searched || total == 0 ? "" : $"{total:N0} found in {Math.Max(1, ms):N0} ms" + note;
-            Bar.Visibility = _rows.Count > 0 ? Visibility.Visible : Visibility.Hidden;
-            FolderLink.Visibility = searched ? Visibility.Collapsed : Visibility.Visible;
-            UpdateBar();
-            ShowRecent();
-            _settle.Stop();
-            if (searched && _rows.Count > 0) _settle.Start();
-            var key = _resultKey;
-            _resultKey = Key.None;
-            if (key != Key.None && _rows.Count > 0 && IsVisible) GoToResult(key);
+            string typed = _box.Text.Trim();
+            bool asRegex = !q.IsRegex && typed.IndexOfAny(new[] { '\\', '^', '$', '[', '(', '{', '|', '+' }) >= 0;
+            bool asWords = q.IsRegex && !Slashed(typed) && problem != null && typed.IndexOfAny(new[] { '*', '?' }) >= 0 && typed.IndexOfAny(new[] { '\\', '(', '[', '|' }) < 0;
+            OtherWay.Visibility = asRegex || asWords ? Visibility.Visible : Visibility.Collapsed;
+            OtherWay.Content = Words.Get(asRegex ? "Try as a regular expression" : "Try as a wildcard pattern");
+            OtherWay.Tag = asRegex;
         }
-
-        int _total;
-        bool _otherWayRegex;
 
         /// <summary>The other kind of search the hint offers: the .* button switched on (or off), and searched again.</summary>
         void OtherWay_Click(object sender, RoutedEventArgs e)
         {
-            Query.RegexEnabled = _otherWayRegex;
-            Query.Focus();
+            _box.RegexEnabled = (bool)OtherWay.Tag;
+            _box.Focus();
         }
 
-        /// <summary>A name with what the search found in it marked.</summary>
-        static NameLine Marked(string name, NameSearch.Query q)
+        // ------------------------------------------------------------------ the keyboard
+
+        /// <summary>Down and Enter in the box go to the results; there, Enter opens.</summary>
+        void Box_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            var parts = new List<NamePart>();
-            int at = 0;
-            foreach (var (start, length, mark) in NameSearch.Marks(name, q))
+            if (e.Key != Key.Down && e.Key != Key.Enter || !IsVisible) return;
+            e.Handled = true;
+            if (_typing.IsEnabled || _cts != null)
             {
-                if (start > at) parts.Add(new NamePart { Text = name.Substring(at, start - at) });
-                parts.Add(new NamePart { Text = name.Substring(start, length), Mark = mark });
-                at = start + length;
+                _resultKey = e.Key;
+                if (_typing.IsEnabled) Run();
             }
-            if (at < name.Length) parts.Add(new NamePart { Text = name.Substring(at) });
-            return new NameLine { Parts = parts.ToArray(), Strong = true, KeepInView = true };
+            else if (_total > 0) GoToResults();
         }
 
-        void List_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateBar();
+        void Box_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => _resultKey = Key.None;
 
-        void UpdateBar()
+        void GoToResults()
         {
-            var t = _shownTree;
-            bool current = t != null && t == AppState.I.Tree && t.Version == _shownTreeVersion && _rows.Count > 0;
-            int count = current ? List.SelectedItems.Count : 0;
-            int folders = count == 0 ? 0 : List.SelectedItems.Cast<Row>().Count(row => t.IsDir(row.Node));
-            int files = count - folders;
-            Picked.Text = ListSelection.Status(count, folders);
-            if (count > 0)
-            {
-                RenameBtn.Content = $"Rename {count:N0} selected…";
-                MoveBtn.Content = $"Move {files:N0} selected…";
-                MoveBtn.Visibility = files > 0 ? Visibility.Visible : Visibility.Collapsed;
-                RenameBtn.ToolTip = Words.Get("Preview new names for the selected files and folders.");
-                MoveBtn.ToolTip = Words.Get("Open the selected files in Copy / Move to move or sort them.");
-                ListSelection.UpdateButtons(count, CopyBtn, OpenFolderBtn, ExploreBtn, DeleteBtn);
-            }
-            ListSelection.ShowActions(ResultActions, count > 0, reserveSpace: false);
+            List.SelectedIndex = Math.Max(0, List.SelectedIndex);
+            List.ScrollIntoView(List.SelectedItem);
+            List.UpdateLayout();
+            (List.ItemContainerGenerator.ContainerFromIndex(List.SelectedIndex) as ListViewItem)?.Focus();
         }
 
-        void MatchActions_Click(object sender, RoutedEventArgs e)
+        void List_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            var t = _shownTree;
-            var matches = _hits;
-            if (t == null || t != AppState.I.Tree || t.Version != _shownTreeVersion || matches == null || _total == 0 || !Pages.IsEnabled || _pageLoad != null) return;
-            bool foldersOnly = _shown.Kind == NameSearch.Kind.Folders ||
-                _shownQuery.Extra?.Any(group => group.All(term => term.Kind == NameSearch.TermKind.Folders && !term.Not)) == true ||
-                (_total <= _pageSize && matches.All(t.IsDir));
-            void Open(bool move)
+            var keys = Keyboard.Modifiers;
+            var nodes = e.Key == Key.Enter || e.Key == Key.Delete || ItemMenu.IsKey(e) ? PickedNodes() : null;
+            if (nodes != null && !PicksReady) { e.Handled = true; return; }
+            if (e.Key == Key.Escape || e.Key == Key.Up && keys == 0 && List.SelectedIndex == 0) _box.Focus();
+            else if (e.Key == Key.Enter && keys == 0 && nodes.Count == 1) Open(nodes[0]);
+            else if (e.Key == Key.Delete && nodes.Count > 0 && Current)
             {
-                if (_hits == matches && Pages.IsEnabled && _pageLoad == null)
-                    OpenResults(move, foldersOnly ? NameSearch.Kind.Folders : NameSearch.Kind.Files);
+                Used();
+                if (keys == ModifierKeys.Shift) Actions.DeletePermanently(_main, _tree, nodes);
+                else Actions.Recycle(_main, _tree, nodes);
             }
-            void Save()
-            {
-                if (_hits == matches && Pages.IsEnabled && _pageLoad == null && t == AppState.I.Tree && t.Version == _shownTreeVersion)
-                    _ = ExploreView.SaveMatches(_main, t, _total, AllMatches());
-            }
-            ListSelection.ResultMenu(MatchActions, () => Open(false), foldersOnly ? null : () => Open(true), Save);
+            else if (nodes == null || !Current || !ItemMenu.OnKey(e, _main, _tree, nodes)) return;
+            e.Handled = true;
         }
 
-        /// <summary>The rows picked, in the order of the list (a numbered rename follows it), not the order clicked.</summary>
-        List<int> PickedNodes()
+        // ------------------------------------------------------------------ what is chosen, and what is done with it
+
+        // Never offer only the first page of a selection, or use the file
+        // previously selected on the chart for a row that is still loading.
+        internal bool PicksReady => List.LastPicked < (_hits?.Count ?? 0);
+
+        /// <summary>What is chosen, in list order, once every chosen file is known.</summary>
+        internal IList<int> PickedNodes() => List.PickedFrom(_hits);
+
+        void Folders_Click(object sender, RoutedEventArgs e) => ShowFolders();
+
+        internal void ShowFolders()
         {
-            if (List.SelectedItems.Count == 0) return new List<int>();
-            var set = new HashSet<Row>(List.SelectedItems.Cast<Row>());
-            return _rows.Where(set.Contains).Select(r => r.Node).ToList();
+            if (_total > 0) Used();
+            FoldersWanted?.Invoke();
         }
 
-        void OrganizeFolder_Click(object sender, RoutedEventArgs e) => OrganizeDialog.ShowFolder(_main, null);
-
-        Row Selected => List.SelectedItems.Count == 1 ? List.SelectedItem as Row : null;
+        /// <summary>A file opens in its program, as in the list of folders; a folder is shown there.</summary>
+        internal void Open(int node)
+        {
+            if (!Current) return;
+            Used();
+            if (_tree.IsDir(node)) FoldersWanted?.Invoke();
+            else Actions.Open(_tree.GetPath(node));
+        }
 
         void List_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (!(ListSelection.ItemAt(List, e)?.Content is Row r)) return;
-            Used();
-            Actions.ShowInExplore(r.Node);
+            if (e.ChangedButton == MouseButton.Left && ListSelection.ItemAt(List, e)?.Content is Row { Node: >= 0 } row) Open(row.Node);
         }
 
-        void ShowInExplore_Click(object sender, RoutedEventArgs e)
+        void List_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
-            if (Selected == null) return;
-            Used();
-            Actions.ShowInExplore(Selected.Node);
+            var menu = ListSelection.ItemAt(List, e) == null && e.CursorLeft >= 0 ? null : ChosenMenu();
+            if (menu == null) e.Handled = true;
+            else List.ContextMenu = menu;
         }
 
-        void OpenFolder_Click(object sender, RoutedEventArgs e)
+        /// <summary>What can be done with what is chosen; null for nothing.</summary>
+        internal ContextMenu ChosenMenu()
         {
-            var t = _shownTree;
-            if (Selected == null || t == null || t != AppState.I.Tree) return;
-            Used();
-            ShellOps.ShowInExplorer(t.GetPath(Selected.Node));
-        }
-
-        void Rename_Click(object sender, RoutedEventArgs e) => OpenResults(move: false);
-        void Move_Click(object sender, RoutedEventArgs e) => Move();
-        void Move() => OpenResults(move: true);
-
-        // Selected rows are already ordered. For all matches, use the exact query, scope and order of the list.
-        async void OpenResults(bool move, NameSearch.Kind? all = null)
-        {
-            var t = _shownTree;
-            var displayed = _hits;
-            if (t == null || t != AppState.I.Tree || t.Version != _shownTreeVersion || displayed == null) return;
-            var options = _shown;
-            int version = _shownTreeVersion;
-            List<int> picked;
-            if (all == null)
+            var nodes = Current ? PickedNodes() : new List<int>();
+            if (nodes.Count == 0) return null;
+            return ItemMenu.For(_main, _tree, nodes, m =>
             {
-                picked = PickedNodes();
-                if (move) picked.RemoveAll(t.IsDir);
-            }
-            else if (displayed.Count == _total && options.Kind == all.Value) picked = displayed;
-            else
+                if (nodes.Count == 1) m.Add(Words.Get("Show in folders"), ShowFolders, "IcFolderOpen");
+            });
+        }
+
+        void Send(List<int> nodes, bool move)
+        {
+            if (nodes.Count == 0) { _main.Toast(Words.Get("No matching files to open.")); return; }
+            Used();
+            if (move) _main.MoveFiles(_tree, nodes);
+            else _main.RenameFiles(_tree, nodes);
+        }
+
+        /// <summary>"All matches": renames, moves or exports all that was found.</summary>
+        internal void OfferAll(Button at)
+        {
+            if (!Current || _total == 0) return;
+            // only folders, by the choice, by folder: in the search, or because nothing else was found
+            bool folders = _query.Extra?.Any(group => group.All(term => term.Kind == NameSearch.TermKind.Folders && !term.Not)) == true || _found != null && _found.Files == 0;
+            var tree = _tree;
+            async void Take(bool move)
             {
-                if (_pageLoad != null || !Pages.IsEnabled) return;
-                var query = _shownQuery.WithoutPathCache();
-                using var pending = _pageLoad = new CancellationTokenSource();
-                using var loading = Loading.Begin(this, move ? Words.Get("Gathering files to move") : Words.Get("Gathering items to rename"));
-                MatchActions.IsEnabled = Pages.IsEnabled = false;
-                try
-                {
-                    int total = _total;
-                    picked = await Task.Run(() =>
-                    {
-                        bool folders = all.Value == NameSearch.Kind.Folders;
-                        if (displayed.Count == total)
-                            return displayed.Where(n => t.IsDir(n) == folders).ToList();
-                        var hits = NameSearch.FindIn(t, options.Within?.Value, query, all.Value, int.MaxValue,
-                            out _, pending.Token, options.Order, options.Descending);
-                        ResultPager.KeepFirst(displayed.Where(n => t.IsDir(n) == folders).ToList(), hits);
-                        return hits;
-                    }, pending.Token);
-                    if (pending.IsCancellationRequested || !IsVisible) return;
-                }
-                catch (OperationCanceledException) { return; }
-                catch (TimeoutException ex) { _main.Toast(ex.Message); return; }
-                finally
-                {
-                    _pageLoad = null;
-                    if (!pending.IsCancellationRequested) MatchActions.IsEnabled = Pages.IsEnabled = true;
-                }
+                if (await AllAsync(move ? Words.Get("Gathering files to move") : Words.Get("Gathering items to rename")) is List<int> all && tree == _tree)
+                    Send(all.FindAll(node => tree.IsDir(node) == folders), move);
             }
-            if (t != AppState.I.Tree || t != _shownTree || version != t.Version || displayed != _hits) return;
-            if (picked.Count == 0) { _main.Toast(Words.Get("No matching files to open.")); return; }
-            Used(options.Asked);
-            if (move) _main.MoveFiles(t, picked);
-            else _main.RenameFiles(t, picked);
+            ListSelection.ResultMenu(at, () => Take(false), folders ? null : () => Take(true), SaveAll);
         }
 
-        void CopyPath_Click(object sender, RoutedEventArgs e)
+        internal void SaveAll()
         {
-            var t = _shownTree;
-            var picked = PickedNodes();
-            if (t == null || t != AppState.I.Tree || picked.Count == 0) return;
-            Used();
-            Actions.CopyPath(string.Join(Environment.NewLine, picked.Select(t.GetPath)));
+            if (Current && _total > 0) _ = ExploreView.SaveMatches(_main, _tree, _total, AllMatches());
         }
 
-        /// <summary>To the Recycle Bin, or for good: the button offers both (Del and Shift+Del do the same).  What is
-        /// gone is searched for again, so it leaves the list.</summary>
-        void Delete_Click(object sender, RoutedEventArgs e)
+        /// <summary>All that was found once it is in order; null when the wait was given up or something else was asked meanwhile.</summary>
+        async Task<List<int>> AllAsync(string doing)
         {
-            var picked = PickedNodes();
-            if (picked.Count == 0) return;
-            Used();
-            var displayedTree = _shownTree;
-            Actions.DeleteMenu(DeleteBtn, picked.Count, () => Actions.Recycle(_main, displayedTree, picked, Run), () => Actions.DeletePermanently(_main, displayedTree, picked, Run), () => _main.ReviewDeletion(displayedTree, picked));
+            var shown = _rows;
+            var gathering = _gathering;
+            using var stop = new CancellationTokenSource();
+            await Task.WhenAny(gathering, Task.Delay(200));
+            using (gathering.IsCompleted ? null : _main.ShowBusy("explore", doing, stop.Cancel, Words.Get("Stop"), minimize: false))
+                await Task.WhenAny(gathering, Task.Delay(Timeout.Infinite, stop.Token));
+            return !stop.IsCancellationRequested && shown == _rows && Current && _hits.Count == _total ? _hits : null;
         }
 
 #if TESTS
-        /// <summary>Screenshots: --view search --action "*.mp4" searches at once (/\.mp4$/ as a regular expression).</summary>
-        public void PrepareForRender(string action)
+        /// <summary>What is in the box, searched for before this returns.</summary>
+        internal void SearchNow()
         {
-            if (string.IsNullOrEmpty(action)) return;
-            Query.Text = action;
-            _typing.Stop();
+            Stop();
             var t = AppState.I.Tree;
-            var q = Asking;
-            var options = new SearchOptions(this);
+            var q = _box.ReadQuery();
+            var asking = new Asking(this);
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            _cts?.Cancel();
-            _cts = null;
-            _pageLoad?.Cancel();
-            var hits = NameSearch.FindIn(t, _within?.Value, q, Kind, _pageSize, out int total, CancellationToken.None, Order, _sort.Descending);
-            Show(t, hits, total, clock.ElapsedMilliseconds, q, null, options);
-            // as typed, not selected (opening the page selects the text, for a new search)
-            Dispatcher.BeginInvoke(new Action(() => Query.Select(Query.Text.Length, 0)), DispatcherPriority.Background);
+            var hits = NameSearch.FindIn(t, _within?.Value, q, NameSearch.Kind.All, FirstFew, out int total, CancellationToken.None, asking.Order, asking.Descending);
+            Show(t, hits, total, clock.Elapsed, q, null, asking);
+            if (total > 0) _gathering = Gather();
         }
 #endif
     }
-#if TESTS
-    public partial class SearchView : IRenderPrep { }
-#endif
 }

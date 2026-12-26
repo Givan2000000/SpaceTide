@@ -49,7 +49,8 @@ namespace Spacetide.Core.Programs
             !(tree.IsSet && tree.Parent[Node] == tree.Root) ? tree.Parent[Node] : Node;
         public bool UninstallInLauncher;      // no uninstaller to start: Uninstall opens the launcher, where it is done
         public bool NoRemove;                 // Windows marks it as not removable ("NoRemove"), as Microsoft Edge is
-        public bool IsGame;                   // installed by a game store or launcher (see InstalledApps.LooksLikeGame)
+        public string Store = "";             // the game store or launcher that installed it (see InstalledApps.StoreOf)
+        public bool IsGame => Store.Length > 0;
 
         /// <summary>The same app in a list read again later: its registry entry; a Store app's package family (a new
         /// version is the same app); a launcher's game by its folder.</summary>
@@ -68,18 +69,34 @@ namespace Spacetide.Core.Programs
         public bool CanUninstall => !NoRemove && (IsStore ? PackageFullName.Length > 0 : UninstallString.Length > 0 || (!UninstallInLauncher && ProductCode.Length > 0));
 
         /// <summary>Why there is no Uninstall, for its tooltip.</summary>
-        public string WhyNotUninstall =>
-            NoRemove ? "Windows does not allow removing " + Name + " (its own Settings page grays this out too)." :
-            UninstallInLauncher ? "SpaceTide could not find " + Launcher + " to uninstall this game." :
-            "This app does not register an uninstaller.";
+        public string WhyNotUninstall => WhyNotUninstallIn(null);
+
+        /// <summary>The same, each English sentence passed through <paramref name="say"/> to translate it.</summary>
+        public string WhyNotUninstallIn(Func<string, string> say)
+        {
+            string Say(string english) => say == null ? english : say(english);
+            return NoRemove ? string.Format(Say("Windows does not allow removing {0} (its own Settings page grays this out too)."), Name) :
+                UninstallInLauncher ? string.Format(Say("SpaceTide could not find {0} to uninstall this game."), Launcher) :
+                Say("This app does not register an uninstaller.");
+        }
+
+        /// <summary>The launcher whose uninstaller is started; "" when the app has its own.</summary>
+        public string UninstalledBy => Launcher.Length > 0 ? Launcher : UninstallString.IndexOf("://uninstall/", StringComparison.OrdinalIgnoreCase) >= 0 ? Store : "";
 
         /// <summary>What the Uninstall button does, for its confirmation.</summary>
-        public string HowUninstalled =>
-            IsStore ? "This removes the Microsoft Store app for your account, along with the data it keeps for you (its settings and anything saved inside the app). Files you saved to your own folders stay." :
-            UninstallInLauncher && Launcher == "Battle.net" ? "In Battle.net, check that " + Name + " is selected. Open the gear menu beside Play and choose Uninstall." :
-            UninstallInLauncher ? "In the Epic Games Launcher Library, open the ... menu beside " + Name + " and choose Uninstall." :
-            Launcher.Length > 0 ? "This starts " + Launcher + "'s uninstaller for " + Name + "." :
-            "This starts the app's own uninstaller" + (Publisher.Length > 0 ? " from " + Publisher : "") + ".";
+        public string HowUninstalled => HowUninstalledIn(null);
+
+        /// <summary>The same, each English sentence passed through <paramref name="say"/> to translate it.</summary>
+        public string HowUninstalledIn(Func<string, string> say)
+        {
+            string Say(string english) => say == null ? english : say(english);
+            return IsStore ? Say("This removes the Microsoft Store app for your account, along with the data it keeps for you (its settings and anything saved inside the app). Files you saved to your own folders stay.") :
+                UninstallInLauncher && Launcher == "Battle.net" ? string.Format(Say("In Battle.net, check that {0} is selected. Open the gear menu beside Play and choose Uninstall."), Name) :
+                UninstallInLauncher ? string.Format(Say("In the Epic Games Launcher Library, open the ... menu beside {0} and choose Uninstall."), Name) :
+                UninstalledBy.Length > 0 ? string.Format(Say("This starts {0}'s uninstaller for {1}."), UninstalledBy, Name) :
+                Publisher.Length > 0 ? string.Format(Say("This starts the app's own uninstaller from {0}."), Publisher) :
+                Say("This starts the app's own uninstaller.");
+        }
         public override string ToString() => Name;
     }
 
@@ -132,7 +149,7 @@ namespace Spacetide.Core.Programs
             if (OsVersion.IsWindows8OrNewer) ReadStorePackages(list);
             ReadLauncherGames(list);
             LocateOnDisk(list);
-            foreach (var app in list) app.IsGame = LooksLikeGame(app);
+            foreach (var app in list) app.Store = StoreOf(app);
             list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
             return new InstalledApps(list);
         }
@@ -270,7 +287,7 @@ namespace Spacetide.Core.Programs
             path = path.Trim();
             if (path.IndexOf(':') != 1) return ""; // only absolute local paths
             string lower = path.ToLowerInvariant();
-            if (lower.Contains("\\windows\\system32\\") || lower.Contains("\\windows\\syswow64\\") || lower.EndsWith("msiexec.exe") || lower.Contains("\\installer\\"))
+            if (lower.Contains("\\windows\\system32\\") || lower.Contains("\\windows\\syswow64\\") || lower.EndsWith("msiexec.exe", StringComparison.Ordinal) || lower.Contains("\\installer\\"))
                 return "";
             return path;
         }
@@ -415,7 +432,7 @@ namespace Spacetide.Core.Programs
 
         /// <summary>A folder that can be an app's own: not a shared one (Program Files, Common Files, ...) and, except
         /// for Store apps, not inside the Windows folder.</summary>
-        static bool Usable(InstalledApp app, string folder) =>
+        internal static bool Usable(InstalledApp app, string folder) =>
             folder != null && folder.Length >= 4 && !IsGenericFolder(folder) &&
             (app.IsStore || WindowsFolder.Length == 0 || !folder.StartsWith(WindowsFolder + "\\", StringComparison.OrdinalIgnoreCase));
 
@@ -446,7 +463,8 @@ namespace Spacetide.Core.Programs
 
         static string StripVersion(string name)
         {
-            const System.Text.RegularExpressions.RegexOptions I = System.Text.RegularExpressions.RegexOptions.IgnoreCase;
+            const System.Text.RegularExpressions.RegexOptions I = System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant;
             string n = System.Text.RegularExpressions.Regex.Replace(name, @"[\(\[].*?[\)\]]", " ");
             n = System.Text.RegularExpressions.Regex.Replace(n, @"\bv?\d+(\.\d+)+.*$", " ", I);
             n = System.Text.RegularExpressions.Regex.Replace(n, @"\b(version|release|x64|x86|64-bit|32-bit|amd64)\b.*$", " ", I);
@@ -487,12 +505,13 @@ namespace Spacetide.Core.Programs
                 // ...and the folder's own name is enough when it is long enough not to be a "bin" or "data"
                 else if (inner && c.Leaf.Length >= 8 && (c.Leaf == an || c.Leaf == product)) score = 4;
                 // "Epson Event Manager" in "Epson Software\Event Manager": the name is the vendor's folder plus this one
-                else if (inner && c.Leaf.Length >= 6 && product.Length > c.Leaf.Length + 3 && product.EndsWith(c.Leaf) &&
-                         c.Parent.StartsWith(product.Substring(0, product.Length - c.Leaf.Length))) score = 3;
-                else if (key.Length >= 6 && an.StartsWith(key) && key.Length >= an.Length * 0.6) score = 2;
-                else if (pn.Length > 0 && key.StartsWith(pn) && key.Length > pn.Length + 3 && an.StartsWith(key.Substring(pn.Length))) score = 1;
+                else if (inner && c.Leaf.Length >= 6 && product.Length > c.Leaf.Length + 3 && product.EndsWith(c.Leaf, StringComparison.Ordinal) &&
+                         c.Parent.StartsWith(product.Substring(0, product.Length - c.Leaf.Length), StringComparison.Ordinal)) score = 3;
+                else if (key.Length >= 6 && an.StartsWith(key, StringComparison.Ordinal) && key.Length >= an.Length * 0.6) score = 2;
+                else if (pn.Length > 0 && key.StartsWith(pn, StringComparison.Ordinal) && key.Length > pn.Length + 3 &&
+                         an.StartsWith(key.Substring(pn.Length), StringComparison.Ordinal)) score = 1;
                 // "Windows PC Health Check" in "PCHealthCheck": the folder drops the vendor's word in front
-                else if (!inner && c.Leaf.Length >= 8 && product.EndsWith(c.Leaf) && c.Leaf.Length * 2 >= product.Length) score = 1;
+                else if (!inner && c.Leaf.Length >= 8 && product.EndsWith(c.Leaf, StringComparison.Ordinal) && c.Leaf.Length * 2 >= product.Length) score = 1;
                 if (score > bestScore) { bestScore = score; best = c.Value; }
             }
             return bestScore > 0;
@@ -692,12 +711,14 @@ namespace Spacetide.Core.Programs
 
         // ------------------------------------------------------------------ uninstalling
 
-        /// <summary>Starts the app's own uninstaller (it shows its own UI / UAC prompt).  Returns an error message or null.</summary>
-        public static string Uninstall(InstalledApp app)
+        /// <summary>Starts the app's own uninstaller (it shows its own UI / UAC prompt).  Returns an error message or null,
+        /// each English sentence passed through <paramref name="say"/> to translate it.</summary>
+        public static string Uninstall(InstalledApp app, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
             try
             {
-                if (!app.CanUninstall) return app.WhyNotUninstall;
+                if (!app.CanUninstall) return app.WhyNotUninstallIn(say);
                 if (app.IsStore)
                 {
                     // Visible window so progress and any error from Windows are shown to the user.
@@ -713,17 +734,17 @@ namespace Spacetide.Core.Programs
                     return null;
                 }
                 string s = app.UninstallInLauncher ? app.UninstallString : Environment.ExpandEnvironmentVariables(app.UninstallString);
-                if (s.Length == 0) return "This app does not register an uninstaller. Use Windows Settings > Apps instead.";
+                if (s.Length == 0) return Say("This app does not register an uninstaller. Use Windows Settings > Apps instead.");
                 Process.Start(UninstallCommand(s));
                 return null;
             }
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                return "The uninstaller was canceled.";
+                return Say("The uninstaller was canceled.");
             }
             catch (Exception ex)
             {
-                return "Could not start the uninstaller: " + ex.Message;
+                return string.Format(Say("Could not start the uninstaller: {0}"), ex.Message);
             }
         }
 
@@ -751,7 +772,8 @@ namespace Spacetide.Core.Programs
                 return new ProcessStartInfo(s) { UseShellExecute = true };
             SplitCommand(s, out string exe, out string args);
             if (exe.EndsWith("msiexec.exe", StringComparison.OrdinalIgnoreCase))
-                args = System.Text.RegularExpressions.Regex.Replace(args, @"(^|\s)/I(\s*\{)", "$1/X$2", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                args = System.Text.RegularExpressions.Regex.Replace(args, @"(^|\s)/I(\s*\{)", "$1/X$2",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
             // "MsiExec.exe /X{...}" names one of Windows' own programs: by its full path, see ShellOps.SystemProgram
             return new ProcessStartInfo(ShellOps.OwnProgram(exe), args) { UseShellExecute = true };
         }

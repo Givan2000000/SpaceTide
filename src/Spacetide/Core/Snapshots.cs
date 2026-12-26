@@ -102,10 +102,9 @@ namespace Spacetide.Core
             public override string ToString() => Taken.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture);
         }
 
+#if TESTS   // the developer copy only: tests make scans up, and read whole ones
         public sealed class Entry
         {
-            // One-based position in a loaded snapshot, used as a lookup hint during comparison.
-            internal int LoadSlot;
             public long Alloc, Size;
             public int Files;
         }
@@ -113,10 +112,9 @@ namespace Spacetide.Core
         public sealed class Data
         {
             public Info Info;
-            public readonly Dictionary<string, Entry> ByPath;
-            public Data() : this(0) { }
-            internal Data(int capacity) { ByPath = new Dictionary<string, Entry>(capacity, StringComparer.OrdinalIgnoreCase); }
+            public readonly Dictionary<string, Entry> ByPath = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         }
+#endif
 
         public sealed class Change
         {
@@ -151,7 +149,12 @@ namespace Spacetide.Core
         /// </summary>
         const string SetTop = "";
 
-        internal static string DirFor(string rootPath) => Path.Combine(SnapRoot, KeyFor(rootPath));
+        internal static string DirFor(string rootPath)
+        {
+            string key = KeyFor(rootPath), dir = Path.Combine(SnapRoot, key);
+            // a path too long to be a folder's name has a short one (where Windows allowed the long one, it stays)
+            return ScanSet.TooLong(key) && !Directory.Exists(dir) ? Path.Combine(SnapRoot, ScanSet.ShortKey(rootPath)) : dir;
+        }
 
         static bool SameRoot(string a, string b)
         {
@@ -185,8 +188,17 @@ namespace Spacetide.Core
         /// <summary>Records the scan (as a delta against the previous scan of the same root when that is clearly smaller).</summary>
         public static string Save(FileTree t) => Save(t, t.ScannedAt, true);
 
+        // Each saved header describes the same captured rows, even if a file is removed
+        // from the live tree while an earlier part is being written.
+        static string SaveCaptured(string path, DateTime taken, long used, State state) =>
+            SaveState(path, taken, used, state.Alloc[0], state.Files[0], state);
+
         internal static string SavePart(FileTree tree, int node, string path, DateTime taken) =>
-            SaveState(path, taken, tree.VolumeTotalBytes - tree.VolumeFreeBytes, tree.Alloc[node], tree.Files[node], FromTree(tree, node));
+            SaveCaptured(path, taken, tree.VolumeTotalBytes - tree.VolumeFreeBytes, FromTree(tree, node));
+
+#if TESTS
+        [ThreadStatic] internal static Action PartWrittenForTest;
+#endif
 
         internal static string Save(FileTree t, DateTime taken, bool includeParts)
         {
@@ -196,25 +208,84 @@ namespace Spacetide.Core
             t = t.FullIndex;
             if (!t.IsSet)
                 return SavePart(t, t.Root, t.RootPath, taken);
-            // A set: every folder in it goes on with its own history too - it is the same content as a scan of just
-            // that folder - and the set has a history of its own, for exactly these folders.
-            int s0 = t.ChildStart[t.Root], c0 = t.ChildCount[t.Root];
-            for (int k = 0; includeParts && k < c0; k++)
+            if (!includeParts)
+                return t.MissingParts.Length > 0 ? null : SaveCaptured(t.Target, taken, 0, FromTree(t, t.Root));
+
+            // Capture the set and its individual locations before doing any disk I/O.
+            // A concurrent edit can invalidate a walk, but cannot split a saved point in time.
+            var locations = new List<(string Path, long Used, State Rows)>(t.ChildCount[t.Root]);
+            State combined;
+            int version;
+            do
             {
-                int part = t.ChildList[s0 + k];
-                if (t.Has(part, NodeFlags.Deleted)) continue;
-                string path = t.GetName(part);
-                long used = 0;
-                if (t.PartUsedBytes == null || !t.PartUsedBytes.TryGetValue(path, out used))
+                version = Volatile.Read(ref t.Version);
+                locations.Clear();
+                int s0 = t.ChildStart[t.Root], c0 = t.ChildCount[t.Root];
+                var parts = t.MissingParts.Length == 0 ? new List<State>(c0) : null;
+                for (int k = 0; k < c0; k++)
                 {
-                    try { used = path.TrimEnd('\\').Length == 2 ? VolumeInfo.ForPath(path).UsedBytes : 0; } catch { used = 0; }
+                    int part = t.ChildList[s0 + k];
+                    if (t.Has(part, NodeFlags.Deleted)) continue;
+                    string path = t.GetName(part);
+                    long used = 0;
+                    if (t.PartUsedBytes == null || !t.PartUsedBytes.TryGetValue(path, out used))
+                    {
+                        try { used = path.TrimEnd('\\').Length == 2 ? VolumeInfo.ForPath(path).UsedBytes : 0; } catch { used = 0; }
+                    }
+                    var state = FromTree(t, part);
+                    locations.Add((path, used, state));
+                    if (t.Has(part, NodeFlags.Virtual) || state.Paths[0] != path.TrimEnd('\\')) parts = null;
+                    parts?.Add(state);
                 }
-                SaveState(path, taken, used, t.Alloc[part], t.Files[part], FromTree(t, part));
+                // A missing drive must not appear to have been emptied.
+                combined = parts?.Count == c0 ? JoinParts(t, parts) : null;
+                if (combined == null && t.MissingParts.Length == 0) combined = FromTree(t, t.Root);
+            } while (version != Volatile.Read(ref t.Version));
+
+            foreach (var location in locations)
+            {
+                SaveCaptured(location.Path, taken, location.Used, location.Rows);
+#if TESTS
+                PartWrittenForTest?.Invoke();
+#endif
             }
-            // With a folder missing (a drive that was not connected) the total would look as if it had been emptied:
-            // such a scan is not a point of the set's history.
-            if (t.MissingParts.Length > 0) return null;
-            return SaveState(t.Target, taken, 0, t.Alloc[t.Root], t.Files[t.Root], FromTree(t, t.Root));
+            return combined == null ? null : SaveCaptured(t.Target, taken, 0, combined);
+        }
+
+        // Each saved part already contains its sorted paths, totals and additive hash. Put
+        // those runs together without a second walk and sort of the entire set. If the paths
+        // interleave (e.g. two folders with a common prefix), use the general walk instead.
+        static State JoinParts(FileTree tree, List<State> parts)
+        {
+            parts.Sort((a, b) => string.CompareOrdinal(a.Paths[0], b.Paths[0]));
+            int n = 1;
+            string last = SetTop;
+            foreach (var part in parts)
+            {
+                if (string.CompareOrdinal(last, part.Paths[0]) >= 0) return null;
+                last = part.Paths[part.Count - 1];
+                n += part.Count;
+            }
+            var paths = new string[n];
+            var alloc = new long[n];
+            var size = new long[n];
+            var files = new int[n];
+            paths[0] = SetTop;
+            alloc[0] = tree.Alloc[tree.Root];
+            size[0] = tree.Size[tree.Root];
+            files[0] = tree.Files[tree.Root];
+            ulong hash = EntryHash(SetTop, alloc[0], size[0], files[0]);
+            int offset = 1;
+            foreach (var part in parts)
+            {
+                part.Paths.CopyTo(paths, offset);
+                part.Alloc.CopyTo(alloc, offset);
+                part.Size.CopyTo(size, offset);
+                part.Files.CopyTo(files, offset);
+                hash = unchecked(hash + part.Hash);
+                offset += part.Count;
+            }
+            return new State(paths, alloc, size, files, hash, true);
         }
 
 #if TESTS   // the developer copy only: tests and screenshots use it
@@ -397,17 +468,22 @@ namespace Spacetide.Core
             return c;
         }
 
+        static void WriteContents(Stream fs, Info h, byte[] body)
+        {
+            byte[] head = HeaderBytes(h);
+            fs.Write(MagicV2, 0, MagicV2.Length);
+            fs.Write(BitConverter.GetBytes(head.Length), 0, 4);
+            fs.Write(head, 0, head.Length);
+            fs.Write(body, 0, body.Length);
+        }
+
         static void WriteSnap(string dir, Info h, byte[] body)
         {
             string file = Path.Combine(dir, h.Name);
             string tmp = file + ".tmp";
-            byte[] head = HeaderBytes(h);
             using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 4096))
             {
-                fs.Write(MagicV2, 0, MagicV2.Length);
-                fs.Write(BitConverter.GetBytes(head.Length), 0, 4);
-                fs.Write(head, 0, head.Length);
-                fs.Write(body, 0, body.Length);
+                WriteContents(fs, h, body);
                 fs.Flush(true); // on disk before it replaces anything
             }
             ReplaceWith(tmp, file);
@@ -464,12 +540,19 @@ namespace Spacetide.Core
                 if (MoveFileExW(tmp, file, 1 /* REPLACE_EXISTING */ | 8 /* WRITE_THROUGH */)) return;
                 int err = Marshal.GetLastWin32Error();
                 // access denied / sharing violation / lock violation: a reader without delete sharing or a virus scanner
-                if (attempt >= 20 || (err != 5 && err != 32 && err != 33))
+                // (a file that is read-only stays so: waiting for it would only hold the window up)
+                if (attempt >= 20 || (err != 5 && err != 32 && err != 33) || (err == 5 && ReadOnly()))
                 {
                     try { File.Delete(tmp); } catch { }
-                    throw new IOException("Could not write " + Path.GetFileName(file) + ": " + new Win32Exception(err).Message);
+                    var reason = new Win32Exception(err);
+                    throw new IOException("Could not write " + Path.GetFileName(file) + ": " + reason.Message, reason);
                 }
                 Thread.Sleep(50);
+            }
+            bool ReadOnly()
+            {
+                try { return (File.GetAttributes(file) & FileAttributes.ReadOnly) != 0; }
+                catch { return false; }
             }
         }
 

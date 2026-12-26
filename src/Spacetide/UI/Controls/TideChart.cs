@@ -10,12 +10,15 @@ using Spacetide.Core;
 
 namespace Spacetide.UI.Controls
 {
+    /// <summary>How the size over time is drawn: folders on top of each other, one line, or what each scan added and took away.</summary>
+    public enum TideShape { Layers, Line, Changes }
+
     /// <summary>
-    /// The tide chart on the Growth page: every recorded scan as a point on a line of how much space was used, with
-    /// the water under the line. Click a marker to select that endpoint, then a point to move it. Shift+click
-    /// picks the ending scan directly. Either marker can also be dragged.
+    /// The size over time on the page Changes: every recorded scan is a point, and what lies between the two that are compared
+    /// is lit.  A click on a point moves the end that is active there (with Shift, the second one); both ends can be dragged,
+    /// and so can the lit part, which moves both.  The wheel zooms, a click on a layer picks its folder.
     ///
-    /// It draws in one pass (no child elements), so thousands of scans cost a polyline and a few labels.
+    /// What stands still is drawn once and kept; the pointer only draws its own mark and card over it.
     /// </summary>
     public sealed partial class TideChart : FrameworkElement
     {
@@ -27,39 +30,62 @@ namespace Spacetide.UI.Controls
             public object Tag;
         }
 
+        /// <summary>A folder, with its size at every point.</summary>
+        internal sealed class Layer
+        {
+            internal string Name, Path;
+            internal int Node;
+            internal Color Color;
+            internal long[] Sizes;
+        }
+
+        /// <summary>A large change that is worth a word on the chart.</summary>
+        internal sealed class Jump
+        {
+            internal int Point;
+            internal string Name;
+            internal long Change;
+            internal Layer Within;      // whose color it has
+        }
+
         List<Pt> _all = new List<Pt>();
+        Layer[] _layers = Array.Empty<Layer>();         // from the bottom up
+        Jump[] _jumps = Array.Empty<Jump>();
+        TideShape _shape;
         readonly List<int> _shown = new List<int>();   // indices into _all inside the visible time range
         readonly List<Point> _xy = new List<Point>();  // screen position of each shown point
+        double[][] _edges = Array.Empty<double[]>();    // the lower edge of each layer at each shown point, and the upper one of the last
         internal static readonly TimeSpan DaySpan = TimeSpan.FromDays(1);
         TimeSpan? _span;                                // null = everything
-        int _hover = -1;                                // index into _all
-        Point _mouse;
+        (int First, int Last)? _zoom;                   // the wheel's own range, of points
         Rect _plot;
-        DrawingGroup _dayTicks;
-        (Rect Plot, Brush Ink, CultureInfo Culture, double Dpi) _dayTickStyle;
+        DrawingGroup _still;
+        (Size Size, Brush Ink, CultureInfo Culture, double Dpi) _stillFor;
         Rect _fromLabel, _toLabel;
         bool _activeTo, _sweep;
+        Geometry _line;
         TranslateTransform _crest;
-        bool _dragTo;
-        Point _pressOrigin;
-        int _pressedPoint = -1;
-        int _dragPreview = -1;
 
         /// <summary>Index (into the points) of the scan compared from; -1 = none.</summary>
         public int From { get; private set; } = -1;
         /// <summary>Index of the scan compared to, initially the scan on screen.</summary>
         public int To { get; private set; } = -1;
-        public string ValueName { get; set; } = "Used";
 
         /// <summary>A point was picked: (index, true when it became the "to" end).</summary>
         public event Action<int, bool> PointPicked;
         public event Action<bool> EndpointSelected;
+        /// <summary>The lit part was dragged: both ends.</summary>
+        internal event Action<int, int> RangePicked;
+        internal event Action<Layer> LayerPicked;
+        internal event Action<int> PointMenu;
+        /// <summary>The wheel changed what is in sight, so it is none of the spans any more.</summary>
+        internal event Action Zoomed;
 
         public TideChart()
         {
             Cursor = Cursors.Arrow;
-            MinHeight = 150;
             ClipToBounds = true;
+            FlowDirection = FlowDirection.LeftToRight;
             IsVisibleChanged += (s, e) =>
             {
                 _sweep = IsVisible;
@@ -70,18 +96,58 @@ namespace Spacetide.UI.Controls
 
         public IReadOnlyList<Pt> Points => _all;
 
-        public void SetPoints(List<Pt> pts, int from, int to)
+        internal TideShape Shape
+        {
+            get => _shape;
+            set
+            {
+                _shape = value;
+                Changed();
+            }
+        }
+
+        /// <summary>Everything that stands still is drawn again.</summary>
+        internal void Changed()
+        {
+            _still = null;
+            InvalidateVisual();
+        }
+
+        /// <summary>Whatever was begun with the mouse or shown for it is over: the points move.</summary>
+        void Reset()
         {
             if (IsMouseCaptured) ReleaseMouseCapture();
-            _pressedPoint = -1;
-            _sweep = true;
-            _all = pts ?? new List<Pt>();
-            From = from;
-            To = to;
-            _hover = -1;
+            _pressedPoint = _hover = -1;
             _shown.Clear();
             _xy.Clear();
-            InvalidateVisual();
+            _sweep = true;
+            Changed();
+        }
+
+        public void SetPoints(List<Pt> pts, int from, int to)
+        {
+            _all = pts ?? new List<Pt>();
+            _layers = Array.Empty<Layer>();
+            _jumps = Array.Empty<Jump>();
+            _zoom = null;
+            From = from;
+            To = to;
+            Reset();
+        }
+
+        internal void SetLayers(Layer[] layers, Jump[] jumps)
+        {
+            (_layers, _jumps) = (layers, jumps);
+            Changed();
+        }
+
+        internal Layer Picked { get; private set; }
+
+        /// <summary>The layer of the folder the page looks at: the others step back.</summary>
+        internal void Pick(Layer layer)
+        {
+            Picked = layer;
+            Changed();
         }
 
         public void SetSelection(int from, int to)
@@ -89,14 +155,14 @@ namespace Spacetide.UI.Controls
             if (IsMouseCaptured) ReleaseMouseCapture();
             From = from;
             To = to;
-            InvalidateVisual();
+            Changed();
         }
 
         public void SetActiveEndpoint(bool to)
         {
             if (_activeTo == to) return;
             _activeTo = to;
-            InvalidateVisual();
+            Changed();
         }
 
         internal bool CanPick(int index, bool to) => index >= 0 && index < _all.Count && From >= 0 &&
@@ -111,150 +177,196 @@ namespace Spacetide.UI.Controls
         /// <summary>Day shows a calendar date, longer spans look back from the current scan, and null shows all scans.</summary>
         public void SetSpan(TimeSpan? span)
         {
-            if (IsMouseCaptured) ReleaseMouseCapture();
-            _pressedPoint = -1;
-            _hover = -1;
-            _shown.Clear();
-            _xy.Clear();
-            _sweep = true;
+            _zoom = null;
             _span = span;
-            InvalidateVisual();
+            Reset();
         }
 
-        internal DateTime? VisibleDay => _span == DaySpan && _all.Count > 0 ? _all[_all.Count - 1].Time.Date : (DateTime?)null;
+        internal DateTime? VisibleDay => _zoom == null && _span == DaySpan && _all.Count > 0 ? _all[_all.Count - 1].Time.Date : (DateTime?)null;
 
         DateTime VisibleStart => VisibleDay ?? (_span.HasValue ? _all[_all.Count - 1].Time - _span.Value : DateTime.MinValue);
 
-        internal bool IsPointVisible(int index) => index >= 0 && index < _all.Count && _all[index].Time >= VisibleStart;
+        (int First, int Last) VisibleRange()
+        {
+            if (_zoom != null) return _zoom.Value;
+            int first = 0, last = _all.Count - 1;
+            if (_span.HasValue)
+            {
+                var start = VisibleStart;
+                while (first < last)
+                {
+                    int middle = (first + last) / 2;
+                    if (_all[middle].Time < start) first = middle + 1;
+                    else last = middle;
+                }
+            }
+            return (first, _all.Count - 1);
+        }
+
+        internal bool IsPointVisible(int index)
+        {
+            if (index < 0 || index >= _all.Count) return false;
+            return _zoom != null ? index >= _zoom.Value.First && index <= _zoom.Value.Last : _all[index].Time >= VisibleStart;
+        }
 
         protected override Size MeasureOverride(Size available) =>
-            new Size(double.IsInfinity(available.Width) ? 600 : available.Width, double.IsInfinity(available.Height) ? 200 : Math.Min(available.Height, 220));
+            new Size(double.IsInfinity(available.Width) ? 600 : available.Width, double.IsInfinity(available.Height) ? 200 : available.Height);
 
         // ------------------------------------------------------------------ drawing
 
-        static readonly Typeface Face = new Typeface("Segoe UI");
-        static readonly Typeface Semi = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         FormattedText Txt(string s, double size, Brush b, bool semi = false) =>
-            new FormattedText(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, semi ? Semi : Face, size, b, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            Reading.Drawn(s, semi ? Reading.Strong : Reading.Plain, size, b, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
         protected override void OnRender(DrawingContext dc)
         {
             StopSweep();
-            double w = ActualWidth, h = ActualHeight;
-            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h)); // takes the mouse everywhere
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize)); // takes the mouse everywhere
+            if (_all.Count == 0 || ActualWidth < 80 || ActualHeight < 60)
+            {
+                _shown.Clear();
+                _xy.Clear();
+                _fromLabel = _toLabel = Rect.Empty;
+                return;
+            }
+            var style = (RenderSize, Theme.Muted, CultureInfo.CurrentCulture, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            if (_still == null || style != _stillFor)
+            {
+                _still = new DrawingGroup();
+                using (var still = _still.Open()) DrawStill(still);
+                _still.Freeze();
+                _stillFor = style;
+            }
+            dc.DrawDrawing(_still);
+            DrawSweep(dc);
+            if (_hover >= 0 && _drag == Drag.None) DrawHover(dc);
+        }
+
+        void DrawStill(DrawingContext dc)
+        {
             _shown.Clear();
             _xy.Clear();
+            _edges = Array.Empty<double[]>();
+            _line = null;
             _fromLabel = _toLabel = Rect.Empty;
-            if (_all.Count == 0 || w < 80 || h < 60) return;
-
             DateTime? day = VisibleDay;
-            DateTime start = VisibleStart;
-            int firstScan = 0, lastScan = _all.Count - 1;
-            if (_span.HasValue)
-            {
-                while (firstScan < lastScan)
-                {
-                    int middle = (firstScan + lastScan) / 2;
-                    if (_all[middle].Time < start) firstScan = middle + 1;
-                    else lastScan = middle;
-                }
-            }
-            for (int i = firstScan; i < _all.Count; i++) _shown.Add(i);
-            DateTime t0 = day ?? (firstScan > 0 ? start : _all[0].Time);
-            DateTime t1 = day?.AddTicks(TimeSpan.TicksPerDay - 1) ?? _all[_all.Count - 1].Time;
+            var (firstScan, lastScan) = VisibleRange();
+            for (int i = firstScan; i <= lastScan; i++) _shown.Add(i);
+            DateTime t0 = day ?? (_zoom == null && firstScan > 0 ? VisibleStart : _all[firstScan].Time);
+            DateTime t1 = day?.AddTicks(TimeSpan.TicksPerDay - 1) ?? _all[lastScan].Time;
             bool onePoint = !day.HasValue && (t1 - t0).TotalSeconds < 60;
             if (onePoint) t0 = t1.AddMinutes(-30);
 
-            long lo = long.MaxValue, hi = long.MinValue;
-            foreach (int i in _shown)
-            {
-                lo = Math.Min(lo, _all[i].Value);
-                hi = Math.Max(hi, _all[i].Value);
-            }
-            long range = Math.Max(hi - lo, Math.Max(hi / 50, 64L << 20));
-            double vLo = Math.Max(0, lo - range * 0.25), vHi = hi + range * 0.2;
-
-            var axisFt = Txt(Format.Bytes((long)vHi), 11, Theme.Muted);
-            double left = Math.Max(44, axisFt.Width + 12);
-            _plot = new Rect(left, 14, Math.Max(10, w - left - 14), Math.Max(10, h - 14 - 24));
+            var (low, high, step) = Scale();
+            var levels = new List<(double Value, FormattedText Text)>();
+            for (double v = Math.Ceiling(low / step) * step; v <= high; v += step)
+                levels.Add((v, Txt(v == 0 ? "0" : _shape == TideShape.Changes ? Format.SignedBytes((long)v) : Format.Bytes((long)v), 11, Theme.Muted)));
+            double left = Math.Max(44, levels.Max(level => level.Text.Width) + 22);
+            double top = ActualHeight < 150 ? 26 : 46;   // for the words of the two ends, and what is said over the line
+            _plot = new Rect(left, top, Math.Max(10, ActualWidth - left - 16), Math.Max(10, ActualHeight - top - 26));
             double seconds = Math.Max(1, (t1 - t0).TotalSeconds);
-            double Y(long v) => _plot.Bottom - _plot.Height * (v - vLo) / Math.Max(1, vHi - vLo);
+            double Y(double v) => _plot.Bottom - _plot.Height * (v - low) / (high - low);
 
-            // grid: three levels with their sizes
             var grid = new Pen(Theme.Line, 1);
-            grid.Freeze();
-            for (int k = 0; k <= 2; k++)
+            foreach (var (value, text) in levels)
             {
-                double v = vLo + (vHi - vLo) * k / 2;
-                double y = Math.Round(_plot.Bottom - _plot.Height * k / 2) + 0.5;
+                double y = Math.Round(Y(value)) + 0.5;
                 dc.DrawLine(grid, new Point(_plot.Left, y), new Point(_plot.Right, y));
-                var ft = Txt(Format.Bytes((long)v), 11, Theme.Muted);
-                dc.DrawText(ft, new Point(_plot.Left - ft.Width - 8, y - ft.Height / 2));
+                dc.Write(text, new Point(_plot.Left - text.Width - 10, y - text.Height / 2));
             }
-            foreach (int i in _shown) _xy.Add(new Point(TimeX(_all[i].Time, t0, seconds), Y(_all[i].Value)));
+            foreach (int i in _shown) _xy.Add(new Point(TimeX(_all[i].Time, t0, seconds), Y(ValueAt(i))));
             // Day uses clock time for both dots and labels, including when scans are close together.
             if (day.HasValue) DrawDayTicks(dc);
             else DrawHistoryTicks(dc, t0, t1, seconds, onePoint);
 
-            if (_xy.Count > 1) DrawLineAndFill(dc);
-
-            // tidemarks: the two scans being compared
-            int from = _dragPreview >= 0 && !_dragTo ? _dragPreview : From;
-            int to = _dragPreview >= 0 && _dragTo ? _dragPreview : To;
+            var (from, to) = Ends;
+            if (_shape == TideShape.Layers && _layers.Length > 0) StackLayers(Y);
+            if (_xy.Count > 1 && _shape != TideShape.Changes) _line = LineOf(_xy, null);
+            if (_shape == TideShape.Changes) DrawBars(dc, Y(0), from, to);
+            else if (from < 0) DrawBody(dc);
+            else
+            {
+                // what is not compared steps back
+                dc.PushOpacity(Quiet);
+                DrawBody(dc);
+                dc.Pop();
+                double lit = Along(from);
+                dc.PushClip(new RectangleGeometry(new Rect(lit, 0, Math.Max(0, Along(to) - lit), ActualHeight)));
+                DrawBody(dc);
+                dc.Pop();
+            }
             if (from >= 0)
             {
-                // two marks close together: their labels go on two lines so they do not run into each other
-                int kf = _shown.IndexOf(from), kt = _shown.IndexOf(to);
-                bool close = kf >= 0 && kt >= 0 && Math.Abs(_xy[kt].X - _xy[kf].X) < 60;
-                // close together, "from" goes on the far side of its own line, so each word is next to its line
-                bool activeTo = IsMouseCaptured ? _dragTo : _activeTo;
-                _fromLabel = Mark(dc, from, "From", close ? 13 : 0, !activeTo, outside: close && _xy[kf].X < _xy[kt].X);
-                _toLabel = Mark(dc, to, "To", 0, activeTo);
+                bool activeTo = _drag == Drag.End ? _dragTo : _activeTo;
+                _fromLabel = Mark(dc, from, Words.Get("From"), !activeTo, Rect.Empty);
+                _toLabel = Mark(dc, to, Words.Get("To"), activeTo, _fromLabel);
             }
-
-            // dots, when there is room for them
-            bool dots = _plot.Width / _xy.Count >= 7;
-            for (int k = 0; k < _xy.Count; k++)
+            if (_shape != TideShape.Changes)
             {
-                int i = _shown[k];
-                bool chosen = i == from || i == to;
-                if (!dots && !chosen && !_all[i].IsNow && i != _hover) continue;
-                double r = chosen || i == _hover ? 5 : _all[i].IsNow ? 4.5 : 3;
-                dc.DrawEllipse(_all[i].IsNow && !chosen ? Theme.Surface : Theme.Accent, new Pen(chosen ? Theme.Text : Theme.Accent, chosen ? 2 : 1.5), _xy[k], r, r);
+                DrawDots(dc, from, to);
+                if (top > 26) DrawJumps(dc);
             }
+        }
 
-            if (_hover >= 0 && _dragPreview < 0) Tip(dc, _hover);
+        long ValueAt(int i) => _shape != TideShape.Changes ? _all[i].Value : i == 0 ? 0 : _all[i].Value - _all[i - 1].Value;
+
+        /// <summary>Where the scale begins and ends, and how far its lines are apart.</summary>
+        (double Low, double High, double Step) Scale()
+        {
+            long lo = long.MaxValue, hi = long.MinValue;
+            foreach (int i in _shown)
+            {
+                lo = Math.Min(lo, ValueAt(i));
+                hi = Math.Max(hi, ValueAt(i));
+            }
+            double low, high;
+            if (_shape == TideShape.Line)
+            {
+                // the line alone uses the whole height, so that small changes show too
+                double range = Math.Max(hi - lo, Math.Max(hi / 50, 64L << 20));
+                (low, high) = (Math.Max(0, lo - range * 0.25), hi + range * 0.2);
+            }
+            else
+            {
+                double most = Math.Max(64L << 20, Math.Max(hi, -(double)lo));
+                (low, high) = (_shape == TideShape.Changes ? Math.Min(0, lo * 1.12) : 0, hi <= 0 ? most * 0.12 : hi * 1.12);
+            }
+            return (low, high, Step((high - low) / 5));
+        }
+
+        static double Step(double least)
+        {
+            double unit = 1;
+            while (least / unit >= 512) unit *= 1024;
+            foreach (int round in new[] { 1, 2, 5, 10, 20, 25, 50, 100, 200, 250 })
+                if (round * unit >= least) return round * unit;
+            return 500 * unit;
         }
 
         double TimeX(DateTime time, DateTime start, double seconds) =>
             _plot.Left + _plot.Width * Math.Max(0, Math.Min(1, (time - start).TotalSeconds / seconds));
 
+        /// <summary>Where a scan stands across the chart; one out of sight, at the edge it lies beyond.</summary>
+        double Along(int index)
+        {
+            int k = index - _shown[0];
+            return k < 0 ? _plot.Left : k >= _xy.Count ? _plot.Right : _xy[k].X;
+        }
+
         void DrawDayTicks(DrawingContext dc)
         {
-            // Hover redraws the chart frequently, but day labels only change with the plot or theme.
-            var style = (_plot, Theme.Muted, CultureInfo.CurrentCulture, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            if (_dayTicks == null || style != _dayTickStyle)
+            FormattedText Hour(TimeSpan time) => Txt(Format.Clock(DateTime.Today + time), 11, Theme.Muted);
+            double room = Math.Max(55, Hour(TimeSpan.FromHours(12)).Width + 14);
+            int labels = _plot.Width >= 8 * room ? 8 : _plot.Width >= 4 * room ? 4 : 2;
+            double taken = double.MinValue;
+            for (int k = 0; k <= labels; k++)
             {
-                _dayTicks = new DrawingGroup();
-                int labels = _plot.Width >= 440 ? 8 : _plot.Width >= 220 ? 4 : 2;
-                double taken = double.MinValue;
-                using (var ticks = _dayTicks.Open())
-                {
-                    for (int k = 0; k <= labels; k++)
-                    {
-                        var time = k == labels ? DaySpan - TimeSpan.FromMinutes(1) : TimeSpan.FromHours(k * (24 / labels));
-                        var ft = Txt(time.ToString(@"hh\:mm", CultureInfo.InvariantCulture), 11, Theme.Muted);
-                        double x = LabelX(_plot.Left + _plot.Width * k / labels, ft.Width);
-                        if (x < taken + 10) continue;
-                        taken = x + ft.Width;
-                        ticks.DrawText(ft, new Point(x, _plot.Bottom + 6));
-                    }
-                }
-                _dayTicks.Freeze();
-                _dayTickStyle = style;
+                var ft = Hour(k == labels ? DaySpan - TimeSpan.FromMinutes(1) : TimeSpan.FromHours(k * (24 / labels)));
+                double x = LabelX(_plot.Left + _plot.Width * k / labels, ft.Width);
+                if (x < taken + 10) continue;
+                taken = x + ft.Width;
+                dc.Write(ft, new Point(x, _plot.Bottom + 7));
             }
-            dc.DrawDrawing(_dayTicks);
         }
 
         double LabelX(double center, double width) => Math.Max(_plot.Left - 4, Math.Min(_plot.Right - width, center - width / 2));
@@ -264,7 +376,7 @@ namespace Spacetide.UI.Controls
             var raw = _xy.Select(p => p.X).ToArray();
             Spread(_xy, _plot.Left, _plot.Right);
             // where a time lies once the scans are spread: along the same stretch as the line it falls on
-            double Along(DateTime t)
+            double AlongTime(DateTime t)
             {
                 double r = TimeX(t, t0, seconds);
                 if (raw.Length < 2 || r <= raw[0]) return _xy.Count > 0 ? Math.Min(r, _xy[0].X) : r;
@@ -275,12 +387,13 @@ namespace Spacetide.UI.Controls
             }
 
             double days = (t1 - t0).TotalDays;
-            string fmt = days < 1.5 ? "HH:mm" : days < 7 ? "ddd HH:mm" : days < 300 ? "MMM d" : "MMM yyyy";
-            int labels = Math.Max(2, Math.Min(6, (int)(_plot.Width / 120)));
+            string Tick(DateTime t) => days < 1.5 ? Format.Clock(t) : days < 7 ? t.ToString("ddd ", CultureInfo.CurrentCulture) + Format.Clock(t)
+                : days < 300 ? Format.MonthDay(t) : Format.Month(t);
+            int labels = Math.Max(2, Math.Min(10, (int)(_plot.Width / 120)));
             if (onePoint)
             {
-                var ft1 = Txt(t1.ToString("MMM d, HH:mm", CultureInfo.CurrentCulture), 11, Theme.Muted);
-                dc.DrawText(ft1, new Point(_plot.Right - ft1.Width, _plot.Bottom + 6));
+                var ft1 = Txt(Format.MonthDay(t1) + ", " + Format.Clock(t1), 11, Theme.Muted);
+                dc.Write(ft1, new Point(_plot.Right - ft1.Width, _plot.Bottom + 7));
                 return;
             }
             string last = null;
@@ -288,63 +401,120 @@ namespace Spacetide.UI.Controls
             for (int k = 0; k <= labels; k++)
             {
                 var t = t0 + TimeSpan.FromSeconds((t1 - t0).TotalSeconds * k / labels);
-                string label = t.ToString(fmt, CultureInfo.CurrentCulture);
+                string label = Tick(t);
                 if (label == last) continue;   // two ticks on the same day say it once
                 var ft = Txt(label, 11, Theme.Muted);
-                double x = LabelX(Along(t), ft.Width);
+                double x = LabelX(AlongTime(t), ft.Width);
                 if (x < taken + 10) continue;     // squeezed together by the spread: the next one says it
                 last = label;
                 taken = x + ft.Width;
-                dc.DrawText(ft, new Point(x, _plot.Bottom + 6));
+                dc.Write(ft, new Point(x, _plot.Bottom + 7));
             }
         }
 
-        void DrawLineAndFill(DrawingContext dc)
+        /// <summary>The edges between the layers.  What none of them holds is the lowest one's own ("Everything else").</summary>
+        void StackLayers(Func<double, double> y)
         {
-            var line = new StreamGeometry();
-            var area = new StreamGeometry();
-            using (var g = line.Open())
-            using (var a = area.Open())
+            _edges = new double[_layers.Length + 1][];
+            for (int j = 0; j <= _layers.Length; j++) _edges[j] = new double[_shown.Count];
+            for (int k = 0; k < _shown.Count; k++)
             {
-                var first = _xy[0];
-                a.BeginFigure(new Point(first.X, _plot.Bottom), true, true);
-                g.BeginFigure(first, false, false);
-                a.LineTo(first, false, false);
-                for (int k = 1; k < _xy.Count; k++)
+                int i = _shown[k];
+                double whole = 0, sum = 0;
+                foreach (var layer in _layers) whole += layer.Sizes[i];
+                double fit = whole > _all[i].Value ? _all[i].Value / whole : 1;   // folders measured otherwise than the drive never stand over it
+                for (int j = 0; j < _layers.Length; j++)
                 {
-                    g.LineTo(_xy[k], true, true);
-                    a.LineTo(_xy[k], false, false);
+                    _edges[j][k] = y(sum);
+                    sum += _layers[j].Sizes[i] * fit;
                 }
-                a.LineTo(new Point(_xy[_xy.Count - 1].X, _plot.Bottom), false, false);
+                _edges[_layers.Length][k] = _xy[k].Y;
             }
-            line.Freeze();
-            area.Freeze();
-            var c = Theme.AccentColor;
-            var water = new LinearGradientBrush(Color.FromArgb(Theme.IsLight ? (byte)70 : (byte)90, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B), 90);
-            water.Freeze();
-            dc.DrawGeometry(water, null, area);
-            var pen = new Pen(Theme.Accent, 2) { LineJoin = PenLineJoin.Round };
-            pen.Freeze();
-            dc.DrawGeometry(null, pen, line);
+        }
 
-            // One passing highlight on the actual observations. The chart itself never
-            // moves. WPF animates only a brush, so long histories need no per-frame work.
-            if (!_sweep || !IsVisible || !Settings.Current.Animations || !SystemParameters.ClientAreaAnimation ||
-                App.Unattended || _xy.Count < 2) return;
+        static Geometry LineOf(List<Point> points, double? bottom)
+        {
+            var shape = new StreamGeometry();
+            using (var g = shape.Open())
+            {
+                g.BeginFigure(bottom == null ? points[0] : new Point(points[0].X, bottom.Value), bottom != null, bottom != null);
+                for (int k = bottom == null ? 1 : 0; k < points.Count; k++) g.LineTo(points[k], bottom == null, true);
+                if (bottom != null) g.LineTo(new Point(points[points.Count - 1].X, bottom.Value), false, false);
+            }
+            shape.Freeze();
+            return shape;
+        }
+
+        Geometry LayerShape(int j)
+        {
+            var shape = new StreamGeometry();
+            using (var g = shape.Open())
+            {
+                g.BeginFigure(new Point(_xy[0].X, _edges[j + 1][0]), true, true);
+                for (int k = 1; k < _xy.Count; k++) g.LineTo(new Point(_xy[k].X, _edges[j + 1][k]), false, false);
+                for (int k = _xy.Count - 1; k >= 0; k--) g.LineTo(new Point(_xy[k].X, _edges[j][k]), false, false);
+            }
+            shape.Freeze();
+            return shape;
+        }
+
+        const double Quiet = 0.36;   // how much is left of what is not compared
+
+        /// <summary>What each scan added or freed: compared are those after the first one, up to the second.</summary>
+        void DrawBars(DrawingContext dc, double zero, int from, int to)
+        {
+            double width = Math.Max(2, Math.Min(16, _plot.Width / Math.Max(1, _xy.Count) * 0.6));
+            for (int k = 0; k < _xy.Count; k++)
+            {
+                double y = _xy[k].Y;
+                if (Math.Abs(y - zero) < 0.5) continue;
+                bool quiet = from >= 0 && (_shown[k] <= from || _shown[k] > to);
+                if (quiet) dc.PushOpacity(Quiet);
+                dc.DrawRectangle(Theme.Live(y < zero ? "DangerText" : "Success"), null, new Rect(_xy[k].X - width / 2, Math.Min(y, zero), width, Math.Max(1.5, Math.Abs(y - zero))));
+                if (quiet) dc.Pop();
+            }
+        }
+
+        /// <summary>The layers, or the water under the line, and the line.</summary>
+        void DrawBody(DrawingContext dc)
+        {
+            if (_line == null) return;
+            if (_edges.Length == 0) dc.DrawGeometry(Fade(Theme.WaterColor, 0.55, 0.06), null, LineOf(_xy, _plot.Bottom));
+            else
+                for (int j = 0; j < _layers.Length; j++)
+                {
+                    bool quiet = Picked != null && Picked != _layers[j];
+                    if (quiet) dc.PushOpacity(0.35);
+                    dc.DrawGeometry(Fade(_layers[j].Color, 0.92, 0.42), null, LayerShape(j));
+                    if (quiet) dc.Pop();
+                }
+            dc.DrawGeometry(null, new Pen(Theme.Text, 2) { LineJoin = PenLineJoin.Round }, _line);
+        }
+
+        static Brush Fade(Color c, double top, double bottom)
+        {
+            var brush = new LinearGradientBrush(Color.FromArgb((byte)(255 * top), c.R, c.G, c.B), Color.FromArgb((byte)(255 * bottom), c.R, c.G, c.B), 90);
+            brush.Freeze();
+            return brush;
+        }
+
+        // One passing highlight on the actual observations. The chart itself never
+        // moves. WPF animates only a brush, so long histories need no per-frame work.
+        void DrawSweep(DrawingContext dc)
+        {
+            if (!_sweep || !IsVisible || _line == null || !Settings.Current.Animations || !SystemParameters.ClientAreaAnimation || App.Unattended) return;
             _sweep = false;
+            var c = Theme.WaterColor;
             var clear = Color.FromArgb(0, c.R, c.G, c.B);
             var crest = new LinearGradientBrush(clear, clear, 0);
-            crest.GradientStops.Add(new GradientStop(Color.FromArgb(110, c.R, c.G, c.B), 0.46));
-            crest.GradientStops.Add(new GradientStop(Theme.IsLight ? Colors.Teal : Colors.White, 0.52));
+            crest.GradientStops.Add(new GradientStop(Color.FromArgb(150, c.R, c.G, c.B), 0.46));
+            crest.GradientStops.Add(new GradientStop(c, 0.52));
             crest.GradientStops.Add(new GradientStop(clear, 0.68));
             _crest = new TranslateTransform();
             crest.RelativeTransform = _crest;
             _crest.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-1, 1, TimeSpan.FromSeconds(2.4))
                 { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
-            dc.PushOpacity(0.16);
-            dc.DrawGeometry(crest, null, area);
-            dc.Pop();
-            dc.DrawGeometry(null, new Pen(crest, 2.5) { LineJoin = PenLineJoin.Round }, line);
+            dc.DrawGeometry(null, new Pen(crest, 3) { LineJoin = PenLineJoin.Round }, _line);
         }
 
         void StopSweep()
@@ -379,196 +549,116 @@ namespace Spacetide.UI.Controls
             for (int k = 0; k < n; k++) xy[k] = new Point(x[k], xy[k].Y);
         }
 
-        Rect Mark(DrawingContext dc, int index, string label, double down, bool active, bool outside = false)
+        void DrawDots(DrawingContext dc, int from, int to)
         {
-            int k = _shown.IndexOf(index);
-            if (k < 0) return Rect.Empty;
-            var p = _xy[k];
-            Brush ink = active ? Theme.Accent : Theme.Text2;
-            var dash = new Pen(ink, 1) { DashStyle = new DashStyle(new double[] { 3, 3 }, 0) };
-            dash.Freeze();
-            dc.DrawLine(dash, new Point(Math.Round(p.X) + 0.5, _plot.Top - 4), new Point(Math.Round(p.X) + 0.5, _plot.Bottom));
-            var ft = Txt(label, 10.5, ink, semi: true);
-            double x = outside ? Math.Max(_plot.Left, p.X - 5 - ft.Width) : Math.Max(_plot.Left, Math.Min(_plot.Right - ft.Width - 8, p.X + 5));
-            var origin = new Point(x, _plot.Top - 6 + down);
-            dc.DrawText(ft, origin);
-            return new Rect(origin, new Size(ft.Width, ft.Height));
+            bool room = _plot.Width / _xy.Count >= 7;
+            for (int k = 0; k < _xy.Count; k++)
+            {
+                int i = _shown[k];
+                bool chosen = i == from || i == to;
+                if (chosen) dc.DrawEllipse(_all[i].IsNow ? Theme.Surface : Theme.Text, new Pen(_all[i].IsNow ? Theme.Text : Theme.Surface, 1.5), _xy[k], 5, 5);
+                else if (room || _all[i].IsNow) dc.DrawEllipse(i > from && i < to || from < 0 ? Theme.Text : Theme.Muted, null, _xy[k], 2.5, 2.5);
+            }
         }
 
-        void Tip(DrawingContext dc, int i)
+        /// <summary>One end of the comparison: its line, a grip on it, and at the top what it is and the size then.</summary>
+        Rect Mark(DrawingContext dc, int index, string word, bool active, Rect taken)
         {
-            var pt = _all[i];
-            string when = pt.Time.ToString("ddd, MMM d yyyy, HH:mm", CultureInfo.CurrentCulture);
-            if (pt.IsNow) when = "Current scan, " + when;
-            string text = when + "   " + ValueName + " " + Format.Bytes(pt.Value);
-            if (i > 0)
-            {
-                long d = pt.Value - _all[i - 1].Value;
-                text += "   " + Format.SignedBytes(d) + " since the scan before";
-            }
-            var ft = Txt(text, 12, Theme.TipText);
-            double bx = Math.Min(Math.Max(6, _mouse.X + 14), Math.Max(6, ActualWidth - ft.Width - 14));
-            double by = Math.Max(4, _mouse.Y - ft.Height - 18);
-            LayoutMetrics.DrawBox(dc, Theme.TipBack, new Rect(bx - 8, by - 5, ft.Width + 16, ft.Height + 10), 6);
-            dc.DrawText(ft, new Point(bx, by));
+            int k = index - _shown[0];
+            if (k < 0 || k >= _xy.Count) return Rect.Empty;
+            double x = Math.Round(_xy[k].X) + 0.5;
+            var name = Txt(word, 11.5, Theme.Live(active ? "OnPick" : "Text"), semi: true);
+            var size = Txt(Format.Bytes(_all[index].Value), 11.5, Theme.Text);
+            const double height = 20;
+            double box = name.Width + 14, whole = box + size.Width + 8;
+            bool after = x - whole < 0;   // no room before the line
+            var label = new Rect(after ? x : x - whole, 2, whole, height);
+            if (!taken.IsEmpty && label.IntersectsWith(taken)) label.Y += height + 2;
+            var face = new Rect(after ? x : x - box, label.Y, box, height);
+            dc.DrawLine(new Pen(Theme.Text, 1), new Point(x, label.Y), new Point(x, _plot.Bottom));
+            if (label.Y > 2) dc.DrawRectangle(Theme.Live("CardBg"), null, label);   // (the line of the other end goes behind it)
+            dc.DrawRectangle(Theme.Live(active ? "SelectionBg" : "Elevated"), new Pen(Theme.Live(active ? "PickEdge" : "BorderBrush"), 1), face);
+            dc.Write(name, new Point(face.X + 7, face.Y + (height - name.Height) / 2));
+            dc.Write(size, new Point(after ? face.Right + 8 : label.X, face.Y + (height - size.Height) / 2));
+            LayoutMetrics.DrawBox(dc, Theme.Text, new Rect(x - 3, _plot.Bottom - Math.Min(_plot.Height * 0.45, 46), 6, Math.Min(_plot.Height * 0.3, 28)), 3, new Pen(Theme.Surface, 1));
+            return label;
         }
 
-        // ------------------------------------------------------------------ mouse
-
-        int Nearest(Point m)
+        /// <summary>A few words over the points where something large came or went, where they have room.</summary>
+        void DrawJumps(DrawingContext dc)
         {
-            const double radius = 14;
-            if (_xy.Count == 0 || !_plot.Contains(m)) return -1;
-            int best = -1;
-            double bestDistance = radius * radius;
-            // The points are laid out in time order. Only inspect points within reach of the pointer.
-            int first = 0, last = _xy.Count;
-            while (first < last)
+            var taken = new List<Rect> { _fromLabel, _toLabel };
+            foreach (var jump in _jumps)
             {
-                int middle = (first + last) / 2;
-                if (_xy[middle].X < m.X - radius) first = middle + 1;
-                else last = middle;
+                int k = jump.Point - _shown[0];
+                if (k < 0 || k >= _xy.Count) continue;
+                var name = Txt(jump.Name, 11.5, Theme.Text);
+                name.MaxTextWidth = 190;
+                name.MaxLineCount = 1;
+                name.Trimming = TextTrimming.CharacterEllipsis;
+                var change = Txt(Format.SignedBytes(jump.Change), 11.5, Theme.Text, semi: true);
+                double nameWidth = Math.Min(190, name.Width), width = 8 + 10 + 7 + nameWidth + 10 + change.Width + 8;
+                var at = _xy[k];
+                var box = new Rect(Math.Max(4, Math.Min(ActualWidth - 4 - width, at.X - width * 0.4)), Math.Max(2, at.Y - 32), width, 20);
+                if (taken.Any(other => !other.IsEmpty && other.IntersectsWith(box))) continue;
+                taken.Add(box);
+                dc.DrawLine(new Pen(Theme.Text2, 1), new Point(at.X, box.Bottom), new Point(at.X, at.Y - 4));
+                LayoutMetrics.DrawBox(dc, Theme.Live("Elevated"), box, 4);
+                dc.DrawRectangle(new SolidColorBrush(jump.Within.Color), null, new Rect(box.X + 8, box.Y + 5, 10, 10));
+                dc.Write(name, new Point(box.X + 25, box.Y + (20 - name.Height) / 2));
+                dc.Write(change, new Point(box.Right - 8 - change.Width, box.Y + (20 - change.Height) / 2));
             }
-            for (int k = first; k < _xy.Count && _xy[k].X <= m.X + radius; k++)
+        }
+
+        /// <summary>The scan nearest to the pointer: when it was, its size, and what grew and shrank since the one before it.</summary>
+        void DrawHover(DrawingContext dc)
+        {
+            int k = _hover - _shown[0];
+            if (k < 0 || k >= _xy.Count) return;
+            var pt = _all[_hover];
+            double x = Math.Round(_xy[k].X) + 0.5;
+            dc.DrawLine(new Pen(Theme.Text2, 1) { DashStyle = new DashStyle(new double[] { 2, 3 }, 0) }, new Point(x, _plot.Top - 8), new Point(x, _plot.Bottom));
+            if (_shape != TideShape.Changes) dc.DrawEllipse(Theme.Text, new Pen(Theme.Surface, 2), _xy[k], 6, 6);
+
+            string when = Format.ShortDay(pt.Time, weekday: true) + ", " + Format.Clock(pt.Time);
+            var lines = new List<(Color? Color, FormattedText Left, FormattedText Right)>
             {
-                double distance = (_xy[k] - m).LengthSquared;
-                if (distance < bestDistance)
+                (null, Txt(pt.IsNow ? string.Format(Words.Get("Current scan, {0}"), when) : when, 12.5, Theme.TipText, semi: true), null),
+                (null, Txt(Format.Bytes(pt.Value), 12, Theme.TipText), _hover == 0 ? null
+                    : Txt(string.Format(Words.Get("{0} since the scan before"), Format.SignedBytes(pt.Value - _all[_hover - 1].Value)), 12, Theme.TipText)),
+            };
+            if (_hover > 0)
+                foreach (var (layer, change) in _layers.Select(layer => (layer, layer.Sizes[_hover] - layer.Sizes[_hover - 1]))
+                             .Where(moved => Math.Abs(moved.Item2) >= 1L << 20).OrderByDescending(moved => Math.Abs(moved.Item2)).Take(4))
                 {
-                    bestDistance = distance;
-                    best = k;
+                    var name = Txt(layer.Name, 12, Theme.TipText);
+                    name.MaxTextWidth = 200;
+                    name.MaxLineCount = 1;
+                    name.Trimming = TextTrimming.CharacterEllipsis;
+                    lines.Add((layer.Color, name, Txt(Format.SignedBytes(change), 12, Theme.IsLight ? Theme.TipText : Theme.Live(change > 0 ? "DangerText" : "Success"))));   // (the card is dark in a light look too)
                 }
-            }
-            return best < 0 ? -1 : _shown[best];
-        }
 
-        int EndpointAt(Point mouse)
-        {
-            if (From < 0 || _xy.Count == 0) return -1;
-            double Distance(int index)
+            const double row = 19, pad = 11;
+            double width = 2 * pad + lines.Max(line => (line.Color == null ? 0 : 17) + Math.Min(200, line.Left.Width) + (line.Right == null ? 0 : line.Right.Width + 18));
+            width = Math.Max(width, 2 * pad + lines[0].Left.Width);
+            double height = 2 * pad - 4 + lines.Count * row;
+            // beside the line, on the side with more room
+            double left = x + 14 + width <= ActualWidth - 4 ? x + 14 : x - 14 - width;
+            var card = new Rect(Math.Max(4, left), Math.Max(2, Math.Min(ActualHeight - height - 2, _mouse.Y - height / 2)), width, height);
+            LayoutMetrics.DrawBox(dc, Theme.TipBack, card, 6, new Pen(Theme.Live("BorderBrush"), 1));
+            double y = card.Y + pad - 2;
+            foreach (var (color, text, right) in lines)
             {
-                int k = index - _shown[0];
-                return k >= 0 && k < _xy.Count
-                    ? (_xy[k] - mouse).LengthSquared : double.PositiveInfinity;
-            }
-            double from = Distance(From), to = Distance(To);
-            if (Math.Min(from, to) <= 9 * 9) return from <= to ? From : To;
-            if (_fromLabel.Contains(mouse)) return From;
-            return _toLabel.Contains(mouse) ? To : -1;
-        }
-
-        int DragPoint(double x)
-        {
-            if (_xy.Count == 0 || (_dragPreview < 0 && Math.Abs(x - _pressOrigin.X) < SystemParameters.MinimumHorizontalDragDistance)) return -1;
-            int offset = _shown[0];
-            int first = _dragTo ? Math.Max(0, From + 1 - offset) : 0;
-            int last = _dragTo ? _xy.Count - 1 : Math.Min(_xy.Count - 1, To - 1 - offset);
-            if (first > last) return -1;
-            while (first < last)
-            {
-                int middle = (first + last) / 2;
-                if (x < (_xy[middle].X + _xy[middle + 1].X) / 2) last = middle;
-                else first = middle + 1;
-            }
-            return offset + first;
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            _mouse = e.GetPosition(this);
-            if (IsMouseCaptured)
-            {
-                int picked = DragPoint(_mouse.X);
-                if (picked != _dragPreview)
+                double at = card.X + pad;
+                if (color != null)
                 {
-                    _dragPreview = picked;
-                    InvalidateVisual();
+                    dc.DrawRectangle(new SolidColorBrush(color.Value), null, new Rect(at, y + 4, 9, 9));
+                    at += 17;
                 }
-                return;
-            }
-            CancelPointPressIfMoved(_mouse);
-            int n = Nearest(_mouse);
-            Cursor = EndpointAt(_mouse) >= 0 ? Cursors.SizeWE : CanPick(n, PickTo) ? Cursors.Hand : Cursors.Arrow;
-            if (n != _hover || n >= 0)
-            {
-                _hover = n;
-                InvalidateVisual();
+                dc.Write(text, new Point(at, y));
+                if (right != null) dc.Write(right, new Point(card.Right - pad - right.Width, y));
+                y += row;
             }
         }
-
-        protected override void OnMouseLeave(MouseEventArgs e)
-        {
-            _pressedPoint = -1;
-            if (_hover < 0) return;
-            _hover = -1;
-            InvalidateVisual();
-        }
-
-        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-        {
-            var mouse = e.GetPosition(this);
-            int endpoint = EndpointAt(mouse);
-            if (endpoint < 0)
-            {
-                if (BeginPointPress(mouse, PickTo)) e.Handled = true;
-                return;
-            }
-            _pressedPoint = -1;
-            if (!CaptureMouse()) return;
-            _dragTo = endpoint == To;
-            _pressOrigin = mouse;
-            _hover = -1;
-            Cursor = Cursors.SizeWE;
-            InvalidateVisual();
-            e.Handled = true;
-        }
-
-        protected override void OnLostMouseCapture(MouseEventArgs e)
-        {
-            base.OnLostMouseCapture(e);
-            _dragPreview = -1;
-            Cursor = Cursors.Arrow;
-            InvalidateVisual();
-        }
-
-        protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-        {
-            if (IsMouseCaptured)
-            {
-                int picked = DragPoint(e.GetPosition(this).X);
-                ReleaseMouseCapture();
-                EndpointSelected?.Invoke(_dragTo);
-                // Comparing reads saved scans. Preview while dragging and compare only on release.
-                if (picked >= 0 && picked != (_dragTo ? To : From)) PointPicked?.Invoke(picked, _dragTo);
-                e.Handled = true;
-                return;
-            }
-            if (FinishPointPress(e.GetPosition(this), PickTo)) e.Handled = true;
-        }
-
-        bool BeginPointPress(Point mouse, bool to)
-        {
-            _pressOrigin = mouse;
-            int point = Nearest(mouse);
-            _pressedPoint = CanPick(point, to) ? point : -1;
-            return _pressedPoint >= 0;
-        }
-
-        void CancelPointPressIfMoved(Point mouse)
-        {
-            if (_pressedPoint >= 0 && (Math.Abs(mouse.X - _pressOrigin.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-                Math.Abs(mouse.Y - _pressOrigin.Y) >= SystemParameters.MinimumVerticalDragDistance)) _pressedPoint = -1;
-        }
-
-        bool FinishPointPress(Point mouse, bool to)
-        {
-            CancelPointPressIfMoved(mouse);
-            int point = _pressedPoint;
-            _pressedPoint = -1;
-            if (!CanPick(point, to) || Nearest(mouse) != point) return false;
-            PointPicked?.Invoke(point, to);
-            return true;
-        }
-
-        bool PickTo => _activeTo || (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
     }
 }

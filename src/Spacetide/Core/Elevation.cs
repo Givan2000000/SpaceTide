@@ -27,6 +27,12 @@ namespace Spacetide.Core
             }
         }
 
+        /// <summary>Windows refused for lack of rights, which an administrator may have.</summary>
+        internal static bool Lacks(Exception ex) => ex is UnauthorizedAccessException || ex is Win32Exception { NativeErrorCode: 5 } || (uint)ex.HResult == 0x80070005;
+
+        /// <summary>The same, of the words it was said in.</summary>
+        internal static bool Lacks(string why) => why != null && (why.Contains("0x80070005") || why.Contains(new Win32Exception(5).Message));
+
         [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
         static extern bool GetTokenInformation(IntPtr token, int infoClass, out int info, int length, out int returned);
 
@@ -56,14 +62,34 @@ namespace Spacetide.Core
 
         public static string ExecutablePath => Process.GetCurrentProcess().MainModule?.FileName ?? "";
 
+        const string DataSwitch = "--data-folder", AfterSwitch = "--restart-after";
+
+        /// <summary>Windows starts a program with administrator rights without the environment of the one that asked, so
+        /// a data folder of its own (SPACETIDE_DATA) goes along in the arguments; without it the new window would work
+        /// with the settings and scans of the SpaceTide in use.</summary>
+        internal static string WithData(string arguments) =>
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA")) ? arguments
+                : arguments + " " + DataSwitch + " " + ShellIntegration.QuoteArg(AppData.Dir);
+
+        /// <summary>The other end of it, before anything asks for the data folder.</summary>
+        internal static void TakeData(string[] args)
+        {
+            int at = Array.IndexOf(args, DataSwitch);
+            if (at >= 0 && at + 1 < args.Length) Environment.SetEnvironmentVariable("SPACETIDE_DATA", args[at + 1]);
+        }
+
+        /// <summary>Whether what stands at <paramref name="at"/> was added by a restart, not by who started the program first.</summary>
+        internal static bool Added(string[] args, int at) => args[at] == DataSwitch || args[at] == AfterSwitch;
+
         /// <summary>Starts a new elevated instance (UAC prompt).  Returns false if the user declined.</summary>
         public static bool RelaunchElevated(string arguments, bool restarting = false)
         {
             try
             {
+                arguments = WithData(arguments);
                 if (restarting)
-                    using (var self = Process.GetCurrentProcess()) arguments += " --restart-after " + self.Id;
-                var psi = new ProcessStartInfo(ExecutablePath, arguments ?? "")
+                    using (var self = Process.GetCurrentProcess()) arguments += " " + AfterSwitch + " " + self.Id;
+                var psi = new ProcessStartInfo(ExecutablePath, arguments)
                 {
                     UseShellExecute = true,
                     Verb = "runas",
@@ -77,17 +103,40 @@ namespace Spacetide.Core
             }
         }
 
-        // The old window can still be saving its scan when Windows starts the elevated replacement.
-        internal static void WaitForRestart(string[] args)
+        /// <summary>Starts this program again as it runs now (a new display language), the new one waiting until this one
+        /// has closed. Returns false if it could not be started.</summary>
+        public static bool Restart(string arguments)
         {
-            if (args.Length < 2 || args[args.Length - 2] != "--restart-after" ||
-                !int.TryParse(args[args.Length - 1], out int pid) || !IsAdministrator) return;
+            try
+            {
+                using (var self = Process.GetCurrentProcess()) arguments += " " + AfterSwitch + " " + self.Id;
+                Process.Start(new ProcessStartInfo(ExecutablePath, arguments) { UseShellExecute = false })?.Dispose();
+                return true;
+            }
+            catch (Win32Exception)
+            {
+                return false;
+            }
+        }
+
+        // The old window can still be saving its scan when Windows starts the replacement (elevated, or in a new language).
+        internal static void WaitForRestart(string[] args, Func<bool> claimed)
+        {
+            if (args.Length < 2 || args[args.Length - 2] != AfterSwitch ||
+                !int.TryParse(args[args.Length - 1], out int pid)) return;
             try
             {
                 using var self = Process.GetCurrentProcess();
                 using var old = Process.GetProcessById(pid);
                 if (old.Id != self.Id && old.SessionId == self.SessionId &&
-                    string.Equals(old.ProcessName, self.ProcessName, StringComparison.OrdinalIgnoreCase)) old.WaitForExit();
+                    string.Equals(old.ProcessName, self.ProcessName, StringComparison.OrdinalIgnoreCase))
+                    while (!old.WaitForExit(100))
+                    {
+                        if (!claimed()) continue;
+                        // It has saved what it had and its window's thread is over: only a drive that does not answer still keeps it.
+                        old.WaitForExit(3000);
+                        return;
+                    }
             }
             catch (ArgumentException) { } // The original process has already exited.
             catch (InvalidOperationException) { } // It exited while the process information was being read.
@@ -125,7 +174,7 @@ namespace Spacetide.Core
             {
                 if (_v == null)
                 {
-                    var info = new Native.RTL_OSVERSIONINFOEX { dwOSVersionInfoSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.RTL_OSVERSIONINFOEX)) };
+                    var info = new Native.RTL_OSVERSIONINFOEX { dwOSVersionInfoSize = System.Runtime.InteropServices.Marshal.SizeOf<Native.RTL_OSVERSIONINFOEX>() };
                     if (Native.RtlGetVersion(ref info) == 0)
                     {
                         _v = new Version(info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber);

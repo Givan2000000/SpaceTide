@@ -26,7 +26,12 @@ namespace Spacetide.UI
         public static void SetHeld(DependencyObject owner, bool value) => owner.SetValue(HeldProperty, value);
 
         public static readonly DependencyProperty PendingProperty = DependencyProperty.RegisterAttached(
-            "Pending", typeof(int), typeof(Loading), new PropertyMetadata(0));
+            "Pending", typeof(int), typeof(Loading), new PropertyMetadata(0, (d, e) => d.SetValue(SeveralProperty, (int)e.NewValue > 1)));
+
+        /// <summary>More than one task: a page's name then says how many.</summary>
+        public static readonly DependencyProperty SeveralProperty = DependencyProperty.RegisterAttached(
+            "Several", typeof(bool), typeof(Loading), new PropertyMetadata(false));
+        public static bool GetSeveral(DependencyObject owner) => (bool)owner.GetValue(SeveralProperty);
 
         public static int GetPending(DependencyObject owner) => (int)owner.GetValue(PendingProperty);
 
@@ -99,8 +104,8 @@ namespace Spacetide.UI
             _owner.SetValue(ShowBarProperty, true);
         }
 
-        internal static Loading Begin(DependencyObject owner, string activity = "Loading", bool report = true, bool delayBar = false) =>
-            new Loading(owner, activity, report, delayBar);
+        internal static Loading Begin(DependencyObject owner, string activity = null, bool report = true, bool delayBar = false) =>
+            new Loading(owner, activity ?? Words.Get("Loading"), report, delayBar);
 
         internal static ProgressBar BarFor(DependencyObject owner)
         {

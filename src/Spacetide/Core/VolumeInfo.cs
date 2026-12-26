@@ -17,6 +17,7 @@ namespace Spacetide.Core
         public string FileSystem = "";
         public long TotalBytes, FreeBytes;
         public uint ClusterSize, SectorSize;
+        internal uint Serial;
         public DriveKind Kind;
         public bool? SeekPenalty;         // true = rotational disk
         public bool? Trim;                // true = the drive erases clusters Windows reports as freed (an SSD)
@@ -41,6 +42,8 @@ namespace Spacetide.Core
             return Native.GetVolumeNameForVolumeMountPointW(letter + @":\", name, 64) ? name.ToString().TrimEnd('\\') : null;
         }
 
+        /// <summary>Less than a tenth of it is free.</summary>
+        internal bool AlmostFull => TotalBytes > 0 && FreeBytes < TotalBytes * 0.1;
         public long UsedBytes => Math.Max(0, TotalBytes - FreeBytes);
         public bool IsNtfs => string.Equals(FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase);
 
@@ -53,10 +56,19 @@ namespace Spacetide.Core
             : TotalBytes / ClusterSize < 4085 ? "FAT12" : "FAT16";
         public bool IsLocal => Kind == DriveKind.Fixed || Kind == DriveKind.Removable || Kind == DriveKind.RamDisk;
 
-        internal string DisplayLabel => !string.IsNullOrWhiteSpace(Label) ? Label :
-            Kind == DriveKind.Removable ? "Removable drive" : Kind == DriveKind.Network ? "Network drive" : "Local disk";
+        /// <summary>The drive's label, or what kind of drive it is in the reader's language: <paramref name="say"/> is
+        /// the UI's word list (none: English).</summary>
+        public string DisplayLabelIn(Func<string, string> say)
+        {
+            if (!string.IsNullOrWhiteSpace(Label)) return Label;
+            string kind = Kind == DriveKind.Removable ? "Removable drive" : Kind == DriveKind.Network ? "Network drive" : "Local disk";
+            return say == null ? kind : say(kind);
+        }
 
-        public string DisplayName => Letter != '\0' ? $"{DisplayLabel} ({Letter}:)" : $"{DisplayLabel} ({Root})";
+        public string DisplayName => DisplayNameIn(null);
+
+        /// <summary><see cref="DisplayName"/> in the reader's language (see <see cref="DisplayLabelIn"/>).</summary>
+        public string DisplayNameIn(Func<string, string> say) => Letter != '\0' ? $"{DisplayLabelIn(say)} ({Letter}:)" : $"{DisplayLabelIn(say)} ({Root})";
 
         public string DeviceDescription
         {
@@ -84,10 +96,61 @@ namespace Spacetide.Core
             }
         }
 
-        public static string GetVolumeRoot(string path)
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern unsafe uint QueryDosDeviceW(string name, char* target, int length);
+
+        /// <summary>The device behind a drive letter, or "".</summary>
+        internal static unsafe string DeviceName(char letter)
         {
-            var sb = new StringBuilder(1024);
-            if (Native.GetVolumePathNameW(path, sb, sb.Capacity)) return sb.ToString();
+            char* device = stackalloc char[1024];
+            return QueryDosDeviceW(letter + ":", device, 1024) == 0 ? "" : new string(device);
+        }
+
+        // On a deep path GetVolumePathName opens each ancestor several times. A successful
+        // no-reparse open on a real local volume proves that no mounted folder intervened.
+        // Never cache this answer: a drive mapping or junction can change between operations.
+        internal static unsafe bool OnLetterVolume(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Length <= 3 || path.Length > Native.MaxNameChars - 4 ||
+                path[1] != ':' || path[2] != '\\' || path[0] > 127 || !char.IsLetter(path[0]) || OsVersion.Build < 17763)
+                return false;
+            for (int i = 3; i < path.Length; i++)
+            {
+                char ch = path[i];
+                if (ch == ':' || ch == '/' || ch == '\0' ||
+                    ((ch == '.' || ch == ' ') && (i + 1 == path.Length || path[i + 1] == '\\'))) return false;
+            }
+
+            // Exclude substituted letters, redirectors and device aliases.
+            const string prefix = @"\Device\HarddiskVolume";
+            char* device = stackalloc char[128];
+            if (QueryDosDeviceW(path.Substring(0, 2), device, 128) == 0) return false;
+            int at = 0;
+            while (at < prefix.Length && device[at] == prefix[at]) at++;
+            if (at < prefix.Length || device[at] == '\0') return false;
+            for (; device[at] != '\0'; at++)
+                if (device[at] < '0' || device[at] > '9') return false;
+
+            const uint OBJ_DONT_REPARSE = 0x1000;
+            string nt = @"\??\" + path;
+            fixed (char* p = nt)
+            {
+                ushort bytes = (ushort)(nt.Length * sizeof(char));
+                var name = new Native.UNICODE_STRING { Length = bytes, MaximumLength = bytes, Buffer = (IntPtr)p };
+                var oa = new Native.OBJECT_ATTRIBUTES { Length = sizeof(Native.OBJECT_ATTRIBUTES),
+                    ObjectName = (IntPtr)(&name), Attributes = Native.OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE };
+                if (Native.NtOpenFile(out IntPtr h, Native.FILE_READ_ATTRIBUTES, ref oa, out _, Native.FILE_SHARE_ALL, 0) != 0)
+                    return false;
+                Native.NtClose(h);
+                return true;
+            }
+        }
+
+        public static unsafe string GetVolumeRoot(string path)
+        {
+            if (OnLetterVolume(path)) return path.Substring(0, 3);
+            char* root = stackalloc char[1024];
+            if (Native.GetVolumePathText(path, root, 1024)) return new string(root);
             return Path.GetPathRoot(path) ?? path;
         }
 
@@ -103,9 +166,9 @@ namespace Spacetide.Core
             {
                 if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(sourceRoot)) return false;
                 string root = GetVolumeRoot(Path.GetFullPath(folder));
-                if (!root.EndsWith("\\")) root += "\\";
-                if (!root.StartsWith(@"\\") && Native.GetDriveTypeW(root) != 4) return false;
-                string source = sourceRoot.EndsWith("\\") ? sourceRoot : sourceRoot + "\\";
+                if (!root.EndsWith("\\", StringComparison.Ordinal)) root += "\\";
+                if (!root.StartsWith(@"\\", StringComparison.Ordinal) && Native.GetDriveTypeW(root) != 4) return false;
+                string source = sourceRoot.EndsWith("\\", StringComparison.Ordinal) ? sourceRoot : sourceRoot + "\\";
                 return Native.GetVolumeInformationW(root, null, 0, out uint there, out _, out _, null, 0) &&
                        Native.GetVolumeInformationW(source, null, 0, out uint here, out _, out _, null, 0) && there == here;
             }
@@ -115,27 +178,80 @@ namespace Spacetide.Core
         public static VolumeInfo ForPath(string path)
         {
             string root = GetVolumeRoot(path);
-            if (!root.EndsWith("\\")) root += "\\";
-            return Query(root);
+            if (!root.EndsWith("\\", StringComparison.Ordinal)) root += "\\";
+            return Query(root, path);
+        }
+
+        /// <summary>The letters in use, one bit for each.</summary>
+        static uint Letters()
+        {
+            uint mask = Native.GetLogicalDrives();
+#if TESTS
+            // (a drive that is not to be asked again and again by every program a round of tests starts)
+            foreach (char left in Environment.GetEnvironmentVariable("SPACETIDE_LEAVE_DRIVES") ?? "") mask &= ~(1u << left - 'A');
+#endif
+            return mask;
         }
 
         /// <summary>Every drive with a letter that is ready.  <paramref name="localOnly"/>: only fixed, removable and RAM
         /// drives are asked about themselves - a network drive whose server is off answers only when Windows gives up
-        /// on it, and a disc drive spins up its disc.</summary>
-        public static List<VolumeInfo> GetAll(bool localOnly = false)
+        /// on it, and a disc drive spins up its disc.  A drive that does not answer in time is there with what Windows knows of it.</summary>
+        /// <param name="journal">also whether its changes are recorded</param>
+        /// <param name="late">for a list on screen: gets the roots whose answer is still to come (<see cref="Ask"/>)</param>
+        public static List<VolumeInfo> GetAll(bool localOnly = false, bool journal = false, List<string> late = null)
         {
-            var list = new List<VolumeInfo>();
-            uint mask = Native.GetLogicalDrives();
+            var asked = new List<(string Root, Drives.DriveQuestion<VolumeInfo> Question)>();
+            uint mask = Letters();
             for (int i = 0; i < 26; i++)
             {
-                if ((mask & (1u << i)) == 0) continue;
                 string root = (char)('A' + i) + ":\\";
-                uint type = localOnly ? Native.GetDriveTypeW(root) : 0;
-                if (localOnly && type != 2 && type != 3 && type != 6) continue;    // (removable, fixed, RAM: as IsLocal)
-                var v = Query(root);
-                if (v.IsReady) list.Add(v);
+                if ((mask & (1u << i)) != 0 && (!localOnly || Local(root))) asked.Add((root, Question(root, journal)));
+            }
+            var list = new List<VolumeInfo>();
+            foreach (var (root, question) in asked)
+            {
+                var v = question.InTime(out bool answered, late == null ? Drives.DriveQuestion<VolumeInfo>.Patience : Drives.DriveQuestion<VolumeInfo>.OnScreen);
+                if (v != null && v.IsReady) list.Add(v);
+                if (!answered && !question.Answer.IsFaulted) late?.Add(root);
             }
             return list;
+        }
+
+        static Drives.DriveQuestion<VolumeInfo> Question(string root, bool journal) =>
+            Drives.DriveQuestion<VolumeInfo>.Ask(journal ? root + "journal" : root, known =>
+            {
+                var v = Query(root, null, known);
+                if (journal && v.IsReady && v.IsLocal && v.IsNtfs) v.ReadChangeJournal();
+                return v;
+            });
+
+        /// <summary>One drive with a letter, in its own time.</summary>
+        internal static System.Threading.Tasks.Task<VolumeInfo> Ask(string root) => Question(root, journal: true).Answer;
+
+        /// <summary>The letters <see cref="GetAll"/> leaves out with localOnly: shares of other PCs and disc drives.  Each is then
+        /// asked by itself (<see cref="Query(string)"/>), so that one that does not answer keeps none of the others waiting.</summary>
+        internal static List<string> OtherRoots()
+        {
+            var roots = new List<string>();
+            uint mask = Letters();
+            for (int i = 0; i < 26; i++)
+            {
+                string root = (char)('A' + i) + ":\\";
+                if ((mask & (1u << i)) != 0 && !Local(root)) roots.Add(root);
+            }
+            return roots;
+        }
+
+        static bool Local(string root) => Native.GetDriveTypeW(root) is 2 or 3 or 6;    // (removable, fixed, RAM: as IsLocal)
+
+        /// <summary>The letters of the drives in this PC, without asking any of them.</summary>
+        internal static List<char> LocalLetters()
+        {
+            var letters = new List<char>();
+            uint mask = Letters();
+            for (char letter = 'A'; letter <= 'Z'; letter++)
+                if ((mask & (1u << (letter - 'A'))) != 0 && Local(letter + @":\")) letters.Add(letter);
+            return letters;
         }
 
         /// <summary>
@@ -147,7 +263,9 @@ namespace Spacetide.Core
             !string.IsNullOrEmpty(root) && root.Length <= 3 && root.Length >= 2 && root[1] == ':' && char.IsLetter(root[0]) &&
             (root.Length == 2 || root[2] == '\\');
 
-        public static unsafe VolumeInfo Query(string root)
+        public static VolumeInfo Query(string root) => Query(root, null);
+
+        internal static unsafe VolumeInfo Query(string root, string path, Action<VolumeInfo> known = null, bool device = true)
         {
             var v = new VolumeInfo { Root = root };
             if (IsLetterRoot(root)) v.Letter = char.ToUpperInvariant(root[0]);
@@ -160,14 +278,20 @@ namespace Spacetide.Core
                 case 6: v.Kind = DriveKind.RamDisk; break;
                 default: v.Kind = DriveKind.Unknown; break;
             }
-            if (root.StartsWith(@"\\")) v.Kind = DriveKind.Network;
+            if (root.StartsWith(@"\\", StringComparison.Ordinal)) v.Kind = DriveKind.Network;
 
-            var label = new StringBuilder(261);
-            var fs = new StringBuilder(261);
-            if (Native.GetVolumeInformationW(root, label, label.Capacity, out _, out _, out _, fs, fs.Capacity))
+            char* label = stackalloc char[261], fs = stackalloc char[261];
+            StringBuilder named = null;
+            if (Native.GetVolumeText(root, label, 261, out v.Serial, out _, out _, fs, 261))
             {
-                v.Label = label.ToString();
-                v.FileSystem = fs.ToString();
+                v.Label = new string(label);
+                v.FileSystem = new string(fs);
+                v.IsReady = true;
+            }
+            else if (v.Kind == DriveKind.Fixed && v.Letter != '\0' && !string.IsNullOrEmpty(path) &&
+                TryFileSystem(path, root, named = new StringBuilder(261)))
+            {
+                v.FileSystem = named.ToString();
                 v.IsReady = true;
             }
             if (Native.GetDiskFreeSpaceExW(root, out _, out ulong total, out ulong free))
@@ -181,14 +305,42 @@ namespace Spacetide.Core
                 v.ClusterSize = spc * bps;
                 v.SectorSize = bps;
             }
-            if (v.Letter != '\0' && v.Kind != DriveKind.Network && v.IsReady) QueryDevice(v);
+            if (device && v.Letter != '\0' && v.Kind != DriveKind.Network && v.IsReady)
+            {
+                known?.Invoke((VolumeInfo)v.MemberwiseClone());
+#if TESTS
+                BeforeDevice?.Invoke(root);
+#endif
+                QueryDevice(v);
+            }
             return v;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern bool GetVolumeInformationByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
+            IntPtr label, uint length, IntPtr serial, IntPtr component, IntPtr flags, StringBuilder fileSystem, uint capacity);
+
+        // Windows may grant access to the selected directory but deny a query at the drive
+        // root. Only use the answer for the same resolved volume. Never follow a final link.
+        internal static bool TryFileSystem(string path, string root, StringBuilder fs)
+        {
+            using var file = Native.CreateFileW(path, Native.FILE_READ_ATTRIBUTES, Native.FILE_SHARE_ALL, IntPtr.Zero,
+                Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS | Native.FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+            if (file.IsInvalid) return false;
+            string resolved = Native.FinalPath(file);
+            if (resolved == null || !resolved.StartsWith(@"\\?\" + root, StringComparison.OrdinalIgnoreCase))
+                return false;
+            return GetVolumeInformationByHandleW(file, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, fs, (uint)fs.Capacity);
         }
 
         // ---- storage device properties (works without administrator rights) ----
 
         [StructLayout(LayoutKind.Sequential)]
         struct STORAGE_PROPERTY_QUERY { public int PropertyId; public int QueryType; public int Additional; }
+
+#if TESTS
+        internal static Action<string> BeforeDevice;   // (a drive that keeps its answer to itself)
+#endif
 
         static unsafe void QueryDevice(VolumeInfo v)
         {
@@ -214,7 +366,7 @@ namespace Spacetide.Core
                     {
                         1 => "SCSI", 2 => "ATAPI", 3 => "ATA", 4 => "1394", 6 => "Fibre", 7 => "USB", 8 => "RAID",
                         9 => "iSCSI", 10 => "SAS", 11 => "SATA", 12 => "SD", 13 => "MMC", 14 => "Virtual",
-                        15 => "Storage Spaces", 17 => "NVMe", _ => "",
+                        15 => "Virtual", 16 => "Storage Spaces", 17 => "NVMe", _ => "",     // (15: a disk image that is mounted)
                     };
                     string vendor = ReadAnsi(buf, vendorOfs, ret);
                     string product = ReadAnsi(buf, productOfs, ret);
@@ -229,6 +381,62 @@ namespace Spacetide.Core
             var sb = new StringBuilder();
             for (uint i = ofs; i < len && buf[i] != 0; i++) sb.Append((char)buf[i]);
             return sb.ToString().Trim();
+        }
+    }
+
+    /// <summary>
+    /// A drive queried in the background before the answer is needed. Which drive a folder
+    /// is on, of what kind and how it stores take most of a millisecond to learn: a copy that starts with the click
+    /// asks while the picked items are still being read, and takes the answer when it plans.
+    /// </summary>
+    internal sealed class VolumeAhead
+    {
+        readonly string _path;
+        readonly object _gate = new object();
+        volatile VolumeInfo _info;
+        bool _finished;
+
+        internal VolumeAhead(string path)
+        {
+            _path = path;
+            if (!System.Threading.ThreadPool.QueueUserWorkItem(_ => Probe())) Probe();
+        }
+
+        void Probe()
+        {
+            try { _info = VolumeInfo.ForPath(_path); }
+            catch { _info = null; }       // (asked again by whoever needs it, who then says why)
+            finally
+            {
+                lock (_gate)
+                {
+                    _finished = true;
+                    System.Threading.Monitor.PulseAll(_gate);
+                }
+            }
+        }
+
+        // A prefetch hint may use completed device information. Never wait for
+        // the probe here or infer permission to write from a previous answer.
+        internal VolumeInfo ReadyForRoot(string root)
+        {
+            var info = _info;
+            return info != null && !string.IsNullOrEmpty(root) &&
+                string.Equals(info.Root, root, StringComparison.OrdinalIgnoreCase) ? info : null;
+        }
+
+        /// <summary>The answer when it was asked for this very <paramref name="path"/>; null for another path, or
+        /// when the drive did not answer.</summary>
+        internal VolumeInfo For(string path, System.Threading.CancellationToken stop = default)
+        {
+            if (!string.Equals(path, _path, StringComparison.Ordinal)) return null;
+            // Use a finished query immediately, even if the worker is still exiting.
+            var info = _info;
+            if (info != null) return info;
+            lock (_gate)
+                while (!_finished)
+                    if (!System.Threading.Monitor.Wait(_gate, 100)) stop.ThrowIfCancellationRequested();
+            return _info;
         }
     }
 }

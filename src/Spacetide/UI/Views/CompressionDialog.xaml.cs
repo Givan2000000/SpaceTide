@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -25,12 +26,15 @@ namespace Spacetide.UI.Views
         FileCompression.Plan _plan;
         Mode _mode;
         bool _busy, _changed;
+        readonly HashSet<string> _changedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        RadioButton _ntfs;
+        static string Unavailable => "LZNT1 · " + Words.Get("Unavailable");
 
         internal static void Show(MainWindow main, FileTree tree, IList<int> nodes, Mode mode)
         {
             var dialog = new CompressionDialog(main, tree, nodes, mode);
             Dialogs.ShowModal(dialog._window);
-            if (dialog._changed && !main.IsClosed) main.RefreshAfterFileChanges();
+            if (dialog._changedFolders.Count > 0 && !main.IsClosed) main.RefreshAfterFileChanges(dialog._changedFolders);
         }
 
         internal CompressionDialog(MainWindow main, FileTree tree, IList<int> nodes, Mode mode)
@@ -43,17 +47,17 @@ namespace Spacetide.UI.Views
             bool sparse = mode == Mode.Sparse;
             _window = Dialogs.NewWindow(main, sparse ? Words.Get("Sparsify files") : Words.Get("File compression"));
             Heading.Content = Dialogs.Header(_window.Title, CloseOrStop);
-            double scale = MainWindow.UiScale;
-            Width = Math.Min(536, Math.Max(310, Math.Min(main.ActualWidth, SystemParameters.WorkArea.Width) / scale - 88));
-            MaxHeight = Math.Max(240, Math.Min(main.ActualHeight, SystemParameters.WorkArea.Height) / scale - 96);
-            _window.Content = Dialogs.Shadowed(new Border { Style = V.StyleOf("Card"), Child = this,
-                Padding = new Thickness(20), Margin = new Thickness(16), LayoutTransform = new ScaleTransform(scale, scale) });
+            var room = Dialogs.Room(main);
+            Width = Math.Min(660, room.Width + 48);
+            MaxHeight = room.Height + 40;
+            Dialogs.Card(_window, this).Padding = new Thickness();   // (the table goes from edge to edge)
             _window.KeyDown += (s, e) => { if (e.Key == Key.Escape) { e.Handled = true; CloseOrStop(); } };
             _window.Closing += (s, e) => { if (_busy) { e.Cancel = true; CloseOrStop(); } };
             _window.Closed += (s, e) => _stop?.Cancel();
 
             bool folders = nodes.Any(tree.IsDir);
-            Target.Text = nodes.Count == 1 ? tree.GetPath(nodes[0]) : $"{nodes.Count:N0} items selected";
+            if (nodes.Count == 1) Target.ShowPath(tree.GetPath(nodes[0]));
+            else Target.Show(null, string.Format(Words.Get("{0} items selected"), nodes.Count.ToString("N0")));
             Target.ToolTip = string.Join(Environment.NewLine, nodes.Take(8).Select(tree.GetPath)) + (nodes.Count > 8 ? "\n…" : "");
             Scope.Text = folders ? Words.Get("Only files listed in this scan are included. Folder settings stay the same.") :
                 Words.Get("Files stay in place and keep their names and contents.");
@@ -61,22 +65,23 @@ namespace Spacetide.UI.Views
             Nested.Click += (s, e) => _ = Review();
             if (sparse)
             {
-                Symbol.Data = Visuals.Icon("IcDrive");
-                Methods.Visibility = Visibility.Collapsed;
+                Table.Visibility = Visibility.Collapsed;
                 Choose(mode);
             }
             else foreach (var choice in FileStorageMenu.Choices)
             {
-                var line = new DockPanel();
-                var badge = new Border { Style = V.StyleOf("Badge"), Margin = V.Space(left: 8),
-                    Child = V.Text(choice.Method, "Caption", 12, V.Res("Accent"), FontWeights.SemiBold) };
-                DockPanel.SetDock(badge, Dock.Right);
-                line.Children.Add(badge);
-                var text = new StackPanel();
-                text.Children.Add(V.Text(choice.Title, "H3"));
-                text.Children.Add(V.Text(choice.Use, "Sub"));
-                line.Children.Add(text);
+                var line = new Grid();
                 var radio = new RadioButton { Content = line, Style = (Style)FindResource("Method") };
+                foreach (var (text, width) in new[] { (choice.Title, 160.0), (choice.Use, 0), (choice.Method, 104) })
+                {
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = width > 0 ? new GridLength(width) : new GridLength(1, GridUnitType.Star) });
+                    var cell = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = V.Space(right: 10) };
+                    cell.SetBinding(TextBlock.ForegroundProperty, new Binding(nameof(Foreground)) { Source = radio });
+                    Grid.SetColumn(cell, line.Children.Count);
+                    line.Children.Add(cell);
+                }
+                if (choice.Mode == Mode.Ntfs) _ntfs = radio;
+                radio.IsEnabled = FileCompression.Supported(choice.Mode, OsVersion.Version.Major);
                 AutomationProperties.SetName(radio, choice.Title + " " + choice.Method);
                 AutomationProperties.SetHelpText(radio, choice.Use);
                 radio.Checked += (s, e) => Choose(choice.Mode);
@@ -92,13 +97,23 @@ namespace Spacetide.UI.Views
             Apply.Content = mode == Mode.Remove ? Words.Get("Decompress") : mode == Mode.Sparse ? Words.Get("Sparsify") : Words.Get("Compress");
             Explanation.Text = mode switch
             {
-                Mode.Sparse => Words.Get("SpaceTide reads each file and frees whole 64 KB blocks containing only zeros. The file keeps its full length. This helps with partially filled disk images and other files with large empty regions."),
+                Mode.Sparse => Words.Get("Gives back the space of empty stretches inside files. This helps most with the disks of virtual machines. What is in the files stays the same."),
                 Mode.Remove => Words.Get("Windows will expand compressed files in place. Allow enough free space for their full size."),
-                Mode.Ntfs => Words.Get("Windows compresses these files in place. Open and edit them as usual. Photos, video and archives often save little space."),
-                _ => Words.Get("Windows expands a file when you edit it. Use this for files that rarely change. Choose Everyday files for documents you edit often.")
+                Mode.Ntfs => Words.Get("The files work as before and take less space. Photos, videos and archives save little."),
+                _ => Words.Get("Best for files that rarely change, such as programs and games. A file you edit goes back to its full size.")
             };
-            Limits.Text = "Local NTFS only. Close open files first. Protected, linked, encrypted and online-only files are skipped." +
-                (mode == Mode.Remove ? "" : " Already compressed or sparse files are left alone.");
+            Limits.Text = Words.Get("Close these files first. Protected, encrypted and cloud-only files are skipped.") +
+                (mode == Mode.Remove ? "" : " " + Words.Get("Already compressed or sparse files are left alone."));
+            if (_plan != null) ShowPlan();
+        }
+
+        void ShowPlan()
+        {
+            bool unavailable = _mode == Mode.Ntfs && _ntfs?.IsEnabled == false;
+            Count.Text = unavailable ? Unavailable : _plan.Files.Count == 0 ? Words.Get("No eligible files in this selection") :
+                ToolList.Count(_plan.Files.Count, "file", "files") + " (" + Format.Bytes(_plan.Bytes) + ")";
+            if (_plan.Skipped > 0) Count.Text += "    " + string.Format(Words.Get("{0} skipped"), _plan.Skipped.ToString("N0"));
+            Apply.IsEnabled = !unavailable && _plan.Files.Count > 0;
         }
 
         internal async Task Review()
@@ -106,21 +121,28 @@ namespace Spacetide.UI.Views
             _stop?.Cancel();
             using var stop = _stop = new CancellationTokenSource();
             Apply.IsEnabled = false;
+            _plan = null;
             Count.Text = Words.Get("Counting files in the scan…");
             bool nested = Nested.IsChecked == true;
             try
             {
-                var plan = await Task.Run(() => FileCompression.Review(_tree, _nodes, nested, stop.Token));
+                var (plan, ntfs) = await Task.Run(() => (FileCompression.Review(_tree, _nodes, nested, stop.Token),
+                    _ntfs == null || _tree.IsSet || FileCompression.OffersNtfs(_tree.VolumeRoot)));
                 if (stop.IsCancellationRequested) return;
                 _plan = plan;
-                Count.Text = plan.Files.Count == 0 ? Words.Get("No eligible files in this selection") :
-                    Format.Count(plan.Files.Count) + (plan.Files.Count == 1 ? " file" : " files") + " (" + Format.Bytes(plan.Bytes) + ")";
-                if (plan.Skipped > 0) Count.Text += $"\n{plan.Skipped:N0} skipped";
-                Apply.IsEnabled = plan.Files.Count > 0;
+                if (_ntfs != null) OfferNtfs(ntfs);
+                ShowPlan();
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!stop.IsCancellationRequested) Count.Text = ex.Message; }
+            catch (Exception ex) { if (!stop.IsCancellationRequested) Count.Text = CopyStatus.Reason(ex.Message); }
             finally { if (_stop == stop) _stop = null; }
+        }
+
+        void OfferNtfs(bool available)
+        {
+            _ntfs.IsEnabled = available;
+            _ntfs.ToolTip = available ? null : Unavailable;
+            ToolTipService.SetShowOnDisabled(_ntfs, true);
         }
 
         void Cancel_Click(object sender, RoutedEventArgs e) => CloseOrStop();
@@ -146,7 +168,7 @@ namespace Spacetide.UI.Views
             _busy = true;
             using var stop = _stop = new CancellationTokenSource();
             var result = new FileCompression.Result();
-            Apply.Visibility = Options.Visibility = Visibility.Collapsed;
+            Apply.Visibility = Options.Visibility = Nested.Visibility = Visibility.Collapsed;
             Cancel.Content = Words.Get("Stop");
             Running.Visibility = Visibility.Visible;
             Progress.Maximum = _plan.Files.Count;
@@ -161,11 +183,11 @@ namespace Spacetide.UI.Views
                 {
                     long read = Interlocked.Read(ref result.CheckedBytes);
                     Progress.Value = read;
-                    Count.Text = $"{Format.Bytes(read)} of {Format.Bytes(_plan.Bytes)} checked";
+                    Count.Text = string.Format(Words.Get("{0} of {1} checked"), Format.Bytes(read), Format.Bytes(_plan.Bytes));
                     return;
                 }
                 Progress.Value = result.Done;
-                Count.Text = $"{result.Done:N0} of {_plan.Files.Count:N0} files";
+                Count.Text = string.Format(Words.Get("{0} of {1} files"), result.Done.ToString("N0"), _plan.Files.Count.ToString("N0"));
             };
             try
             {
@@ -189,15 +211,24 @@ namespace Spacetide.UI.Views
             {
                 timer.Stop();
                 _changed = result.Touched;
+                _changedFolders.UnionWith(result.ChangedFolders);
                 _busy = false;
                 _stop = null;
             }
             Status.Text = result.Stopped ? Words.Get("Stopped") : result.Failed > 0 ? Words.Get("Finished with errors") : Words.Get("Finished");
             if (result.Released != 0) Status.Text += result.Released > 0
-                ? "   " + Format.Bytes(result.Released) + " freed" : "   " + Format.Bytes(-result.Released) + " added";
+                ? "   " + string.Format(Words.Get("{0} freed"), Format.Bytes(result.Released)) : "   " + string.Format(Words.Get("{0} added"), Format.Bytes(-result.Released));
             Progress.Visibility = Visibility.Collapsed;
-            Current.Text = $"{result.Changed:N0} changed, {result.Skipped + _plan.Skipped:N0} skipped, {result.Failed:N0} failed";
-            Notes.Text = string.Join(Environment.NewLine, result.Notes);
+            Current.Text = string.Format(Words.Get("{0} changed, {1} skipped, {2} failed"), result.Changed.ToString("N0"),
+                (result.Skipped + _plan.Skipped).ToString("N0"), result.Failed.ToString("N0"));
+            // (a note is a path, three spaces and why, as Core gives it in English)
+            Notes.Text = string.Join(Environment.NewLine, result.Notes.Select(note =>
+            {
+                int at = note.LastIndexOf("   ", StringComparison.Ordinal);
+                if (at < 0) return CopyStatus.Reason(note);
+                string reason = note.Substring(at + 3);
+                return note.Substring(0, at + 3) + (reason == FileCompression.NtfsUnavailable ? Unavailable : CopyStatus.Reason(reason));
+            }));
             Count.Text = _changed ? Words.Get("Close to refresh the scan.") : Words.Get("No files changed.");
             Cancel.IsEnabled = true;
             Cancel.Content = Words.Get("Close");

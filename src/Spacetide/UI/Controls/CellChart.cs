@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -13,7 +12,7 @@ namespace Spacetide.UI.Controls
     /// What the Explore page needs from a chart, whatever it looks like.  Every chart shows one folder, colours a
     /// top-level item the same way as the others do, and reports clicks as node ids (-2 = "go up one level").
     /// </summary>
-    public interface IFolderChart
+    public interface IFolderChart : IKeyChart
     {
         ColorMode Mode { get; set; }
         /// <summary>Names drawn on the chart; off, it shows colours and sizes only (the label at the cursor still
@@ -22,17 +21,24 @@ namespace Spacetide.UI.Controls
         void SetData(FileTree tree, int root);
         void Refresh();
         void SetHighlight(int node);
-        /// <summary>Test aid: shows the chart as if the mouse were over this node; false when it is not drawn.</summary>
-        bool ShowHover(int node);
+        /// <summary>Shows the chart as if the mouse were over this node, without its label where a list says what it is; false
+        /// when it is not drawn.  -1 takes the outline off.</summary>
+        bool ShowHover(int node, bool fromList = false);
         /// <summary>The file or folder drawn at this point of the chart; -1 where there is none (the mouse wheel
         /// zooms in on what it is over).  A chart that has not drawn its folder yet lays it out first, so a click or a
         /// turn of the wheel that comes before the next frame still finds what is there.</summary>
         int NodeAt(Point p);
+        /// <summary>Tells of every file and folder drawn and where, for the arrow keys.  A sunburst says it as if its rings were unrolled.</summary>
+        void Boxes(Action<int, Rect> tell);
+        /// <summary>The middle of what <see cref="ShowHover"/> outlined last.</summary>
+        Point Pointed { get; }
         /// <summary>A click at this point of the chart (a test clicks at a point of its choosing).</summary>
         void ClickAt(Point p);
+#if TESTS
         /// <summary>A double click at this point (a test's): the first click is a click as usual, the second opens a
         /// file clicked twice; on what leads up it goes up again, as a button would.</summary>
         void DoubleClickAt(Point p);
+#endif
         event Action<int> NodeClicked;
         event Action<int, Point> NodeContextMenu;
         /// <summary>A file was double-clicked: it is opened, as File Explorer and the folder tree do.</summary>
@@ -76,6 +82,7 @@ namespace Spacetide.UI.Controls
         readonly VisualCollection _visuals;
         readonly Dictionary<uint, Brush> _brushes = new Dictionary<uint, Brush>();
         int _hover = -1;
+        bool _listSays;                     // the list says what is outlined
         // Whether the cells are of a layout made at this size.  Too small a chart (under 60 px) has none, and what a
         // chart keeps beside its cells - labels, words, rows - is then of the layout before and points past their end.
         bool _laidOut;
@@ -97,7 +104,7 @@ namespace Spacetide.UI.Controls
         {
             _visuals = new VisualCollection(this) { _base, _overlay };
             ClipToBounds = true;
-            Focusable = false;
+            FlowDirection = FlowDirection.LeftToRight;
         }
 
         protected override int VisualChildrenCount => _visuals.Count;
@@ -240,11 +247,8 @@ namespace Spacetide.UI.Controls
         }
 
         protected FormattedText Text(string s, double size, Brush brush, bool semibold = false) =>
-            new FormattedText(s ?? "", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                semibold ? SemiboldFace : RegularFace, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            Reading.Drawn(s ?? "", semibold ? Reading.Strong : Reading.Plain, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
-        static readonly Typeface RegularFace = new Typeface("Segoe UI");
-        static readonly Typeface SemiboldFace = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
         /// <summary>One line of text that is cut off with an ellipsis at <paramref name="maxWidth"/>.</summary>
         protected FormattedText Line(string s, double size, Brush brush, double maxWidth, bool semibold = false)
@@ -266,15 +270,6 @@ namespace Spacetide.UI.Controls
             dc.Pop();
         }
 
-        /// <summary>True when dark text reads better than white on this colour.</summary>
-        protected static bool IsLight(uint argb) =>
-            0.299 * ((argb >> 16) & 0xFF) + 0.587 * ((argb >> 8) & 0xFF) + 0.114 * (argb & 0xFF) > 150;
-
-        // text drawn on a coloured cell: white or dark ink, whichever reads better on that colour
-        protected static Brush OnDark => Theme.OnDark;
-        protected static Brush OnDarkSoft => Theme.OnDarkSoft;
-        protected static Brush OnLight => Theme.OnLight;
-        protected static Brush OnLightSoft => Theme.OnLightSoft;
         // text drawn on the chart's own background (headers, names next to bars)
         protected static Brush Ink => Theme.Text;
         protected static Brush InkSoft => Theme.Text2;
@@ -285,9 +280,9 @@ namespace Spacetide.UI.Controls
         static Brush TipBrush => Theme.TipBack;
         static Brush FlatHover => Theme.FlatHover;
         static Pen HoverPen => Theme.HoverPen;
-        static Pen SelectPen => Theme.SelectPen;
+        protected static Pen SelectPen => Theme.SelectPen;
 
-        protected string NameOf(int node) => node < 0 || Tree == null ? "" : Tree.GetName(node);
+        protected string NameOf(int node) => node < 0 || Tree == null ? "" : Tree.ShownName(node);
 
         /// <summary>
         /// The last of a chain of folders that each hold nothing but the next (Program Files (x86) > Steam >
@@ -347,8 +342,8 @@ namespace Spacetide.UI.Controls
                 if (_laidOut) DrawOver(dc);
                 if (!any)
                 {
-                    var ft = Text(Words.Get("Empty folder"), 14, Visuals.FileBrush);
-                    dc.DrawText(ft, new Point((ActualWidth - ft.Width) / 2, (ActualHeight - ft.Height) / 2));
+                    var ft = Text(Visuals.Nothing(Tree, Root), 14, Visuals.FileBrush);
+                    dc.Write(ft, new Point((ActualWidth - ft.Width) / 2, (ActualHeight - ft.Height) / 2));
                 }
             }
         }
@@ -363,8 +358,12 @@ namespace Spacetide.UI.Controls
                     foreach (var c in Cells)
                     {
                         if (c.Node == UpNode || !Shows(c, _highlightNode)) continue;
-                        if (c.Round) dc.DrawEllipse(null, SelectPen, Mid(c.Box), Math.Max(0, c.Box.Width / 2 - 1), Math.Max(0, c.Box.Height / 2 - 1));
-                        else LayoutMetrics.DrawBox(dc, null, Inset(c.Box, 1), 3, SelectPen);
+                        foreach (var pen in new[] { Theme.SelectEdge, SelectPen })
+                        {
+                            double half = pen.Thickness / 2;
+                            if (c.Round) dc.DrawEllipse(null, pen, Mid(c.Box), Math.Max(0, c.Box.Width / 2 - half), Math.Max(0, c.Box.Height / 2 - half));
+                            else LayoutMetrics.DrawBox(dc, null, Inset(c.Box, half), 3, pen);
+                        }
                         break;
                     }
                 }
@@ -393,23 +392,23 @@ namespace Spacetide.UI.Controls
                 }
 
                 string text;
-                if (up) text = canGoUp ? "Up to " + NameOf(Tree.Parent[Root]) : null;
+                if (up) text = canGoUp ? string.Format(Words.Get("Up to {0}"), NameOf(Tree.Parent[Root])) : null;
                 else text = HoverText(h);
-                if (string.IsNullOrEmpty(text)) return;
+                if (_listSays || string.IsNullOrEmpty(text)) return;
                 var ft = Line(text, 12, Theme.TipText, Math.Max(40, ActualWidth - 28));
                 double bx = Math.Min(Math.Max(10, _mouse.X + 14), Math.Max(10, ActualWidth - ft.Width - 12));
                 double by = Math.Min(Math.Max(8, _mouse.Y + 18), Math.Max(8, ActualHeight - ft.Height - 10));
                 LayoutMetrics.DrawBox(dc, TipBrush, new Rect(bx - 8, by - 5, ft.Width + 16, ft.Height + 10), 6);
-                dc.DrawText(ft, new Point(bx, by));
+                dc.Write(ft, new Point(bx, by));
             }
         }
 
         protected virtual string HoverText(Cell cell)
         {
-            string name = cell.Node >= 0 ? NameOf(cell.Node) : $"{cell.Count:N0} smaller items";
+            string name = cell.Node >= 0 ? NameOf(cell.Node) : string.Format(Words.Get("{0} smaller items"), cell.Count.ToString("N0"));
             long whole = Tree.MetricOf(Root);
             string share = cell.Note != null ? ", " + cell.Note : whole > 0 && cell.Bytes > 0
-                ? " (" + Format.Percent(cell.Bytes / (double)whole) + " of this folder)" : "";
+                ? " (" + string.Format(Words.Get("{0} of this folder"), Format.Percent(cell.Bytes / (double)whole)) + ")" : "";
             return name + "   " + Format.Bytes(cell.Bytes) + share;
         }
 
@@ -437,12 +436,12 @@ namespace Spacetide.UI.Controls
             DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
             var size = Text(Format.Bytes(Tree.MetricOf(Root)), 13, InkSoft);
             var title = Line(NameOf(Root), 13, Ink, Math.Max(30, width - 22 - size.Width - 12), semibold: true);
-            dc.DrawText(title, new Point(22, 3));
-            dc.DrawText(size, new Point(22 + title.Width + 9, 3));
+            dc.Write(title, new Point(22, 3));
+            dc.Write(size, new Point(22 + title.Width + 9, 3));
             double used = 22 + title.Width + 9 + size.Width + 18;
             if (string.IsNullOrEmpty(note) || width - used < 60) return;
-            var ft = Line(note, 11.5, Theme.Muted, width - used);
-            dc.DrawText(ft, new Point(width - ft.Width - 2, 5));
+            var ft = Line(note, 12, Theme.Muted, width - used);
+            dc.Write(ft, new Point(width - ft.Width - 2, 5));
         }
 
         // ------------------------------------------------------------------ input
@@ -469,6 +468,15 @@ namespace Spacetide.UI.Controls
             return h < 0 ? -1 : BrowsableNode(Cells[h]);
         }
 
+        public void Boxes(Action<int, Rect> tell)
+        {
+            if (!EnsureLayout()) return;
+            foreach (var cell in Cells)
+                if (cell.Node >= 0) tell(cell.Node, cell.Box);
+        }
+
+        public Point Pointed => _mouse;
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -476,13 +484,23 @@ namespace Spacetide.UI.Controls
             _mouse = e.GetPosition(this);
             int h = HitTest(_mouse);
             _hover = h;
+            _listSays = false;
             bool clickable = h >= 0 && (Cells[h].Node == UpNode ? AppState.I.CanGoUpFrom(Tree, Root) : Cells[h].Node >= 0 || Cells[h].Parent >= 0);
             Cursor = clickable ? Cursors.Hand : null;
             DrawOverlay();
         }
 
-        public bool ShowHover(int node)
+        public bool ShowHover(int node, bool fromList = false)
         {
+            if (_dirty && fromList) return false;
+            _listSays = fromList;
+            if (node == -1)
+            {
+                if (_hover == -1) return false;
+                _hover = -1;
+                DrawOverlay();
+                return true;
+            }
             // a coloured cell of the node if there is one, else its whole row (the bars chart), else one that stands
             // for it among others (a square of a folder's patch)
             int found = Cells.FindIndex(c => c.Node == node && !c.Flat);
@@ -549,11 +567,13 @@ namespace Spacetide.UI.Controls
             else if (target >= 0 && target == _clicked && Tree != null && !Tree.IsDir(target)) NodeOpened?.Invoke(target);
         }
 
+#if TESTS
         public void DoubleClickAt(Point p)
         {
             ClickAt(p);
             SecondClickAt(p);
         }
+#endif
 
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
@@ -561,8 +581,7 @@ namespace Spacetide.UI.Controls
             if (EnsureLayout())
             {
                 int h = HitTest(e.GetPosition(this));
-                int node = h < 0 ? -1 : Cells[h].Node == UpNode ? Root : Cells[h].Node;
-                if (node >= 0) NodeContextMenu?.Invoke(node, e.GetPosition(this));
+                NodeContextMenu?.Invoke(h < 0 ? -1 : Cells[h].Node == UpNode ? Root : Math.Max(-1, Cells[h].Node), e.GetPosition(this));
             }
             e.Handled = true;
         }

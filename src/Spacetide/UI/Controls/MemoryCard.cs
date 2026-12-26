@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -11,7 +10,7 @@ using Spacetide.Core;
 namespace Spacetide.UI.Controls
 {
     /// <summary>
-    /// What opens on pointing at the title bar's memory figure (<see cref="MemoryReadout"/>): what the figure is, the
+    /// What opens on pointing at the memory figure (<see cref="MemoryReadout"/>): what the figure is, the
     /// last five minutes of it as a graph, and the other figures of the same reading.  Made the first time it opens and
     /// filled in only while it is open, by the readout's reading once a second, so nobody pays for it who never looks.
     /// </summary>
@@ -54,7 +53,7 @@ namespace Spacetide.UI.Controls
             _objects = Row(rows, Words.Get("Held in .NET objects"));
             Children.Add(rows);
 
-            var footer = Text(Words.Get("Read once a second while the window shows. Turn off “Memory use” in Settings, under Appearance, to hide it."), 11.5, "Muted");
+            var footer = Text(Words.Get("You can hide this in Settings, under Layout."), 11.5, "Muted");
             footer.Margin = new Thickness(0, 10, 0, 0);
             Children.Add(footer);
         }
@@ -100,7 +99,7 @@ namespace Spacetide.UI.Controls
             }
             Set(_now, Format.Bytes(usage.Own));
             long ram = Installed();
-            Set(_share, ram > 0 ? Format.Percent(usage.Own / (double)ram) + " of this PC’s " + Format.Bytes(ram) : "");
+            Set(_share, ram > 0 ? string.Format(Words.Get("{0} of this PC’s {1}"), Format.Percent(usage.Own / (double)ram), Format.Bytes(ram)) : "");
             Set(_highest, Format.Bytes(Math.Max(usage.Own, _history.Highest(Stopwatch.GetTimestamp() - MemoryHistory.Span))));
             Set(_workingSet, Format.Bytes(usage.WorkingSet));
             Set(_setAside, Format.Bytes(usage.SetAside));
@@ -126,7 +125,7 @@ namespace Spacetide.UI.Controls
         static long _installed = -1;
 
         /// <summary>The PC's memory Windows can use, read once; 0 if Windows does not say.</summary>
-        static long Installed()
+        internal static long Installed()
         {
             if (_installed < 0)
             {
@@ -145,13 +144,16 @@ namespace Spacetide.UI.Controls
     /// </summary>
     internal sealed class MemoryGraph : FrameworkElement
     {
-        static readonly Typeface Face = new Typeface("Segoe UI");
         static readonly double[] Steps = { 1, 1.5, 2, 3, 4, 5, 6, 8, 10 };
         /// <summary>Readings further apart than this were not taken in between: the line stops and starts again.</summary>
         static readonly long Gap = 5 * Stopwatch.Frequency;
         readonly MemoryHistory _history;
 
-        public MemoryGraph(MemoryHistory history) => _history = history;
+        public MemoryGraph(MemoryHistory history)
+        {
+            _history = history;
+            FlowDirection = FlowDirection.LeftToRight;
+        }
 
         /// <summary>The size at the top of the scale when it was last drawn; 0 before.</summary>
         internal long Top { get; private set; }
@@ -163,7 +165,7 @@ namespace Spacetide.UI.Controls
         internal int Drawn { get; private set; }
 
         FormattedText Txt(string s) =>
-            new FormattedText(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, 10.5, Theme.Muted, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            Reading.Drawn(s, Reading.Plain, 10.5, Theme.Muted, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
         /// <summary>A round size a little above <paramref name="most"/> ("150 MB", "2.00 GB"), in the units sizes show in.</summary>
         internal static long Round(long most)
@@ -200,12 +202,12 @@ namespace Spacetide.UI.Controls
             if (top > 0)
             {
                 var scale = Txt(Format.Bytes(top));
-                dc.DrawText(scale, new Point(0, yTop - scale.Height - 1));
+                dc.Write(scale, new Point(0, yTop - scale.Height - 1));
             }
-            var ago = Txt("5 minutes ago");
-            dc.DrawText(ago, new Point(0, plot.Bottom + 3));
-            var now = Txt("now");
-            dc.DrawText(now, new Point(w - now.Width, plot.Bottom + 3));
+            var ago = Txt(Words.Get("5 minutes ago"));
+            dc.Write(ago, new Point(0, plot.Bottom + 3));
+            var now = Txt(Words.Get("now"));
+            dc.Write(now, new Point(w - now.Width, plot.Bottom + 3));
             if (n == 0 || top <= 0) return;
 
             double X(long t) => plot.Right - plot.Width * (end - t) / MemoryHistory.Span;

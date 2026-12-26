@@ -29,46 +29,125 @@ namespace Spacetide.Cli
             if (!ok) _fail++;
         }
 
-        public static bool Run(StringBuilder sb, string root)
+        static void WideFolders(StringBuilder sb)
+        {
+            const int Count = 65539;
+            const string path = @"T:\";
+            var builder = new TreeBuilder(Count + 8, Count * 12, false);
+            int root = builder.AddNode(-1, path, NodeFlags.Directory);
+            int other = builder.AddNode(root, "other", NodeFlags.Directory);
+            int sentinel = builder.AddNode(other, "sentinel", NodeFlags.None);
+            int folder = builder.AddNode(root, "wide", NodeFlags.Directory);
+            var order = new int[Count];
+            for (int i = 0; i < Count; i++) order[i] = builder.AddNode(folder, "f" + i, NodeFlags.None);
+            var tree = FileTree.Build(builder, root, path, preferFileBacked: false);
+            int start = tree.ChildStart[folder];
+
+            // Ties must retain the input order even when it is unrelated to the node numbers.
+            var random = new Random(59);
+            for (int i = Count - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                int temp = order[i];
+                order[i] = order[j];
+                order[j] = temp;
+            }
+            void Verify(SizeMetric metric, Func<int, long> value, string what)
+            {
+                var sizes = metric == SizeMetric.Logical ? tree.Size : tree.Alloc;
+                for (int i = 0; i < Count; i++)
+                {
+                    tree.ChildList[start + i] = order[i];
+                    sizes[order[i]] = value(i);
+                }
+                var expected = order.OrderByDescending(id => sizes[id]).ToArray();
+                tree.SortChildren(metric);
+                bool first = tree.Children(folder).SequenceEqual(expected);
+                tree.SortChildren(metric);
+                Check(sb, first && tree.Children(folder).SequenceEqual(expected) &&
+                    tree.Children(other).SequenceEqual(new[] { sentinel }), "Explore preserves every ID and tie for " + what);
+            }
+
+            Verify(SizeMetric.OnDisk, i => (i % 3) * 4096L, "three cluster sizes");
+            Verify(SizeMetric.Logical, i => i == Count - 1 ? long.MaxValue : i % 17 == 0 ? 0 : i % 1093,
+                "a final overflow value after small sizes");
+            Verify(SizeMetric.OnDisk, i => i % 23 == 0 ? (1L << 42) + i : i % 7 == 0 ? (1L << 32) : 0,
+                "empty files mixed with large allocations");
+            Verify(SizeMetric.Logical, i => i % 8 == 0 ? long.MinValue : i % 8 == 1 ? long.MaxValue : ((long)(i % 13) - 6) << 55,
+                "signed keys including both limits");
+            Verify(SizeMetric.Logical, i => (1L << 50) + (i % 4097), "one range with different low bits");
+        }
+
+        public static bool Run(StringBuilder sb, string root, bool keep)
         {
             _fail = 0;
             root = Path.GetFullPath(root);
             if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
                 throw new InvalidOperationException("Fixture directory must be empty or not exist: " + root);
             Directory.CreateDirectory(root);
+            using var workspace = new FixtureWorkspace(root, keep);
+            root = workspace.Folder;
             sb.AppendLine();
             sb.AppendLine("=== Fixture tests in " + root + " ===");
 
             XxHashVectors(sb);
+            OpeningsList.Check((ok, what) => Check(sb, ok, what));
+            WideFolders(sb);
+            Check(sb, Benchmarks.ExploreOrder(sb, 8193, 2), "wide folders keep every entry in descending size order for both measures");
+            var rows = new UI.TreeRowCollection((node, depth) => new UI.TreeRow { Node = node, Depth = depth });
+            rows.Replace(new[] { new UI.TreeRowCollection.Entry(1, 0, true), new UI.TreeRowCollection.Entry(2, 0) }, 2);
+            var sibling = rows[1];
+            rows.InsertChildren(1, new[] { -2, 3 }, 0, 2, 1);
+            var detail = rows[1];
+            rows.InsertChildren(2, new[] { 4 }, 0, 1, 2);
+            Check(sb, rows[0].IsExpanded && rows.IndexOf(sibling) == 4 && rows.DepthAt(2) == 2,
+                "Explore keeps open folders and realized siblings across nested insertions");
+            rows.RemoveChildren(1, 0, 2);
+            rows.InsertChildren(1, new[] { -2 }, 0, 1, 1);
+            Check(sb, rows.Count == 3 && rows[2] == sibling && rows.IndexOf(detail) == -1 && rows[1] != detail &&
+                rows.CreatedCount == 3, "a collapsed detail cannot be mistaken for a row reusing its slot");
             CompressionFixture(sb, Path.Combine(root, "compression"));
             FilePermissionsFixtures.Run(sb, Path.Combine(root, "permissions"), (ok, what) => Check(sb, ok, what));
             LiveScanFixtures.Run(Path.Combine(root, "live-scan"), (ok, what) => Check(sb, ok, what));
+            LiveScanFixtures.Unanswered(Path.Combine(root, "unanswered-scan"), (ok, what) => Check(sb, ok, what));
+            StoppedSetFixtures.Run(Path.Combine(root, "stopped-sets"), (ok, what) => Check(sb, ok, what));
+            FolderEditFixtures.Run(Path.Combine(root, "folder-edits"), (ok, what) => Check(sb, ok, what));
             CleanupFixture(sb, Path.Combine(root, "cleanup"));
             IgnoreFixture(sb, Path.Combine(root, "ignore"));
             DuplicateFixture(sb, Path.Combine(root, "dupes"));
             DuplicateProgressFixture(sb, Path.Combine(root, "dupe-progress"));
             DuplicateLiveFixtures.Run(Path.Combine(root, "dupe-live"), (pass, message) => Check(sb, pass, message));
+            CopyMarkFixtures.Run((pass, message) => Check(sb, pass, message));
+            SimilarFolderFixtures.Run(Path.Combine(root, "similar-folders"), (pass, message) => Check(sb, pass, message));
             FileHistoryFixtures.Run(Path.Combine(root, "file-actions"), (ok, message) => Check(sb, ok, message));
+            WorkPlacesFixtures.Run(Path.Combine(root, "work-places"), (ok, message) => Check(sb, ok, message));
             DriveReadFixtures.Run(sb, Path.Combine(root, "drive-reads"), (ok, what) => Check(sb, ok, what));
             OrganizeFixtures.Run(sb, Path.Combine(root, "organize"), (ok, what) => Check(sb, ok, what));
             RenameFixtures.Run(sb, Path.Combine(root, "rename"), (ok, what) => Check(sb, ok, what));
+            RenameScanFixtures.Run(Path.Combine(root, "rename from a scan"), (ok, what) => Check(sb, ok, what));
+            DriveLabelFixtures.Run((ok, what) => Check(sb, ok, what));
+            FilesOutFixtures.Run(Path.Combine(root, "files out"), (ok, what) => Check(sb, ok, what));
             RenameTagFixtures.Run(sb, Path.Combine(root, "rename-tags"), (ok, what) => Check(sb, ok, what));
             FatFixtures.Run(sb, (ok, what) => Check(sb, ok, what));
             FileErasureFixtures.Run(Path.Combine(root, "erase"), (ok, what) => Check(sb, ok, what));
             CopyFixtures.Run(Path.Combine(root, "copy"), (ok, what) => Check(sb, ok, what));
+            OddPathFixtures.Run(Path.Combine(root, "odd paths"), (ok, what) => Check(sb, ok, what));
             DeleteFixture(sb, Path.Combine(root, "delete"));
             TreeFixture(sb, Path.Combine(root, "tree"));
             SnapshotFixture(sb, Path.Combine(root, "snap"));
-            UI.Views.GrowthView.CheckPaging((ok, what) => Check(sb, ok, what));
+            UI.Views.GrowthView.CheckList((ok, what) => Check(sb, ok, what));
             UI.Views.GrowthView.CheckEndpoints((ok, what) => Check(sb, ok, what));
             DevFolderFixture(sb, Path.Combine(root, "dev"));
             CsvFixture(sb, Path.Combine(root, "csv"));
+            LinkGroupingFixture(sb, Path.Combine(root, "link-groups"));
+            OpenHistoryFixture(sb, Path.Combine(root, "open-history"));
             RefreshFixture(sb, Path.Combine(root, "refresh"));
             ColumnFixture(sb);
             ColumnDragFixtures.Run((ok, what) => Check(sb, ok, what));
             BackgroundChecks.Rules(sb, (ok, what) => Check(sb, ok, what));
             AppFolderFixture(sb);
             DataFolderFixtures.Run(sb, Path.Combine(root, "data-folder"), (ok, what) => Check(sb, ok, what));
+            DamagedRecordFixtures.Run(Path.Combine(root, "damaged"), (ok, what) => Check(sb, ok, what));
             DataSafetyFixtures.Run(sb, Path.Combine(root, "data-safety"), (ok, what) => Check(sb, ok, what));
             LauncherGamesFixture(sb, Path.Combine(root, "launchers"));
             SearchFixture(sb);
@@ -97,10 +176,14 @@ namespace Spacetide.Cli
             SimpleViewFixture(sb, Path.Combine(root, "simple"));
             StartupRefreshFixture(sb, Path.Combine(root, "startup"));
             DisplaySettingsFixture(sb, Path.Combine(root, "display"));
+            RegionFixtures.Run(Path.Combine(root, "region"), (ok, what) => Check(sb, ok, what));
             LanguageFixture(sb, Path.Combine(root, "language"));
+            ReadingFixtures.Run((ok, what) => Check(sb, ok, what));
             ThemeFixtures.Run(sb, Path.Combine(root, "looks"), (ok, what) => Check(sb, ok, what));
             ChartFixtures.Run(sb, Path.Combine(root, "charts"), (ok, what) => Check(sb, ok, what));
             ExploreOptionFixtures.Run(sb, Path.Combine(root, "explore-options"), (ok, what) => Check(sb, ok, what));
+            UpdateFixtures.Run(sb, Path.Combine(root, "updates"), (ok, what) => Check(sb, ok, what));
+            UpdateDownloadFixtures.Run(sb, Path.Combine(root, "update-download"), (ok, what) => Check(sb, ok, what));
             MemoryReadoutFixture(sb, Path.Combine(root, "memory"));
             SettingsPageFixture(sb, Path.Combine(root, "settings-page"));
 
@@ -123,6 +206,8 @@ namespace Spacetide.Cli
             long set = UI.Controls.MemoryReadout.Read(UI.Controls.MemoryReadout.WithoutPrivateWorkingSet);
             me.Refresh();
             long workingSet = me.WorkingSet64, privateBytes = me.PrivateMemorySize64;
+            // .NET's own query allocates, and the collection that can bring lets memory go: its figure lies between these two
+            long after = UI.Controls.MemoryReadout.Read(UI.Controls.MemoryReadout.WithoutPrivateWorkingSet), slack = Math.Max(16 * mb, privateBytes / 10);
             // read moments apart, so the figures may differ by what was allocated meanwhile
             bool same = privateWorkingSet ? Math.Abs(shown - own) < 16 * mb : own == 0 && Math.Abs(shown - set) < 16 * mb;
             Check(sb, same && shown > mb, $"the title bar's memory figure is {shown / (double)mb:N1} MB, " +
@@ -130,8 +215,8 @@ namespace Spacetide.Cli
                   $" (a reading takes {each:N2} microseconds)");
             Check(sb, own == 0 || own > mb && own <= workingSet + 16 * mb,
                   $"the private working set ({own / (double)mb:N1} MB) is part of the working set ({workingSet / (double)mb:N1} MB)");
-            Check(sb, set > mb && Math.Abs(set - privateBytes) < Math.Max(16 * mb, privateBytes / 10),
-                  $"older Windows is asked for the private bytes ({set / (double)mb:N1} MB; .NET reads {privateBytes / (double)mb:N1} MB)");
+            Check(sb, set > mb && privateBytes > Math.Min(set, after) - slack && privateBytes < Math.Max(set, after) + slack,
+                  $"older Windows is asked for the private bytes ({set / (double)mb:N1} MB, then {after / (double)mb:N1} MB; .NET reads {privateBytes / (double)mb:N1} MB)");
             var usage = UI.Controls.MemoryReadout.ReadUsage();
             Check(sb, usage.Own > mb && usage.WorkingSet >= usage.Own - 16 * mb && Math.Abs(usage.SetAside - privateBytes) < Math.Max(16 * mb, privateBytes / 10),
                   $"the hover card's figures come from the same reading: {usage.Own / (double)mb:N1} MB of its own, {usage.WorkingSet / (double)mb:N1} MB " +
@@ -199,27 +284,33 @@ namespace Spacetide.Cli
             var older = UI.Settings.Read(file);
             string oldData = Environment.GetEnvironmentVariable("SPACETIDE_DATA");
             var s = UI.Settings.Current;
-            bool animations = s.Animations, remember = s.RememberSearches;
+            var movement = s.Movement;
+            bool remember = s.RememberSearches;
             Environment.SetEnvironmentVariable("SPACETIDE_DATA", dir);
             try
             {
-                s.Animations = false;
+                s.Movement = UI.Movement.Off;
                 s.RememberSearches = false;
                 s.Save();
                 var off = UI.Settings.Read(file);
                 int kept = s.RecentSearches.Count;
                 UI.RecentSearches.Add("not kept while it is off");
                 bool notKept = s.RecentSearches.Count == kept;
-                s.Animations = true;
+                s.Movement = UI.Movement.Normal;
                 s.RememberSearches = true;
                 s.Save();
                 var on = UI.Settings.Read(file);
-                Check(sb, older.Animations && older.RememberSearches && !off.Animations && !off.RememberSearches && notKept && on.Animations && on.RememberSearches,
-                      "Animations and Remember recent searches are on at first and for settings from before them, kept as chosen, and nothing new is kept while searches are not remembered");
+                File.WriteAllText(file, "Animations=False\r\n");   // as versions up to 1.5 kept it
+                bool wasOff = UI.Settings.Read(file).Movement == UI.Movement.Off;
+                File.WriteAllText(file, "Animations=True\r\n");
+                bool wasOn = UI.Settings.Read(file).Movement == UI.Movement.Windows;
+                Check(sb, older.Movement == UI.Movement.Windows && older.RememberSearches && !off.Animations && !off.RememberSearches && notKept &&
+                          on.Animations && on.MovementTime == 220 && on.RememberSearches && wasOff && wasOn,
+                      "Animations follow Windows and Remember recent searches is on at first and for settings from before them, kept as chosen, and nothing new is kept while searches are not remembered");
             }
             finally
             {
-                s.Animations = animations;
+                s.Movement = movement;
                 s.RememberSearches = remember;
                 Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData);
             }
@@ -246,8 +337,8 @@ namespace Spacetide.Cli
             Check(sb, UI.SettingsSearch.Distance("ab", "ba", 2) == 1 && UI.SettingsSearch.Distance("kitten", "sitting", 3) == 3 &&
                       UI.SettingsSearch.Distance("abcdef", "uvwxyz", 1) == 2 && UI.SettingsSearch.Distance("same", "same", 0) == 0,
                   "the letters between two words count a swap of two as one, and stop counting past the most allowed");
-            var marks = UI.SettingsSearch.Marks("Follow Windows to use the same theme", Words("windows THEME"), false);
-            Check(sb, marks.SequenceEqual(new[] { (7, 7), (31, 5) }) &&
+            var marks = UI.SettingsSearch.Marks("Windows can use the same theme", Words("windows THEME"), false);
+            Check(sb, marks.SequenceEqual(new[] { (0, 7), (25, 5) }) &&
                       UI.SettingsSearch.Marks("Café size", Words("cafe"), false).SequenceEqual(new[] { (0, 4) }) &&
                       UI.SettingsSearch.Marks("Theme", Words("the theme"), false).SequenceEqual(new[] { (0, 5) }) &&
                       UI.SettingsSearch.Marks("Unfolded folders", Words("fold"), false).SequenceEqual(new[] { (9, 4) }) &&
@@ -330,9 +421,9 @@ namespace Spacetide.Cli
         {
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "settings.ini");
-            bool Defaults(UI.Settings s) => s.CompareBars == UI.BarComparison.Both && s.BoldFolderPercent == 0 &&
+            bool Defaults(UI.Settings s) => s.CompareBars == new UI.Settings().CompareBars && s.CompareBars == UI.BarComparison.Location && s.BoldFolderPercent == 0 &&
                 s.FileDates == UI.FileDateStyle.Relative && s.LowSpacePercent == 10;
-            Check(sb, Defaults(UI.Settings.Read(file)), "new profiles keep both shares, ordinary names, relative dates and a 10% free space warning");
+            Check(sb, Defaults(UI.Settings.Read(file)), "new profiles compare with the location, ordinary names, relative dates and a 10% free space warning");
             File.WriteAllText(file, "BarComparison=no\nBoldFolderPercent=77\nFileDates=-1\nLowSpacePercent=99");
             Check(sb, Defaults(UI.Settings.Read(file)), "invalid display preferences use the original defaults");
             var prefs = new UI.Settings { CompareBars = UI.BarComparison.Parent, BoldFolderPercent = 25,
@@ -345,13 +436,43 @@ namespace Spacetide.Cli
                 "bold folders include the exact threshold");
             var date = new DateTime(2025, 4, 8, 14, 30, 12, DateTimeKind.Local);
             long ft = date.ToFileTimeUtc();
-            bool dates = back.LastChange(ft) == date.ToString("yyyy-MM-dd HH:mm:ss") && back.LastChange(0) == "" && back.LastChange(long.MaxValue) == "";
+            string Shown(string region) => RegionFixtures.In(region, () => back.LastChange(ft));
+            bool dates = Shown("en-US") == "4/8/2025 2:30:12 PM" && Shown("de-DE") == "08.04.2025 14:30:12" && back.LastChange(0) == "" && back.LastChange(long.MaxValue) == "";
+            foreach (var style in new[] { UI.FileDateStyle.Relative, UI.FileDateStyle.Time })
+            {
+                back.FileDates = style;
+                dates &= back.LastChange(5) == "";   // (the day Windows counts from: nobody wrote a date)
+            }
             back.FileDates = UI.FileDateStyle.Time;
             dates &= back.LastChange(ft) == Format.Date(ft);
             back.FileDates = UI.FileDateStyle.Date;
-            dates &= back.LastChange(ft) == date.ToString("yyyy-MM-dd");
+            dates &= Shown("en-US") == "4/8/2025" && Shown("de-DE") == "08.04.2025";
             back.FileDates = UI.FileDateStyle.Relative;
-            Check(sb, dates && back.LastChange(ft) == Format.Age(ft), "Last change uses local dates, optional seconds, or age and leaves missing timestamps blank");
+            Check(sb, dates && back.LastChange(ft) == Format.Age(ft), "Last change uses local dates in the region's form, optional seconds, or age and leaves missing timestamps blank");
+
+            // a date in the future has no age, and is not when a folder last changed
+            DateTime now = DateTime.UtcNow, ahead = now.AddYears(3), before = now.AddDays(-9);
+            Check(sb, Format.Age(ahead.ToFileTimeUtc()) == Format.Day(ahead.ToLocalTime()) && Format.Age(now.AddMinutes(2).ToFileTimeUtc()) == "just now" &&
+                Format.Age(before.ToFileTimeUtc()) == "9 days ago", "a date in the future is written as a date; a clock a little ahead still says just now");
+            var b = new TreeBuilder(16, 256, false);
+            int root = b.AddNode(-1, @"X:\", Core.NodeFlags.Directory);
+            int Add(int parent, string name, DateTime changed, Core.NodeFlags flags = Core.NodeFlags.None)
+            {
+                int id = b.AddNode(parent, name, flags);
+                b.Modified[id] = changed.ToFileTimeUtc();
+                return id;
+            }
+            int mixed = Add(root, "mixed", now.AddDays(-400), Core.NodeFlags.Directory), odd = Add(root, "odd", now.AddDays(-30), Core.NodeFlags.Directory),
+                late = Add(root, "late", ahead, Core.NodeFlags.Directory), bare = Add(root, "bare", ahead, Core.NodeFlags.Directory);
+            Add(mixed, "a.txt", ahead);
+            Add(mixed, "b.txt", before);
+            Add(odd, "c.txt", ahead);
+            Add(late, "d.txt", now.AddDays(-20));
+            var tree = FileTree.Build(b, root, @"X:\");
+            long Day(int days) => now.AddDays(days).ToFileTimeUtc();
+            Check(sb, tree.Modified[mixed] == before.ToFileTimeUtc() && tree.Modified[odd] == Day(-30) && tree.Modified[late] == Day(-20) &&
+                tree.Modified[bare] == ahead.ToFileTimeUtc() && tree.Modified[tree.Root] == before.ToFileTimeUtc(),
+                "a folder last changed with its newest file that is not dated in the future");
         }
 
         static void SimpleViewFixture(StringBuilder sb, string dir)
@@ -403,6 +524,17 @@ namespace Spacetide.Cli
                         bool most = share || columns == Math.Max(1, (int)Math.Floor((width + 16) / (318 + 16)));
                         if (!fills || !fits || !most || columns < 1) wrong.Add($"{width:0} wide, {items} items{(share ? ", shared" : "")}: {columns} of {each:0.#}");
                     }
+            var ragged = new List<string>();
+            foreach (int items in new[] { 12, 15, 16 })
+                for (double width = 564; width < 1120; width += 60)
+                {
+                    var tiles = new Spacetide.UI.Controls.FillPanel { MinItemWidth = 138, Gap = 4, ShareRow = true, Even = true };
+                    for (int i = 0; i < items; i++) tiles.Children.Add(new System.Windows.Controls.Border { Height = 10 });
+                    tiles.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+                    int rows = (int)Math.Round((tiles.DesiredSize.Height + 4) / 14);
+                    if (items % rows != 0) ragged.Add($"{items} in {width:0}: {rows} rows");
+                }
+            Check(sb, ragged.Count == 0, "many tiles stand in rows that are all full" + (ragged.Count == 0 ? "" : " - not: " + string.Join("; ", ragged)));
             int five = Spacetide.UI.Controls.FillPanel.Columns(740, 5, 150, 280, 10, true, out double tile);
             int capped = Spacetide.UI.Controls.FillPanel.Columns(1242, 2, 150, 280, 10, true, out double cappedTile);
             Check(sb, wrong.Count == 0 && five == 3 && Math.Abs(tile - 240) < 0.001 && capped == 2 && cappedTile == 280,
@@ -911,8 +1043,10 @@ namespace Spacetide.Cli
                 $"sorted by size or by last change, either way round, the same holds - and the best matches shown are the first of all (the largest {Format.Bytes(t.MetricOf(largest[0]))})");
             var byFolder = By(NameSearch.Order.Folder, false, 60);
             string FolderOf(int n) => t.GetPath(t.Parent[n]);
-            Check(sb, FolderOf(byFolder[0]) == all.Select(FolderOf).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).First() &&
-                      Enumerable.Range(1, 59).All(i => string.Compare(FolderOf(byFolder[i - 1]), FolderOf(byFolder[i]), StringComparison.OrdinalIgnoreCase) < 0 ||
+            // (what lies in a folder comes right after it, before "Folder 2")
+            int ByFolders(string a, string b) => Cmp(a.Replace('\\', '\u0001'), b.Replace('\\', '\u0001'));
+            Check(sb, FolderOf(byFolder[0]) == all.Select(FolderOf).OrderBy(p => p, Comparer<string>.Create(ByFolders)).First() &&
+                      Enumerable.Range(1, 59).All(i => ByFolders(FolderOf(byFolder[i - 1]), FolderOf(byFolder[i])) < 0 ||
                                                        FolderOf(byFolder[i - 1]) == FolderOf(byFolder[i]) && Names(byFolder[i - 1], byFolder[i]) <= 0),
                 "sorted by folder: folder by folder, and by name within each (" + FolderOf(byFolder[0]) + " first)");
             int Cmp(string x, string y) => Math.Sign(NameSearch.CompareNames(x.ToCharArray(), 0, x.Length, y.ToCharArray(), 0, y.Length));
@@ -959,6 +1093,15 @@ namespace Spacetide.Cli
                 step = step * 3 % 9973 + 1;
             }
             Check(sb, x.Digest() == one, "xxHash64 streaming == one-shot");
+            var version = new DuplicateHashCache.Entry { Journal = 23, Volume = 8, File = 42, Usn = 5, Algorithm = HashChoice.XXH64 };
+            DuplicateHashCache.Remember(version, one);
+            bool hit = DuplicateHashCache.TryGet(version, out ulong value) && value == one;
+            version.Algorithm = HashChoice.XXH3;
+            Check(sb, hit && !DuplicateHashCache.TryGet(version, out _), "a cached whole-file digest belongs to one algorithm");
+            version.Algorithm = HashChoice.XXH64;
+            version.Changed++;
+            Check(sb, !DuplicateHashCache.TryGet(version, out _),
+                "a second write with the same USN, length and restored last-write date invalidates a cached digest");
         }
 
         static void Touch(string path, int ageDays)
@@ -1035,6 +1178,23 @@ namespace Spacetide.Cli
             Check(sb, seen.Bytes == r.Bytes && seen.Files == r.Files && seen.Handled == r.Bytes + 3000 && seen.Current.StartsWith(target, StringComparison.OrdinalIgnoreCase),
                 $"the progress shown while cleaning agrees with the result ({seen.Files} files, {seen.Bytes} bytes freed, {seen.Handled} handled, last: {Path.GetFileName(seen.Current)})");
 
+            // a Temp or cache folder moved to another place with a junction: cleaning goes through no link, so it is
+            // listed where it really is - unless that is a folder SpaceTide keeps
+            string movedTo = Path.Combine(dir, "moved-temp"), movedFrom = Path.Combine(dir, "temp-link");
+            Write(Path.Combine(movedTo, @"cache\old.tmp"), 700, 10);
+            Write(Path.Combine(movedTo, "new.tmp"), 300, 0);
+            Junction(movedFrom, movedTo);
+            string place = CleanupCatalog.Real(movedFrom), inside = CleanupCatalog.Real(Path.Combine(movedFrom, "cache"));
+            Check(sb, string.Equals(place, movedTo, StringComparison.OrdinalIgnoreCase) && string.Equals(inside, Path.Combine(movedTo, "cache"), StringComparison.OrdinalIgnoreCase) &&
+                CleanupCatalog.Real(movedTo) == movedTo, "a cache folder behind a link is listed where it really is, one without is left as it is");
+            Safety.Protected.Add(movedTo);
+            try { Check(sb, CleanupCatalog.Real(movedFrom) == null, "a link that leads to a protected folder is not offered for cleaning"); }
+            finally { Safety.Protected.Remove(movedTo); }
+            var found = CleanupRunner.Measure(place, null, TimeSpan.FromDays(1));
+            var moved = CleanupRunner.Clean(place, null, TimeSpan.FromDays(1));
+            Check(sb, found.Bytes == 700 && moved.Bytes == 700 && moved.Failed == 0 && !File.Exists(Path.Combine(movedTo, @"cache\old.tmp")) && File.Exists(Path.Combine(movedTo, "new.tmp")),
+                $"what is measured in a moved cache folder can be cleaned ({found.Bytes} measured, {moved.Bytes} freed)");
+
             // pattern-limited clean (thumbnail cache style)
             string pat = Path.Combine(dir, "pattern");
             Write(Path.Combine(pat, "thumbcache_96.db"), 100, 5);
@@ -1075,6 +1235,16 @@ namespace Spacetide.Cli
             Check(sb, !rootSelected && workSelected && parentStates[work] == null && parentStates[other] == true &&
                 childStates[export] == null && !childStates.ContainsKey(output) && pick.Rules.Count() == 4 && pick.Files == 5 && pick.Bytes == 400,
                 "range selection preserves inherited and partially selected folders across levels");
+            var all = new CleanupRunner.FilePreview.FolderSelection(preview);
+            all.SetAll(true);
+            bool everything = all.All && all.Files == preview.Root.End && all.Bytes == preview.Root.Bytes;
+            all.SetSiblings(preview.Root, new[] { (otherEntry, false) });
+            var left = all.ChildStates(preview.Root, out bool allSelected);
+            Check(sb, everything && !all.All && allSelected && left[other] == false && !left.ContainsKey(work) && all.Bytes == preview.Root.Bytes - otherEntry.Bytes,
+                "the whole location can be marked and one folder of it left out");
+            all.SetAll(false);
+            Check(sb, all.Files == 0 && !all.Rules.Any(), "clearing the location forgets the folders chosen inside");
+            CleanupFoldersListedAgain(sb, Path.Combine(dir, "listed-again"));
             if (VolumeInfo.ForPath(other).IsNtfs)
             {
                 string root2 = Path.Combine(dir, "identity-test"), folder2 = Path.Combine(root2, "selected");
@@ -1110,10 +1280,58 @@ namespace Spacetide.Cli
                 $"confirmed picks remove only eligible previewed files and preserve exclusions, locks, newer files and a replaced folder ({result.Files} removed, {result.Failed} skipped)");
         }
 
-        static void Junction(string link, string target)
+        // folders left out stay left out when the place is listed again and its files are others by then
+        static void CleanupFoldersListedAgain(StringBuilder sb, string root)
+        {
+            string File(string folder, int number) => Path.Combine(root, folder, number + ".tmp");
+            foreach (string folder in new[] { "a", "b", "c", "gone" })
+                for (int i = 0; i < 4; i++) Write(File(folder, i), 10, 10);
+            var item = new CleanupItem { Folders = { root }, MinAge = TimeSpan.FromDays(1) };
+            CleanupRunner.FilePreview.Entry In(CleanupRunner.FilePreview preview, string folder) =>
+                preview.Children(preview.Root).Single(entry => entry.Path == Path.Combine(root, folder));
+            var before = new CleanupRunner.FilePreview(item, default);
+            var pick = new CleanupRunner.FilePreview.FolderSelection(before);
+            pick.SetAll(true);
+            pick.SetSiblings(before.Root, new[] { (In(before, "b"), false), (In(before, "gone"), false) });
+            System.IO.File.Delete(File("a", 0));
+            System.IO.File.Delete(File("c", 3));
+            Directory.Delete(Path.Combine(root, "gone"), true);
+            Write(File("b", 4), 10, 10);
+            var now = new CleanupRunner.FilePreview(item, default);
+            pick = pick.In(now);
+            bool same = pick.Files == 6 && pick.Bytes == now.Root.Bytes - In(now, "b").Bytes && pick.Rules.Count() == 2;
+            pick.SetSiblings(now.Root, new[] { (In(now, "c"), false) });
+            var cleaned = pick.Clean(default, new CleanupRunner.Progress());
+            Check(sb, same && cleaned.Files == 3 && !Directory.EnumerateFiles(Path.Combine(root, "a")).Any() &&
+                Directory.GetFiles(Path.Combine(root, "b")).Length == 5 && Directory.GetFiles(Path.Combine(root, "c")).Length == 3,
+                "folders left out of a cleanup stay left out, with every file in them, when the place is listed again");
+        }
+
+        internal static void Junction(string link, string target)
         {
             var p = Process.Start(new ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { CreateNoWindow = true, UseShellExecute = false });
             p.WaitForExit();
+        }
+
+        /// <summary>Makes an empty folder that is there already a link, as Windows does when a drive is mounted in it.</summary>
+        static unsafe void TurnIntoLink(string folder, string target)
+        {
+            byte[] real = Encoding.Unicode.GetBytes(@"\??\" + target), shown = Encoding.Unicode.GetBytes(target);
+            var data = new MemoryStream();
+            var w = new BinaryWriter(data);
+            w.Write(0xA0000003u);                                    // a mount point
+            w.Write((ushort)(12 + real.Length + shown.Length));
+            w.Write((ushort)0);
+            w.Write((ushort)0); w.Write((ushort)real.Length);
+            w.Write((ushort)(real.Length + 2)); w.Write((ushort)shown.Length);
+            w.Write(real); w.Write((ushort)0);
+            w.Write(shown); w.Write((ushort)0);
+            byte[] bytes = data.ToArray();
+            using (var h = Native.CreateFileW(folder, Native.GENERIC_WRITE, Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE | Native.FILE_SHARE_DELETE, IntPtr.Zero, 3,
+                Native.FILE_FLAG_BACKUP_SEMANTICS | Native.FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero))
+            fixed (byte* p = bytes)
+                if (h.IsInvalid || !Native.DeviceIoControl(h, 0x000900A4, p, (uint)bytes.Length, null, 0, out _, IntPtr.Zero))
+                    throw new System.ComponentModel.Win32Exception();
         }
 
         static FileTree ScanDir(string dir) =>
@@ -1217,6 +1435,47 @@ namespace Spacetide.Cli
             Check(sb, !partial.RootRemoved && partial.Errors > 0 && !Directory.Exists(Path.Combine(chosen, "nested")) &&
                 File.Exists(Path.Combine(chosen, "added.txt")) && File.Exists(stale + ".old") &&
                 (scanned.FileId == null || File.Exists(stale)), "deleting a scanned folder preserves new names and same-size NTFS replacements and removes verified read-only children");
+
+            // as on a FAT stick or a network drive, which know only the plain way to delete: read-only files and folders
+            // (every object of a Git repository) go there too, and one that has to stay is read-only as before
+            string stick = Path.Combine(dir, "plain-only"), repository = Path.Combine(stick, "repository"), mapped = Path.Combine(stick, "mapped.bin");
+            Write(Path.Combine(repository, @"objects\one"), 10, 0);
+            Write(mapped, 10, 0);
+            File.SetAttributes(Path.Combine(repository, @"objects\one"), FileAttributes.ReadOnly | FileAttributes.Hidden);
+            File.SetAttributes(Path.Combine(repository, "objects"), FileAttributes.Directory | FileAttributes.ReadOnly);
+            File.SetAttributes(mapped, FileAttributes.ReadOnly | FileAttributes.Hidden);
+            var stickScan = ScanDir(stick);
+            FastDelete.Progress plainly = null;
+            FastDelete.Result Plainly(string path) => ScannedDelete.Remove(stickScan, stickScan.FindByPath(path), path,
+                ScannedDelete.Review(stickScan, stickScan.FindByPath(path), path), plainly = new FastDelete.Progress(), default, 1);
+            ScannedDelete.PlainOnly = true;
+            try
+            {
+                var gone = Plainly(repository);
+                Check(sb, gone.RootRemoved && gone.Errors == 0 && plainly.Files == 1 && plainly.Dirs == 2 && !Directory.Exists(repository),
+                    "where Windows knows only the plain way to delete, read-only files and folders go too" + (gone.ErrorSamples.Count > 0 ? " (" + gone.ErrorSamples[0] + ")" : ""));
+                using (var open = new FileStream(mapped, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(open, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read,
+                    HandleInheritability.None, leaveOpen: true))
+                using (map.CreateViewAccessor(0, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read))
+                    gone = Plainly(mapped);
+                Check(sb, !gone.RootRemoved && gone.Errors == 1 && File.Exists(mapped) &&
+                    (File.GetAttributes(mapped) & (FileAttributes.ReadOnly | FileAttributes.Hidden)) == (FileAttributes.ReadOnly | FileAttributes.Hidden),
+                    "a read-only file in use that cannot go is still read-only");
+            }
+            finally { ScannedDelete.PlainOnly = false; }
+            if (VolumeInfo.ForPath(stick).IsNtfs)
+            {
+                string readElsewhere = Path.Combine(stick, "read-elsewhere");
+                Write(Path.Combine(readElsewhere, "open.txt"), 10, 0);
+                stickScan = ScanDir(stick);
+                using (new FileStream(Path.Combine(readElsewhere, "open.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var gone = Plainly(readElsewhere);
+                    Check(sb, gone.RootRemoved && gone.Errors == 0 && !Directory.Exists(readElsewhere),
+                        "a folder goes even while another program still reads a file in it (an indexer, a virus scanner)");
+                }
+            }
 
             // A Fast scan reads the reparse point of a file Windows stores in its own way (a OneDrive file, one it
             // compressed) from the drive itself, and Windows shows programs none: the scan says "reparse point", the
@@ -1454,6 +1713,19 @@ namespace Spacetide.Cli
             sw.Stop();
             sb.AppendLine($"Previous engine (single thread, 3-4 calls per file): {sw.ElapsedMilliseconds,7:N0} ms = {files / sw.Elapsed.TotalSeconds,8:N0} files/s  (removed: {!Directory.Exists(a)})");
             int threads = FastDelete.DefaultThreads(b);
+            var target = FileErasure.ReviewFolder(b);
+            int together = ScannedDelete.CheckTogether;
+            var looks = new[] { new List<double>(), new List<double>() };
+            for (int round = 0; round < 10; round++)
+            {
+                ScannedDelete.CheckTogether = round % 2 == 0 ? int.MaxValue : together;
+                sw.Restart();
+                FileErasure.CheckFolder(target, default);
+                looks[round % 2].Add(sw.Elapsed.TotalMilliseconds);
+            }
+            ScannedDelete.CheckTogether = together;
+            sb.AppendLine($"The last look before it goes, one folder at a time: {looks[0].OrderBy(ms => ms).ElementAt(2),7:N0} ms (median of 5)");
+            sb.AppendLine($"The last look before it goes, up to {threads} at a time:  {looks[1].OrderBy(ms => ms).ElementAt(2),7:N0} ms (median of 5)");
             var deleteTree = ScanDir(root);
             int chosen = deleteTree.FindByPath(b);
             sw.Restart();
@@ -1610,6 +1882,104 @@ namespace Spacetide.Cli
             p.WaitForExit();
         }
 
+        static void LinkGroupingFixture(StringBuilder sb, string dir)
+        {
+            Directory.CreateDirectory(dir);
+            using var b = new TreeBuilder(32, 2048, true);
+            int root = b.AddNode(-1, "root", NodeFlags.Directory);
+            int windows = b.AddNode(root, "Windows", NodeFlags.Directory);
+            int sxs = b.AddNode(windows, "WinSxS", NodeFlags.Directory);
+            int Add(int folder, string name, long fileId)
+            {
+                int id = b.AddNode(folder, name, NodeFlags.Hidden);
+                b.FileId[id] = fileId;
+                b.Size[id] = 123;
+                b.Alloc[id] = 4096;
+                return id;
+            }
+
+            // Reuse of a record number does not imply identity. Neither does
+            // a shared low part of a sparse file ID. Include a negative file ID.
+            const long idA = (1L << 48) | 17, idB = (2L << 48) | 17, idC = long.MinValue | 17;
+            int component = Add(sxs, "a.dat", idA);
+            int other = Add(root, "other.dat", idB);
+            int later = Add(root, "Ω.dat", idA);
+            int first = Add(root, "z.dat", idA);
+            int alias = Add(root, "alias.dat", idC);
+            int chosen = Add(root, "A.dat", idC);
+            int sparse = Add(root, "sparse.dat", idA + (1L << 41));
+            int noId = Add(root, "unknown.dat", 0);
+            int invalid = Add(root, "invalid.dat", -1);
+            int missing = Add(root, "gone.dat", idA);
+            b.Flags[missing] = NodeFlags.None;
+            b.FileId[windows] = idA;
+            const NodeFlags ordinary = NodeFlags.Exists | NodeFlags.Hidden;
+            bool Kept(int v, NodeFlags flags) => b.Size[v] == 123 && b.Alloc[v] == 4096 && b.Flags[v] == flags;
+            bool Secondary(int v) => b.Size[v] == 0 && b.Alloc[v] == 0 && b.Flags[v] == (ordinary | NodeFlags.LinkDuplicate);
+            int groups = DirectoryScanner.DedupeHardLinks(b, root, dir, out long bytes);
+            Check(sb, groups == 2 && bytes == 369 && Kept(first, ordinary | NodeFlags.HardLink) &&
+                Kept(chosen, ordinary | NodeFlags.HardLink) && Secondary(later) && Secondary(component) && Secondary(alias) &&
+                Kept(other, ordinary) && Kept(sparse, ordinary) && Kept(noId, ordinary) && Kept(invalid, ordinary) &&
+                Kept(missing, NodeFlags.None) && b.Flags[windows] == (NodeFlags.Exists | NodeFlags.Directory),
+                "hard links require a complete file ID and prefer the first path outside WinSxS");
+
+            // Simulate the refresh of a tree in which only a zeroed name survives.
+            for (int i = 0; i < b.Count; i++)
+                if (i != root && i != alias) b.Flags[i] = NodeFlags.None;
+            File.WriteAllBytes(Path.Combine(dir, "alias.dat"), new byte[4242]);
+            groups = DirectoryScanner.DedupeHardLinks(b, root, dir, out bytes, restore: true);
+            Check(sb, groups == 0 && bytes == 0 && b.Size[alias] == 4242 && b.Flags[alias] == ordinary,
+                "refresh restores a former secondary name even when it is the only file left");
+        }
+
+        static void OpenHistoryFixture(StringBuilder sb, string dir)
+        {
+            var current = new UsnJournal.Position { JournalId = 10, FirstUsn = 20, Usn = 60 };
+            var saved = new UsnJournal.Position { JournalId = 10, FirstUsn = 20, Usn = 40 };
+            bool CanResume(UsnJournal.Position prior) => UsnJournal.CanContinue("volume", "volume", current, prior);
+            var other = saved;
+            other.JournalId++;
+            var wrapped = saved;
+            wrapped.FirstUsn--;
+            var future = saved;
+            future.Usn = current.Usn + 1;
+            var lost = saved;
+            lost.Usn = current.FirstUsn - 1;
+            Check(sb, CanResume(saved) && CanResume(current) && !CanResume(other) && !CanResume(wrapped) &&
+                !CanResume(future) && !CanResume(lost) && !UsnJournal.CanContinue("replacement", "volume", current, saved) &&
+                !UsnJournal.CanContinue("", "", current, saved), "only continuous history on the same volume can reuse open file IDs");
+
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "appending.log");
+            var volume = VolumeInfo.ForPath(dir);
+            if (!volume.IsNtfs || volume.Kind != DriveKind.Fixed || !UsnJournal.Query(volume.Root).IsValid)
+            {
+                sb.AppendLine("SKIP  open file history needs a fixed NTFS volume with an active journal");
+                return;
+            }
+            long id;
+            using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                fs.WriteByte(1);
+                fs.Flush(true);
+                var tree = ScanDir(dir);
+                id = tree.FileId[tree.FindByPath(path)];
+                Check(sb, tree.OpenFiles.Remove(id), "the first scan identifies a specific open writer");
+                var again = ScanDir(dir);
+                Check(sb, again.OpenFiles.ContainsKey(id) && !tree.OpenFiles.ContainsKey(id),
+                    "a scan cannot change another scan's open file history");
+                fs.WriteByte(2);
+                fs.Flush(true);
+                var updated = ScanEngine.Refresh(again, new ScanOptions { Path = dir }, new ScanProgress(), CancellationToken.None, out _);
+                int node = updated?.FindByPath(path) ?? -1;
+                Check(sb, node >= 0 && updated.Size[node] == 2, "a writer spanning repeated full scans stays visible to refresh");
+            }
+            var closed = ScanDir(dir);
+            Check(sb, closed.JournalId != 0 && !closed.OpenFiles.ContainsKey(id) && closed.Size[closed.Root] == 2,
+                "a close record removes the finished writer on the next scan");
+        }
+
+
         /// <summary>Change-journal refresh: after every kind of change, the refreshed scan must equal a fresh full scan.</summary>
         static void RefreshFixture(StringBuilder sb, string dir)
         {
@@ -1636,6 +2006,10 @@ namespace Spacetide.Cli
             HardLink(P(@"links3\q.bin"), P(@"links3\p.bin"));
             Write(P(@"tolink\dir\file.txt"), 900, 2);
             Write(P(@"attrs\h.txt"), 100, 2);
+            Directory.CreateDirectory(P(@"mount\point"));
+            Write(P(@"links4\one.bin"), 3000, 5);
+            Directory.CreateDirectory(P("links5"));
+            HardLink(P(@"links5\two.bin"), P(@"links4\one.bin"));
             for (int i = 0; i < 40; i++) Write(P($@"untouched\d{i % 5}\f{i}.txt"), 1000 + i, 10);
 
             var baseline = ScanDir(dir);
@@ -1661,6 +2035,8 @@ namespace Spacetide.Cli
             Directory.Delete(P(@"tolink\dir"), true);
             Junction(P(@"tolink\dir"), P("keep"));                                          // folder replaced by a junction
             File.SetAttributes(P(@"attrs\h.txt"), FileAttributes.Hidden);                   // attribute change
+            TurnIntoLink(P(@"mount\point"), P("keep"));                                     // an empty folder that becomes a link (a drive mounted in it)
+            File.AppendAllText(P(@"links5\two.bin"), new string('x', 9000));                // a file with two names, written through one of them
             Write(P(@"newdir\n1\n2\f.txt"), 1234, 0);                                       // new nested folders
             Write(P(@"newdir\n1\g.txt"), 4321, 0);
             Write(P("top.txt"), 77, 0);                                                     // new file in the root
@@ -1683,8 +2059,14 @@ namespace Spacetide.Cli
             var full = ScanDir(dir);
             var cmp = new StringBuilder();
             bool same = RefreshCheck.Compare(cmp, refreshed, full, excuseLaterChanges: false);
-            Check(sb, same, "refreshed scan equals a fresh full scan after 14 kinds of change");
+            Check(sb, same, "refreshed scan equals a fresh full scan after 16 kinds of change");
             if (!same) sb.Append(cmp);
+            long BothNames(FileTree t) => t.Size[t.FindByPath(P("links4"))] + t.Size[t.FindByPath(P("links5"))];
+            Check(sb, BothNames(baseline) == 3000 && BothNames(full) == 12000 && BothNames(refreshed) == 12000,
+                $"a file with two names has the size it has now, whichever of them it was written through ({BothNames(full):N0} in a full scan, {BothNames(refreshed):N0} refreshed)");
+            int mounted = refreshed.FindByPath(P(@"mount\point"));
+            Check(sb, mounted >= 0 && refreshed.Has(mounted, NodeFlags.Junction) && refreshed.ChildCount[mounted] == 0,
+                "a folder that has become a mount point or a link stays in the list, and is not followed");
             Check(sb, refreshed.FindByPath(P(@"rendir\inner2\deep\y.txt")) >= 0 && refreshed.FindByPath(P(@"rendir\inner")) < 0, "renamed folder keeps its contents under the new name");
             Check(sb, refreshed.FindByPath(P(@"movedir\dst\sub\deep.txt")) >= 0 && refreshed.FindByPath(P(@"movedir\src\sub")) < 0, "moved folder found at its new place only");
             int b2 = refreshed.FindByPath(P(@"links2\b.bin"));
@@ -1696,6 +2078,33 @@ namespace Spacetide.Cli
             // --- nothing changed: the same scan comes back
             var again = ScanEngine.Refresh(refreshed, opts, new ScanProgress(), CancellationToken.None, out why);
             Check(sb, ReferenceEquals(again, refreshed), "a refresh with no changes keeps the scan as it is" + (again == null ? " (declined: " + why + ")" : ""));
+            var ignoreBefore = IgnoredPaths.Current;
+            try
+            {
+                IgnoredPaths.Current = new IgnoredPaths(new[] { P("untouched") });
+                var view = IgnoredPaths.Current.Apply(refreshed);
+                view.ScannedAt = refreshed.ScannedAt = DateTime.Now.AddHours(-5);
+                var checkedView = ScanEngine.Refresh(view, opts, new ScanProgress(), CancellationToken.None, out why);
+                Check(sb, checkedView != null && checkedView.FindByPath(P(@"untouched\d1")) < 0 && (DateTime.Now - checkedView.ScannedAt).TotalMinutes < 5,
+                    $"... and says when it was checked, also with an ignore list ({checkedView?.ScannedAt:HH:mm})");
+            }
+            finally { IgnoredPaths.Current = ignoreBefore; }
+
+            // --- a file with two names, both in one folder that is looked at each time (a file there stays open): what Windows
+            // still says of the name it was not written through is no change
+            Write(P(@"both\one.bin"), 3000, 5);
+            HardLink(P(@"both\two.bin"), P(@"both\one.bin"));
+            File.AppendAllText(P(@"both\two.bin"), new string('x', 9000));
+            using (var held = new FileStream(P(@"both\held.log"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                held.Write(new byte[5000], 0, 5000);
+                held.Flush(true);
+                var once = ScanDir(dir);
+                int first = once.FindByPath(P(@"both\one.bin")), second = once.FindByPath(P(@"both\two.bin"));
+                var twice = ScanEngine.Refresh(once, opts, new ScanProgress(), CancellationToken.None, out why);
+                Check(sb, once.OpenFiles.Count > 0 && once.Size[first] + once.Size[second] == 12000 && once.Modified[first] == once.Modified[second] && ReferenceEquals(twice, once),
+                    $"two names of one file in a folder that is looked at each time: one size ({once.Size[first] + once.Size[second]:N0}) and date, and no change found where there is none" + (twice == null ? " (declined: " + why + ")" : ReferenceEquals(twice, once) ? "" : " (" + twice.RefreshNote + ")"));
+            }
 
             // --- a file that is held open while it grows (the journal and a listing are different sources)
             using (var fs = new FileStream(P(@"grow\open.log"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
@@ -1749,6 +2158,54 @@ namespace Spacetide.Cli
                 Check(sb, sameUnflushed, $"...and again when the program has not flushed its writes (a listing shows {(fl >= 0 ? fullUnflushed.Size[fl] : -1):N0} bytes)" + (unflushed == null ? " (declined: " + why + ")" : ""));
                 if (!sameUnflushed) sb.Append(cmp);
             }
+            // --- the folders of the largest files are looked at each time only while a file can be open that the journal
+            //     has forgotten; those of system files always
+            void Big(string path, bool system = false)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (var f = File.Create(path)) f.SetLength(16 << 20);
+                if (system) File.SetAttributes(path, FileAttributes.System);
+            }
+            Big(P(@"big\a\film.bin"));
+            Big(P(@"big\b\backup.bin"));
+            Big(P(@"big\c\pages.bin"), system: true);
+            Directory.CreateDirectory(P(@"big\d"));
+            using (var fs = new FileStream(P(@"big\d\disk.img"), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                fs.SetLength(20 << 20);
+                fs.Flush(true);
+                var basis = ScanDir(dir);
+                FileTree Checked(FileTree t, int startYear)
+                {
+                    UsnJournal.StartForTests = new DateTime(startYear, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                    try { return ScanEngine.Refresh(t, opts, new ScanProgress(), CancellationToken.None, out why); }
+                    finally { UsnJournal.StartForTests = null; }
+                }
+                int Folders(int startYear)
+                {
+                    if (!ReferenceEquals(Checked(basis, startYear), basis)) return -1;
+                    var said = System.Text.RegularExpressions.Regex.Match(basis.RefreshNote, @"; ([\d,.\s]+) folders with open");
+                    return said.Success ? int.Parse(new string(said.Groups[1].Value.Where(char.IsDigit).ToArray())) : -1;
+                }
+                int forgotten = Folders(1700), known = Folders(2200);
+                Check(sb, forgotten == 4 && known == 2, $"the folders of large files are looked at while the journal may have forgotten an open one ({forgotten}), else those of open and system files ({known})" + (why == null ? "" : " (declined: " + why + ")"));
+                fs.SetLength(28 << 20);
+                fs.Flush(true);
+                var grown = Checked(basis, 2200);
+                int disk = grown?.FindByPath(P(@"big\d\disk.img")) ?? -1;
+                Check(sb, disk >= 0 && grown.Size[disk] == 28 << 20, $"...and a virtual disk that is open and grows is noticed either way ({(disk >= 0 ? grown.Size[disk] : -1):N0} bytes)");
+            }
+            var journalNow = UsnJournal.Query(baseline.VolumeRoot);
+            bool Knows(int startedAgo, int scannedAgo, long floor = 0)
+            {
+                UsnJournal.StartForTests = DateTime.UtcNow.AddSeconds(-startedAgo);
+                UsnJournal.TestFloorUsn = floor;
+                try { return UsnJournal.KnowsAllOpenFiles(baseline.VolumeRoot, journalNow, DateTime.Now.AddSeconds(-scannedAgo)); }
+                finally { UsnJournal.StartForTests = null; UsnJournal.TestFloorUsn = 0; }
+            }
+            bool byScan = Knows(100, 200, journalNow.Usn), byJournal = Knows(1, 0), neither = Knows(100, 50, journalNow.Usn), tooOld = Knows(400_000_000, 0);
+            Check(sb, byScan && byJournal && !neither && !tooOld, $"open files are all known when the full scan is older than the last start of Windows, or the journal reaches back to it ({byScan}, {byJournal}, {neither}, {tooOld})");
+
             // the used-space cross-check of whole-drive refreshes
             Check(sb, DirectoryScanner.SpaceDriftMessage(40L << 30, 441L << 30, 400L << 30) != null, "used space that grew 1 GB more than the scan explains is not accepted");
             Check(sb, DirectoryScanner.SpaceDriftMessage(40L << 30, (440L << 30) + (100L << 20), 400L << 30) == null, "100 MB of ordinary drift is accepted");
@@ -2122,8 +2579,65 @@ namespace Spacetide.Cli
             var onSsd = DupOptions.For(new[] { new VolumeInfo { Root = @"X:\", SeekPenalty = false } }, 1, true);
             Check(sb, onDisk.Threads == 1 && onDisk.ProbeThreads == 4 && onSsd.Threads >= 2 && onSsd.ProbeThreads >= 4,
                   $"a spinning disk gets one reader for whole files and four for the first look at them ({onDisk.Threads} and {onDisk.ProbeThreads}; an SSD {onSsd.Threads} and {onSsd.ProbeThreads})");
+            // several drives: every spinning disk (two partitions of one together) and the network have readers of their own
+            VolumeInfo Drive(char letter, bool? seeks, DriveKind kind = DriveKind.Fixed) => new VolumeInfo { Root = letter + @":\", SeekPenalty = seeks, Kind = kind, FileSystem = "NTFS" };
+            string Shared(params VolumeInfo[] of)
+            {
+                var o = DupOptions.For(of, 1, true, root => root[0] == 'G' ? "Disk1" : root[0] == 'H' ? "Disk1" : "Disk of " + root[0]);
+                string One(int whole, int probe) => whole == onSsd.Threads && probe == onSsd.ProbeThreads ? "SSD" : whole + "/" + probe;
+                bool sum = o.Drives == null || (o.Threads == o.Drives.Sum(d => d.Threads) && o.ProbeThreads == o.Drives.Sum(d => d.ProbeThreads));
+                return (o.Drives == null ? "all " + One(o.Threads, o.ProbeThreads) : string.Join(" ", o.Drives.Select(d => string.Concat(d.Roots.Select(r => r[0])) + " " + One(d.Threads, d.ProbeThreads)))) + (sum ? "" : " (not their sum)");
+            }
+            string sharing = string.Join(", ", Shared(Drive('C', false)), Shared(Drive('D', true)), Shared(Drive('C', false), Drive('E', false)), Shared(Drive('G', true), Drive('H', true)),
+                Shared(Drive('C', false), Drive('D', true), Drive('E', false)), Shared(Drive('D', true), Drive('G', true), Drive('H', true)), Shared(Drive('N', null, DriveKind.Network), Drive('C', false), Drive('D', true)),
+                Shared(Drive('N', null, DriveKind.Network), Drive('O', null, DriveKind.Network)));
+            Check(sb, sharing == "all SSD, all 1/4, all SSD, all 1/4, CE SSD D 1/4, D 1/4 GH 1/4, N 4/4 C SSD D 1/4, N 4/4 O 4/4", "several drives: a hard disk has its own readers, and the others do not wait for it (" + sharing + ")");
+            var drives = new[] { new DupOptions.DriveReaders { Roots = new[] { dir + "\\" }, Threads = 4, ProbeThreads = 4 },
+                                 new DupOptions.DriveReaders { Roots = new[] { Path.Combine(dir, "sub") + "\\" }, Threads = 1, ProbeThreads = 1 } };
+            var others = new System.Threading.CountdownEvent(groups[0].Files.Count - 1);
+            bool inSub(DupFile f) => f.Path.StartsWith(drives[1].Roots[0]);
+            int slowReaders = 0;
+            bool waited = false;
+            var apart = DuplicateFinder.Find(tree, scope, new DupOptions { MinSize = 100_000, Threads = 5, ProbeThreads = 5, Drives = drives, ReadForTests = (f, whole) =>
+            {
+                if (!whole) return;
+                // the "hard disk" is still busy with its file until the others have been read
+                if (inSub(f)) { slowReaders++; waited = others.Wait(10_000); }
+                else if (groups[0].Files.Any(g => g.Path == f.Path)) others.Signal();
+            } }, new DupProgress(), CancellationToken.None);
+            Check(sb, waited && slowReaders == 1 && apart.Count == 1 && apart[0].Files.Select(f => f.Path).SequenceEqual(groups[0].Files.Select(f => f.Path)),
+                "several drives: the files of one are read while another is still busy, and the same set is found");
             Check(sb, DuplicateFinder.FilesEqual(Path.Combine(dir, "a.bin"), Path.Combine(dir, "b.bin")), "byte compare: identical files equal");
             Check(sb, !DuplicateFinder.FilesEqual(Path.Combine(dir, "a.bin"), Path.Combine(dir, "c-middle.bin")), "byte compare: middle difference detected");
+            // the two files on two drives, which are read at the same time: the same answers, whatever the length
+            string one = Path.Combine(dir, "sub", "drive-1.tmp"), two = Path.Combine(dir, "sub", "drive-2.tmp");
+            string answers = "";
+            DuplicateFinder.CopyVerifier.TwoDrivesForTests = true;
+            try
+            {
+                foreach (int length in new[] { 0, 1, 4095, 4096, 4097, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, (2 << 20) + 5000 })
+                {
+                    var bytes = new byte[length];
+                    new Random(length).NextBytes(bytes);
+                    File.WriteAllBytes(one, bytes);
+                    File.WriteAllBytes(two, bytes);
+                    if (!DuplicateFinder.FilesEqual(one, two)) answers += $" {length}: not equal;";
+                    foreach (int at in new[] { 0, length / 2, length - 1 })
+                    {
+                        if (length == 0) break;
+                        bytes[at] ^= 1;
+                        File.WriteAllBytes(two, bytes);
+                        bytes[at] ^= 1;
+                        if (DuplicateFinder.FilesEqual(one, two)) answers += $" {length}: byte {at} not seen;";
+                    }
+                    File.WriteAllBytes(two, bytes.Concat(new byte[] { 0 }).ToArray());
+                    if (DuplicateFinder.FilesEqual(one, two) || DuplicateFinder.FilesEqual(two, one)) answers += $" {length}: a longer file not seen;";
+                }
+            }
+            finally { DuplicateFinder.CopyVerifier.TwoDrivesForTests = false; }
+            File.Delete(one);
+            File.Delete(two);
+            Check(sb, answers == "", "byte compare: two files on two drives, read at the same time, are equal only when every byte is" + answers);
 
             var groupsSmall = DuplicateFinder.Find(tree, scope, new DupOptions { MinSize = 1 }, new DupProgress(), CancellationToken.None);
             Check(sb, groupsSmall.Count == 2, $"small identical files found when the minimum size allows ({groupsSmall.Count} groups)");

@@ -47,9 +47,8 @@ namespace Spacetide.Core.Rename
     }
 
     /// <summary>
-    /// A name with its hash worked out.  A plan asks of every new name whether it is taken in three or four tables;
-    /// with the hash carried along, the name is gone through once, not once per table - and the names the files have
-    /// now keep theirs from one plan to the next (<see cref="RenameList.Hashes"/>).
+    /// The folder's claim index and the set of unlisted names use the same hash.
+    /// Original names keep their hashes from one plan to the next (<see cref="RenameList.IndexNames"/>).
     /// </summary>
     struct NameKey
     {
@@ -81,7 +80,9 @@ namespace Spacetide.Core.Rename
 
         internal NameSet(int capacity)
         {
-            _names = new HashSet<NameKey>(NameKeys.Instance);
+            // Callers estimate the number of names outside the list. Reserving
+            // those slots matters when only a few files in a large folder were picked.
+            _names = new HashSet<NameKey>(Math.Max(0, capacity), NameKeys.Instance);
         }
 
         NameSet(HashSet<NameKey> names)
@@ -93,6 +94,11 @@ namespace Spacetide.Core.Rename
         public bool Contains(string name) => _names.Contains(new NameKey(name));
         internal bool Contains(NameKey name) => _names.Contains(name);
         internal void Add(string name) => _names.Add(new NameKey(name));
+
+        internal IEnumerable<string> Names
+        {
+            get { foreach (var key in _names) yield return key.Name; }
+        }
 
         /// <summary>A set of its own with the same names, to add to.</summary>
         internal NameSet Copy() => new NameSet(new HashSet<NameKey>(_names, NameKeys.Instance));

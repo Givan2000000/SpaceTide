@@ -8,6 +8,8 @@ namespace Spacetide.UI.Controls
     {
         internal bool? ExtensionsOverride;
         internal bool ByExtension => ExploreMode && Mode == ColorMode.Folder && (ExtensionsOverride ?? Settings.Current.TreemapExtensions);
+        ChartColoring Coloring => Mode == ColorMode.Type ? ChartColoring.FileTypes : Mode == ColorMode.Age ? ChartColoring.Activity :
+            ByExtension ? ChartColoring.Extensions : ChartColoring.Items;
         uint[] _palette;
         bool _extensionLayout;
         FileTree _paletteTree;
@@ -66,16 +68,19 @@ namespace Spacetide.UI.Controls
             List<ExtensionSample> ranked = null;
             if (_paletteTree != tree || _paletteVersion != tree.Version || _paletteMetric != tree.Metric)
             {
+                bool continuing = tree.LiveSession != null && (_paletteTree == null || _paletteTree.LiveSession == tree.LiveSession) &&
+                    _paletteMetric == tree.Metric && _preferredSlots.Count < Settings.Current.Treemap.Colours.Length;
                 _paletteTree = tree;
                 _paletteVersion = tree.Version;
                 _paletteMetric = tree.Metric;
                 _legendRoot = -1;
-                _preferredSlots.Clear();
+                if (!continuing) _preferredSlots.Clear();
                 ranked = SampleExtensions(tree, tree.Root);
                 foreach (var sample in ranked)
                 {
-                    if (sample.Key != 0) _preferredSlots.Add(sample.Key, _preferredSlots.Count);
                     if (_preferredSlots.Count == Settings.Current.Treemap.Colours.Length - 1) break;
+                    if (sample.Key != 0 && !_preferredSlots.ContainsKey(sample.Key))
+                        _preferredSlots.Add(sample.Key, _preferredSlots.Count);
                 }
             }
             if (folder == _legendRoot) return _legend;
@@ -85,7 +90,7 @@ namespace Spacetide.UI.Controls
             for (int i = 0; i < _legend.Length; i++)
             {
                 var sample = ranked[i];
-                _legend[i] = (sample.Length == 0 ? "No extension" : Letters.Text(tree.Names, tree.WideNames, sample.Start, sample.Length).ToLowerInvariant(),
+                _legend[i] = (sample.Length == 0 ? Words.Get("No extension") : Letters.Text(tree.Names, tree.WideNames, sample.Start, sample.Length).ToLowerInvariant(),
                     SlotForKey(sample.Key, Settings.Current.Treemap.Colours.Length));
             }
             return _legend;
@@ -119,10 +124,9 @@ namespace Spacetide.UI.Controls
             return hash;
         }
 
-        int SlotForKey(ulong key, int count) => key == 0 ? count - 1 :
-            _preferredSlots.TryGetValue(key, out int slot) ? slot : (int)((key ^ (key >> 32)) % (uint)(count - 1));
+        int SlotForKey(ulong key, int count) => SlotForKey(_preferredSlots, key, count);
 
-        int ExtensionSlot(int node) => _tree.IsDir(node) ? _palette.Length :
-            SlotForKey(ExtensionKey(_tree, node, out _, out _), _palette.Length);
+        static int SlotForKey(Dictionary<ulong, int> slots, ulong key, int count) => key == 0 ? count - 1 :
+            slots.TryGetValue(key, out int slot) ? slot : (int)((key ^ (key >> 32)) % (uint)(count - 1));
     }
 }

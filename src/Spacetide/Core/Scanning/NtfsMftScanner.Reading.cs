@@ -139,6 +139,7 @@ namespace Spacetide.Core.Scanning
                 if (*(uint*)buf != FILE_SIGNATURE) throw new ScanException("MFT record 0 has no FILE signature.");
 
                 _mftExtents = new List<Extent>();
+                _orderedExtents = false;
                 var bitmap = new BitmapParts();
                 byte* attrList = null;
                 ForEachAttribute(buf, (a, type) =>
@@ -152,6 +153,7 @@ namespace Spacetide.Core.Scanning
                 // A very fragmented $MFT keeps further run lists in extension records listed by $ATTRIBUTE_LIST.
                 if (attrList != null) ReadMftAttributeList(h, attrList, bitmap, *(ushort*)(buf + 0x10));
                 _mftExtents.Sort((x, y) => x.Vcn.CompareTo(y.Vcn));
+                _orderedExtents = OrderedExtents();
 
                 _bitmap = bitmap.Read(this, h, vd.TotalClusters);
             }
@@ -288,9 +290,9 @@ namespace Spacetide.Core.Scanning
             finally { AlignedFree(mem); }
         }
 
-        void PlanChunks(bool? seekPenalty, bool queued = false)
+        void PlanChunks(bool? seekPenalty, bool queued = false, int chunkMiB = 8)
         {
-            long target = queued ? QueuedReadBytes : (ChunkMBOverride > 0 ? ChunkMBOverride : 8) * 1024L * 1024;
+            long target = queued ? QueuedReadBytes : (ChunkMBOverride > 0 ? ChunkMBOverride : chunkMiB) * 1024L * 1024;
             long chunkBytes = RoundUp(Math.Max(target, _clusterSize), _clusterSize);
             if (ChunkBytesForTests > 0) chunkBytes = RoundUp(ChunkBytesForTests, _clusterSize);
             chunkBytes = RoundUp(chunkBytes, _recSize);
@@ -391,14 +393,31 @@ namespace Spacetide.Core.Scanning
             return true;
         }
 
+        // First run ending after this byte. Only used on a complete, validated MFT run list.
+        int FirstRun(long offset)
+        {
+            int lo = 0, hi = _mftExtents.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                var e = _mftExtents[mid];
+                if ((e.Vcn + e.Clusters) * _clusterSize <= offset) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+
         /// <summary>Reads [offset, offset+len) of a non-resident stream described by <paramref name="runs"/>.</summary>
         bool ReadStream(SafeFileHandle h, List<Extent> runs, long offset, int len, byte* dst)
         {
             long end = offset + len;
             long covered = 0;
-            foreach (var e in runs)
+            bool ordered = _orderedExtents && runs == _mftExtents;
+            for (int index = ordered && runs.Count > 1 ? FirstRun(offset) : 0; index < runs.Count; index++)
             {
+                var e = runs[index];
                 long eStart = e.Vcn * _clusterSize, eEnd = (e.Vcn + e.Clusters) * _clusterSize;
+                if (ordered && eStart >= end) break;
                 if (eEnd <= offset || eStart >= end) continue;
                 long s = Math.Max(offset, eStart), t = Math.Min(end, eEnd);
                 int n = (int)(t - s);

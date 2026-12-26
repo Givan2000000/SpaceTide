@@ -29,52 +29,57 @@ namespace Spacetide.Core
             internal readonly string[] Patterns;   // upper case, with * or ?
             internal readonly string Whole;        // the whole query, upper case: an exact match ranks first
             internal readonly Regex Regex;         // the query as a regular expression, when it is one
+            internal readonly string Before = "";  // the filters written before it
             internal readonly Term[][] Extra;      // what is asked beyond words alone (size:, date:, !, |, path ...), or null
             internal readonly byte[] Shifts;
-            internal readonly long RegexMin, RegexMax = long.MaxValue;
-            internal readonly bool HasRegexSize;
-            internal bool SizeMatches(long size) => size >= RegexMin && size <= RegexMax;
+#if TESTS && !NATIVE_PASTE
+            internal bool ManagedOnly, UsedNative;
+#endif
             readonly int _pathTerms;
             PathMemo _memo;
 
-            /// <summary>Explains an invalid filter or regular expression. Null for a valid query.</summary>
-            public readonly string Problem;
+            /// <summary>Explains an invalid filter or regular expression, or one that took too long. Null for a valid query.</summary>
+            public string Problem { get; private set; }
+            /// <summary>What the rows it is asked of can say, and which of it this query asks.</summary>
+            internal readonly RowFacts Known, Asked;
+            readonly Func<string, string> _say;
+
+            internal const string TooSlow = "This pattern took too long. Try a simpler expression.";
+            /// <summary>An expression ran into its time limit while names were matched: nothing is matched with it any more.</summary>
+            internal void TookTooLong() => Problem = _say == null ? TooSlow : _say(TooSlow);
 
             /// <summary>True when the input is a nonempty regular expression, even if it is invalid.</summary>
             public readonly bool IsRegex;
 
             /// <param name="regex">The text is a regular expression.  One written between slashes is anyway: a
             /// name cannot hold a slash, so nothing else can be meant.</param>
-            public Query(string text, bool regex = false)
+            /// <param name="say">Puts <see cref="Problem"/> into the reader's language (the UI passes its word list in).</param>
+            public Query(string text, bool regex = false, Func<string, string> say = null) : this(text, regex, say, RowFacts.All) { }
+
+            /// <param name="known">What the rows can answer: a filter they cannot is a <see cref="Problem"/>.</param>
+            internal Query(string text, bool regex, Func<string, string> say, RowFacts known) : this(text, regex, say, known, null) { }
+
+            Query(string text, bool regex, Func<string, string> say, RowFacts known, Query typed)
             {
+                (_say, Known, _typed) = (say, known, typed);
                 string input = (text ?? "").Trim();
-                if (!regex && input.StartsWith("size:", StringComparison.OrdinalIgnoreCase))
-                {
-                    int space = input.IndexOf(' ');
-                    if (space > 5 && input.EndsWith("/", StringComparison.Ordinal))
-                    {
-                        string expression = input.Substring(space + 1).TrimStart();
-                        if (Spacetide.Core.Patterns.Unwrap(ref expression))
-                        {
-                            HasRegexSize = regex = true;
-                            if (!SizeRange(input.Substring(5, space - 5), out RegexMin, out RegexMax))
-                                Problem = "Use a size such as =1mb, >1gb or 10mb..50mb.";
-                            input = expression;
-                        }
-                    }
-                }
-                if (!HasRegexSize) regex |= Spacetide.Core.Patterns.Unwrap(ref input);
-                Words = Patterns = new string[0];
-                Whole = "";
+                int at = regex || known == RowFacts.Text ? 0 : ExpressionAt(input);
+                if (at > 0) (Before, input) = (input.Substring(0, at), input.Substring(at));
+                regex |= Spacetide.Core.Patterns.Unwrap(ref input);
                 IsRegex = regex && input.Length > 0;
+                if (!IsRegex && typed == null && Forms(input).Count > 1) _accented = input;
+                Read(IsRegex ? Before : input, out Words, out Patterns, out Whole, out Extra, out _pathTerms, out string problem, say, known, typed != null);
+                Problem = problem;
                 if (IsRegex)
                 {
+                    Whole = "";
                     // a time limit: a pattern that tries every way to split a long name must not hang the search
-                    Regex = Spacetide.Core.Patterns.Make(input, false, Spacetide.Core.Patterns.MatchMilliseconds, out string error);
+                    Regex = Spacetide.Core.Patterns.Make(input, false, Spacetide.Core.Patterns.MatchMilliseconds, out string error, say);
                     Problem ??= error;
-                    return;
                 }
-                Read(input, out Words, out Patterns, out Whole, out Extra, out _pathTerms, out Problem);
+                if (Extra != null)
+                    foreach (var group in Extra)
+                        foreach (var term in group) Asked |= Asks(term.Kind);
                 if (Words.Length >= 1 && Words[0].Length >= 4)
                 {
                     // Case-folded 256-byte Horspool shift table (no per-byte case folding needed on misses).
@@ -97,6 +102,28 @@ namespace Spacetide.Core
                 }
             }
 
+            // ---- é is one character, or an e and an accent after it, as in names from a Mac
+
+            readonly string _accented;   // the text, when it can be written another way
+            readonly Query _typed;
+            Query _everyForm;
+
+            /// <summary>The query that finds its letters however a name has them stored.</summary>
+            internal Query EveryForm => _accented == null ? this : _everyForm ??= new Query(_accented, false, _say, Known, this);
+
+            /// <summary>The same for a scan: the query itself, which is faster, when no name there has them another way.</summary>
+            internal Query For(FileTree t)
+            {
+                if (_accented == null) return this;
+                bool Has(char c) => t.HasLetter(c) || t.HasLetter(char.ToUpperInvariant(c)) || t.HasLetter(char.ToLowerInvariant(c));
+                return _accented.Normalize() != _accented ||
+                    _accented.Any(c => c >= 0x80 && !char.IsSurrogate(c) && c.ToString().Normalize(System.Text.NormalizationForm.FormD) is { Length: > 1 } apart && apart.All(Has))
+                    ? EveryForm : this;
+            }
+
+            /// <summary>What a name is held against to say how well it matches: the words as typed.</summary>
+            internal Query Typed => _typed ?? this;
+
             /// <summary>True for an empty query. Invalid input is reported through <see cref="Problem"/>.</summary>
             public bool IsEmpty => Words.Length == 0 && Patterns.Length == 0 && !IsRegex && Extra == null && Problem == null;
 
@@ -110,8 +137,12 @@ namespace Spacetide.Core
                 if (_pathTerms == 0) return this;
                 var copy = (Query)MemberwiseClone();
                 copy._memo = null;
+                copy._everyForm = null;
                 return copy;
             }
+
+            /// <summary>It has path filters, and with them such a cache: it is not to be kept.</summary>
+            internal bool LooksAtPaths => _pathTerms > 0;
 
             /// <summary>Caches folder results for path filters across the entries checked by this query.</summary>
             internal PathMemo MemoFor(FileTree t)
@@ -291,6 +322,7 @@ namespace Spacetide.Core
             total = 0;
             nameBuffer = null;
             if (t == null || q.IsEmpty || q.Problem != null) return new List<int>();
+            q = q.For(t);
             ct.ThrowIfCancellationRequested();
             limit = Math.Max(0, limit);
             int version = t.Version;
@@ -332,7 +364,18 @@ namespace Spacetide.Core
                 q.Patterns[0].IndexOf('*', 1) < 0 && q.Patterns[0].IndexOf('?') < 0
                 ? q.Patterns[0].Substring(1) : null;
             bool isRegex = q.Regex != null;
+#if !NATIVE_PASTE
+            var native = !isRegex && nodes == null && count >= 8192 && count <= NodeMask &&
+                (bits == null || bits.Length > (count - 1) / 32 && NativeSearch.Scoped != null) &&
+                (reachable == null || reachable.Length >= count)
+                ? NativeSearch.For(q) : null;
+#if TESTS
+            if (q.ManagedOnly) native = null;
+            q.UsedNative = native != null;
+#endif
+#endif
             bool eagerRegex = isRegex && fastRegex == null && repeated == null;
+            var pause = WorkPause.Current;
             var workers = new ConcurrentBag<SearchWorker>();
             try
             {
@@ -372,6 +415,8 @@ namespace Spacetide.Core
                 }
                 if (cacheWord) index.Add(q.Words[0], ids, ranked, t, version);
             }
+            pause?.Wait(ct);
+            ct.ThrowIfCancellationRequested();
             var result = streamFolders
                 ? FirstByFolder(t, null, limit, descending, ct, completedWorkers, kept)
                 : OrderMatches(t, ids, metric, order, descending, limit, ct);
@@ -381,6 +426,8 @@ namespace Spacetide.Core
 
             SearchWorker SearchRange(Tuple<int, int> range, ParallelLoopState state, SearchWorker worker)
             {
+                pause?.Wait(ct);
+                ct.ThrowIfCancellationRequested();
                 var tree = t;
                 var query = q;
                 ushort* flagsLo = tree.Flags.Lo;
@@ -389,6 +436,13 @@ namespace Spacetide.Core
                 const ushort SkipMask = (ushort)(NodeFlags.Virtual | NodeFlags.LinkDuplicate);
                 const ushort DirBit = (ushort)NodeFlags.Directory;
                 var entry = new Entry { Tree = tree, Metric = metric, Memo = memo };
+#if !NATIVE_PASTE
+                if (native != null)
+                {
+                    native.Run(tree, query, kind, reachable, bits, ranked, rankedWord, range.Item1, range.Item2, ref entry, worker);
+                    return worker;
+                }
+#endif
                 for (int i = range.Item1; i < range.Item2; i++)
                 {
                     int node = nodes == null ? i : nodes[i];
@@ -404,14 +458,19 @@ namespace Spacetide.Core
                         // a slow pattern: a stop, or another worker's time-out, is seen within a thousand names and not
                         // only at the end of this worker's 32,768
                         if ((i & 1023) == 0 && state.ShouldExitCurrentIteration) break;
-                        if (query.HasRegexSize && !query.SizeMatches(metric[node])) continue;
+                        if (extra != null)
+                        {
+                            entry.Node = node;
+                            int from = nameStart[node];
+                            if (!(from >= 0 ? Passes(extra, ref entry, names, from, nameLen[node]) : Passes(extra, ref entry, wide, ~from, nameLen[node]))) continue;
+                        }
                         int rank = MatchRank(tree, node, text, query, compile, ref worker.Regex, regexRanks, previousNames, repeated, fastRegex);
                         if (rank >= 0) worker.Add(ranked ? node | (rank << RankShift) : node);
                         continue;
                     }
 
                     int start = nameStart[node], length = nameLen[node];
-                    if (suffix != null && start >= 0 && (length == 0 || names[start] != '*'))
+                    if (suffix != null && start >= 0)
                     {
                         if (length < suffix.Length) continue;
                         int pos = start + length;

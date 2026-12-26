@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -22,6 +23,8 @@ namespace Spacetide.Core.Rename
         Directory = 16,
         /// <summary>The submitted path may be a file or folder. Its type is settled by the initial listing.</summary>
         TypeFromDisk = 32,
+        /// <summary>A folder that only leads to another one.</summary>
+        Link = 64,
     }
 
     /// <summary>One folder with files to rename in it, as it was last read from the disk.</summary>
@@ -30,13 +33,26 @@ namespace Spacetide.Core.Rename
         /// <summary>The whole path, as <see cref="System.IO.Path.GetDirectoryName(string)"/> gives it ("C:\Photos"; a drive is "C:\").</summary>
         public string Path = "";
         /// <summary>Its own name, for {folder}.</summary>
-        public string Name = "";
+        public string Name { get => _name ??= FileTree.NameIn(Path.TrimEnd('\\')); set => _name = value; }
+        string _name;
         /// <summary>What else is in it - every file and folder that is not in the list - in any case: these names are taken.</summary>
         public NameSet Others = NameSet.None;
         /// <summary>Why nothing in it is renamed (a protected place, or it cannot be read); null when its files can be.</summary>
         public string Why;
 
-        public string PathOf(string name) => Path.EndsWith("\\") ? Path + name : Path + "\\" + name;
+        /// <summary>How sure what the list says of it is (<see cref="FolderTrust"/>).</summary>
+        internal FolderTrust Trust;
+        /// <summary>What only the disk says of its items (when they were made) has been looked for.</summary>
+        internal bool Filled;
+        /// <summary>The scan it came from, and its number there (<see cref="ScannedFolders"/>); null: it was read from the disk.</summary>
+        internal ScannedFolders Scan;
+        internal int Number;
+
+        public string PathOf(string name) => Path.EndsWith("\\", StringComparison.Ordinal) ? Path + name : Path + "\\" + name;
+
+        /// <summary>The same folder at another path or with other names in it, as sure as this one.</summary>
+        internal RenameFolder With(string path, NameSet others) =>
+            new RenameFolder { Path = path, Others = others, Why = Why, Trust = Trust, Filled = Filled, Scan = Scan, Number = Number };
     }
 
     /// <summary>A folder as just read from the disk, to bring a list up to date with (<see cref="RenameList.Read"/>).</summary>
@@ -48,13 +64,14 @@ namespace Spacetide.Core.Rename
         public List<FolderEntry> Entries;
         /// <summary>Why nothing in it may be renamed (a protected place); null when its files may be.</summary>
         public string Why;
+        internal bool? KeepsIds;   // see FolderListing.List
     }
 
     /// <summary>
     /// What a folder, as it was just read, gives a list: every file in it, and those of its entries that join as
     /// rows of their own - the folders in it, or files picked one by one - named by their place in the read, so no
     /// path is put together for a row and taken apart again
-    /// (<see cref="RenameList.With(IList{FolderPicks}, int, IList{FolderRead}, Func{string, string}, Func{string, string}, CancellationToken)"/>).
+    /// (<see cref="RenameList.With(IList{FolderPicks}, int, IList{FolderRead}, Func{string, string}, Func{string, string}, CancellationToken, RenameList.ImportProgress)"/>).
     /// </summary>
     public struct FolderPicks
     {
@@ -86,48 +103,128 @@ namespace Spacetide.Core.Rename
         internal readonly long[] Changed;
         public readonly FileFlags[] Flags;
         /// <summary>The name it had before the last run renamed it (null: it was not): were that run undone, this is its name again.</summary>
-        public readonly string[] Before;
+        public readonly RareArray<string> Before;
         /// <summary>
         /// What each file says of itself (<see cref="FileTags"/>), read the first time a rule asks for it
         /// (<see cref="ReadTags"/>) - null until then.  The one part of a list that is filled in after it is made: each
         /// entry once, from nothing to the file's tags, so a plan on another thread sees an entry either read or not.
         /// A list made from this one keeps what was read of a file whose size and last change are the same.
         /// </summary>
-        public readonly FileTags[] Tags;
+        public readonly RareArray<FileTags> Tags;
         public RenameFolder[] Folders = new RenameFolder[0];
 
-        RenameList(int count)
+        RenameList(int count, string[] names = null, int[] folders = null)
         {
             Count = count;
-            Name = new string[count];
-            Folder = new int[count];
+            Name = names ?? new string[count];
+            Folder = folders ?? new int[count];
             Size = new long[count];
             Modified = new long[count];
             Created = new long[count];
             FileId = new long[count];
             Changed = new long[count];
             Flags = new FileFlags[count];
-            Before = new string[count];
-            Tags = new FileTags[count];
+            Before = new RareArray<string>(count);
+            Tags = new RareArray<FileTags>(count);
         }
 
         public string PathOf(int i) => Folders[Folder[i]].PathOf(Name[i]);
         public bool IsDirectory(int i) => (Flags[i] & FileFlags.Directory) != 0;
 
-        int[] _hashes;
-
-        /// <summary>The hash of every name as it compares (in any case), worked out once for the list: every plan made
-        /// of it - one per key pressed in a rule - looks the names up by these.</summary>
-        internal int[] Hashes()
+        /// <summary>How many of the names are folders, counted once.</summary>
+        public int Directories
         {
-            var hashes = _hashes;
-            if (hashes != null) return hashes;
-            hashes = new int[Count];
+            get
+            {
+                if (_directories >= 0) return _directories;
+                int count = 0;
+                foreach (var flags in Flags)
+                    if ((flags & FileFlags.Directory) != 0) count++;
+                return _directories = count;
+            }
+        }
+        int _directories = -1;
+
+        // Both the original names and their order within each folder are fixed for this
+        // list. Reuse them across rule edits. Publish only a complete index after cancellation.
+        sealed class NameIndex
+        {
+            internal int[] Hashes, First, Next;
+        }
+        volatile NameIndex _index;
+
+        internal (int[] Hashes, int[] First, int[] Next) IndexNames(CancellationToken ct)
+        {
+            var index = _index;
+            if (index != null) return (index.Hashes, index.First, index.Next);
+            var first = new int[Folders.Length];
+            var next = new int[Count];
+            for (int f = 0; f < first.Length; f++) first[f] = -1;
+            for (int i = Count - 1; i >= 0; i--)
+            {
+                if ((i & 4095) == 0) ct.ThrowIfCancellationRequested();
+                int f = Folder[i];
+                next[i] = first[f];
+                first[f] = i;
+            }
+            var hashes = new int[Count];
             var names = Name;
             if (Count < 20000)
                 for (int i = 0; i < hashes.Length; i++) hashes[i] = NameComparer.Hash(names[i]);
-            else Parallel.For(0, Count, i => hashes[i] = NameComparer.Hash(names[i]));
-            return _hashes = hashes;   // (made twice at worst, by two plans at once: the same either way)
+            else Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, Count, 4096),
+                new ParallelOptions { CancellationToken = ct }, range =>
+                {
+                    for (int i = range.Item1; i < range.Item2; i++) hashes[i] = NameComparer.Hash(names[i]);
+                });
+            _index = new NameIndex { Hashes = hashes, First = first, Next = next };
+            return (hashes, first, next);
+        }
+
+        // Appending and refreshing leave the old rows in place. Copy whole columns in
+        // stoppable blocks, including the optional columns only when they were filled.
+        const int CopyBlock = 65536;
+
+        // Moving a long run of rows means copying tens of megabytes of columns.
+        // Give each worker disjoint destinations. Keep short runs allocation-free.
+        void CopyRowsTo(RenameList list, Columns rows, CancellationToken ct, int start = 0, int at = 0, int count = -1)
+        {
+            if (count < 0) count = Count;
+            if (count < 4 * CopyBlock) CopyRun(list, rows, ct, start, at, count);
+            else CopyBlocks(list, rows, ct, start, at, count);
+        }
+
+        void CopyBlocks(RenameList list, Columns rows, CancellationToken ct, int start, int at, int count)
+        {
+            var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 8 };
+            Parallel.For(0, 1 + (count - 1) / CopyBlock, options, i =>
+            {
+                int offset = i * CopyBlock;
+                CopyRun(list, rows, ct, start + offset, at + offset, Math.Min(CopyBlock, count - offset));
+            });
+        }
+
+        void CopyRun(RenameList list, Columns rows, CancellationToken ct, int start, int at, int count)
+        {
+            while (count > 0)
+            {
+                ImportPoint(ct);
+                int length = Math.Min(CopyBlock, count);
+                Array.Copy(rows.Name, start, list.Name, at, length);
+                Array.Copy(Folder, start, list.Folder, at, length);
+                Array.Copy(rows.Size, start, list.Size, at, length);
+                Array.Copy(rows.Modified, start, list.Modified, at, length);
+                Array.Copy(rows.Created, start, list.Created, at, length);
+                Array.Copy(rows.FileId, start, list.FileId, at, length);
+                Array.Copy(rows.Changed, start, list.Changed, at, length);
+                Array.Copy(rows.Flags, start, list.Flags, at, length);
+                rows.Before?.CopyTo(list.Before, start, at, length);
+                rows.Tags.CopyTo(list.Tags, start, at, length);
+                if (AddedWith != null) Array.Copy(AddedWith, start, list.AddedWith, at, length);
+                if (_addedAt != null) Array.Copy(_addedAt, start, list._addedAt, at, length);
+                start += length;
+                at += length;
+                count -= length;
+            }
         }
 
         void CopyTo(int from, RenameList to, int at)
@@ -142,10 +239,13 @@ namespace Spacetide.Core.Rename
             to.Flags[at] = Flags[from];
             to.Before[at] = Before[from];
             to.Tags[at] = Tags[from];
+            if (AddedWith != null) to.AddedWith[at] = AddedWith[from];
+            if (_addedAt != null) to._addedAt[at] = _addedAt[from];
         }
 
         // ------------------------------------------------------------------ what the files say of themselves
 
+#if TESTS
         /// <summary>How many files still have to be read for what they say of themselves (files that are gone are not).</summary>
         public int TagsToRead()
         {
@@ -154,6 +254,7 @@ namespace Spacetide.Core.Rename
                 if (Tags[i] == null && (Flags[i] & (FileFlags.Gone | FileFlags.Directory)) == 0) n++;
             return n;
         }
+#endif
 
         /// <summary>
         /// Reads what every file not read yet says of itself, several at a time.  A file of a kind that keeps no such
@@ -269,25 +370,47 @@ namespace Spacetide.Core.Rename
 
         // ------------------------------------------------------------------ reading the disk
 
+        // One import or refresh. Disk reads can overlap preparation of the scan names.
+        internal sealed class ImportProgress
+        {
+            internal int Grouped, Candidates, Prepared, FoldersTotal, FoldersRead, FoldersChecked;
+        }
+
+        static void ImportPoint(CancellationToken ct)
+        {
+            WorkPause.Point(ct);
+            ct.ThrowIfCancellationRequested();
+        }
+
         /// <summary>
         /// Lists these folders, several at a time: what is in each, and whether its files may be renamed at all
         /// (<paramref name="isProtected"/> answers for a file's whole path; null when it may). Only rules using
         /// embedded details need to open individual files for the preview.
         /// </summary>
-        public static List<FolderRead> Read(IList<string> folders, Func<string, string> isProtected, CancellationToken ct)
+        public static List<FolderRead> Read(IList<string> folders, Func<string, string> isProtected, CancellationToken ct) =>
+            ReadBatch(folders, isProtected, ct, null);
+
+        static List<FolderRead> ReadBatch(IList<string> folders, Func<string, string> isProtected, CancellationToken ct, ImportProgress progress, bool? keepsIds = null, Func<string, int> limit = null)
         {
+            if (progress != null) Volatile.Write(ref progress.FoldersTotal, folders.Count);
             var reads = new FolderRead[folders.Count];
-            void One(int i)
+            void One(int i, IntPtr buffer)
             {
-                ct.ThrowIfCancellationRequested();
-                reads[i] = new FolderRead { Path = folders[i], Entries = FolderListing.List(folders[i]), Why = isProtected?.Invoke(new RenameFolder { Path = folders[i] }.PathOf("x")) };
+                ImportPoint(ct);
+                bool? keeps = keepsIds;
+                var entries = FolderListing.List(folders[i], buffer, ct, ref keeps, limit?.Invoke(folders[i]) ?? int.MaxValue);
+                reads[i] = new FolderRead { Path = folders[i], Entries = entries, KeepsIds = keeps, Why = isProtected?.Invoke(new RenameFolder { Path = folders[i] }.PathOf("x")) };
+                if (progress != null) Interlocked.Increment(ref progress.FoldersRead);
             }
             if (folders.Count < 4)
-                for (int i = 0; i < folders.Count; i++) One(i);
-            else Parallel.For(0, folders.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Environment.ProcessorCount), CancellationToken = ct }, One);
+                for (int i = 0; i < folders.Count; i++) One(i, IntPtr.Zero);
+            else Parallel.For(0, folders.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(8, Environment.ProcessorCount), CancellationToken = ct },
+                FolderListing.AllocateBuffer, (i, _, buffer) => { One(i, buffer); return buffer; }, Marshal.FreeHGlobal);
+            ImportPoint(ct);
             return reads.ToList();
         }
 
+#if TESTS
         /// <summary>
         /// A folder's files as they are on the disk, with those of its sub folders if asked: every folder read, to be
         /// added with <see cref="With(IList{FolderRead}, bool, Func{string, string}, int)"/>.  Folders that are links
@@ -325,6 +448,7 @@ namespace Spacetide.Core.Rename
             }
             return reads;
         }
+#endif
 
         /// <summary>
         /// A folder with everything below it, as <see cref="ReadTree"/> gives it with no limit, for a tree of any
@@ -339,10 +463,12 @@ namespace Spacetide.Core.Rename
             var countBelow = new List<int>();
             var level = new List<string> { folder.Length > 3 ? folder.TrimEnd('\\') : folder };
             var logical = Organize.Organizer.LogicalComparer.Instance;
+            bool? keepsIds = null;   // asked in the first folder: from there on it stays on one drive
             while (level.Count > 0)
             {
                 ct.ThrowIfCancellationRequested();
-                var batch = Read(level, isProtected, ct);
+                var batch = ReadBatch(level, isProtected, ct, null, keepsIds);
+                keepsIds = batch[0].KeepsIds;
                 int nextStart = reads.Count + batch.Count, entries = 0;
                 // Each folder's sub folders, in File Explorer's order, as whole paths: worked out on all cores, as the
                 // order of a wide folder's names is the slow part of what is left once the disk has answered.
@@ -355,7 +481,10 @@ namespace Spacetide.Core.Rename
                     foreach (var e in r.Entries)
                         if (e.IsFolder && !e.IsLink && !e.IsHiddenSystem) (names ??= new List<string>()).Add(e.Name);
                     if (names == null) return;
-                    if (names.Count > 1) names.Sort(logical);
+                    // NTFS often returns numbered folders in logical order already. Preserve the
+                    // existing sort for ties too, since their order affects numbering.
+                    for (int j = 1; j < names.Count; j++)
+                        if (logical.Compare(names[j - 1], names[j]) >= 0) { names.Sort(logical); break; }
                     var at = new RenameFolder { Path = r.Path };
                     var paths = new string[names.Count];
                     for (int k = 0; k < paths.Length; k++) paths[k] = at.PathOf(names[k]);
@@ -409,24 +538,33 @@ namespace Spacetide.Core.Rename
         /// <paramref name="max"/> files in all.  The folders of the new files still have to be read:
         /// <see cref="With(IList{FolderRead}, bool, Func{string, string}, int)"/>.
         /// </summary>
-        public RenameList Plus(IEnumerable<string> paths, int max, out int added, bool allowDirectories = false)
+        public RenameList Plus(IEnumerable<string> paths, int max, out int added, bool allowDirectories = false) =>
+            Plus(paths, max, out added, allowDirectories, CancellationToken.None);
+
+        internal RenameList Plus(IEnumerable<string> paths, int max, out int added, bool allowDirectories, CancellationToken ct)
         {
+            ImportPoint(ct);
             var folderIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var folders = new List<RenameFolder>(Folders);
             for (int f = 0; f < Folders.Length; f++) folderIndex[Folders[f].Path] = f;
-            var have = new HashSet<(int, string)>(new InFolder());
-            for (int i = 0; i < Count; i++) have.Add((Folder[i], Name[i]));
-            var names = new List<string>();
-            var into = new List<int>();
+            int supplied = paths is ICollection<string> input ? input.Count : 0;
+            int capacity = max > Count ? Math.Min(supplied, max - Count) : 0;
+            var have = new HashSet<(int, string)>(capacity, new InFolder());
+            var checkedFolders = new bool[Folders.Length];
+            var names = new List<string>(capacity);
+            var into = new List<int>(capacity);
             // Which folder a path is in, and its name there, is what System.IO.Path says. Asking it is the slow part
             // of this loop, and for a path written the usual way the answer is the path cut at its last backslash
             // (PlainPath). The files of one folder come one after another, so a path written like the one before it
             // up to that backslash is in the same folder, and is not even looked up.
             string lastPath = null;
             int lastCut = -1, lastFolder = -1;
+            int examined = 0;
             foreach (string original in paths)
             {
+                if ((examined++ & 4095) == 0) ImportPoint(ct);
                 if (Count + names.Count >= max) break;
+                if (string.IsNullOrEmpty(original)) continue;
                 string path = allowDirectories ? original.TrimEnd(Slashes) : original;
                 string name;
                 int f, cut = path == null ? -1 : path.LastIndexOf('\\');
@@ -472,19 +610,51 @@ namespace Spacetide.Core.Rename
                     }
                     else lastPath = null;
                 }
+                // A drop in a new folder cannot duplicate a row. For a folder already
+                // in the list, seed the set once, from just that folder's rows.
+                if (f < checkedFolders.Length && !checkedFolders[f])
+                {
+                    var (hashes, first, next) = IndexNames(ct);
+                    int visited = 0;
+                    // For a few paths, checking the cached hashes is cheaper than
+                    // making a set of all the files in a large folder.
+                    if (supplied > 0 && supplied <= 4)
+                    {
+                        int hash = NameComparer.Hash(name), i = first[f];
+                        for (; i >= 0; i = next[i])
+                        {
+                            if ((visited++ & 4095) == 0) ImportPoint(ct);
+                            if (hashes[i] == hash && NameComparer.Instance.Equals(Name[i], name)) break;
+                        }
+                        if (i >= 0) continue;
+                    }
+                    else
+                    {
+                        checkedFolders[f] = true;
+                        for (int i = first[f]; i >= 0; i = next[i])
+                        {
+                            if ((visited++ & 4095) == 0) ImportPoint(ct);
+                            have.Add((f, Name[i]));
+                        }
+                    }
+                }
                 if (!have.Add((f, name))) continue;
                 names.Add(name);
                 into.Add(f);
             }
             added = names.Count;
             if (added == 0) return this;
-            var list = new RenameList(Count + added) { Folders = folders.ToArray() };
-            for (int i = 0; i < Count; i++) CopyTo(i, list, i);
-            for (int k = 0; k < added; k++)
+            var list = Sized(Count + added);
+            list.Folders = folders.ToArray();
+            CopyRowsTo(list, Own, ct);
+            for (int k = 0; k < added; k += 65536)
             {
-                list.Name[Count + k] = names[k];
-                list.Folder[Count + k] = into[k];
-                if (allowDirectories) list.Flags[Count + k] |= FileFlags.TypeFromDisk;
+                ImportPoint(ct);
+                int length = Math.Min(65536, added - k);
+                names.CopyTo(k, list.Name, Count + k, length);
+                into.CopyTo(k, list.Folder, Count + k, length);
+                if (allowDirectories)
+                    for (int i = Count + k; i < Count + k + length; i++) list.Flags[i] = FileFlags.TypeFromDisk;
             }
             return list;
         }
@@ -543,147 +713,102 @@ namespace Spacetide.Core.Rename
         static bool PlainFolder(string path) =>
             path.Length == 3 ? path[1] == ':' && path[2] == '\\' && (uint)((path[0] | 0x20) - 'a') <= 25 : PlainPath(path);
 
-        /// <summary>Add scan entries in their selection order, resolving each parent path once.</summary>
-        internal RenameList AddScanned(FileTree tree, IList<int> nodes, Func<string, string> protect, Func<string, string> protectDirectory,
-            CancellationToken ct)
+        // A large drop usually comes from one folder. Its listing answers both questions:
+        // are these all files, and what else is there? Only use it for exact, ordinary
+        // file names. A directory, link or missing name needs the usual individual check.
+        // Return exceptions in inspect if supplied. A preliminary check only needs
+        // names. Only complete, fresh reads can be passed on to the preview at Add.
+        internal static List<FolderRead> DroppedFiles(IList<string> paths, CancellationToken ct = default,
+            HashSet<string> inspect = null, bool namesOnly = false, (long Size, long Modified)[] details = null)
         {
-            int version = tree.Version;
-            var folders = new List<RenameFolder>(Folders);
-            var byPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var byParent = new Dictionary<int, int>();
-            var incoming = Enumerable.Repeat<List<int>>(null, Folders.Length).ToList();
-            var names = new string[nodes.Count];
-            var folderIds = new int[nodes.Count];
-            for (int f = 0; f < Folders.Length; f++) byPath[Folders[f].Path] = f;
-            int FolderIndex(string path)
+            if (paths.Count < 32) return null;
+            var wanted = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            string last = null;
+            int lastCut = -1;
+            Dictionary<string, int> files = null;
+            int checkedPaths = 0;
+            foreach (string path in paths)
             {
-                if (!byPath.TryGetValue(path, out int f))
+                if ((checkedPaths++ & 4095) == 0) ct.ThrowIfCancellationRequested();
+                if (path == null) return null;
+                int cut = path.LastIndexOf('\\');
+                if (last != null && cut == lastCut && string.CompareOrdinal(last, 0, path, 0, cut) == 0)
                 {
-                    byPath[path] = f = folders.Count;
-                    folders.Add(new RenameFolder { Path = path, Name = System.IO.Path.GetFileName(path.TrimEnd('\\')) });
-                    incoming.Add(null);
-                }
-                return f;
-            }
-            int candidates = 0, lastParent = -1, lastFolder = -1;
-            for (int i = 0; i < nodes.Count; i++)
-            {
-                if ((i & 255) == 0) ct.ThrowIfCancellationRequested();
-                int node = nodes[i];
-                if ((uint)node >= (uint)tree.Count || tree.Has(node, NodeFlags.Deleted | NodeFlags.Virtual | NodeFlags.Metadata)) continue;
-                int parent = tree.Parent[node], folder;
-                if (node == tree.Root || parent < 0 || tree.Has(parent, NodeFlags.Virtual))
-                {
-                    if (!tree.IsAlive(node)) continue;
-                    string path = tree.GetPath(node);
-                    string directory = System.IO.Path.GetDirectoryName(path);
-                    string name = System.IO.Path.GetFileName(path);
-                    if (string.IsNullOrEmpty(directory) || string.IsNullOrEmpty(name)) continue;
-                    names[i] = name;
-                    folder = FolderIndex(directory);
+                    if (!PlainName(path, cut + 1)) return null;
                 }
                 else
                 {
-                    if (lastParent != parent)
+                    if (!PlainPath(path)) return null;
+                    string folder = path.Substring(0, cut == 2 ? 3 : cut);
+                    if (!wanted.TryGetValue(folder, out files))
                     {
-                        lastParent = parent;
-                        if (!byParent.TryGetValue(parent, out lastFolder))
-                            byParent[parent] = lastFolder = tree.IsAlive(parent) ? FolderIndex(tree.GetPath(parent)) : -1;
+                        if (wanted.Count >= paths.Count / 8) return null;
+                        wanted.Add(folder, files = new Dictionary<string, int>(StringComparer.Ordinal));
                     }
-                    folder = lastFolder;
-                    if (folder < 0) continue;
+                    last = path;
+                    lastCut = cut;
                 }
-                folderIds[i] = folder;
-                (incoming[folder] ??= new List<int>()).Add(i);
-                candidates++;
+                files[path.Substring(cut + 1)] = checkedPaths - 1;
             }
-
-            if (candidates == 0) return this;
-            var have = new HashSet<string>[folders.Count];
-            for (int i = 0; i < Count; i++)
-                if (incoming[Folder[i]] != null)
-                    (have[Folder[i]] ??= new HashSet<string>(NameComparer.Instance)).Add(Name[i]);
-            int added = 0;
-            void NamesInFolder(int f)
+            // Bound a preliminary read by the number picked in that folder.
+            // A sparse selection in one need not rule out a full listing of another.
+            var reads = namesOnly
+                ? ReadBatch(wanted.Keys.ToArray(), null, ct, null, false, folder => (int)Math.Min(int.MaxValue, 4L * wanted[folder].Count))
+                : Read(wanted.Keys.ToArray(), Safety.CannotRenameFile, ct);
+            foreach (var read in reads)
             {
-                if (incoming[f] is not List<int> items) return;
-                var seen = have[f] ?? new HashSet<string>(NameComparer.Instance);
-                int take = 0;
-                foreach (int i in items)
-                {
-                    string name = names[i] ?? tree.GetName(nodes[i]);
-                    if (seen.Add(name)) { names[i] = name; take++; }
-                    else names[i] = null;
-                }
-                Interlocked.Add(ref added, take);
-            }
-            var options = new ParallelOptions { CancellationToken = ct };
-            var list = this;
-            void Prepare()
-            {
-                if (candidates < 16000)
-                    for (int f = 0; f < incoming.Count; f++) NamesInFolder(f);
-                else Parallel.For(0, incoming.Count, options, NamesInFolder);
-                if (added == 0) return;
-                list = new RenameList(Count + added) { Folders = folders.ToArray() };
-                for (int i = 0; i < Count; i++) CopyTo(i, list, i);
-                void CopyScanned(int from, int to)
-                {
-                    int node = nodes[from];
-                    list.Name[to] = names[from];
-                    list.Folder[to] = folderIds[from];
-                    list.Flags[to] = FileFlags.FromScan | (tree.IsDir(node) ? FileFlags.Directory : FileFlags.None);
-                    list.FileId[to] = tree.IdentityOf(node);
-                    list.Modified[to] = tree.Modified[node];
-                    list.Size[to] = tree.Has(node, NodeFlags.LinkDuplicate) ? -1 : tree.Size[node];
-                }
-                if (added == nodes.Count && added >= 16000)
-                    Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, nodes.Count, 8192), options, range =>
+                var names = wanted[read.Path];
+                if (read.Entries != null)
+                    foreach (var entry in read.Entries)
                     {
-                        for (int i = range.Item1; i < range.Item2; i++) CopyScanned(i, Count + i);
-                    });
-                else
+                        if ((checkedPaths++ & 4095) == 0) ct.ThrowIfCancellationRequested();
+                        if (entry.IsFolder || entry.IsLink) continue;
+                        if (details != null && names.TryGetValue(entry.Name, out int i))
+                            details[i] = (entry.Size, entry.Modified);
+                        names.Remove(entry.Name);
+                    }
+                if (names.Count == 0) continue;
+                if (inspect == null)
                 {
-                    int at = Count;
-                    for (int i = 0; i < nodes.Count; i++)
-                        if (names[i] != null) CopyScanned(i, at++);
+                    if (details == null) return null;
+                    continue;
+                }
+                foreach (string name in names.Keys)
+                {
+                    if ((checkedPaths++ & 4095) == 0) ct.ThrowIfCancellationRequested();
+                    inspect.Add(FileTree.Join(read.Path, name));
                 }
             }
-
-            List<FolderRead> reads = null;
-            if (Count == 0 && candidates >= 16000 && folders.Count >= 4)
-            {
-                // On a large first import the directories are already known. Read the disk while the scan entries
-                // are decoded, then check the resulting list against what is on disk before showing a plan.
-                var paths = folders.Select(f => f.Path).ToList();
-                Parallel.Invoke(options, Prepare, () => reads = Read(paths, protect, ct));
-            }
-            else
-            {
-                Prepare();
-            }
-            if (version != tree.Version) throw new System.IO.IOException("The scan changed. Select those items again.");
-            if (list.Count > Count)
-            {
-                if (reads != null) list.ReadFolders(reads, false, protect, int.MaxValue, protectDirectory, reuseArrays: true);
-                else list.ReadAdded(Count, protect, protectDirectory, ct);
-            }
-            return list;
+            return reads;
         }
 
         // Only used on a new list that has not been published to the preview.
         // known: folders read a moment ago (to count what a dropped folder holds). They are not read again.
         // later: those of them whose files With() adds right after this. It checks their rows too, so they wait for it.
         internal void ReadAdded(int before, Func<string, string> protect, Func<string, string> protectDirectory, CancellationToken ct,
-            IList<FolderRead> known = null, IList<FolderRead> later = null)
+            IList<FolderRead> known = null, IList<FolderRead> later = null, ImportProgress progress = null)
         {
             var touched = new HashSet<int>();
-            for (int i = before; i < Count; i++) touched.Add(Folder[i]);
-            var reads = known == null || known.Count == 0
-                ? Read(touched.Select(f => Folders[f].Path).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), protect, ct)
-                : Held(touched, known, later, protect, ct);
+            for (int i = before; i < Count; i++)
+            {
+                if ((i & 4095) == 0) ImportPoint(ct);
+                touched.Add(Folder[i]);
+            }
+            List<FolderRead> reads;
+            if (known == null || known.Count == 0)
+            {
+                var paths = new List<string>(touched.Count);
+                var distinct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (int f in touched)
+                {
+                    ImportPoint(ct);
+                    if (distinct.Add(Folders[f].Path)) paths.Add(Folders[f].Path);
+                }
+                reads = ReadBatch(paths, protect, ct, progress);
+            }
+            else reads = Held(touched, known, later, protect, ct);
             if (reads.Count == 0) return;   // nothing to bring up to date here: what waits is checked by the With() that follows
-            ReadFolders(reads, false, protect, int.MaxValue, protectDirectory, reuseArrays: true);
+            ReadFolders(reads, false, protect, int.MaxValue, protectDirectory, reuseArrays: true, ct: ct, progress: progress);
         }
 
         // The reads to check these folders' rows against, from the ones held: none for a folder whose read waits for
@@ -758,6 +883,9 @@ namespace Spacetide.Core.Rename
         public RenameList With(IList<FolderRead> reads, bool addFiles, Func<string, string> isProtected, int max = int.MaxValue,
             Func<string, string> protectDirectory = null) => ReadFolders(reads, addFiles, isProtected, max, protectDirectory, reuseArrays: false);
 
+        internal RenameList AddFiles(IList<FolderRead> reads, Func<string, string> protect, Func<string, string> protectDirectory, CancellationToken ct) =>
+            ReadFolders(reads, true, protect, int.MaxValue, protectDirectory, reuseArrays: false, ct: ct);
+
 #if TESTS
         /// <summary>How often what folders gave was added by whole paths after all: a fixture counts that the usual
         /// folder is not, and that an odd one is.</summary>
@@ -773,12 +901,17 @@ namespace Spacetide.Core.Rename
         /// checked with their folder here.  <paramref name="known"/> holds every folder read, for the long way.
         /// </summary>
         internal RenameList With(IList<FolderPicks> parts, int fresh, IList<FolderRead> known, Func<string, string> isProtected,
-            Func<string, string> protectDirectory, CancellationToken ct)
+            Func<string, string> protectDirectory, CancellationToken ct, ImportProgress progress = null)
         {
             if (parts.Count == 0) return this;
             var reads = new FolderRead[parts.Count];
             for (int k = 0; k < reads.Length; k++) reads[k] = parts[k].Read;
-            return ReadFolders(reads, true, isProtected, int.MaxValue, protectDirectory, reuseArrays: false, parts, fresh)
+            if (progress != null)
+            {
+                Volatile.Write(ref progress.FoldersRead, reads.Length);
+                Volatile.Write(ref progress.FoldersTotal, reads.Length);
+            }
+            return ReadFolders(reads, true, isProtected, int.MaxValue, protectDirectory, reuseArrays: false, parts, fresh, ct, progress)
                 ?? ByPaths(parts, fresh, known, isProtected, protectDirectory, ct);
         }
 
@@ -798,14 +931,15 @@ namespace Spacetide.Core.Rename
             var whole = new List<FolderRead>();
             foreach (var part in parts)
             {
+                ImportPoint(ct);
                 if (part.AllFiles) whole.Add(part.Read);
                 if (part.Entries == null || part.Read.Entries == null) continue;
                 var at = new RenameFolder { Path = part.Read.Path };
                 foreach (int k in part.Entries) paths.Add(at.PathOf(part.Read.Entries[k].Name));
             }
-            var list = paths.Count > 0 ? Plus(paths, int.MaxValue, out _, allowDirectories: true) : this;
+            var list = paths.Count > 0 ? Plus(paths, int.MaxValue, out _, allowDirectories: true, ct) : this;
             if (list.Count > fresh) list.ReadAdded(fresh, isProtected, protectDirectory, ct, known, whole);
-            return whole.Count > 0 ? list.With(whole, true, isProtected, protectDirectory: protectDirectory) : list;
+            return whole.Count > 0 ? list.AddFiles(whole, isProtected, protectDirectory, ct) : list;
         }
 
         /// <summary>
@@ -862,11 +996,16 @@ namespace Spacetide.Core.Rename
         // now. Null comes back when that cannot be added from the reads alone, and nothing of this list has
         // changed then.
         RenameList ReadFolders(IList<FolderRead> reads, bool addFiles, Func<string, string> isProtected, int max,
-            Func<string, string> protectDirectory, bool reuseArrays, IList<FolderPicks> parts = null, int newFrom = 0)
+            Func<string, string> protectDirectory, bool reuseArrays, IList<FolderPicks> parts = null, int newFrom = 0,
+            CancellationToken ct = default, ImportProgress progress = null)
         {
             var folders = new List<RenameFolder>(Folders);
             var folderIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            for (int f = 0; f < folders.Count; f++) folderIndex[folders[f].Path] = f;
+            for (int f = 0; f < folders.Count; f++)
+            {
+                if ((f & 1023) == 0) ImportPoint(ct);
+                folderIndex[folders[f].Path] = f;
+            }
             // Which folder of the list each read is. One the list does not have yet becomes a new folder when its
             // files are added, and is left out (-1) when they are not.
             var place = new int[reads.Count];
@@ -876,6 +1015,7 @@ namespace Spacetide.Core.Rename
             for (int pass = parts == null ? 1 : 0; pass < 2; pass++)
                 for (int k = 0; k < reads.Count; k++)
                 {
+                    if ((k & 1023) == 0) ImportPoint(ct);
                     var r = reads[k];
                     bool gives = parts != null && r.Entries != null && parts[k].Entries != null && parts[k].Entries.Length > 0;
                     if (parts != null && gives != (pass == 0)) continue;
@@ -893,19 +1033,32 @@ namespace Spacetide.Core.Rename
                     place[k] = f;
                     if (r.Entries != null) incoming += r.Entries.Count;
                 }
-            // the files of the list, folder by folder
+            // Only old folders read again can change their rows. Appending unrelated
+            // folders needs no temporary copy of the previous preview.
             var first = new List<int>[Folders.Length];
-            for (int i = 0; i < Count; i++)
-                (first[Folder[i]] ??= new List<int>()).Add(i);
-            var name = reuseArrays ? Name : (string[])Name.Clone();
-            var size = reuseArrays ? Size : (long[])Size.Clone();
-            var modified = reuseArrays ? Modified : (long[])Modified.Clone();
-            var created = reuseArrays ? Created : (long[])Created.Clone();
-            var changed = reuseArrays ? Changed : (long[])Changed.Clone();
-            var ids = reuseArrays ? FileId : (long[])FileId.Clone();
-            var flags = reuseArrays ? Flags : (FileFlags[])Flags.Clone();
-            var before = reuseArrays ? Before : (string[])Before.Clone();
-            var tags = reuseArrays ? Tags : (FileTags[])Tags.Clone();
+            var known = Own;
+            bool touches = false;
+            foreach (int f in place)
+                if ((uint)f < (uint)first.Length && first[f] == null)
+                {
+                    first[f] = new List<int>();
+                    touches = true;
+                }
+            if (touches)
+            {
+                for (int i = 0; i < Count; i++)
+                {
+                    if ((i & 4095) == 0) ImportPoint(ct);
+                    first[Folder[i]]?.Add(i);
+                }
+                if (!reuseArrays)
+                    known = new Columns
+                    {
+                        Name = (string[])Name.Clone(), Size = (long[])Size.Clone(), Modified = (long[])Modified.Clone(),
+                        Created = (long[])Created.Clone(), Changed = (long[])Changed.Clone(), FileId = (long[])FileId.Clone(),
+                        Flags = (FileFlags[])Flags.Clone(), Before = Before.Copy(), Tags = Tags.Copy()
+                    };
+            }
             var destinations = folders.ToArray();
             // The files each read adds, by their place in what it read, in the order they join the list.
             var adds = addFiles ? new int[reads.Count][] : null;
@@ -913,7 +1066,8 @@ namespace Spacetide.Core.Rename
             var ones = parts != null ? new int[reads.Count][] : null;
             bool odd = false;   // a path only System.IO.Path can cut: left to the long way
             int left = Math.Max(0, max - Count);   // how many more files the list may take
-            // An import supplies one read per touched folder, with disjoint rows and no changes to the folder map.
+            // An import supplies one read per touched folder. A refresh can have duplicate paths after Undo:
+            // keep those reads in order because they can update the same rows.
             // A tree whose files are added is the same once no folder comes twice and no limit can cut it short:
             // its folders are then worked out apart, on all cores.
             bool Apart()
@@ -925,32 +1079,20 @@ namespace Spacetide.Core.Rename
             }
             bool apart = parts != null && Apart();
             if (parts != null && !apart) return null;   // a folder handed over twice gives its rows by their paths
-            bool together = reads.Count >= 4 && (reuseArrays ? Count >= 16000 : addFiles && incoming >= 16000 && incoming <= left && (apart || Apart()));
-            // What a row is marked with as the disk has it: a folder, one that may not be renamed, one only in the cloud.
-            bool CheckNames(string path) => System.IO.Path.GetPathRoot(path) == path || isProtected != null && Wsl.ContainsDisk(path);
-            FileFlags Marks(FolderEntry e, RenameFolder folder, bool checkNames)
-            {
-                var marks = e.IsFolder ? FileFlags.Directory : FileFlags.None;
-                bool blocked = (e.Attributes & Native.FILE_ATTRIBUTE_SYSTEM) != 0;
-                if (e.IsFolder)
-                    blocked |= e.IsLink || e.IsCloudOnly ||
-                        (protectDirectory ?? Safety.CannotRenameFolder)(folder.PathOf(e.Name)) != null;
-                else if (checkNames) blocked |= isProtected?.Invoke(folder.PathOf(e.Name)) != null;
-                if (blocked) marks |= FileFlags.Protected;
-                if (e.IsCloudOnly) marks |= FileFlags.CloudOnly;
-                return marks;
-            }
-            void VerifyFolder(int at)
+            bool together = reads.Count >= 4 && (reuseArrays ? Count >= 16000 && folderIndex.Count == Folders.Length :
+                addFiles && incoming >= 16000 && incoming <= left && (apart || Apart()));
+            FileFlags Marks(FolderEntry e, RenameFolder folder, bool checkNames) => RenameList.Marks(e, folder, checkNames, isProtected, protectDirectory);
+            void VerifyFolder(int at, ref (int Capacity, Dictionary<string, int> Names) scratch)
             {
                 var r = reads[at];
                 int f = place[at];
                 if (f < 0) return;
                 var folder = new RenameFolder
                 {
-                    Path = r.Path, Name = System.IO.Path.GetFileName(r.Path.TrimEnd('\\')),
-                    Why = r.Entries == null ? "its folder is not there, or may not be read" : r.Why,
+                    Path = r.Path, Why = r.Entries == null ? NotRead : r.Why, Filled = true,
                 };
-                var mine = f < first.Length ? first[f] : null;
+                if (f < Folders.Length) (folder.Scan, folder.Number) = (Folders[f].Scan, Folders[f].Number);
+                var mine = f < first.Length && first[f].Count > 0 ? first[f] : null;
                 // What a read gives: all its files, entries of its own - and a check of the rows that joined just
                 // now by their paths and waited for it. A read with none of the three leaves its folder as it is:
                 // by their paths, only the folders of new rows were checked.
@@ -961,24 +1103,23 @@ namespace Spacetide.Core.Rename
                 if (r.Entries == null)
                 {
                     destinations[f] = folder;
-                    if (mine != null) foreach (int i in mine) flags[i] |= FileFlags.Gone;
+                    // (one that is there and keeps its content to itself holds the items still)
+                    if (mine != null && !System.IO.Directory.Exists(Organize.Organizer.Long(r.Path)))
+                        for (int n = 0; n < mine.Count; n++)
+                        {
+                            if ((n & 4095) == 0) ImportPoint(ct);
+                            known.Flags[mine[n]] |= FileFlags.Gone;
+                        }
                     return;
                 }
-                bool twins = false;
-                var byName = new Dictionary<string, int>(r.Entries.Count, NameComparer.Instance);
-                for (int k = 0; k < r.Entries.Count; k++)
-                {
-                    if (byName.ContainsKey(r.Entries[k].Name))
-                    {
-                        folder.Why = "this folder has names that differ only in letter case";
-                        twins = true;
-                    }
-                    byName[r.Entries[k].Name] = k;
-                }
+                ByName(r, ref scratch, ct);
+                var byName = scratch.Names;
+                bool twins = byName.Count != r.Entries.Count;
+                if (twins) folder.Why = Twins;
                 int[] rows = null;
                 if (picks != null && picks.Length > 0)
                 {
-                    rows = Picked(r, picks, mine, name, twins ? byName : null);
+                    rows = Picked(r, picks, mine, known.Name, twins ? byName : null);
                     if (rows == null)
                     {
                         odd = true;
@@ -988,41 +1129,12 @@ namespace Spacetide.Core.Rename
                 }
                 destinations[f] = folder;
                 var listed = new bool[r.Entries.Count];
-                bool checkNames = CheckNames(r.Path);
-                bool Same(int i, FolderEntry entry)
-                {
-                    // A reread must not adopt another object that took a selected name.
-                    bool directory = (flags[i] & FileFlags.Directory) != 0;
-                    return ((flags[i] & FileFlags.TypeFromDisk) != 0 || entry.IsFolder == directory) &&
-                        (ids[i] != 0 ? ids[i] == entry.FileId : created[i] == 0 || created[i] == entry.Created) &&
-                        (directory || ids[i] != 0 || (flags[i] & FileFlags.FromScan) == 0 || modified[i] == 0 ||
-                         (modified[i] == entry.Modified && (size[i] < 0 || size[i] == entry.Size)));
-                }
-                void Take(int i, int k)
-                {
-                    var e = r.Entries[k];
-                    listed[k] = true;
-                    // what it says of itself is read again once it has changed
-                    if (ids[i] != e.FileId || size[i] != e.Size || modified[i] != e.Modified || changed[i] != e.Changed ||
-                        e.IsLink || e.IsCloudOnly != ((flags[i] & FileFlags.CloudOnly) != 0)) tags[i] = null;
-                    name[i] = e.Name;   // as the disk spells it
-                    size[i] = e.Size;
-                    modified[i] = e.Modified;
-                    created[i] = e.Created;
-                    changed[i] = e.IsLink ? 0 : e.Changed;
-                    ids[i] = e.FileId;
-                    flags[i] = Marks(e, folder, checkNames);
-                }
+                bool checkNames = CheckNames(r.Path, isProtected);
                 if (mine != null)
-                    foreach (int i in mine)
+                    for (int n = 0; n < mine.Count; n++)
                     {
-                        if (byName.TryGetValue(name[i], out int k) && !listed[k] && Same(i, r.Entries[k])) Take(i, k);
-                        else if (before[i] != null && byName.TryGetValue(before[i], out k) && !listed[k] && Same(i, r.Entries[k]))
-                        {
-                            Take(i, k);   // it has its earlier name again
-                            before[i] = null;
-                        }
-                        else flags[i] |= FileFlags.Gone;
+                        if ((n & 255) == 0) ImportPoint(ct);
+                        known.Settle(mine[n], r, folder, byName, listed, checkNames, isProtected, protectDirectory);
                     }
                 if (rows != null)
                 {
@@ -1032,14 +1144,31 @@ namespace Spacetide.Core.Rename
                 if (files)
                 {
                     // the folder's files join the list in File Explorer's order (IMG2 before IMG10): numbers follow the list
-                    var fresh = new List<int>();
+                    var inOrder = new int[r.Entries.Count];
+                    int fresh = 0;
                     for (int k = 0; k < r.Entries.Count; k++)
-                        if (!listed[k] && !r.Entries[k].IsFolder) fresh.Add(k);
+                    {
+                        if ((k & 4095) == 0) ImportPoint(ct);
+                        if (!listed[k] && !r.Entries[k].IsFolder) inOrder[fresh++] = k;
+                    }
+                    Array.Resize(ref inOrder, fresh);
                     // (camera files - IMG_0001, IMG_0002 ... - come from the disk in that order already: one pass sees it)
                     var logical = Organize.Organizer.LogicalComparer.Instance;
                     bool sorted = true;
-                    for (int k = 1; k < fresh.Count && sorted; k++) sorted = logical.Compare(r.Entries[fresh[k - 1]].Name, r.Entries[fresh[k]].Name) <= 0;
-                    int[] inOrder = fresh.ToArray();
+                    // A single pass takes fewer comparisons than sorting. It needs a
+                    // larger folder to pay for starting workers on the first load.
+                    if (fresh < 2 * ParallelSort.Min)
+                    {
+                        string previous = fresh == 0 ? null : r.Entries[inOrder[0]].Name;
+                        for (int k = 1; k < fresh; k++)
+                        {
+                            if ((k & 4095) == 0) ImportPoint(ct);
+                            string name = r.Entries[inOrder[k]].Name;
+                            if (logical.Compare(previous, name) > 0) { sorted = false; break; }
+                            previous = name;
+                        }
+                    }
+                    else sorted = ParallelSort.Ordered(0, fresh, k => logical.Compare(r.Entries[inOrder[k - 1]].Name, r.Entries[inOrder[k]].Name) <= 0, ct);
                     if (!sorted)
                         ParallelSort.Sort(inOrder, (a, b) =>   // a folder of 100,000 on all cores
                         {
@@ -1052,19 +1181,41 @@ namespace Spacetide.Core.Rename
                         if (inOrder.Length > left) Array.Resize(ref inOrder, left);
                         left -= inOrder.Length;
                     }
-                    foreach (int k in inOrder) listed[k] = true;
                     adds[at] = inOrder;
+                    if (inOrder.Length == listed.Length) return;   // no other names
+                    foreach (int k in inOrder) listed[k] = true;
                 }
                 NameSet others = null;
                 for (int k = 0; k < r.Entries.Count; k++)
-                    if (!listed[k]) (others ??= new NameSet(r.Entries.Count)).Add(r.Entries[k].Name);
+                {
+                    if ((k & 4095) == 0) ImportPoint(ct);
+                    if (!listed[k])
+                    {
+                        others ??= new NameSet(listed.Length - (mine?.Count ?? 0) - (rows?.Length ?? 0) - (adds?[at]?.Length ?? 0));
+                        others.Add(r.Entries[k].Name);
+                    }
+                }
                 folder.Others = others ?? NameSet.None;
             }
-            if (together) Parallel.For(0, reads.Count, VerifyFolder);
-            else for (int k = 0; k < reads.Count; k++) VerifyFolder(k);
+            void Check(int k, ref (int Capacity, Dictionary<string, int> Names) scratch)
+            {
+                ImportPoint(ct);
+                VerifyFolder(k, ref scratch);
+                if (progress != null) Interlocked.Increment(ref progress.FoldersChecked);
+            }
+            if (together)
+                Parallel.For<(int, Dictionary<string, int>)>(0, reads.Count, new ParallelOptions { CancellationToken = ct },
+                    () => default, (k, loop, scratch) => { Check(k, ref scratch); return scratch; }, _ => { });
+            else
+            {
+                (int, Dictionary<string, int>) scratch = default;
+                for (int k = 0; k < reads.Count; k++) Check(k, ref scratch);
+            }
             if (odd) return null;
             if (reuseArrays)
             {
+                ImportPoint(ct);
+                _orderedFilesFrom = int.MaxValue;   // the read may have corrected a name
                 Folders = destinations;
                 return this;
             }
@@ -1085,25 +1236,19 @@ namespace Spacetide.Core.Rename
                 start[k] = Count + picked + added;
                 if (adds?[k] != null) added += adds[k].Length;
             }
-            var list = new RenameList(Count + picked + added) { Folders = destinations };
-            Array.Copy(name, list.Name, Count);
-            Array.Copy(Folder, list.Folder, Count);
-            Array.Copy(size, list.Size, Count);
-            Array.Copy(modified, list.Modified, Count);
-            Array.Copy(created, list.Created, Count);
-            Array.Copy(changed, list.Changed, Count);
-            Array.Copy(ids, list.FileId, Count);
-            Array.Copy(flags, list.Flags, Count);
-            Array.Copy(before, list.Before, Count);
-            Array.Copy(tags, list.Tags, Count);
+            var list = Sized(Count + picked + added);
+            list.Folders = destinations;
+            if (apart && added > 0) list._orderedFilesFrom = Count + picked;
+            CopyRowsTo(list, known, ct);
             void AddOnes(int at)
             {
                 var from = reads[at].Entries;
                 int into = place[at], row = startOnes[at];
                 var here = destinations[into];
-                bool checkNames = CheckNames(here.Path);
+                bool checkNames = CheckNames(here.Path, isProtected);
                 foreach (int k in ones[at])
                 {
+                    if ((row & 4095) == 0) ImportPoint(ct);
                     list.Folder[row] = into;
                     if (k < 0)
                     {
@@ -1124,14 +1269,16 @@ namespace Spacetide.Core.Rename
             }
             void AddFiles(int at)
             {
+                ImportPoint(ct);
                 if (ones?[at] != null && ones[at].Length > 0) AddOnes(at);
                 if (adds[at] == null || adds[at].Length == 0) return;
                 var entries = reads[at].Entries;
                 int f = place[at], i = start[at];
                 var folder = destinations[f];
-                bool checkNames = CheckNames(folder.Path);
+                bool checkNames = CheckNames(folder.Path, isProtected);
                 foreach (int k in adds[at])
                 {
+                    if ((i & 4095) == 0) ImportPoint(ct);
                     var e = entries[k];
                     list.Name[i] = e.Name;
                     list.Folder[i] = f;
@@ -1146,7 +1293,7 @@ namespace Spacetide.Core.Rename
             }
             if (adds != null)
             {
-                if (together) Parallel.For(0, reads.Count, AddFiles);
+                if (together) Parallel.For(0, reads.Count, new ParallelOptions { CancellationToken = ct }, AddFiles);
                 else for (int k = 0; k < reads.Count; k++) AddFiles(k);
             }
             return list;
@@ -1155,67 +1302,112 @@ namespace Spacetide.Core.Rename
         /// <summary>This list in another order: <paramref name="order"/> names the files, first to last (numbers follow it).</summary>
         public RenameList InOrder(int[] order)
         {
-            var list = new RenameList(order.Length) { Folders = Folders };
-            for (int k = 0; k < order.Length; k++) CopyTo(order[k], list, k);
+            var list = Sized(order.Length);
+            list.Folders = Folders;
+            void CopyRows(int from, int to)
+            {
+                for (int k = from; k < to; k++) CopyTo(order[k], list, k);
+            }
+            if (order.Length < 100000) CopyRows(0, order.Length);
+            else Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, order.Length, 8192),
+                range => CopyRows(range.Item1, range.Item2));
             return list;
         }
 
+#if TESTS
         /// <summary>
         /// This list without some of its files (taken off the list, not off the disk).  Their names stay taken in
         /// their folders; folders left without a file go too.
         /// </summary>
-        public RenameList Without(ICollection<int> files)
+        public RenameList Without(ICollection<int> files) => Without(files, CancellationToken.None);
+#endif
+
+        internal RenameList Without(ICollection<int> files, CancellationToken ct)
         {
+            ImportPoint(ct);
             if (files.Count == 0) return this;
             var gone = new bool[Count];
-            foreach (int i in files) gone[i] = true;
-            var others = new Dictionary<int, NameSet>();
-            var keep = new List<int>(Count);
-            for (int i = 0; i < Count; i++)
-            {
-                if (!gone[i])
-                {
-                    keep.Add(i);
-                    continue;
-                }
-                if ((Flags[i] & FileFlags.Gone) != 0) continue;
-                if (!others.TryGetValue(Folder[i], out var set)) others[Folder[i]] = set = Folders[Folder[i]].Others.Copy();
-                set.Add(Name[i]);
-            }
-            // folders that still have files, renumbered
+            var byFolder = _byFolder == null ? null : (int[])_byFolder.Clone();
+            // A negative count reserves the names leaving each folder. Folders
+            // that disappear altogether need no copy of their name set.
             var map = new int[Folders.Length];
-            for (int f = 0; f < map.Length; f++) map[f] = -1;
+            int marked = 0, examined = 0;
+            foreach (int i in files)
+            {
+                if ((examined++ & 4095) == 0) ImportPoint(ct);
+                if (gone[i]) continue;
+                gone[i] = true;
+                marked++;
+                if (byFolder != null) byFolder[AddedWith?[i] ?? 0]--;
+                if ((Flags[i] & FileFlags.Gone) == 0) map[Folder[i]]--;
+            }
+            // Usually only a few rows leave. Move the runs between them together,
+            // without storing another index for every row that stays.
+            var list = Sized(Count - marked);
+            list._byFolder = byFolder;
+            int at = 0;
+            for (int i = 0; i < Count;)
+            {
+                if ((i & 4095) == 0) ImportPoint(ct);
+                if (gone[i]) { i++; continue; }
+                int start = i++;
+                while (i < Count && !gone[i])
+                {
+                    if ((i & 4095) == 0) ImportPoint(ct);
+                    i++;
+                }
+                if (i - start < 32)
+                    for (int k = start; k < i; k++) CopyTo(k, list, at++);
+                else
+                {
+                    CopyRowsTo(list, Own, ct, start, at, i - start);
+                    at += i - start;
+                }
+            }
+            // Folders that still have files, numbered as they first appear.
             var folders = new List<RenameFolder>();
-            foreach (int i in keep)
+            for (int k = 0; k < list.Count; k++)
             {
-                int f = Folder[i];
-                if (map[f] >= 0) continue;
-                map[f] = folders.Count;
-                var old = Folders[f];
-                folders.Add(others.TryGetValue(f, out var set) ? new RenameFolder { Path = old.Path, Name = old.Name, Why = old.Why, Others = set } : old);
+                if ((k & 4095) == 0) ImportPoint(ct);
+                int f = list.Folder[k];
+                if (map[f] <= 0)
+                {
+                    var old = Folders[f];
+                    if (map[f] < 0) old = old.With(old.Path, old.Others.Count == 0 ? new NameSet(-map[f]) : old.Others.Copy());
+                    folders.Add(old);
+                    map[f] = folders.Count;
+                }
+                list.Folder[k] = map[f] - 1;
             }
-            var list = new RenameList(keep.Count) { Folders = folders.ToArray() };
-            for (int k = 0; k < keep.Count; k++)
+            list.Folders = folders.ToArray();
+            foreach (int i in files)
             {
-                CopyTo(keep[k], list, k);
-                list.Folder[k] = map[Folder[keep[k]]];
+                if ((examined++ & 4095) == 0) ImportPoint(ct);
+                if (!gone[i] || (Flags[i] & FileFlags.Gone) != 0) continue;
+                gone[i] = false;
+                int f = map[Folder[i]];
+                if (f > 0) list.Folders[f - 1].Others.Add(Name[i]);
             }
+            ImportPoint(ct);
             return list;
         }
 
         /// <summary>This list after a run: the files it renamed under their new names, each remembering the one before.</summary>
         public RenameList Renamed(RenamePlan done)
         {
-            var list = new RenameList(Count) { Folders = Folders };
+            var list = Sized(Count);
+            list.Folders = Folders;
+            var rows = Own;
+            rows.Before = null;   // only this run's successful changes have an earlier name
+            CopyRowsTo(list, rows, CancellationToken.None);
             for (int i = 0; i < Count; i++)
             {
-                CopyTo(i, list, i);
-                list.Before[i] = null;
                 if (done.State[i] != FileState.Renamed) continue;
                 list.Before[i] = Name[i];
                 list.Name[i] = done.NewName[i];
             }
-            if (done.DirectoriesReady > 0) list.Folders = RebaseFolders(done);
+            if (done.DirectoriesReady > 0) RebaseFolders(done, list);
+            list.FollowNames(this);
             return list;
         }
     }

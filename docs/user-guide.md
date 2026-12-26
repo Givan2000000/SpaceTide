@@ -1,827 +1,825 @@
 # Using SpaceTide
 
-Start on **Overview** and choose a drive or folder. Open **Explore** to see which folders take up the most space, or **Search** to find a file by name. The sidebar lists cleanup, recovery and drive health under **Tools**. The screenshots in this guide use sample data.
+Start on **Overview** and scan a drive or folder. Then open **Explore** to see what takes up the space, or type in its
+search box to find a file by name. The pictures in this guide show made-up data.
 
-Click the sidebar button to the left of the SpaceTide logo or press **Ctrl+B** to give the current page the full window width.
-Use the same button or shortcut to bring the sidebar back. SpaceTide remembers its width and whether you left it open.
+## The window
 
-Drag a divider to give a pane more room, or focus it and use the arrow keys. Double-click to restore automatic
-sizing. For a wider target, open **Settings → Appearance → Divider size**.
+- **Pages.** Each page is a tab in the title row: **Overview**, **Explore**, **Largest files**, **File types**,
+  **Changes** and **Rename**. **Copy / Move**, **Delete**, **Cleanup**, **Duplicates**, **Apps & games**, **Recover**
+  and **Drive health** follow where there is room. The rest wait in the menu **More tools**.
+- **Fewer or more pages.** Turn off **View → Show all tools** to keep only Overview, Explore and Rename in the row.
+  **Ctrl+B** or **View → Pages at the side** lists the pages at the side instead. Drag the edge of that list to make it
+  wider.
+- **Where you are.** The row under the title has **Back**, **Forward**, **Up** and **Refresh**, then the place you look
+  at. Click its name for the folders above, your pinned folders, your drives, the folders you scanned and **Choose
+  drives and folders…**. Click a folder in the path to go there. While you are inside a drive or folder, a blue button
+  after the path, such as **Show all of This PC**, goes back to everything.
+- **Page actions.** Start a search in the center of an empty page. Right-click an item in a list or chart for
+  its actions. Blue buttons start tasks such as copying or searching. Red buttons are for removing items,
+  including moving them to the Recycle Bin.
+- **View** holds what goes for all pages: **Colors and theme…**, **Size bars**, **Units**, **Zoom**, the pages at the
+  side and **Arrange layout**. What belongs to one list is in the menus over that list.
+- **Tasks.** Scans, copies and other tasks go on while you use other pages. The status line at the bottom of the window
+  shows the running one with **Pause** and **Stop**. **Tasks** there opens the list of all of them. **At once** says
+  how many may run side by side: **Auto**, or 1 to 4. Drag a waiting task to another place, or right-click it for
+  **Start now**, **Do next** and **Remove from queue**. The list stays open until you close it. **Dock at bottom** makes
+  it a part of the window, under the page.
+- **Loading.** While a page reads something, a thin blue bar moves along its top edge.
+- **Progress cards** can be put away into the status line. The task goes on, and a click on it there brings the card
+  back. A click on the dimmed window around a card or dialog closes it or puts it away.
+- **The status line** also says what is scanned and how long the scan took. Click the time to see how long each drive
+  took. **Scan history** and **Action log** open over the page. See [Action log and Scan
+  history](#action-log-and-scan-history).
+- **Closing the window.** If tasks are not finished, SpaceTide lists them and asks. **Keep in tray** closes the window
+  and lets them finish. **Stop all and exit** ends them, and what is done so far stays.
+- **Administrator rights.** Without them, a line at the top offers **Restart as administrator** and **Always start as
+  administrator**. Fast scan and the search for deleted files need them. The **×** closes the line and asks whether to
+  show it at the next start. **Settings → General → Fast scan reminder** changes that later.
 
-In **Rename**, the divider appears when you have multiple rules open. In **Recover**, expand the drive details
-during a multi-drive search to divide space between the drives and the results. A divider disappears when there
-is no room to move it. Toolbars, filters and action buttons fit their contents. **Overview** and **Drive health**
-scroll as whole pages. You can still rearrange their sections.
+Drag a divider to give a part of the page more room, or focus it and use the arrow keys. Double-click it for the usual
+size. The **×** over a part closes it, and a narrow button at the edge brings it back.
 
-Choose **Arrange layout** in the title bar. Arrows on each section show where it can move. Drag **Rename rules**
-onto **File list**, for example, to put the rules at the top. Hold the mouse button down to see both sections
-slide into place. For an instant preview, turn off **Settings → Appearance → Animations**.
-Release to swap them or press **Esc** during the drag to cancel. You can also focus a section and use the arrow keys.
-SpaceTide saves each page's layout as you change it. Use **Reset layout** in the bar above the page to restore
-its original positions and sizes. Choose **Done** or press **Esc** to finish arranging.
+**View → Arrange layout** lets you move the parts of a page. Drag a part, or focus it and use the arrow keys. **Done**
+or **Esc** ends it, and **Reset layout** puts everything back.
 
 ## What it does
 
-- **Scans fast.** A whole drive with millions of files in seconds - about three on the test PC, with
-  administrator rights and an NVMe drive; about ten without. Press **F5** to refresh. SpaceTide reads just the changes when the drive has a usable change journal.
-- **Choose your tools.** SpaceTide starts with the full toolbar and sidebar. **Fewer tools** switches to compact
-  controls and keeps Overview, Explore, Search and Rename in the sidebar. Choose **More tools** to restore the full list.
-- **Browse scans** groups Overview, Explore, Search, Largest files, File types and Changes. Their header selects the
-  scan location. Search and Largest files use the Explore scan. **Tools** groups Rename, Copy / Move, Delete, Duplicates,
-  Cleanup, Recover, Apps & games and Drive health. Each tool shows its own files, locations or devices.
-- SpaceTide dims the window behind a modal dialog. Click the dimmed area or the **×** at the top right to dismiss it.
-- In **Rename** and **Delete**, choose **Add files or folders…**. One list shows the open folder. Tick the
-  files and folders you want; your ticks stay while you open other folders, search and change pages.
-  Double-click a folder to open it, or use its arrow, and go back with **Up**. **Add this folder** takes the
-  open folder itself.
-- Type in **Search by name** to search every folder below the open one, or turn on **Show filters** to narrow
-  the list by kind or size. **Add all matching** takes every match on every page at once; untick a row to leave
-  it out. Where there is no scan yet, the search covers the open folder and **Scan now** reads the folders
-  inside it.
-- Everything you ticked waits under **Items to add** on the right, each item with what it will add. Use **×**
-  beside an item to remove it and **Clear** to start over. You can also drop items there, or type or paste
-  paths and choose **Add**. Separate paths with semicolons or new lines. The button at the bottom right says how
-  many items go to the tool; nothing is added until you choose it, and closing the dialog adds nothing.
-- To look somewhere else, change **Look in**. **Scan now** reads only locations without a scan.
-  When results come from several scans, the date shown is the oldest. Use **Refresh scan** to check
-  all selected locations for changes. **Stop scan** cancels a read.
-- **Duplicates** and **Recover** have a location button at the top of the pane. Each tool keeps its own
-  locations. Select drives, browse for folders or paste paths, then choose **Use locations**.
-  You can paste several paths on separate lines or separate them with semicolons. Put quotes around any path
-  that contains a semicolon. **Shift+Enter** starts another line. **Enter** applies your choices.
-  If one location includes another, SpaceTide shows which folders it already covers and searches them once.
-  Remove a parent to keep just the folders you chose inside it. **Clear** resets the current selection in the
-  dialog. Press **Esc** or click **×** to close it without changing the pane.
-- In **Delete**, each folder stays together in one row showing its size and the number of files and subfolders it contains.
-  When a scan supplies those counts, Delete checks the folder again before confirmation. While reading a
-  folder, Delete shows the counts so far. **Pause**, **Resume** and **Stop review** are available on the page and in the task footer.
-  Stopping discards the batch under review and keeps the items already listed. Select items or filter the list
-  to review the intended batch. Choose the method and open the review below the list. Delete defaults to the Recycle Bin
-  and shows the paths and method before confirmation. **Clear list** in the queue footer empties the queue. To take only some
-  items off it, select their rows and press **Del**, or right-click and choose **Remove from list**. Nothing on the
-  disk changes. The line under the list says how many items are shown and how much they hold.
-  If Windows reports a file is in use, SpaceTide continues with the other confirmed items. It shows the
-  failed path and reason and leaves that row in the list. Close the program using the file and review it
-  again. A folder goes to the Recycle Bin as one item. A permanent delete can remove some of its contents
-  before encountering a locked file. Add that folder again to review what remains.
-- **Size** in Delete and in **Add files or folders…** offers presets and a **Custom…** editor. Choose how to match,
-  enter the size and unit, then select **Apply size**. For a range, enter a minimum and maximum. The **Size** button
-  shows the applied filter. **Duplicate files** uses the same editor for its **Smallest file** setting.
-- In **Rename**, renaming a folder changes only the folder’s own name. When a folder is among the **Items to
-  add**, choose under **From each folder, add** what you mean: **The folder itself**, **Files inside**,
-  **Folders inside**, or any of them together. **Include subfolders** takes what is inside at every depth.
-  With several folders, the arrow beside one gives that folder a choice of its own: the files of one folder,
-  only the name of another. The boxes then apply to the other folders, and **Same as the other folders** in
-  that menu puts a folder back with them. Each folder shows exactly how many items it adds, and items already
-  in the list are skipped. Dropping or pasting a folder on the Rename page asks the same question before
-  anything is added and offers your last answer. Files alone are added at once.
-  **Filter listed names** limits the rename to matching rows. The **Name** and **New name** columns update while you
-  edit a rule. Select a numbered rule to see its settings below the rules list. Use **Remove rule** for one rule
-  or **Clear rules** to remove them all and keep the preview list. **Clear list** at the bottom right empties the preview. To take only some
-  items off it, select their rows and press **Del**, or right-click and choose **Remove from list**.
-- **Duplicate files** shows the set count, reclaimable space, and marked copies in the list footer.
-  Check copies individually or apply a keep rule below the list. Checks stay in place as you browse or sort.
-  Removal and hard-link actions appear below the list when there are marked copies to change.
-  **Clear list** there discards the results. Press **Enter** to start Duplicate files or open a ready Rename or Delete review.
-- **Delete with confirmation.** In Explore, **Delete…** opens a confirmation with the item's full path and size.
-  Use the item menu or Shift+Delete to review permanent deletion. Search, Largest files and Duplicates also
-  offer both actions for the selected items.
-- **Says how it is scanning.** Fast scan shows a green bolt; the slower standard scan shows an amber clock, the words
-  "Standard scan (slow)" and the reason - on every drive before you scan it, on the scan itself, and in the status
-  bar afterwards. Each drive also shows its file system (NTFS, exFAT, FAT32, FAT16, ReFS...) and whether it is an
-  SSD with TRIM on, which erases what is deleted.
-- **Finds any file, as you type.** Every file and folder the scan found, by name, searched in milliseconds - no index
-  to build or wait for. Words, patterns such as `*.mp4`, or regular expressions - narrowed down by size, date, kind
-  and folder (`size:>1gb`, `date:7days`, `video:`, `downloads\`), with `!` for not and `|` for either. See
-  [below](#find-any-file-instantly).
-- **Shows where the space went.** Explore offers fifteen charts. The toolbar starts with sunburst, treemap,
-  folder map and bars. Open the chart menu for pie, 3D pie, icicle, bubbles, flow, squares, scatter, name cloud, timeline,
-  file sizes and kinds. The charts use color to show depth, folder, file type or recent activity.
-  [Compare up to four charts](#ways-to-look-at-a-folder) or open a chart full screen. Browse the same folder in
-  every chart as you click or zoom.
-- **Shows how it changes over time.** When scan history is enabled, each scan records what changed. Pick any
-  earlier scan - on the chart or on a calendar - and see which folders grew, filtered by name, direction and size.
-- **Scans what you choose.** A drive, all drives, or any folders from any drives - picked, or typed and pasted as
-  paths (`D:\Photos; C:\Projects`) - read at the same time and shown as one scan, with a history of its own.
-  In Explore, **This PC** opens all ready local drives in one tree and chart. The location picker in Explore,
-  Search, Largest files, File types, Duplicates, Rename, Delete and Recover also accepts a mix of folders and drives.
-  Plug in a USB drive or memory card to scan it from Overview. Choose **Eject…** on its card when you’re finished.
-- **Browse during a scan.** Open a folder from the list or treemap while the progress bar runs at the bottom.
-  A standard scan gives that folder priority. You can switch pages and return with **Browse scan**.
-  The scan footer names the scan method for the group. Expand its location list to see each drive's method and elapsed time.
-  During a multi-drive scan, Overview marks each drive **Ready** as its results become available. Changes lets you
-  open that drive's history immediately. The combined comparison appears when every requested location is ready.
-  A whole-drive treemap can include free space. **F5** checks the Windows change journal when available.
-  **Ctrl+F5** starts a full scan.
-- **Looks inside Linux (WSL), when you ask.** Each distro has a card on Overview with the size its disk file has
-  grown to on your Windows drive - known without starting anything. **Look inside** starts the distro if it is not
-  running and has it list its own files, in seconds: its own disk only, not the Windows drives mounted in it, with
-  other disks it has mounted (Docker's images, for one) offered separately. SpaceTide only looks there - nothing in a
-  distro is changed from here, and nothing but that button ever starts one.
-- **Renames files and folders in bulk.** The **Rename** page puts the items you pick, find or paste in one
-  preview. Use rules to replace text, add a date or number, change letter case, or use file details such as a photo's
-  date and camera or a song's artist and title. Every new name
-  shows as you type, with what goes struck out in red and what comes marked in green; 20,000 files were worked out in
-  under 20 ms and renamed in about two seconds on a desktop PC with an NVMe drive. See [below](#rename-many-files).
-- **Moves and sorts them too.** What a search finds, the files you pick, or a whole folder's - into folders by kind,
-  year or month, or to another folder or drive. Every change is shown first - worked out for 20,000 files in about a
-  tenth of a second, again at each change. Undo restores the verified files whose original names are free.
-- **Copies and moves, checked.** **Copy / Move** reads every copy back from the drive and compares it while it
-  copies - 100,000 small files in 9 s on the test PC, where File Explorer took 161 s. A move removes an original
-  only after its copy is checked. See [below](#copy-and-move-files).
-- **Finds the big things.** The largest files in any folder, with filters you can always see and take off - the
-  1,000 largest of 3 million files in under 20 ms, filtered by kind, age or name; space by file type, for the whole
-  drive or one folder; apps and games (Steam, Battle.net and Epic games too) with their real size and an Uninstall
-  button, a list that updates itself when something is uninstalled elsewhere; and project build folders such as
-  `node_modules`.
-- **Finds duplicates quickly.** **Find duplicates** checks the chosen drives and folders for current files.
-  Enable **Use existing scan** to reuse scanned locations and read only missing ones. SpaceTide shows
-  the oldest scan date and checks matching file contents during the search. Files added or resized since the scan can
-  be missed in this mode.
-  Turn on **Show filters** and choose **Custom…** under **Smallest file** to enter a minimum in bytes, KB, MB, GB or TB. Sizes come from the scan,
-  so only files that could be copies are read. As an administrator it reads
-  them straight from the drive, skipping the antivirus check on every file: on the test PC a home folder of
-  900,000 files took 8 seconds instead of 28.
-- **Review what takes up space before cleaning.** Cleanup shows the locations it will clear. The two Temp folders
-  and all other cleanup items start unselected. Use Ctrl+click to select individual rows or Shift+click for a range.
-  Use **Choose folders** to pick individual Temp folders, then review
-  the exact paths and eligible size before confirming permanent deletion.
-- **Gets deleted files back - and says which ones it can.** The **Recover** page puts back what is in the Recycle
-  Bin exactly as it was, and looks for files that were deleted for good: in the drive's own records, in Windows'
-  restore points and, when you ask, in the free space itself. Each file is read in full and checked before it is
-  called complete; what the drive has erased is called erased. Of a file that is no longer whole, what is left
-  can be saved in a form that opens - kept apart from the complete files. See [below](#recover-deleted-files).
-- **Keeps an eye on your drives.** **Drive health** reads what each drive says about itself - no administrator
-  rights needed: its temperature and the time it has spent too hot, how worn it is, hours on, data written,
-  damaged sectors, and whether it runs at full speed in its slot or port. It says what would help - cooling, room,
-  a faster slot, Windows' own upkeep - and times the drive with a speed test, kept so the next one can be set
-  beside it. See [below](#drive-health).
-- **Easy to read, and yours to color.** Choose from seven dark and seven light palettes, or use **Classic**
-  or **Classic dark**. SpaceTide can follow Windows to switch between your selected light and dark palettes.
-  The default palettes are Graphite and Mist. Even the small gray text has 7 to 1 contrast against its
-  background, and no surface is white. Scroll bars and text box borders
-  have at least 3 to 1 contrast in these palettes. Choose Paper for a bright white background.
-  Adjust text size with Ctrl and + or −.
-- **Keeps watch, if you want.** It can wait in the notification area and scan on a schedule you set - every few
-  hours, or daily, weekly or monthly at a time; your last scan and your sets, or every drive - and tell you when
-  they grew a lot, using a few tens of MB while the window is closed.
-- **Small and private.** The portable app runs from a single executable. No account, no ads, no telemetry - nothing
-  is sent anywhere.
+- [Scans drives and folders](#scan-drives-and-folders) and shows what fills them, in lists and [15
+  charts](#ways-to-look-at-a-folder).
+- [Finds any file by name](#find-any-file-instantly) as you type.
+- [Renames](#rename-files-and-folders), [copies, moves and sorts](#copy-and-move-files) and [deletes](#delete-files)
+  many files at once, with a preview.
+- [Finds duplicates](#find-duplicates), [cleans up](#clean-up) leftovers and shows how much [apps and
+  games](#apps-and-games) take.
+- [Gets deleted files back](#recover-deleted-files) and says which ones are whole.
+- [Reads the health and speed of your drives](#drive-health) and shows [what changed over time](#changes-over-time).
+
+SpaceTide has no accounts or ads. Your scans stay on this PC. Checking for a newer version sends no license or
+installation number. The full app sends both when downloading an update. Setup also lets you decide whether to
+count the installation by sending the license key, version and a random installation number.
+[What the app sends](how-it-works.md#checking-for-a-newer-version)
+
+## Scan drives and folders
+
+![Overview: a tile for each drive with its free space, and a map of what fills it](screenshots/overview.png)
+
+**Overview** has a tile for each drive with its free space, its file system and how it will be scanned. **Scan This
+PC** reads all of them. **Scan** on a tile reads one. **Scan locations…** lets you put drives and folders together. The
+figures show the free space, what [Cleanup](#clean-up) suggests, how much extra copies take and what changed in the
+last 30 days. The map shows what fills the chosen drive. Choose one in the list, or with the name of the place at the
+top.
+
+- **Fast scan or Standard scan.** Fast scan reads the list of files that NTFS drives keep, and needs administrator
+  rights. Standard scan goes from folder to folder and is slower. Each drive says which one it gets and why.
+- **Browse during a scan.** Open folders while the scan runs. A standard scan reads the folder you open first. After
+  using other pages, **Browse scan** takes you back.
+- **Refresh.** In Explore, **F5** or **Ctrl+F5** scans the current location again, including changes made
+  by other apps. On a tool page **F5** refreshes that tool's list.
+- **Changing drives in Explore.** When you add or remove drives, SpaceTide keeps scanning the drives still
+  selected and stops reading drives you removed. When you add locations to a finished scan, SpaceTide can reuse
+  results for the same drives and folders. Scans of separate locations can keep running under **Tasks**.
+- **After a file operation.** SpaceTide lists the folders it changed and updates the totals above them.
+  For example, moving a file between drives updates its old and new folders. New folders are read with their
+  contents. If SpaceTide can't safely reuse a scan, it may need to read the affected location again.
+- **Recent scan groups** lists the drives and folders you scanned together, with **Open results**, **Scan again** and
+  **Edit…**.
+- **USB drives.** Plug one in and its tile appears. Choose **Eject…** there when you are done.
+- **Linux (WSL).** Each distro has a tile with the size of its disk file on your Windows drive. **Scan** starts the
+  distro if it is not running and reads its files. Nothing else starts one, and nothing in it is changed.
+
+| A Fast scan with its map | A Standard scan says why it is slower |
+|---|---|
+| ![A Fast scan of two drives with the treemap filling in](screenshots/scanning.png) | ![A Standard scan with the sizes so far and the reason it is slow](screenshots/scanning-slow.png) |
+
+### Choose what to scan
+
+![Choose what to scan: drives at the left, the folders in them at the right](screenshots/choose-what-to-scan.png)
+
+**Scan locations…** opens a dialog with your drives and the folders inside them. Check whole drives, or single folders
+from any of them. You can also type or paste paths, separated by semicolons (`D:\Photos; C:\Projects`), and press
+**Enter**. Choosing a folder reads only that folder. Everything you choose is scanned together and shown as one place,
+with a history of its own. Duplicates, Recover and Drive health use the same dialog.
+
+**Chosen and recent folders** includes folders you confirmed with **Use locations** or **Browse…**, even before
+a scan. A folder marked **Included in** is already covered by a drive or folder you chose. To leave it out, uncheck
+it in the tree on the right.
+
+## Scan from File Explorer
+
+Turn on **SpaceTide… in the right-click menu** in **Settings → General → File Explorer**. Then right-click a file,
+folder, drive or the empty space in a folder and choose **SpaceTide…**. On Windows 11 it is under **Show more
+options**. A folder or drive opens in Explore. For a file, Explore opens its folder with the file selected.
+
+Turn the same setting off to remove the command. If old commands stay behind, choose **Remove** beside **Remove
+remaining scan commands**. If another copy of SpaceTide owns the command, the row names it and offers **Use this
+copy**.
+
+You can also drop files and folders from File Explorer on the window. Dropped on Overview or Explore, they are shown
+there. Dropped on Rename, Copy / Move or Delete, they are added to the list. Hold them over one of these tabs and its
+page opens.
+
+## Lists and filters
+
+All lists work the same way.
+
+- **The box over a list** finds rows by name. Patterns such as `*.mp4` work in it too. The box of Explore is different:
+  it searches [every file in the scan](#find-any-file-instantly).
+- **Filters** narrow the list by size, date, kind and more. Each filter in use stands over the list. Click its **×** to
+  take it off, or **Show all** to clear them.
+- **Columns** chooses the columns and the order. Click a column's name to sort by it, and click again to turn the order
+  around. Drag the name to move the column, and drag its right edge to resize it. Double-click the edge for the
+  automatic width. **Reset columns** brings the usual ones back.
+- **Options** holds what else the page can do. In a narrow window it also takes in the menus that have no room.
+- **The figures beside a list** sum it up, and the map shows where the items are. Turn them off with **Options → Large
+  numbers and a map beside the list**.
+- **Size bars** show how much each row takes. **View → Size bars** draws them behind the row, as a line below, striped
+  or in a column of their own, for all lists. They are colored **By kind** of file, **By size**, **By age** from red
+  for today to violet for long ago, **By folder level** or all in the **Accent color**.
+- **The line at the bottom of a page** shows details of your selection. When you zoom in Explore, the chart path
+  appears here too.
+- **Select several** with **Ctrl**+click, **Shift**+click or **Ctrl+A**. **Right-click** them for everything you can do
+  with them.
+
+The right-click menu opens files, copies them or their paths, opens **PowerShell here**, renames, deletes and shows
+[permissions](#inspect-ntfs-permissions). Under **Tools**, send items to Rename, Copy / Move or Delete, or add a
+folder to Duplicates or Recover. **Add to Rename…** opens the picker with the folder already on the right. Choose
+whether to include the folder, its contents or both. **Tools** also offers large files and NTFS compression. **File Explorer menu…** has the commands of your other
+programs.
+
+**Pinned folders.** Right-click a folder or drive and choose **Pin folder** or **Pin drive**, or press **Ctrl+D**.
+Click a pin above the folder list to expand it in Explore. **Ctrl+1** to **Ctrl+9** open the first nine. Right-click a
+pin to unpin it, change its order or choose **Show only this folder**.
+If you hide them, **Options → Pinned folders** in Explore shows them again.
+
+**Ignore list.** Right-click items and choose **Add to ignore list** to leave them out of every page. A button in the
+status line says how much is left out and opens the list, which is also in **Settings → Ignore list**. Ignoring never
+deletes anything, and taking an item off the list shows it again without a new scan. Copy skips ignored items. A folder
+that holds some cannot be moved, renamed or deleted as a whole: pick the other items in it.
 
 <a id="twelve-ways-to-look-at-a-folder"></a>
 
 ## Ways to look at a folder
 
-![Bubbles on the whole window: every folder a circle, with what it holds inside it](screenshots/explore-bubbles.png)
+![Explore: the folder list at the left, a chart of the same folder at the right](screenshots/explore.png)
 
-Sunburst, Treemap, Folder map and Bars are the default toolbar shortcuts. Drag the buttons to reorder them.
-To choose a different four, open the **chart-type dropdown → Arrange chart shortcuts** or **Settings → Charts → Chart shortcuts**.
-Drag any chart into the first four positions, or select it and use **Move up** and **Move down**, then save.
-The compact chart menu and the C and Shift+C keys follow the same order.
-Press N to toggle labels on the first chart.
+**Explore**, **Largest files**, **File types** and **Changes** share the location under the title. It is the first
+row of the Explore list. For example, with `D:\Photos` at the top, the list starts with Photos expanded. Searching
+and switching between these pages keeps that location.
 
-In the treemap, click a file to select it in the tree. Scroll up to select its parent and
-scroll down to return to the child. Double-click a file to zoom into its containing folder, or double-click a
-folder label to zoom into that folder. Ctrl+wheel up zooms to the selection, Ctrl+wheel down goes up one
-folder, and a middle-click resets the zoom. Right-click for the item's actions and zoom controls.
-Collapsing a folder in the tree keeps the treemap at its current zoom and clears the highlight if the
-selected row is hidden.
-In the other charts a click selects an item and opens a folder. A double-click on a file opens it in its
-program; on a folder it opens that folder once, as a click does. Each notch of the wheel away from you opens the
-folder under the pointer, and each notch towards you goes up one folder. Every notch counts, so a quick spin goes
-as many folders as it turned. The mouse's back button goes back, as **Alt+Left** does. In the first chart’s settings,
-**Hide folder list and navigation** gives all the charts more room. Choose **Full screen** on a chart to see
-just that chart. F11 opens the first chart full screen. Esc restores the previous layout.
+**The folder list.** Click a folder to open it, and again to close it. Zooming in a chart opens folders in the list
+and shows the chart path below. Zooming out stops at the location you chose. To make a drive or folder the new
+top row, right-click it in the list, a chart or your pins and choose **Show only this folder**. Use **Up** or the
+path under the title to see the folders above it.
 
-Choose **Add chart** at the top right of the chart area, even in simple view. It stays there when you rearrange
-the charts. On a narrow pane, look for the chart with a plus sign. Every chart’s **…** menu also offers
-**Add chart**. You can compare up to four charts.
-SpaceTide picks the next unused shortcut. Use the dropdown above any chart to change it. For example,
-compare two Sunbursts with one colored by file type and the other by activity.
+The menus over the list include these controls.
 
-![Three charts of the same folder with Sunburst above Treemap and Folder map](screenshots/explore-charts.png)
+- **Measure** switches between **Size**, **Size on disk**, **File count** and **Percentage**.
+- **Expand** opens all folders down to a level, or collapses them.
+- **Filters** hides small files, files by last change, hidden and system items, empty folders and more. **Name…** opens
+  the rest in **Settings → Explore**, where you can leave out folders and files by name, such as `node_modules` or
+  `*.tmp`. A right-click and **Hide in Explore** leaves out the folder, its name or the kind of file. **Pause filters**
+  shows everything for now. These filters change the list, its totals and the charts, and nothing on other pages or in
+  a search.
+- **Options** shows or hides **Folders**, **Charts** and **Pinned folders**, runs a full scan and has **Export** and
+  **Move and sort files…**.
 
-Drag between charts to give one more room. The charts also adapt to the shape of the pane when you resize the
-window. In **Arrange layout**, drag one chart onto another to exchange their positions. The footer legend belongs to chart 1.
-Choose **Export** and select a chart by number and name to save a PNG or copy the image. In simple view,
-choose **Tree options → Export**.
+You can work with the files as in File Explorer: **Ctrl+C**, **Ctrl+X** and **Ctrl+V** copy, cut and paste, and you can
+drag files out of the list or drop them on a folder in it. Dropped files are moved on the same drive and copied to
+another one. Hold **Ctrl** to copy or **Shift** to move. Moving something inside the list asks first.
 
-To save results as a CSV, choose the scope you need.
+### Charts
 
-- **Search** and **Largest files** have **All matches → Export current view to CSV…**. It includes every result
-  on every page with the current filters applied, even if you have selected just a few rows.
-- **Explore → Export → Export current view to CSV…** saves the open folder and all its contents at every depth.
-  It respects Explore filters and the **Hide empty folders** setting. Collapsing folders does not exclude their contents.
-- **Export full scan to CSV…** on **Overview** or in **Explore → Export** includes every scanned location,
-  file and folder, including empty folders, regardless of view filters.
+![Three charts of the same folder: Sunburst above Treemap and Folder map](screenshots/explore-charts.png)
 
-Choose a file name and where to save it. Sizes are in bytes. If you stop the export, any existing CSV stays intact.
+Four chart buttons stand over the chart. **All 15 charts** has the rest and **Arrange chart shortcuts…**, where the
+first four become the buttons. **C** and **Shift+C** go through the charts in that order.
 
-Choose **Full screen** in a chart's **…** menu to
-show that chart by itself. The menu sits to the right of the type picker. Use **Show labels**
-(**Show sizes** for Name cloud) and the chart’s other display options there. In Sunburst, Treemap, Folder map
-and Icicle, **Levels** controls how much detail you see. Files in deeper folders still count toward the totals.
-SpaceTide remembers these choices for each chart type in each pane.
-Treemap shows as many levels as fit by default. For a simpler view, choose **1 level**, **2 levels** or
-**3 levels**. Choose **Custom…** to enter a limit from 1 to 25, or **Automatic** to restore the default.
-Click × to close any chart.
-When you close the last one, Explore fills the pane with the folder tree. Choose **Show chart** to restore the
-visualization. All open charts show the same folder. A click, a double-click or the wheel in any chart moves all
-of them, and the list follows. SpaceTide remembers the open charts and whether the chart pane is visible.
+- **Look around.** Click a folder to open it. The wheel opens the folder under the pointer and goes back up. In the
+  treemap a click selects, and a double-click or the wheel zooms in. **Zoom out** moves up one level. A middle-click resets
+  the zoom. The arrow keys move through a chart, **Enter** opens, and **+** and **−** zoom.
+- **Color by** colors a chart by kind of file, by extension, by folder or by **Activity**, which shows what changed
+  lately.
+- **Several charts.** The button with the plus adds a chart, up to four. Each has its own type and colors, so you can
+  see the same folder by kind and by age. Drag the line between two charts to give one more room.
+- **The menu ⋯** of a chart has its labels, the number of **Levels**, free space, the legend, the **Chart position**
+  beside or above the folders, and **Hide folder list and navigation**.
+- **Full screen** or **F11** shows one chart alone. **Esc** goes back.
+- **Colors and details.** **Settings → Charts → Customize a chart** has 15 color sets for each chart, your own colors,
+  and the lighting, grid and tile height of the treemap. The first set, **Default**, has the colors the chart comes
+  with. **Save preset…** keeps your colors for all charts.
 
-Open **Layout** and pick **Left of tree**, **Right of tree**, **Above tree** or **Below tree**.
-Explore starts with the folder tree above the treemap, each taking half the available height.
-Drag the divider to adjust the split. Click a column heading to sort and click again to reverse the order.
-SpaceTide automatically saves the split, chart position, chart choices, columns and sort order for the next session.
-
-You can also choose **Arrange layout** and drag the tree or chart to an edge. With several charts open,
-drag **All charts** in the center of the chart area to move them together. The highlighted outline shows where
-the group will land. The other outline shows the new position and size of the tree.
-Right-click an item for what you can do with it: open it, copy its path, find its largest files, kinds of files
-and duplicates, uninstall the app it belongs to, or move it to the Recycle Bin. Rest the mouse on a name for
-what the columns do not say, such as a drive's free space. **Columns** under the tree adds figures to the list.
-Drag the divider at the right of any table heading to resize that column. SpaceTide remembers the width for
-each table. Double-click a divider to restore the automatic width, and scroll sideways to reach columns beyond
-the pane. In Explore, **Columns → Reset columns** restores the default widths and order.
-
-In the folder tree, a computer represents the whole group of scanned locations. Each drive has a disk icon
-and folders have gold tabs. File icons show the kind of file, such as a musical note for audio or a zipper
-for archives. A plain page means SpaceTide doesn't recognize the file type.
-
-Right-click the treemap and open **Treemap options** to toggle the legend. On whole drives, the treemap shows
-free space by default when measuring size on disk. You can also include unaccounted occupied space. The
-**Free space** switch above the treemap turns the drive's free space on or off.
-Files too small to distinguish at the current zoom share a tile.
-
-A blue outline around a folder name and the map marks the current zoom. The highlighted tree row is the selected
-item. By default, **Size Proportion** shows its share of the parent with a muted bar and its share of the browsed
-location with a bright bar. **% of folder** and **% of location** give the percentages. Point at the bar to see
-both in narrow layouts. **Last 30 days** shows the bytes in recently written files for a 30-day scan window.
-
-Under **Settings → Explore → Folder list**, try the controls on the example folders.
-
-- **Compare bars with** can show either share on its own or both together. The percentage columns stay available.
-- **Bold large folders** emphasizes names at or above a share of the browsed location. A 10% threshold uses
-  a tenth of the total size in size mode or a tenth of the files in file count mode. The default is **Off**.
-- **Bar color** defaults to **By folder level**. Select a swatch to change
-  a level's color. Apps & games and the Cleanup preview use the first level's color.
-
-**Ignore a file or folder throughout SpaceTide.** Right-click one or more items and choose **Add to ignore list**.
-In **Settings → Ignore list**, browse for files or folders, or paste a full path and press Enter. Ignoring
-`C:\Projects\Build` covers its contents and leaves a folder named **Build** elsewhere visible. Select paths
-and choose **Remove selected** or press Delete to include them again. **Clear list** asks for confirmation.
-
-Explore, Search, Largest files and exports use the filtered results. SpaceTide still reads and saves the
-complete scan, so removing an exclusion can show items again without a rescan. History keeps its original
-totals. Ignoring a path never deletes it. Copy skips ignored contents. To move, rename or delete items in a
-folder containing ignored paths, select the other items inside it individually. Removing an exclusion does
-not add items back to a file tool's queue.
-
-To leave things out of Explore alone, open **Tree options → Filters → Edit filters…** or **Settings → Explore → Filters**.
-Hide folders by name, such as `node_modules`, or one folder by its full path. Hide files by name (`*.tmp`), size
-or age, hide hidden or system items, or show only files with certain names. Separate patterns with semicolons.
-The `.*` switch in any of the three pattern fields turns regular expressions on or off for all three.
-The list, the totals and the charts leave out what the filters hide as soon
-as you change them, without scanning again. These filters have no effect on other pages or saved scans. While filters
-are set, the footer of the folder list says how much they hide and has a menu to pause or clear them. A scan
-that is still running is shown whole until it finishes.
-
-**Folder map** shows each folder inside its parent, with direct files grouped in a single tile. Blue bands
-mark nesting depth. Labels give the percentage of the containing folder. On a whole drive measured by
-allocated space, a magenta tile shows free space and a gray tile accounts for used space outside the scan.
-Use **… → Levels** to choose the depth and **… → Show drive free space** to toggle the drive’s free and
-unaccounted space. The color key gives every level its own band, with shorter labels when space is tight.
-
-![Folder map with nested folders, grouped files, and drive free space](screenshots/explore-folder-map.png)
-
-**Pie** compares files and folders directly inside the open folder. Each slice includes everything inside
-that item. Hover over a slice for its name, size and share. In **Settings → Charts**, choose a solid pie or
-a ring with a small or large opening.
-
-Choose **Settings → Charts → Use classic treemap** to place a shaded extension map below the tree.
-Choose **File types** beside the legend for the full breakdown in that folder. The legend samples the scan
-to pick colors quickly. The File types page counts all files, including small ones.
-
-The treemap colors files by extension by default. **Color → File types** groups related formats such as videos
-and images, **Items** colors each file or folder at the current level, and **Activity** shows when files changed.
-In Sunburst, **Folders** draws folder branches. Their sizes include the files they contain. Files directly in the
-current folder share one **Files here** slice.
-**Files** colors individual files and mutes folders. Sunburst uses the available space for its visible rings
-and adds names where they fit. Point at a slice for its name and size, or use the folder list to see each item.
-Choose **More** in the chart legend when the available width cannot show every key in two rows.
-Open **Settings → Charts → Customize a chart** and pick a chart to see a live sample.
-Set the default **color mode** there or choose a mode for one pane from **… → Color** in Explore. Each chart type
-has its own palette. Folder map colors always represent folder depth, and you can edit each level’s color.
-Choose **Classic** for a blue, red and green palette. With **Extensions** on the treemap, the largest
-extensions get the first colors. On a whole drive viewed by size on disk, Classic shows free space in gray
-and unaccounted used space in pale yellow when those tiles are enabled.
-Other options include Sunburst rings, Scatter dot size, Treemap lighting and Folder map depth.
-For the treemap, drag the dot of **Treemap light direction** to where the light comes from
-(Glow and Cushion keep their own), set the brightness, how high the tiles rise and how much flatter the tiles inside
-a folder are, draw a grid between the tiles, or choose the color of the selection outline. **Custom** starts with the palette on screen.
-Use **Shared color presets** to save the current colors or apply a saved palette to the chart you’re editing.
-Every saved preset is available to every Explore chart and works with any of that chart’s color modes.
-To remove a saved palette, click **Delete preset…** beside the dropdown. The dialog selects the
-current preset when one is active. You can choose any saved preset there and confirm its removal.
-Any chart using it returns to its original colors (**Prism** for Treemap). Folder labels sit on top of the treemap,
-so toggling **Labels** keeps every tile in place.
-
-| Flow: where the space goes, level by level (full screen) | Squares: space you can count |
+| **Bubbles**: folders as circles, with what they hold inside | **Folder map**: every folder inside its parent |
 |---|---|
-| ![Flow chart on the whole screen: bands from each folder to what is in it](screenshots/explore-flow.png) | ![Squares: each square is the same amount of space](screenshots/explore-squares.png) |
-| **Scatter: top left is large and long untouched** | **Name cloud: the bigger the name, the more space** |
-| ![Scatter: size against last change](screenshots/explore-scatter.png) | ![Name cloud of a folder](screenshots/explore-cloud.png) |
-| **Timeline: when the data was last changed** | **File sizes: a few huge files or many small ones** |
-| ![Timeline: space by year of last change, split by folder](screenshots/explore-timeline.png) | ![File sizes: space by size of file](screenshots/explore-sizes.png) |
+| ![Bubbles](screenshots/chart-bubbles.png) | ![Folder map with nested folders and free space](screenshots/chart-foldermap.png) |
+| **Flow**: where the space goes, level by level | **Squares**: each square is the same amount of space |
+| ![Flow chart with bands from each folder to what is in it](screenshots/chart-flow.png) | ![Squares](screenshots/chart-squares.png) |
+| **Scatter**: large and long untouched is at the top left | **Name cloud**: the bigger the name, the more space |
+| ![Scatter of size against last change](screenshots/chart-scatter.png) | ![Name cloud of a folder](screenshots/chart-cloud.png) |
+| **Timeline**: when the files were last changed | **File sizes**: a few huge files or many small ones |
+| ![Timeline of space by last change](screenshots/chart-timeline.png) | ![Space by size of file](screenshots/chart-sizes.png) |
+| **Treemap by Activity**: red changed today | **Sunburst** in a light theme |
+| ![Treemap colored by how recently files changed](screenshots/chart-by-age.png) | ![Sunburst in a light theme](screenshots/explore-sunburst-light.png) |
 
-Kinds, the twelfth, has the same columns by kind of file - video, pictures, programs and so on.
+**Sunburst**, **Treemap**, **Icicle**, **Bars**, **Kinds**, **Pie** and **3D pie** are the others. On a whole drive,
+Treemap and Folder map can also show the free space, and the used space no file accounts for. **Treemap options** in
+the right-click menu has **Use classic treemap**, a shaded map with a color for each extension.
+
+### Save a chart or a list
+
+- **Options → Export** in Explore saves a chart as a picture or copies it. A right-click on the chart does too.
+- **Export current view to CSV…** saves the open folder with everything in it, as the filters show it. **Export full
+  scan to CSV…** saves every file and folder of the scan. Overview has it too.
+- **All matches → Export current view to CSV…** in a search and on Largest files saves everything that was found.
+
+Sizes in these files are in bytes.
 
 ## Find any file, instantly
 
 ![Search: every file and folder on the drive by name, as you type](screenshots/search.png)
 
-The scan already holds the name of every file and folder on the drive, so **Search** (Ctrl+F, from any page)
-answers as you type: about 10 ms for a word among 3 million names on a 16-core desktop PC. There is no index to build first or to wait
-for, and every folder the scan read is in it - not only the places Windows indexes. Press F5 first to include files
-made since the scan.
+Type in the search box of Explore. **Ctrl+Shift+F** goes there from any page. It finds every file and folder of the
+scan as you type, and there is no index to wait for. Press **F5** first to include files made since the scan.
+
+The results take the place of the folder list, and the charts keep only what was found in color. **Folders** over the
+results brings the folder list back. An empty box offers your recent searches, and filters by kind, size and last
+change to click.
+
+**Guide** in the box opens the **Search guide** beside the page. Click **Use** at an example to try it. Separate words
+and filters with spaces to require all of them:
 
 - **A few words** find names that contain all of them, in any order: `budget 2025`.
-- **A pattern** finds a kind of file: `*.mp4`, `IMG_20??*`, `*.iso`.
-- **A regular expression** works with the `.*` button on or between slashes, as in `/^IMG_\d{4}\.jpe?g$/`.
-  Plain text like `report` matches anywhere in a name. Use `^report$` for the whole name.
-  A red warning explains a syntax error. An amber warning means the expression can match empty text.
-  For example, `report|` matches every name because the alternative after `|` is empty.
-- **Filters**, mixed with words and patterns as you like - written the way the well-known search tools write them:
+- **A pattern** finds a kind of name: `*.mp4`, `IMG_20??*`, `*.iso`.
+- **A regular expression** works with the `.*` button on, or between slashes: `/^IMG_\d{4}\.jpe?g$/`. `report` matches
+  anywhere in a name, `^report$` only the whole name. A red warning explains a mistake in it. An amber one says that it
+  can match nothing at all, and so finds every name.
+- **Filters** mix with words and patterns as you like:
 
   | Write | To find |
   |---|---|
-  | `size:>1gb`, `size:<500kb`, `size:10mb..50mb`, `size:empty` | by size (1 KB is 1,024 bytes) |
+  | `size:=1gb`, `size:1gb`, `size:>1gb` | exactly 1 GB, at least 1 GB, or more than 1 GB |
+  | `size:<500kb`, `size:10mb..50mb`, `size:empty` | below 500 KB, 10 through 50 MB, or zero bytes |
   | `date:today`, `date:7days`, `date:2024`, `date:>2024-06-01`, `date:2023..2024` (`dm:` too) | by last change |
-  | `ext:mp4;mkv` | by extension |
   | `video:`, `audio:`, `pic:`, `doc:`, `zip:`, `exe:`, `code:` | by kind |
+  | `ext:mp4;mkv` | by extension |
+  | `kind:video`, `type:pdf` | the same, written out: a kind or an extension |
   | `file:`, `folder:` | only files, only folders |
   | `path:projects`, or a word with a backslash: `downloads\`, `2021\*.mov` | by the folders above |
+  | `is:hidden`, `is:readonly`, `is:system` | hidden, read-only or system files and folders |
+  | `is:compressed`, `is:encrypted`, `is:sparse`, `is:offline` | by file system attribute; `is:offline` finds files that are only online |
+  | `is:noext` | files without an extension, including names like `.config` |
   | `!draft`, `jpg\|png`, `"two words"` | not, either, as written |
 
-  A filter that cannot be read says what it needs (`size:` needs a size, such as `size:>1gb`). A size or a date is
-  one number compared, so `size:>1gb` among 3 million names takes a few milliseconds.
-- **What it found is marked** in every name: each word, the letters a pattern pins down, a regular expression's
-  match - and each of its `( )` groups in a color of its own, underlined. A long name is shortened at the front
-  rather than lose the match at the end.
-- **Best match, largest or newest** first - or click any column header to sort all that was found by it; files,
-  folders, or both. The best match is the name itself, then a name that starts with it, then one where it starts a
-  word (`cat` in `My cat.jpg` before `concatenate.txt`) - for a regular expression too.
-- From a result, choose **Open folder**, **Copy path**, or **Show in Explore** to see it among its neighbors.
-- Press **Ctrl+C** to copy selected paths, one per line. **Ctrl+Shift+C** quotes each path. Right-click
-  and choose **Copy as** for names only or containing folders. Each containing folder appears once.
-  You can also right-click a chart item. On **File types**, right-click to copy the extension or its row.
-- **Pick several** with Ctrl+click, Shift+click or Ctrl+A, and **right-click** them for everything you can do at once.
-- The list footer shows the match count on the left and **Previous** and **Next** on the right when results span multiple pages.
-- Select results to reveal **Rename** and **Move** below the list. **All matches** in the footer applies to the full search,
-  including results on other pages. **Export current view to CSV…** in that menu saves all matching files and
-  folders. **Rename** opens the name preview. **Move** sends the matching files to
-  **Copy / Move**, where you choose the destination and review the move. To rename or sort a folder from Explore,
-  use its right-click menu.
+  For example, `file: is:hidden size:>100mb` finds large hidden files, and `downloads\ zip: date:<1year` old archives
+  in Downloads. A word or pattern can follow a kind, `file:`, `folder:` or `path:`, as in `pic:IMG_*`. Put `!` before a
+  filter to turn it around, as in `video: !is:offline`. A size can stand before a regular expression, as in
+  `size:>1mb /^IMG_/`. You can write a day as your regional format does, as in `date:12/21/2026`, with quotes around
+  one that has spaces. One KB is 1,024 bytes.
 
-The same search works on **Largest files**. Check several entries under **Kind** to include files of any selected kind.
-Use **Last changed** for recent or older files. For a specific date range, type a filter such as
-`date:2024-01..2024-06` in the search field. Active filters appear above the list. The footer shows the match count, total size,
-and paging controls when needed. Select individual files or choose **All matches** to rename or move every file
-that passes your filters. On a list with several pages, **This page** includes every file on the current page.
-Use **×** on a **Filtered by** chip to remove that filter, or **Clear filters** to restore the defaults.
-When the chips no longer fit, open the **active filters** menu to see or remove individual filters.
-Search, Apps & games, Recover, Changes, Explore, **Add files or folders…** and Permission report show active filters the same way.
+What was found is marked in every name, and each `( )` group of a regular expression has a color of its own. **Best
+match** puts the name itself first, then names that start with it. **Options → Sort by** and the column names change
+the order. When nothing is found and the text looks like another kind of search, SpaceTide offers to try it as one.
+
+Right-click a result and choose **Show in folders** to see it among its neighbors. **All matches** lets you rename,
+move or export everything the search found.
+
+### Largest files and File types
+
+![Largest files: videos that have not changed for a year](screenshots/largest-files.png)
+
+**Largest files** lists the biggest files of the scan. Its box takes the same filters as the search, such as
+`date:2024-01..2024-06`. **Kind** and **Last change** under **Filters** are there to click. The figures show how much
+the list takes, its largest file and the year most of it comes from. **Everything else** adds the rest of the drive to
+the map. **All matches** beside **Color by** acts on the whole list. If you close the map, the menu moves above
+the list. Right-click a row to act on the selected files.
+
+**File types** shows how much space each kind of file takes, or with **By extension** each extension. Double-click one
+to see its files in Largest files.
 
 ## Inspect NTFS permissions
 
-Select a file or folder in Explore and choose **Permissions**, or right-click an item in Search or Largest files
-and choose **Inspect NTFS permissions**. The inspector reads the current owner and access rules. Select **Explicit**
-or **Inherited** to focus on one source. **Copy SDDL** copies the Windows security descriptor.
-
-Open **Permission report** to review a folder’s immediate contents, all its scanned folders, or its full scanned
-branch. You can also select several Search or Largest files results and report on just those items. Selecting a row
-shows its owner, inheritance and full rules beside the list. Search by account name or SID. **Filters** includes
-owner, allow or deny, specific rights, inheritance and unreadable items. **Export report** saves matching rules to
-Excel, CSV, HTML or text. For SID-only reports, turn off **Look up permission account names** in Settings.
+Right-click a file or folder in any list or chart and choose **Inspect NTFS permissions**. You see its owner and who
+may do what with it. **Explicit** and **Inherited** show only the rules set there or taken over from a folder above.
+**Copy SDDL** copies the security descriptor of Windows.
 
 ![SpaceTide permission report showing a selected folder’s owner, inherited permissions and explicit allow and deny rules](screenshots/permission-report.png)
+
+**Permission report…** in the inspector covers the folder, what is directly in it, **All folders** or **All files and
+folders**. For several items, right-click them and choose **Permission report for selected items…**. **Filter by
+account** and **Filter by owner** take a name or a SID. **Filters** has allow or deny, the rights, inheritance and
+items that could not be read. **Export report…** saves the rules shown to Excel, CSV, HTML or text. For SIDs only, turn
+off **Names in permission reports** in **Settings → Scanning**.
+
+## Pick files and folders
+
+**Rename**, **Copy / Move** and **Delete** work on a list you fill yourself. Drop files on the page, paste them with
+**Ctrl+V**, right-click them on another page and look under **Tools**, or choose **Add files or folders…**. That opens
+one list to pick from:
+
+- **Check what you want.** Your checks stay while you open other folders, search and sort. Double-click a folder to
+  open it, and go up with **Alt+Up** or the path over the list. **Choose locations…** changes which drives and
+  folders you can search. It keeps your checks. **Add this folder** takes the open folder itself.
+- **Search.** The box searches the open folder and everything below it. **Show** and **Size** beside it narrow the
+  list, and **Add all matching** takes all matches at once. Where there is no scan yet, **Scan now** reads the folders
+  inside. **Refresh scan** looks for changes, and **Stop scan** keeps what is done.
+- **A checkmark without a box** means the item is already on the page, either on its own or inside a listed folder.
+  The picker shows the page’s list separately on the right. To remove an existing item, go back to the page.
+- **Items to add** shows only your new choices and what each item adds. You can drop or paste items
+  there. **×** takes one off, and **Clear** starts over. The button at the bottom says how many items it adds. If you
+  close the dialog with items checked, it asks first.
+- **Protected items**, such as Windows itself, cannot be picked for a rename or delete, and a line under them says why.
+
+In the list, select rows and press **Del** or choose **Remove from list** to take them off. **Clear list** empties it.
+Nothing on the disk changes. Only what the box and the filters leave in the list is worked on, or only the rows you
+select. **F5** refreshes the sizes and marks what is gone. For a large folder it uses the scan of its drive and
+reads only what changed since. SpaceTide never adds anything to these lists by itself.
 
 <a id="rename-many-files"></a>
 
 ## Rename files and folders
 
-![Rename: a pattern turns camera names into dated ones - each of its groups in a color of its own in both names, what goes in red and what comes in green](screenshots/rename.png)
+![Rename: rules turn camera names into dated ones, with what goes struck out and what comes marked](screenshots/rename.png)
 
-**Rename** previews new names for files and folders in batches of any size your PC can handle. Paste copied items from
-File Explorer with **Ctrl+V**, drop them on the pane, or use **Add files or folders…**. When a folder is
-among them, SpaceTide asks what to add from it: **The folder itself**, **Files inside**, **Folders inside**,
-and **Include subfolders** for every depth. The choice applies to all folders being added, unless you give a
-folder its own with the arrow beside it, and the dialog shows how many items that is before you add them. A
-large folder that Explore or a tool has already scanned shows its count at once, with the time of that scan,
-and is read from the disk when you choose **Add**, so the preview holds what is in it now. Files you picked
-individually are added with any of these options. Each file appears once. Folder rows change the folder
-name and carry their contents with them. Any file or nested folder also queued for renaming keeps its own
-preview row. Extension rules apply to file rows. **Previous** and **Next** step through 250 rows by default.
-Change **Rename preview** under **Settings → Sizes and lists → Entries per page**. Rules and the Rename action apply
-to matching items across every page.
+**Rename** shows every new name before anything changes. Add files and folders, then add rules or a preset at the
+right. Each rule works on what the one above it made. The list shows each old and new name, with what goes struck out
+and what comes marked.
 
-In **Add files or folders…**, drives and protected folders carry a shield. Hover over it to see why.
-Ticked, they show **Contents only**: their own names stay, and **Files inside** or **Folders inside** adds
-what is in them. **Folders inside** skips protected folders and folders already in the preview. With
-**Include subfolders** it also finds eligible folders deeper inside.
+- **What of a folder is renamed.** Choose **The folder itself**, **Files inside**, **Folders inside**, or several of
+  them. **Include subfolders** goes to every depth. You can change it later at the folder's row in the list. Files you
+  picked one by one are always in. To name a drive, right-click it in Explore or on Overview and choose **Rename
+  drive…**.
+- **Rules.** **Add a rule** has **Replace**, **Add text**, **Remove**, **Number**, **Date**, **Letter case**,
+  **Extension**, **Tidy up** and **Build whole name**. Click a rule to open it, drag it to another place, or clear its
+  check box to leave it out. **Clear rules** removes all of them and keeps the list.
+- **Presets** are ready-made rules, sorted into **Dates and numbering**, **Photos and videos**, **Music tags**, **Name
+  cleanup** and **Extensions**. **Save preset…** keeps your own rules under **My presets**. Rules on their own are also
+  under **Add a rule → My rules**.
+- **Guide** opens the **Rename guide** with examples to click.
+- **Follow one name.** Select a file to see it go through the rules. Without files, a sample name shows what they do.
+- **Order.** Numbers follow the list, so sort it first if you need to.
+- **If a name is taken**, the file gets a number, or is left out with **Skip file**. **Filters** shows only the names
+  that change, stay or need attention. Nothing is ever overwritten.
+- **Protected names.** Drives, Windows, Program Files and profile folders such as Desktop keep their names. What is
+  inside them can be renamed, except in Windows itself.
 
-- **Start with the list or the rules.** Rename opens with an empty list. Choose **+ Add a rule** or **Presets…**
-  below the list to start a sequence. **Guide to rules and variables** shows a worked example, each rule's
-  purpose and what you can insert. Long sequences scroll separately so the buttons stay within reach.
-- **Follow one name.** Each rule uses the result of the previous step. If you choose a rule before adding files,
-  the preview uses a sample name. With files listed, the example follows the first item on the current page that will change.
-  Select another file to preview its name. Selection leaves the batch unchanged. If a row says **Select to preview**,
-  choose **Preview all names** to read the remaining details and check for conflicts before renaming.
-- **Arrange rules.** Select a rule to edit it. The arrows or **Alt+Up** and **Alt+Down** move it one place.
-  Hold **Ctrl** while clicking an arrow to move it to the top or bottom. **Duplicate rule** inserts an editable
-  copy just below it. Switch a rule off to compare the results without losing its settings. The chevron on
-  the bottom row folds the rules away to give the preview more room. The rules still apply.
-- **Add a rule.** Replace text (or a regular expression), add text, remove characters, number the files,
-  add the date they were last changed, made or - a photo or a film - taken, change the letter case or the extension,
-  tidy up (`Copy of`, ` (2)`, dots and underscores), or build a whole new name from parts such as
-  `{date modified} {folder} {number}`. **+ Add a rule** lists them
-  with what each does. **Options** includes settings such as matching capitals or padding a number.
-  Its label shows how many are in use when closed. On a **New name** rule,
-  **Insert variable…** adds the chosen field at the cursor or replaces selected text. A variable stands for a
-  value that changes with each item. Type spaces, dashes and any words you want to keep between variables.
-  Type `{` to see choices with examples. Try `{dat` to compare dates, or `{number:` to pick how many digits
-  to use. Pick a suggestion with the mouse or use ↑ and ↓, then Tab or Enter. Esc closes the list.
-  The line below the editor explains each one and shows its value for the example. File extensions stay.
-  **Presets…** groups editable recipes under **Dates and numbering**, **Photos and videos**, **Music tags**,
-  **Name cleanup**, and **Extensions**. Pick one to add its rules after the rules you have already filled in.
-  The first new rule opens for editing.
-- **Choose a date.** Use **Presets… → Dates and numbering → Date modified and number** for the Windows
-  date and a running number. Use **Photos and videos → Date taken and number** for a date recorded inside
-  each file. On a scan, the recorded date might be the day someone scanned the photo. Select a row to see
-  which date supplied its name. An unavailable date leaves that item unchanged.
+**Build whole name** makes a name from text and variables. Type `{` to choose one, or use **Insert variable**, which
+also has **Date, time and number formats**:
 
-  | Variable | Where the value comes from | Example |
-  | --- | --- | --- |
-  | `{date modified}` or `{date}` | Windows date modified, shown under **Last change** | `2024-07-15` |
-  | `{date created}` or `{created}` | Windows date created on this drive, which can change when copying | `2024-07-16` |
-  | `{date taken}` or `{taken}` | Photo EXIF original date, then digitization date if needed. Videos use the creation date in the movie header. | `2024-07-12` |
-  | `{date taken or modified}` | Prefer the photo or video date. If it's missing, use Windows date modified. Select an item to see which date was used. | `2024-07-15` |
-  | `{number}` or `{n}` | Position in list order, padded to fit the last number | `001` |
-  | `{folder number:3}` | Number in list order starting at 1 in each folder. The optional `:3` gives at least three digits. | `001` |
-  | `{name}` | Name after earlier rules, without its extension | `IMG_1234` |
-  | `{original name}` | Name before any rules, without its extension | `IMG_1234` |
-  | `{size bytes}` | File size in bytes from the folder listing. Folders have no file size. | `245760` |
-  | `{folder}` | Containing folder | `Holiday` |
-  | `{file type}` or `{kind}` | File type group | `Images` |
-  | `{extension}` or `{ext}` | Extension as extra text without the dot. The file still keeps its extension. | `JPG` |
-  | `{camera model}` or `{camera}` | Camera model recorded in the photo | `Canon EOS 5D` |
-  | `{artist}`, `{album}`, `{track number}` (also `{track}`) | Artist, album and track number from media tags | `03` for track 3 |
-  | `{title}` | Title embedded in a media file, PNG or PDF | `Blue Skies` |
+| Variable | Where the value comes from | Example |
+| --- | --- | --- |
+| `{date modified}` or `{date}` | When Windows says the file last changed | `2024-07-15` |
+| `{date created}` or `{created}` | When the file came onto this drive; a copy gets a new date | `2024-07-16` |
+| `{date taken}` or `{taken}` | When the photo or video was taken, as the camera noted it | `2024-07-12` |
+| `{date taken or modified}` | The date taken, or else the last change | `2024-07-15` |
+| `{number}` or `{n}` | The place in the list, padded to fit the last number | `001` |
+| `{folder number:3}` | A number that starts again in each folder; `:3` gives at least three digits | `001` |
+| `{name}` | The name after the earlier rules, without its extension | `IMG_1234` |
+| `{original name}` | The name before any rule, without its extension | `IMG_1234` |
+| `{size bytes}` | The file size in bytes | `245760` |
+| `{folder}` | The folder the file is in | `Holiday` |
+| `{file type}` or `{kind}` | The kind of file | `Images` |
+| `{extension}` or `{ext}` | The extension as text; the file still keeps its own | `JPG` |
+| `{camera model}` or `{camera}` | The camera, from the photo | `Canon EOS 5D` |
+| `{artist}`, `{album}`, `{track number}` (also `{track}`) | From the tags of a song | `03` |
+| `{title}` | The title in a song, a PNG or a PDF | `Blue Skies` |
 
-  **Insert variable… → Date, time and number formats** offers ready-made formats. For example,
-  `{date taken:yyyy-MM-dd HH.mm.ss} {number:3}` gives a name like `2024-07-12 14.32.07 001.tif`. To add a date
-  to the existing name without using a template, choose **+ Add a rule → Date** and pick the source.
-- **Save your own rules.** Use **New name** to build a custom template, or configure any rule. Choose
-  **Save preset…**, enter a name and save the selected rule or all rules in order, including their switches.
-  Find them under **Presets… → My presets**. Individual rules also appear under **+ Add a rule → My rules**.
-  You can edit the added copies freely. Save under the same name to replace a preset or use
-  **Presets… → Delete preset…** to remove it. Both ask first.
-- **If a rule fails**, choose **Fix rule** beside the explanation. Correct it or turn it off. A broken
-  pattern pauses the preview for the whole batch. A missing detail such as a track number stops later
-  steps for that item only. Select the item to see where the sequence stopped.
-- **Reading file details.** Listing files, using Windows dates and numbering the list do not open files.
-  When an enabled rule needs a detail inside a file, SpaceTide automatically samples up to eight eligible
-  files starting on the current page. Select another file for an example. The status below the list shows how
-  many files still need checking. **Rename** stays disabled until **Preview all names** finishes checking
-  the remaining files and their proposed names. **Stop preview** keeps the details already
-  read. The text below the list identifies the rule and the details it needs. The progress count covers
-  files that need opening for this preview. Already checked items, folders and unrelated file types do
-  not count toward that total. The full preview checks for name conflicts before you can confirm a rename.
-  SpaceTide reads when a photo was taken and with what camera (EXIF, in JPEG, TIFF and the camera raws
-  built on TIFF: CR2, NEF, ARW, DNG, ORF, RW2, PEF, SRW, NRW), when a film was recorded (MP4, MOV, M4V, 3GP), a song's
-  artist, title, album and track (MP3 with ID3 2 or 1.1, FLAC, Ogg and Opus, M4A), a PDF's or a PNG's title. It is read
-  the first time a rule asks for it and kept while the file stays the same.
-  Large full previews on local fixed NTFS drives remember photos with no usable tags across launches.
-  SpaceTide stores up to 1 MiB of fingerprints in `rename-empty-photos-v1.bin` in its data folder.
-  The file contains no names, paths, dates, tags or photo contents. You can delete it with SpaceTide
-  closed to force a fresh read. Photos with tags and files that have changed are read again.
-  The photo reader checks up to the first 64 KB and accepts dates from 1980 through two days ahead. A
-  file only in the cloud (OneDrive and the like) is never opened, as that would download it. A file that does not say
-  what a rule asks keeps its name. The list shows the reason, such as “Missing date taken”. HEIC photos and Canon's
-  CR3 are not read yet.
-- **Change extensions.** **Lowercase** and **Uppercase** change the case of the existing extension. To change
-  `.jpeg` and `.jpe` to `.jpg`, choose **Replace extension**, enter `jpeg; jpe` in **From** and `jpg` in **to**.
-  Leave **From** blank to apply the new extension to all files. This changes filenames only.
-- **Regular expressions.** Turn on `.*` inside the Replace rule's **Find** field. `$1`, `${name}` and `$&` bring
-  back what the pattern found. Use `\U$1` for uppercase, `\L` for lowercase, or `\u` and `\l` to change the first letter only (`\u\L$2, \u\L$1` makes `JOHN SMITH`
-  `Smith, John`). **Include extension** (under the rule's **Options**) lets the pattern see the whole name, so
-  `\.jpe?g$` can become `.jpg`. A `$3` the pattern has no group for is pointed out before anything is renamed, not
-  written into every name.
-- **Every change, as you type.** The list shows each name and what it becomes - what goes struck out in red, what
-  comes marked in green; with a regular expression, each of its groups in a color of its own in the old name and
-  again where it lands in the new one - and says of every file that cannot be renamed why not: the name is taken,
-  Windows does not allow it, the file is in a protected place.
-- **In the order you want.** Numbers follow the list: click a column header to sort it by name, new name, date,
-  folder, or by what cannot be renamed.
-- **Nothing is overwritten.** A name that is taken gets ` (2)`, or the file is left out - your choice.
-  Drive roots, profile folders such as Desktop, Program Files and known installation folders keep their names.
-  You can rename ordinary items inside them, including a game’s add-ons. Check that the program can find them
-  under their new names. Windows permissions still apply. Windows system files remain protected.
-- **Undo.** Open **Settings → History and data → Undo history** to browse past runs with **Previous**
-  and **Next**. SpaceTide keeps all runs by default. You can keep the newest 100, 1,000, or 10,000 runs instead.
-  Removing an old record ends Undo for that run. Set the number shown on each page in **Settings → Sizes and lists → Entries per page**.
-  Undo skips missing, changed or replaced items and items whose original names are now taken. You can retry a
-  partial Undo after resolving the remaining conflicts. Restore recycled items from the Recycle Bin. Permanent deletions cannot be undone.
+Formats go after a colon: `{date taken:yyyy-MM-dd HH.mm.ss} {number:3}` gives `2024-07-12 14.32.07 001`.
+
+- **Details inside files.** Dates taken, cameras and song tags are read from the files themselves: from JPEG, TIFF and
+  most camera raw photos, MP4 and MOV videos, MP3, FLAC, Ogg, Opus and M4A songs, PNG and PDF files. HEIC photos and
+  Canon's CR3 are not read yet. SpaceTide looks at a few files first. **Preview all names** reads the rest, and
+  **Rename** waits for that. Files that lack the detail keep their names, and the list says why. Files that are only
+  online, such as in OneDrive, are never downloaded for it.
+- **Regular expressions.** Turn on `.*` in the **Find** box of a **Replace** rule. `$1` and `${name}` bring back what a
+  group found, and `$&` the whole match. `\U` and `\L` write what follows in capitals or small letters, and `\u` and
+  `\l` only the next letter. `\u\L$2, \u\L$1` makes `Smith, John` from `JOHN SMITH`. **Include extension** lets the
+  pattern see the whole name.
+- **Extensions.** To turn `.jpeg` and `.jpe` into `.jpg`, set the **Extension** rule to **Replace**, with `jpeg; jpe`
+  in **From** and `jpg` as the new one. This changes only the name, never the file itself.
+- **Stop and go on.** **Stop** ends after the current item, and you can go on with the rest later. Nothing is renamed
+  twice. **Back to the list** shows the new names with your rules turned off.
+- **Undo** below the list brings the old names back. Later, choose **Options → Undo earlier runs…**. If a name is taken
+  in the meantime, SpaceTide leaves that item alone and lists it. Free the name and choose **Undo** again.
 
 How it is this fast is in [How it works](how-it-works.md#renaming-many-files-fast).
 
+### Undo a move
+
+If files went to the wrong folder, open **Action log** in the status line. Find the run by its time and place, choose
+**Undo…** and confirm. **Open folder** lets you look at the files first. **Ctrl+Z** in File Explorer cannot undo what
+SpaceTide moved, and may undo something you did earlier instead.
+
+- **What it needs.** SpaceTide keeps an Undo record for moves on NTFS drives in your PC, also for files you cut and
+  paste in File Explorer. Renamed and sorted files can be undone on USB sticks too. **Keep Undo history for moves** in
+  **Settings → History and data** turns that off. **Undo history** there says how many records to keep.
+- **What it checks.** Each item must still be the one that was moved. SpaceTide leaves out what changed, what another
+  program has open, and names that are taken. Fix that and choose **Undo…** again for the rest. A folder that was moved
+  as a whole goes back as a whole, or stays where it is if its contents changed.
+- **Between drives**, SpaceTide copies the files back, checks them and only then removes the moved ones. Empty folders
+  can stay behind.
+- **What it cannot undo.** Copies, files that were replaced, and moves without a record. A **System paste** belongs to
+  Windows or the other program that did it.
+
 ## Copy and move files
 
-**Copy / Move** is under **Tools**. It copies or moves files and folders
-to another folder or drive, and checks every copy.
+![Copy / Move: the list, what goes where, and the folders at the destination](screenshots/copy-move.png)
 
-![The Copy / Move page: files and folders listed, where they go, and what happens to a file that is already there](screenshots/copy-move.png)
+Add files or folders, choose **Copy** or **Move**, and pick the folder they go **To**. It is made if it is not there.
+**Browse…** opens the location picker for one destination. Click a drive or folder and check the path at the bottom.
+**File Explorer…** lets you make a new folder or pick a network location.
 
-- **Add files or folders…** opens the same picker as Rename and Delete: tick files and folders in one list, search
-  it, and review the **Items to add**. Anything can be picked to copy, a whole drive too. You can also drop files on
-  the page, or paste them with **Ctrl+V**. A folder goes with everything in it. In Explore, Search and the other
-  lists, right-click what you selected and choose **Add to Copy / Move…**.
-- The list is the one Delete has. **Filter listed names** and **Size** narrow it. What they leave is what is copied
-  or moved, or select rows to take only those. To take rows off the list, select them and press **Del**, or
-  right-click and choose **Remove from list**; **Clear list** empties it. A folder whose size has not been measured
-  shows **Unknown**. Choose **Any size** to include those folders.
-- **To** is the folder they go into. It is made if it is not there.
-- With **Move**, choose **Sort into** to group files by kind, year last changed, or year and month. **Custom**
-  accepts a folder pattern such as `{kind}\{date:yyyy}`. Choose **Sort in current folders** to make subfolders
-  beside each file, or **Keep folder structure** to recreate the paths below the common parent at the destination.
-  Sorting a folder moves its files, including those in subfolders, and leaves the original directories in place.
-- For sorted moves and moves sent from results, **Review move…** shows the destinations and files that will stay
-  in place. Choose **Skip it** or **Keep both** for name conflicts. For more than 65,536 files, the preview shows
-  the first group. Confirming includes every group. Each is checked before it moves.
-- **Copy** leaves the originals where they are. **Move** takes them away. Within one drive nothing is copied and it
-  is done at once. To another drive, an original is removed only after its copy has been read back from the drive:
-  a move that fails or is stopped half-way loses nothing, and every file is whole in one of the two places.
-- **If a file is already there**, SpaceTide skips it, replaces it, replaces it if it is older, or keeps both (the
-  copy gets a number). With **Skip it**, running the same copy again adds only what is missing. Before anything is
-  replaced SpaceTide says how many files and how much, and asks.
-- **Verify each copy** reads each copy back from the drive and compares it with the original while the copy runs,
-  not in a second pass. A copy that differs is removed and reported. A move always verifies.
-- **Stop** ends the run and leaves no half-written file. What could not be copied is listed at the end with the
-  reason, and stays in the list to try again.
-- Windows, Program Files and folders an installed program needs cannot be moved. They can be copied.
+The figures show how much goes, how much is free afterwards and how long it should take. Click through **Destination**
+to choose a folder there, or make a new one.
+
+- **If a file is already there**, you can skip it, replace it, replace it only if it is older, or keep both. With
+  **Skip it**, running the same copy again adds only what is missing. Before files are replaced, SpaceTide says how
+  many and asks.
+- **Auto verify** checks every copy by itself: once a transfer has copied its files, it reads them back and compares
+  them with the originals. It stays on for the next copies. **Verify all files after copying**, on a copy that runs,
+  is for that one only. If a check fails, SpaceTide says so and leaves the files there.
+- **Moves between drives** are read back before the originals go. **Verify moves between drives** in **Settings → Copy
+  / Move** turns that off. On the same drive a move only changes where the file is listed, so there is no second copy
+  to compare.
+- **Sort into** puts moved files into folders by kind, by year, or by year and month. **Custom** takes a pattern such
+  as `{kind}\{date:yyyy}`. **Sort inside their current folders** makes the folders where the files are, and **Keep
+  folder structure** makes the old folders again at the destination. **Review move…** shows where each file will go
+  first.
+- **Several items.** The progress card lists them. Each can wait with **Pause** or leave this run with **×**, and it
+  stays in the list. **Stop** ends the copy without leaving half files behind. What could not be copied stays in the
+  list with the reason, and **Retry** tries it again.
+- **New transfer** starts another list while one runs. The menu beside it switches between them.
+- **Locked and protected files.** A file that another program is writing to is reported and not copied. Windows,
+  Program Files and the folders installed programs need can be copied, but not moved.
+
+**Results** fill the page after a copy or move. Choose **Back to the list** to see any remaining items and the
+destination again. You can also choose **Add files or folders…** directly from the results.
+
+**When a copy is done.** A new copy to a drive inside your PC is done as soon as Windows has it, as in File Explorer.
+Windows then writes it to the drive, and SpaceTide watches that it gets there. A power cut in those moments can damage
+the new copy, never the original. Copies to USB and network drives, replaced files, verified copies and moves wait for
+the drive. Turn on **Wait until each copy is on the drive** in **Settings → Copy / Move** to wait for all of them. Then
+**Fast copy (background writes)** lets one copy finish early.
 
 How it is this fast is in [How it works](how-it-works.md#copying-and-moving-fast).
 
 ### Copy or move from File Explorer
 
-Turn on **Settings → General → Copy and move in File Explorer**. Right-click one file or folder and
-choose **Copy with SpaceTide…** or **Move with SpaceTide…**. On Windows 11, look under **Show more options**.
+SpaceTide can also do the copying when you press **Ctrl+V** in File Explorer. This is off until you turn it on. Setup
+asks once, and **Copy and move in File Explorer** in **Settings → Copy / Move** turns it on or off at any time. It
+starts a small helper when you sign in to Windows. Updates keep your choice.
 
-Choose the destination in the compact window. Review both paths, then select **Copy** or **Move**.
-SpaceTide skips files that are already there. Read-back verification starts on for copies and is required
-before removing an original on a cross-drive move. You can pause, resume or stop the transfer.
+Closing the main window leaves Paste available. With the x64 Explorer extension, the next file paste can restart
+a stopped helper. This works with **Ctrl+V**, right-click **Paste** and the toolbar. If you disable startup in
+Windows or the helper cannot start promptly, Windows handles that paste.
 
-Use **Copy / Move** in the main window for several selections or to decide how to handle existing files.
-To remove the two shortcuts, turn off the same setting before moving or deleting a portable copy.
+Then copy or cut files in File Explorer as always, open the folder they go to and paste. A small window shows what you
+paste and where it goes:
+
+- **Paste with SpaceTide…** copies or moves, and asks only when a name is taken.
+- **Paste and Replace with SpaceTide…** replaces files with the same name without asking, even newer ones.
+- **System paste** leaves this paste to Windows, or to the copy tool you had before.
+- **Verify each copy with SpaceTide** checks this paste, and **Verify moves between drives** does so for files you cut.
+
+For **When you paste**, choose **Always use SpaceTide** to skip this window. It still asks about names that are taken.
+If the folder needs administrator rights, SpaceTide offers **System paste**, so that Windows can ask for them.
+
+- **If a name is taken**, compare the two files by folder, size and date. **Skip file** leaves both where they are, and
+  so does **Enter**. **Keep both** adds a number. **Replace** replaces the existing file for good. New files go on
+  while you decide.
+- **Several pastes** share one window. Select one at the right to see it. Each has its own **Pause** and **Stop**.
+  Pastes that need the same drive wait for each other. **Start now** starts one at once, and **Copies at once in File
+  Explorer** in Settings changes the rule.
+- **Show activity** shows the full paths, the speed over time and every file. **Skip this file** leaves out the file
+  you select, or the one being copied.
+- **Auto verify** checks every copy in the list as soon as it is copied. The list says **Verifying** and then
+  **Verified**.
+- **When it is done**, a copy without problems just closes. **Keep window open** in the window, or **Keep the copy
+  window open** in Settings, shows the report every time. **Verify** in the report checks a copy afterwards.
+- **Closing the window** asks first when something still runs. **Stop all** ends every paste, and **Keep going**
+  changes nothing.
+- **Pasting into the same folder** makes a numbered copy, such as `Notes (2).txt`.
+
+**Copy window in File Explorer** and **Progress bar in File Explorer** in **Settings → Copy / Move** choose how it
+looks. Only one copy of SpaceTide on a PC can do this. If it is another one, choose **Use this copy** in Settings.
+Before you delete a portable copy, turn **Copy and move in File Explorer** off. If you still see **Copy**, **Move** or
+**Paste** commands from an older version in the right-click menu, choose **Remove** there.
+
+More in **Settings → Copy / Move**:
+
+- **Hash algorithm** is the way copies are checked. **Auto** picks a fast one for your PC. Duplicates uses it too.
+- **Files copied at once** is for one copy. **Auto** chooses by the drives and the files.
+- **Verify moves between drives** is on at first. Turning it off can save time, but damage in a copy could then go
+  unnoticed after the original is gone.
+- **Skip write confirmation for moves** works only while moves are not verified. The original is then removed before
+  the drive has confirmed the copy. **A crash or power cut can leave you without the file**, so use it only with a
+  backup.
+- **Review before pasting** shows the destination and options first when another file manager starts the paste.
+
+## Delete files
+
+![Delete: the list, how much goes, and where the items are](screenshots/delete.png)
+
+Add files or folders, choose a **Method** and review the list. The button names what will happen, and a question shows
+the paths once more before anything goes. The map highlights the selected rows, or the whole list if you select
+none. When you zoom out too far to see any highlights, the map shows its usual colors so you can keep picking
+files. Uncheck **Everything else** to give the highlighted items the whole map. Click another file to add it.
+
+- **Recycle Bin** is the usual method. **Undo** brings the items back until you empty the bin, and the space is free
+  only then. If Windows cannot take something into the bin, because the drive has none or the item is too large for it,
+  SpaceTide leaves it where it is and asks whether to delete it permanently.
+- **Delete permanently** skips the bin. This cannot be undone.
+- **Overwrite** methods write over a file before deleting it: **Overwrite with zeros**, **Overwrite with random data**
+  and several more, with 1 to 35 **Passes**. This is for hard disks. An SSD can keep older copies of a file whatever
+  you write, and the question says so.
+- **Files in use** stay, with the reason, and the rest goes on. Close the program and choose **Retry**. A folder
+  deleted permanently can be gone in part.
+
+In Explore and the other lists, **Del** and **Shift+Del** delete right there, with the same questions.
+
+## Find duplicates
+
+![Duplicates: each set of equal files with the copy that stays](screenshots/duplicates.png)
+
+**Duplicates** has its own **Choose locations** button. Choose where to look here, or right-click a folder in
+Explore and choose **Tools → Add to Duplicates…**. You can add another folder the same way. Click **Find
+duplicates** to start. You can search again from the bottom of
+the results. Files are compared by what is in them, and
+their names do not matter. Nothing is marked at first, and one copy of each set always stays.
+
+- **Mark extra copies** marks them for you and keeps the newest, the oldest, the one with the shortest path, the one on
+  the fastest drive or the ones in a folder. You can do it for all sets, the chosen ones or those shown. **Keep**
+  beside a set decides for that set alone. Program files are only marked by hand, as an app may need each of them.
+- **Delete copies** compares each marked copy once more with the one that stays, then moves it to the Recycle Bin or
+  deletes it for good.
+- **Replace with hard links…** keeps every path but stores the file once. A change through one path then shows in all
+  of them. It works for copies on the same drive. For the others, you choose whether they stay, go to the Recycle Bin
+  or become symbolic links. There is no Undo for links.
+- **Smallest file** leaves out small files. **Options** has **Skip system folders** and **Use existing scan**, which
+  starts sooner but can miss files newer than the scan.
+- **Folders** lists folders that hold the same files. **Alike** is how much of them is the same, by size. **Compare 2
+  folders** shows two of them side by side: what is the same, what changed and what only one has. From there you can
+  copy missing files over or add the same ones to Delete. **Check contents** also reads the small files that were
+  compared only by name, size and last change.
+
+## Clean up
+
+![Cleanup: what can go, sorted by Windows, browsers, apps and developers](screenshots/cleanup.png)
+
+**Cleanup** measures what Windows, your browsers, your apps and developer tools leave behind. **Mark suggested** marks
+what they make again by themselves. Everything else you mark yourself. Click a row to read what it is. The figures show
+how much room you get, and the map shows what can go.
+
+- **Clean marked items…** first shows **What goes**, where you can leave out single folders. Everything is deleted
+  permanently, not moved to the Recycle Bin.
+- **Temporary files** go only if they were made and last changed at least 24 hours ago. **Choose folders…** picks
+  single Temp folders. Look first if a program may still need something there.
+- **Project build folders** such as `node_modules` are found in a scan or in a folder you choose. They go with
+  everything in them, and your build tools make them again.
+- **Running apps** are skipped, and files in use stay.
+- **With Windows' own tools** lists large items that only Windows can clean, with a button for the tool.
+
+While SpaceTide deletes, the map is washed clean. **Settings → Motion → Cleanup** turns that off.
+
+## Apps and games
+
+![Apps & games: installed apps with their size and last change](screenshots/apps-and-games.png)
+
+**Apps & games** lists installed apps, games from Steam, Epic, Battle.net, GOG and other launchers, and Microsoft Store
+apps, with the space they really take. The map shows where they are. **Uninstall…** starts the app's own uninstaller or
+its launcher. Afterwards SpaceTide shows what is left on the PC, and you can add it to Delete. A note says where saved
+games may be. The list notices when something is uninstalled elsewhere.
 
 ## Recover deleted files
 
 ![Recover: deleted files, each one checked before it is called complete](screenshots/recover.png)
 
-**Recover** is for the file that was deleted by mistake. It deletes nothing, and writes nothing to the drive it
-looks at. Use **Choose locations** to combine local drives and folders and see their Recycle Bin items.
-Use **Look for deleted files** to search for permanently deleted files. A folder selection includes files
-whose original path is known. Select a whole drive to also look for files whose names and folders are gone.
-Save files recovered from **Permanently deleted** to a drive outside the selection. [See the recovery location picker](screenshots/recover-locations.png).
+**Recover** brings back what was deleted by mistake. It writes nothing to the drive it looks at. **Until you have your
+file back, save nothing on that drive**, or its space may be used for something else.
 
-- **In the Recycle Bin.** Your items from a drive, each put back where it was, exactly as it was - no administrator
-  rights needed. Nothing is overwritten: an item whose old name is taken now stays in the bin.
-- **Permanently deleted.** A drive's own records still name many deleted files (NTFS, exFAT and FAT, administrator
-  rights). The search includes unused records that a normal scan can skip. On a large hard drive it can
-  take longer. While reading a large NTFS index, SpaceTide estimates the time left for that step. Hover over
-  the progress bar to see the bytes read. Checking the files takes additional time. The list includes original
-  names and folders where the records still contain them.
-- **Checked before it is called complete.** Each file is read from the drive in full and judged by what it holds,
-  not by its name. Kinds that carry check sums of their own - PNG, ZIP (so every .docx, .xlsx and .pptx), FLAC, Ogg
-  and Opus, GZIP, Windows programs, fonts, cabinets - have them worked out again over every byte: **complete**.
-  Kinds made of parts that must follow one another and add up - JPEG, GIF, TIFF and cameras' raw files, MP3 and
-  AAC, MP4 and MOV, Matroska and WebM, Windows Media, MPEG, AVI and WAV, PDF, RAR, 7-Zip and more: **looks complete**
-  (no check sum covers all of such a file, so damage in the middle may not show; how often it does was measured
-  for each kind, see [How it works](how-it-works.md#finding-and-restoring-deleted-files)). Anything else:
-  **cannot be checked** - it can still be restored. Nothing but zeros: **erased**.
-- **What is left of a file that is no longer whole.** A file that was partly written over or erased is listed as
-  **in part**, with how much of it is there. The lost bytes are gone, and nothing is made up to fill them - but
-  the rest can be saved in a form that opens: the entries of a ZIP, .docx or .xlsx that still pass their check
-  sums, with a new list of contents; a JPEG down to the damage, and with the camera's restart marks also
-  everything after it, each part in its own place, the gap plain gray; the rows of a PNG; the frames of MP3, AAC
-  and FLAC, the pages of Ogg, the clusters of a Matroska film; text with a line where a stretch is gone. Other
-  kinds are kept as they are. Clusters that are another file's now are never read. (One guess is made, on FAT:
-  that a file ran in pieces around another file's clusters - and it is kept only when the file's own check sums
-  prove it.)
-- **In Windows' restore points.** Where System Protection is on, Windows keeps the drive as it was at certain
-  moments. A deleted file that was there when a point was made is read from it whole - also one an SSD has erased
-  since, one whose space another file has taken, and one whose record is gone, of which only Windows' record of
-  changes still knows the name. The list says which you get: **in a restore point** is the file as it was
-  deleted; **as of 24 Nov** is the file as it was on that day, without what was changed in it later. SpaceTide
-  makes no restore points and changes none; it reads the ones that are there, and says so when there are none.
-- **Search free space.** A file whose record is gone may still lie where it lay. On request, every free cluster
-  of the drive is read once. Where a picture, a document, a song, a film or an archive of a known kind begins,
-  the file itself says how long it is, and what that gives must pass the same check as any other file before it
-  is listed. Clusters that another file uses are skipped, which puts a file together again that lay around one;
-  and a file that lay around another deleted file is put together once that one is found. Such files come back
-  without the name and folder they had, but named and dated by what they say themselves where they say it - when
-  a photo was taken and with what, a song's artist and title, when a film was recorded, a document's title
-  ("Found 0412 - 2019-04-03 10.20.30 Canon EOS 5D.jpg"); else "Found 0001.jpg". The search takes as long as reading the free space does
-  - the drive is read in long stretches for it - and can be stopped. While it runs you see the drive as a bar,
-  with a mark where each file was found, and what was found last.
-- **Restored to another drive.** Never the one the files were deleted from - anything written there could land on
-  the very file you want back. Each copy is read back. **Only files found complete go into the folder you pick;**
-  one that is there in part is written only when you ask for it, into a folder of its own ("Not complete") with a
-  note that says what is missing; one that cannot be checked goes into "Cannot be checked"; a file as it was on
-  the day of a restore point goes into "As of the restore point", and one found in free space into "Found in free
-  space". Of a file that is erased or written over, nothing is left behind. While a file is written you see it as
-  a bar: the pieces it lies in on the drive, and the one that is being filled in.
+- **Recycle Bin** lists items automatically when you choose a drive or folder. This only checks the bin. Restored
+  items go back to where they were. If the name is taken, you can keep both or leave the item in the bin.
+- To find files that skipped the bin or were emptied from it, choose **Look for deleted files** in the center
+  of the empty list or at the bottom when Recycle Bin items are shown.
+  This searches the selected locations using the drive's file records and needs administrator rights. Results
+  appear under **Permanently deleted**. **Drives searched** shows how far each drive is.
+- **Restore points.** Where Windows made restore points, SpaceTide looks in them for earlier copies. The list says from
+  which day a copy is.
+- **Search free space** reads the unused part of a drive for files that lost their name. They come back without their
+  old names and folders, but with what they say about themselves, such as the date and camera of a photo. This takes as
+  long as reading that space, and you can stop it.
+
+![Where to look for deleted files](screenshots/recover-locations.png)
+
+Every file is read and checked before the list says how it is:
+
+| In the list | What it means |
+|---|---|
+| **Complete** | Read in full, and the check built into the file is right. |
+| **Looks complete** | Read in full, and it looks fine. This kind of file has no check for everything, so small damage can go unnoticed. |
+| **Partial** | Part of it is gone. Select it to see what is left, for a photo as a picture. |
+| **Could not verify** | There is data, but nothing that proves it belongs to this file. |
+| **In a restore point** | The whole file is in a restore point, as it was when it was deleted. |
+| **Version from** a day | The file as it was on that day. Later changes are missing. |
+| **Erased**, **Overwritten**, **Name only** | The data is gone. |
+
+Select a checked file to preview a picture, the start of a text file or the contents of a ZIP archive.
+For a partial file, the damage map shows where data is missing. SpaceTide shows what it can rebuild, such as
+the top of a photo or the text around a gap. If checks are paused, choose **Check now** to check just that file.
+
+Double-click a file or press **Enter** to enlarge its preview. Press **Esc** to close it. Previews stay in memory.
+If a complete file has no preview, double-clicking it opens the restore dialog for that file alone. Choose a
+folder on a different drive to save it before opening it in another app.
+
+Below **Permanently deleted**, **Mark all complete files** marks the complete files that match your filters.
+**Clear marks** unchecks everything in the list, including hidden rows. **Clear list** discards the search results
+and keeps your chosen locations. It leaves files on disk and in the Recycle Bin alone.
+
+Mark the files you want and choose **Restore** at the bottom. They always go to another drive, and SpaceTide shows
+which ones have room. Each copy is read back. Only complete files go straight into the folder you pick. **Save partial
+files…** puts what is left of the others into a folder named "Not complete", with a note about what is missing. Files
+that cannot be checked, versions from restore points and files from free space get folders of their own too.
 
 ![Restoring: the file as a bar, piece by piece](screenshots/recover-restoring.png)
 
+What to expect:
 
-What it cannot do, said before you count on it:
+- **SSDs** erase deleted files, often within seconds. Then only the Recycle Bin, a restore point or a backup helps.
+  Hard disks, USB sticks and memory cards usually keep them until the space is used again.
+- **A drive in use** forgets quickly. Start soon, and let other programs rest.
+- **Files in many pieces** may not come back whole.
 
-- **An SSD erases what is deleted**, often within seconds. On the test PC every deleted file sampled on two SSDs
-  read as nothing but zeros; on a third, about a third did. Nothing on the drive brings an erased file back - only
-  the Recycle Bin, a backup, File History or a restore point made while the file was there do. A hard disk keeps a
-  deleted file until its space is used again; USB sticks and memory cards usually do too.
-- **A busy drive forgets fast.** Of the files deleted within the last hour on two drives in daily use, only a fifth
-  to a third still had their record - the rest had been given to new files, and with the record goes the name.
-  Such a file can still be in a restore point, or turn up without its name in the search of free space.
-- **Files in very many pieces** lose the list of where they lay when they are deleted. The search of free space
-  puts a file together that lay around clusters in use, or around another deleted file it finds - not one whose
-  pieces lie around data that is no file any more - and finds nothing of a film that does not say how long it is.
-  Sound as WAV or M4A, or a camera's raw file, found there is taken on trust between its beginning and its end.
-- **Not all of it has been tried on a real drive yet.** Finding files by a drive's records, rebuilding and
-  restoring them has; so has a restore point: on a system drive that had given every record of eighteen deleted
-  test files to other files within a minute, all eighteen came back from one, byte for byte. The search of free
-  space is tried on made-up drives - and on 1,838 real files laid out as one, a fifth of them in pieces: 1,775 were
-  found byte for byte, and 39 of the others were empty archives. On real drives, with eighteen test files whose
-  place was known: on a system SSD that had no record left of any of them, 10 of the 13 of a kind the search knows
-  came back from free space byte for byte (the other three were no longer there); on a hard disk, 11. The first search of a
-  hard disk went through 30 to 42 MB of free space a second: its free space lay in small holes far apart, and
-  each was a move of the head. It reads in long stretches since, four of them asked for at once - on an idle hard
-  disk that fetched holes half again as fast, on SSDs two and a half times. On the 22 TB disk, each run alone: 10 GB in
-  223 s, against 241 s for the first search - reading along the files between the holes, tried too, bought that
-  disk nothing. An SSD's free space lies in small holes too, and it gets 32 reads at once: on the test PC's NVMe
-  SSD, 10 GB of free space now go through in 2.8 to 2.9 s, where four reads at once took 5.5 to 5.8 s.
-
-So: the sooner, the better - and save nothing new to the drive until you have your file back. The page says which
-of this applies to the drive you picked, and "Delete permanently?" says it before you delete. How it works, and
-the measurements, are in [How it works](how-it-works.md#finding-and-restoring-deleted-files).
+[How it works](how-it-works.md#finding-and-restoring-deleted-files) has more about what can be found, and why.
 
 ## Drive health
 
-![Drive health: each drive's temperature, wear and connection, what would help it, and its speed](screenshots/drive-health.png)
+![Drive health: temperature, wear and connection of each drive, what would help it, and its speed](screenshots/drive-health.png)
 
-**Drive health** (under **Tools**) shows every drive in the PC as a card: what kind it is and how it is
-connected, and what it reports about itself - read without administrator rights, in a fraction of a second. Choose drives or folders to show the physical drives behind them. **Show all** returns to the whole computer.
+**Drive health** lists the drives in your PC. Select one to see its temperature, its wear, how long it ran, how much
+was written, how it is connected and what else it reports. No administrator rights are needed.
 
-- **A verdict, with its reasons.** "Good", "Keep an eye on it" or "Back it up now" - decided only by what the drive
-  itself counts as damage or wear: an SSD's spare room and its own warnings, sectors a hard disk had to replace or
-  cannot read, a drive that predicts its own failure. A drive that tells Windows nothing (most USB drives and
-  memory cards) is said to, never called good.
-- **The figures that matter**: temperature (and, on an NVMe SSD, the hours it has spent above its warning and
-  critical temperatures), the share of its rated life used, hours on, data written, and its connection - PCIe 4.0
-  ×4, SATA 6 Gb/s - with what it could do in a faster slot or port. Every other reading is one click away.
-- **What would help**, in plain words, each with the page or Windows tool that does it: cooling for a drive that
-  runs hot, room on an SSD that is nearly full (an SSD writes more slowly and wears faster then), a faster slot or
-  port, a cable that has had transfer errors, write caching or TRIM switched off, a hard disk that Windows has not
-  optimized or that is fragmented, a drive old enough to keep its backup current. **Open Optimize Drives** lets
-  you choose a volume in Windows and review its maintenance schedule.
-- **Faster rescans** on local NTFS volumes. **All readings** shows whether Windows tracks file changes and the
-  journal’s target size. **Enable faster rescans** explains the disk space needed and asks before enabling tracking.
-- **A speed test**, the way the well-known disk speed tests do it: large blocks, and small ones 32 at a time and
-  one at a time, read and written, with Windows' cache left out - about 15 to 30 seconds, with a test file of its
-  own that is removed afterwards. Results are set beside the drive's last test and what its connection can carry.
-  (Like any file written, the test file can take the place of deleted files you might still want back: test
-  another drive first.)
-- **A resting hard disk is left resting**: it is shown with what Windows already knows, and woken only when you ask.
+- **Health** says **Good**, **Keep an eye on it** or **Back it up now**, going by what the drive itself reports. A
+  drive that is or was too hot says **Running hot** or **Ran hot**. Most USB drives and memory cards report nothing,
+  and say **Not reported**.
+- **What would help** has advice in plain words, such as better cooling, more free space or a faster slot, with a
+  button for the page or Windows tool that does it.
+- **Test speed…** reads and writes a file of its own, and removes it afterwards. The result stands beside the last one.
+  Do not test a drive you still want to get deleted files back from.
+- **Enable faster rescans…** lets Windows keep track of changed files on an NTFS drive, so a refresh reads only those.
+  It says how much space that takes and asks first.
+- **SMART attributes** lists every value a SATA drive reports.
+- **A resting hard disk** is left alone. **Wake drive** reads it.
 
-How it reads each kind of drive, the speed test's method, and the measurements are in
-[How it works](how-it-works.md#drive-health-and-speed).
+How each kind of drive is read is in [How it works](how-it-works.md#drive-health-and-speed).
 
 ## Changes over time
 
-![Changes page: four figures, a chart of every scan, and the folders that changed](screenshots/growth.png)
+![Changes: the size over time, what grew and what shrank](screenshots/changes.png)
 
-The figures at the top show changes in drive usage over time. **Day** shows the current scan's calendar date,
-from 00:00 to 23:59. The chart draws a dot at each scan's time and needs two scans on that date to draw a line.
-The chart range controls which scans you see. **What changed** uses the selected **From** and **To** scans,
-including scans outside the chart range. Select **All** to see the full history.
+**Changes** compares two scans and shows which folders grew and which shrank. It needs at least two scans, with
+**Record every scan** on in **Settings → History and data**.
 
-Select **From** or **To**, then click a scan dot.
-You can also drag either marker. In **Scan history**, select **From** or **To**, then choose a date. Choose a time
-if the day has several scans. The same endpoint stays active until you select the other. To remove a saved scan,
-use the delete button beside its time. Below the chart, each change is counted in the folder where it happened.
+- **From** and **To** choose the two scans, such as **7 days ago**, **First scan** or **Pick a scan…**. The arrows go
+  one scan back or forward. In the chart you can also click a dot or drag the markers.
+- **The chart** has a dot for each scan. Show a day, a week, a month, a year or **All**, and choose **Layers**, **One
+  line** or **Change in each scan**. Right-click a dot to compare from it or to delete that scan.
+- **What changed** lists the folders where something changed. **Grew** and **Shrank** show only one direction. Small
+  changes are left out, and a line under the list brings them in.
+- **Recently written data** shows where files were written lately, even with a single scan.
+- **The figures** show the free space and how much the used space changed since the first scan, in the last 30 days and
+  in an average week. The map shows what grew and shrank.
 
-Open **Action log** in the window footer to see which files SpaceTide changed on this PC. Search for a name or path,
-or select **Removed only** to see what was recycled or permanently deleted. For duplicate actions, the entry
-also names the copy kept. Removal records begin with this version. Existing move and rename logs are included.
+### Action log and Scan history
 
-| Color by activity: red was written today | Every drive at a glance |
-|---|---|
-| ![Treemap colored by how recently files changed](screenshots/activity-treemap.png) | ![Overview with three drives](screenshots/overview.png) |
-| **Largest files, filtered by kind and age** | **Choose what to scan** |
-| ![Largest files: videos not changed for a year](screenshots/largest-files.png) | ![Drives and folders from any drive, picked or typed](screenshots/choose-what-to-scan.png) |
-| **Cleanup: select what goes** | **Light theme** |
-| ![Cleanup page with no selection and a Choose folders button for Temp](screenshots/cleanup.png) | ![Explore in the light theme](screenshots/explore-sunburst-light.png) |
-| **A Fast scan says so** | **And so does a slow one, with the reason** |
-| ![Browse folders during a Fast scan with progress at the bottom](screenshots/scanning.png) | ![Live folder sizes during a standard scan with progress and Cancel at the bottom](screenshots/scanning-slow.png) |
+Both open from the status line, over the page you are on. **Action log** (**Ctrl+Shift+H**) lists what SpaceTide
+copied, moved, renamed, deleted and restored. **Scan history** (**Ctrl+H**) lists scans, searches for duplicates and
+deleted files, drive checks and speed tests.
+
+- **Find an entry** with the box and the filters over the list, or click a bar in the chart of days.
+- **Select an entry** to see its files, where they were and where they are now. **Open folder** and **Copy paths** are
+  at the bottom.
+- **Undo…** puts renamed and moved files back, and recycled ones while they are in the Recycle Bin. What could not go
+  back yet can be tried again later. Permanently deleted and replaced files cannot come back.
+- **Options → Export this list to CSV…** saves the entries shown. **How much is kept…** opens the limits in **Settings
+  → History and data**.
 
 ## Settings
 
-Under **General → Display language**, keep **Use Windows display language** or choose a language by its native name.
-Restart SpaceTide to apply the change. Unsupported languages fall back to English. This choice affects interface text
-only. It leaves file names, search syntax and your regional date and number formats alone. Translations are in preview.
+Changes in Settings are saved at once. To find one, type in **Filter settings** or press **Ctrl+F**. Everyday words
+work too, so "night mode" finds **Light or dark**.
 
-Settings saves each change as you make it. The nine sections are grouped by task.
+- **General:** the language, the regional format for dates and numbers, the page to start with, the [keys](#keys),
+  tasks, the system tray, File Explorer and updates. **Restore default settings** puts all of it back and keeps your
+  scans, history and saved places. It also turns off copying in File Explorer and **Track changes while
+  SpaceTide is closed**, and says so first.
+- **Copy / Move:** see [Copy or move from File Explorer](#copy-or-move-from-file-explorer).
+- **Theme:** 16 dark and 12 light themes, **Classic** and **Classic dark** with thin lines and tight rows, or **Same as
+  Windows** to follow it. In **Change this theme**, use **+** to add an accent or selection color. Right-click a
+  custom color or press **Delete** to remove it. Each row keeps up to eight custom colors.
+  **Save preset…** saves the light and dark themes, mode, accent, selection, buttons, corners and color-blind setting.
+  Choose it again under **My presets**. **Delete preset…** removes the saved name and leaves your current look in place.
+  **Use the theme’s own** returns the colors and shapes to the built-in theme. Resetting Settings keeps saved presets
+  and color swatches. Icons, folder colors and size bars have their own settings.
+- **Text and size:** the size of everything, five fonts, how sharp letters are, and text colors.
+- **Layout:** pages at the side, **Simple view** with only the main pages, **Classic layout** for tighter rows in any
+  theme, and the memory use at the bottom.
+- **Motion:** animations, moving charts, the task icons and nine kinds of progress bars.
+- **Sizes and dates:** size on disk or of the files, 1,024 or 1,000, and how dates look.
+- **Explore** and **Charts:** the [filters](#ways-to-look-at-a-folder) and colors of Explore.
+- **Scanning**, **Ignore list**, **Scheduled scans** and **History and data:** how drives are read, what is left out,
+  when SpaceTide scans by itself, and what it keeps on this PC.
 
-- **Application** includes General, Appearance and Sizes and lists. In **Sizes and lists**, the example file
-  shows how the size and **Last change** columns will look. Choose age, date, local date and time, or include
-  seconds. This date setting applies to Explore, Search, Largest files and Rename.
-  Under **Entries per page**, each list has its own setting. Enter the default shown under a list's name
-  to reset just that list. Smaller pages in Recover still let SpaceTide check files on later pages.
-- **Explore results** includes Explore and Charts. Preview folder proportions and highlights, set filters
-  or adjust chart shortcuts and palettes.
-- **Scans and storage** includes Scanning, Ignore list, Scheduled scans and History and data. Set the scan method,
-  priority and refresh behavior. Use **Ignore list** to exclude files and folders from results and file tools.
-  **History and data** shows how much space saved results and snapshots use
-  when present. Undo history has its own controls.
+**Languages.** SpaceTide uses the language of Windows, or the one you choose under **Display language**. Restart it to
+apply that. Arabic, Persian and Urdu are laid out from right to left. The translations are in preview.
 
-In the full app, **Scheduled scans** previews three upcoming local times. Choose **Interval** for checks
-every 1, 6, 12 or 24 hours from each location’s last scan or check. Or set a daily, weekly or monthly time.
-Choose **Selected drives** and tick each drive you want to follow. An empty selection scans nothing.
-A disconnected drive is skipped. A different volume on the same letter does not inherit the selection.
+**Updates.** In **Settings → General → Updates**, choose **Check now** to see if a newer version is available.
+**Check automatically** checks at startup and once a day while the app is minimized or in the system tray.
+An **Update** button appears in the title bar when the window is active and idle. Choose **Not now** to put it
+away until the next start, **Skip this version** to wait for a later release, or **Don’t show again** to turn off
+automatic checks. You can still check manually. **Show again** in Settings clears a skipped version.
 
-Turn on **Keep running in the system tray** to continue checking after closing the window.
-**Start in the tray at sign-in** also enables the tray and starts SpaceTide with standard permissions
-when you sign in to Windows. While SpaceTide is closed or the PC is asleep, scans wait. A missed check
-runs once when the app can run again. Choose **Scan history** here to see scheduled runs, including
-unchanged checks and failures. The general **Scan history** lists all scans.
+**Download and install** checks the installer before starting it. If you switch away during the download,
+choose **Install now** when you return. Your settings and scans stay in place. Portable copies and full copies
+without a license key offer **Open download page**. Copies built from source never check for updates.
 
-Enable **Record every scan** to compare folder sizes in **Changes**. Equal measurements stay level.
-A brief highlight follows the line without changing the readings. Use the **Scheduled scans** shortcut
-on Changes or in the tray to adjust the schedule.
+**Scheduled scans.** Choose **Interval**, **Daily**, **Weekly** or **Monthly**, and which locations to check. SpaceTide
+must be running, so turn on **Keep running in the system tray**, and **Start in the tray at sign-in** if you like. A
+scan missed while the PC was off runs once later. **Disk space alerts** and **Low space warning** tell you when a drive
+fills up.
 
-![Scheduled scans and the next three local times](screenshots/schedule.png)
+![Scheduled scans and the next three times](screenshots/schedule.png)
 
-With the tray enabled, **General → Background work → Low space warning** lets you set a threshold of 5%, 10%
-(the default), 15% or 20% free. A warning repeats only after space recovers and drops below the threshold
-again. **Disk space alerts** can also warn about growth between checks.
+### Portable preferences
 
-Choose **Appearance → Classic** for white lists, thin borders, blue highlights and square corners.
-**Classic dark** uses charcoal panes and the same compact layout. Both use muted colors for folder levels.
-The tighter spacing fits more rows at the same text size. Switching back restores your previous palette and
-spacing. To use the same spacing and square corners with another theme, turn on **Classic layout** under
-**Size and layout**. **Interface size** and **Zoom** scale the entire interface in either layout.
+The portable copy keeps its look and habits in `SpaceTide.preferences.ini` beside `SpaceTide.exe`: language, themes,
+charts, layout, units and your Rename presets. To update it or take it to another PC, close SpaceTide, extract the new
+ZIP and put that file beside the new `SpaceTide.exe`. Look at your preset names and rules before you share the file.
+Rules with paths stay on the PC.
 
-Under **Motion and status**, **Task animation** controls the small task icons. **Progress bars** has
-separate choices for a sweep, blocks, a moving chomper or a static bar. **Automatic** uses a sweep unless
-the task animation is set to **Still**. The moving icon follows the fill when the total is known. It travels
-back and forth while SpaceTide is discovering the work. Time remaining appears once there is enough progress
-to estimate it and resets when the task pauses or starts a new phase.
+Scans, history, Undo records, schedules and the settings for safe copying stay in `%LOCALAPPDATA%\SpaceTide` on each
+PC. Copying in File Explorer is never turned on by a preferences file.
 
-To find a setting, type in the search box at the top of the page, or press Ctrl+F. The search looks through every
-section at once: each setting's name, description and choices, its card and section, and other words for it, so
-"night mode" finds **Light or dark**. Capitals and accents don't matter, and British spellings work. The words
-are marked where they were found, and the list of sections says how many settings each one has. When nothing
-matches, settings a letter or two off are shown instead. Press Enter to go to the first setting found.
+**Settings → History and data → Stored on this PC** can do more:
 
-**General → Restore defaults** puts every preference back as it was at first. Saved locations, results, history,
-recent searches and chart presets are kept.
+- **Portable preferences** exports the file to a folder, or imports one, also the `Data\settings.ini` of an older copy.
+  Restart SpaceTide afterwards.
+- **Import scan history** adds scans from an older `Data` folder. Use it only if they were made on this PC, as the same
+  drive letter can be another drive elsewhere.
+
+## Keys
+
+**F1** shows all keys and commands, and you can type there to find one. **Settings → General → Keys** has three sets:
+**Windows**, **Commander** for people used to two-pane file managers, and **Vim**. Press **Alt** alone for a letter on
+every button. **Function keys at the bottom** shows a row of them to click. These are the most used keys of the Windows
+set:
+
+| Key | What it does |
+|---|---|
+| **Alt+1** to **Alt+9** | Go to a page |
+| **Ctrl+Tab**, **Ctrl+Shift+Tab** | The next page, the one before |
+| **Alt+Left**, **Alt+Right** | Back, forward |
+| **Alt+Up** or **Backspace** | Up one folder |
+| **Ctrl+L** | Choose the place to look at |
+| **Ctrl+F** | Search or filter this page |
+| **Ctrl+Shift+F** | Search all files and folders in Explore |
+| **Alt+F**, **Alt+M**, **Alt+V** | The menus Filters, Options and View |
+| **Alt+G** | The guide of the page |
+| **F5**, **Ctrl+F5** | Refresh, run a full scan |
+| **F6**, **Shift+F6** | The next part of the page, the one before |
+| **Enter** | Open the file or folder |
+| **Ctrl+Enter** | The main button of the page |
+| **F2** | Rename |
+| **Ctrl+C**, **Ctrl+X**, **Ctrl+V** | Copy, cut and paste files |
+| **Ctrl+Shift+C** | Copy the path |
+| **Ctrl+M**, **Ctrl+Del** | Add to Copy / Move, add to Delete |
+| **Del**, **Shift+Del** | Move to the Recycle Bin, delete permanently. In a list you filled yourself, **Del** takes rows off it |
+| **Ctrl+Z** | Undo |
+| **Ctrl+O** | Add files or folders |
+| **Ctrl+G** | Show in Explore |
+| **Ctrl+Shift+E**, **Ctrl+T** | Open in File Explorer, PowerShell here |
+| **Alt+Enter** | Properties |
+| **Ctrl+D**, **Ctrl+1** to **Ctrl+9** | Pin the folder, open a pinned one |
+| **C**, **Shift+C**, **Alt+P** | The next chart, the one before, show or hide the chart |
+| **F11** | The chart in full screen |
+| **Ctrl+J** | Tasks |
+| **Ctrl+H**, **Ctrl+Shift+H** | Scan history, Action log |
+| **Ctrl+B** | Pages at the side |
+| **Ctrl++**, **Ctrl+-**, **Ctrl+0** | Larger, smaller, normal size |
+| **Ctrl+,** | Settings |
+
+In a list, type the first letters of a name to go to it.
 
 ## Safety
 
-- Nothing is deleted without a confirmation that shows exactly what, and how much.
-- In Explore, **Delete…** and Delete open the Recycle Bin confirmation. **Delete permanently…** in the item menu
-  and Shift+Delete open a separate confirmation for permanent removal.
-- Cleanup permanently deletes eligible files in the locations listed in its confirmation. Temp can contain exports
-  and unfinished work. Files qualify when both their creation and last change were at least 24 hours ago, even if
-  you still need them. Windows can prevent deletion of a locked file. For the big Windows items Cleanup opens
-  Windows' own tools.
-- SpaceTide protects Windows, Program Files and profile folders such as Documents, Desktop and Pictures. It also
-  protects folders that contain those locations. Items inside the Windows folder are protected too. Elsewhere,
-  eligibility is checked for each item. In Explore and when adding items to Delete, a blue shield on the item's icon
-  means SpaceTide blocks deletion. When adding items to Rename, it marks folders SpaceTide won't rename. Hover
-  anywhere on the icon to see why.
-- Shortcuts to other folders (junctions and symbolic links) are never followed.
-- A Linux distro (WSL) is only looked at: nothing inside one is deleted, renamed or moved from here, its disk file on
-  the Windows drive cannot be deleted from the app - nor a folder that file is in, nor the disk Docker keeps its
-  images on - and no check, schedule or start of the app ever starts a distro.
-- The duplicate finder always keeps one copy, and compares every copy byte for byte right before it acts -
-  opened the normal way, even when the search read the files straight from the drive.
-- Recover only reads the drive it looks at. Restored files are written to another drive, under names that are free;
-  putting an item back from the Recycle Bin never overwrites what is there now.
-- Before a permanent delete on an SSD, the confirmation says that a recovery program may not bring the file back.
-- Opening Drive health reads the drives. Creating a change journal requires confirmation and administrator rights.
-  The speed test writes one test file, which Windows removes when the test ends.
+- Nothing is deleted without a question that shows what goes and how much.
+- Windows, Program Files and profile folders such as Documents, Desktop and Pictures are protected, and so are the
+  folders they are in. In Explore, **System** after a name marks them.
+- Links to other folders (junctions and symbolic links) are never followed.
+- Duplicates always keeps one copy, and compares every other one with it right before it goes.
+- Recover only reads the drive it searches. Restoring from the Recycle Bin never replaces what is there now.
+- Files inside a Linux distro (WSL) are never changed from here, and its disk file cannot be deleted.
+- Drive health only reads. A speed test writes one file and removes it.
+
+[How it works](how-it-works.md) explains the rest.
 
 ## Command line
 
@@ -834,8 +832,6 @@ SpaceTide.exe --drives                  every drive's health, temperature and co
 SpaceTide.exe --speed-test D:           how fast a drive reads and writes (a test file of its own, removed after)
 ```
 
-`--find` and `--export` scan first, the same way the window does, then answer from that scan. Command-line
-CSV reports use UTF-8 and give sizes in bytes. `--largest` gives the same answer as
-`Get-ChildItem C:\ -Recurse -File | Sort-Object Length -Descending`, many
-times faster (3 seconds instead of 75 on `C:\Windows`). Add `--on-disk` to rank by space actually used, or
-`--skip-hidden` to leave out hidden files. Pipe the output (`| more`) so the prompt waits for it.
+`--find` and `--export` scan first, then answer from that scan. CSV files use UTF-8 and give sizes in bytes.
+`--largest` ranks files by length. Add `--on-disk` to rank by the space they use, or `--skip-hidden` to leave out
+hidden files. Pipe the output (`| more`) so the prompt waits for it.

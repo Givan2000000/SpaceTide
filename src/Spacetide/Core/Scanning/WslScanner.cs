@@ -34,7 +34,7 @@ namespace Spacetide.Core.Scanning
                 throw new ScanException("Not a folder inside a Linux distro: " + path);
             var sw = Stopwatch.StartNew();
             progress.Method = Method;
-            progress.Phase = "Asking " + distro + " for its list of files (this starts it if it is not running)";
+            progress.Phase = string.Format(ScanProgress.AskingDistro, distro);
             string rootPath = path.TrimEnd('\\');
 
             Listing list = null;
@@ -191,7 +191,7 @@ namespace Spacetide.Core.Scanning
             var errors = new StringBuilder();
             Process proc;
             try { proc = Process.Start(psi); }
-            catch (Exception ex) { throw new ScanException("WSL could not be started (" + ex.Message + "). Is the Windows Subsystem for Linux installed?", ex); }
+            catch (Exception ex) { throw new ScanException(string.Format(ScanException.NoWsl, ex.Message), ex); }
             using (proc)
             using (ct.Register(() => { try { if (!proc.HasExited) proc.Kill(); } catch { } }))
             {

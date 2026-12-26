@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,15 +15,6 @@ namespace Spacetide.UI.Views
 {
     public partial class ExploreView
     {
-        void Export_Click(object sender, RoutedEventArgs e) => ToggleMenu(ExportBtn, ExportMenu);
-
-        ContextMenu ExportMenu()
-        {
-            var menu = new ContextMenu();
-            AddExportItems(menu.Items);
-            return menu;
-        }
-
         void AddExportSubmenu(ItemCollection items)
         {
             items.Add(new Separator());
@@ -44,7 +34,7 @@ namespace Spacetide.UI.Views
             }
             if (_panels.Count > 0 && _room != ChartRoom.Screen)
             {
-                MenuHeading(items, "Chart image");
+                MenuHeading(items, Words.Get("Chart image"));
                 for (int i = 0; i <= _panels.Count; i++)
                 {
                     var info = Charts.Of(i == 0 ? _kind : _panels[i - 1].Kind);
@@ -55,7 +45,7 @@ namespace Spacetide.UI.Views
             }
             else
             {
-                MenuHeading(items, Charts.Of(VisibleChartKind).Name + " chart");
+                MenuHeading(items, string.Format(Words.Get("{0} chart"), Charts.Of(VisibleChartKind).Name));
                 Images(items, 0);
             }
             items.Add(new Separator());
@@ -66,7 +56,7 @@ namespace Spacetide.UI.Views
             ToolTipService.SetShowOnDisabled(scan, true);
             view.ToolTip = view.IsEnabled ? Words.Get("The current folder and everything under it that passes the Explore filters.") :
                 Words.Get("Wait for the scan to finish.");
-            scan.ToolTip = scan.IsEnabled ? Words.Get("All scanned locations, files and folders, including entries hidden by view filters.") :
+            scan.ToolTip = scan.IsEnabled ? Words.Get("Everything that was scanned, also what your filters hide.") :
                 Words.Get("Wait for the scan to finish.");
         }
 
@@ -74,8 +64,8 @@ namespace Spacetide.UI.Views
         {
             var dialog = new SaveFileDialog
             {
-                FileName = "SpaceTide " + Export.Safe(name) + " " + DateTime.Today.ToString("yyyy-MM-dd"),
-                DefaultExt = "." + extension, Filter = extension == "png" ? "PNG image (*.png)|*.png" : "CSV file (*.csv)|*.csv",
+                FileName = "SpaceTide " + Export.Safe(name) + " " + DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                DefaultExt = "." + extension, Filter = extension == "png" ? Words.Get("PNG image") + " (*.png)|*.png" : Words.Get("CSV file") + " (*.csv)|*.csv",
                 AddExtension = true, OverwritePrompt = true
             };
             return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
@@ -106,7 +96,7 @@ namespace Spacetide.UI.Views
         void SaveView()
         {
             var view = S.Tree;
-            int folder = S.Folder;
+            int folder = S.ExploreRoot;
             if (view == null || folder < 0) return;
             bool includeEmpty = !Settings.Current.HideEmptyFolders;
             _ = SaveCsv((MainWindow)Owner, view, "current view",
@@ -119,7 +109,7 @@ namespace Spacetide.UI.Views
             return SaveCsv(owner, tree, "full scan", (version, path, stop) => Export.WriteScan(tree, version, path, stop));
         }
 
-        internal static Task SaveMatches(MainWindow owner, FileTree tree, int total, Func<CancellationToken, List<int>> readAll)
+        internal static Task SaveMatches(MainWindow owner, FileTree tree, int total, Func<CancellationToken, IList<int>> readAll)
             => SaveCsv(owner, tree, "all matches",
                 (version, path, stop) => Export.WriteMatches(tree, version, readAll, total, path, stop));
 
@@ -130,6 +120,19 @@ namespace Spacetide.UI.Views
         {
             if (tree == null || tree.LiveSession != null) return;
             int version = tree.Version, sourceVersion = tree.Source.Version;
+            // "Exporting current view to CSV", "Exporting full scan to CSV", "Exporting all matches to CSV"
+            await SaveText(owner, name, Words.Get("Exporting " + name + " to CSV"), (path, stop) => write(version, path, stop), () =>
+            {
+                if (tree.Source != AppState.I.Tree || version != tree.Version || sourceVersion != tree.Source.Version)
+                    throw new IOException(Words.Get("The scan changed. Export the updated results again."));
+            });
+        }
+
+        /// <summary>Asks where, and writes rows there while the window can be used.</summary>
+        /// <param name="write">Writes the file and says how many rows it has.</param>
+        /// <param name="check">Throws when what is to be written is not there any more, after the file was chosen.</param>
+        internal static async Task SaveText(MainWindow owner, string name, string busy, Func<string, CancellationToken, int> write, Action check = null)
+        {
             try
             {
 #if TESTS
@@ -138,14 +141,13 @@ namespace Spacetide.UI.Views
                 string path = Destination(owner, name, "csv");
 #endif
                 if (path == null) return;
-                if (tree.Source != AppState.I.Tree || version != tree.Version || sourceVersion != tree.Source.Version)
-                    throw new IOException(Words.Get("The scan changed. Export the updated results again."));
+                check?.Invoke();
                 if (AppData.IsHeld(path)) throw new IOException(Words.Get("Recover is searching that drive. Choose a different drive for the CSV."));
                 using var stop = new CancellationTokenSource();
                 var pause = new WorkPause();
-                using var activity = owner.ShowBusy(owner.CurrentPage, "Exporting " + name + " to CSV", stop.Cancel, Words.Get("Stop"), pause: pause);
-                int count = await Task.Run(() => WorkPause.Run(pause, () => write(version, path, stop.Token)));
-                owner.Toast($"Saved {count:N0} rows to {Path.GetFileName(path)}");
+                using var activity = owner.ShowBusy(owner.CurrentPage, busy, stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause);
+                int count = await Task.Run(() => WorkPause.Run(pause, () => write(path, stop.Token)));
+                owner.Toast(ToolList.Say(count, "Saved 1 row to {1}", "Saved {0} rows to {1}", Path.GetFileName(path)), kind: NoteKind.Done);
             }
             catch (OperationCanceledException) { if (!owner.IsClosed) owner.Toast(Words.Get("CSV export stopped.")); }
             catch (Exception ex) { if (!owner.IsClosed) Dialogs.Info(owner, Words.Get("Could not export to CSV"), ex.Message); }
@@ -163,14 +165,14 @@ namespace Spacetide.UI.Views
                 if (copy)
                 {
                     Clipboard.SetImage(image);
-                    (owner as MainWindow)?.Toast(Words.Get("Chart image copied"));
+                    (owner as MainWindow)?.Toast(Words.Get("Chart image copied"), kind: NoteKind.Done);
                     return;
                 }
                 string path = Destination(owner, Charts.Of(KindOf(ExportChart(pane))).Name + " " + S.Tree.GetName(S.Folder), "png");
                 if (path == null) return;
                 using var activity = Loading.Begin(this, Words.Get("Saving chart image"));
                 await Task.Run(() => WriteExport(path, temp => WritePng(image, temp)));
-                (owner as MainWindow)?.Toast($"Saved {image.PixelWidth:N0} × {image.PixelHeight:N0} chart to {Path.GetFileName(path)}");
+                (owner as MainWindow)?.Toast(string.Format(Words.Get("Saved {0} × {1} chart to {2}"), image.PixelWidth.ToString("N0"), image.PixelHeight.ToString("N0"), Path.GetFileName(path)), kind: NoteKind.Done);
             }
             catch (Exception ex) { Dialogs.Info(owner, Words.Get("Could not export chart"), ex.Message); }
         }
@@ -203,24 +205,36 @@ namespace Spacetide.UI.Views
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
-                dc.DrawRectangle(Theme.Live("Panel"), null, new Rect(0, 0, width, height));
+                dc.DrawRectangle(ChartBody.Background, null, new Rect(0, 0, width, height));
                 void TextLine(string text, double y, double fontSize, bool title)
                 {
-                    var face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, title ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
-                    var line = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, fontSize,
-                        title ? Theme.Text : Theme.Text2, zoom) { MaxTextWidth = contentWidth, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
-                    dc.DrawText(line, new Point(pad, y));
+                    var face = title ? Reading.Strong : Reading.Plain;
+                    var line = Reading.Drawn(text, face, fontSize, title ? Theme.Text : Theme.Text2, zoom, TextFormattingMode.Ideal);
+                    line.MaxTextWidth = contentWidth;
+                    line.MaxLineCount = 1;
+                    line.Trimming = TextTrimming.CharacterEllipsis;
+                    dc.Write(line, new Point(Reading.FromRight ? width - pad - line.Width : pad, y));
                 }
                 TextLine(Charts.Of(KindOf(source)).Name, 8, 18, true);
                 TextLine(S.Tree.GetPath(S.Folder), 33, 12, false);
                 void Paint(FrameworkElement element, Rect box)
                 {
-                    var brush = new VisualBrush(element) { Stretch = Stretch.Uniform };
+                    // Just the area it has on its page: by itself a brush also counts what is hidden there, and makes all of it
+                    // smaller to fit.  It counts as the page does, so from right to left the picture is the other way round.
+                    var place = element.TransformToVisual((Visual)VisualTreeHelper.GetParent(element)).TransformBounds(new Rect(element.RenderSize));
+                    var brush = new VisualBrush(element) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = place, Stretch = Stretch.Uniform };
+                    if (Reading.FromRight) dc.PushTransform(new ScaleTransform(-1, 1, box.X + box.Width / 2, 0));
                     dc.DrawRectangle(brush, null, box);
+                    if (Reading.FromRight) dc.Pop();
                 }
-                Paint(chart, new Rect(pad + (contentWidth - w) / 2, header, w, h));
+                Paint(chart, new Rect(Math.Round(pad + (contentWidth - w) / 2), header, w, h));
                 if (legendHeight > 0)
-                    Paint(Legend, new Rect(pad + (contentWidth - Legend.ActualWidth) / 2, header + h + 8, Legend.ActualWidth, legendHeight));
+                {
+                    // In the toolbar the key is drawn on the card. Below the chart it shares the chart's background.
+                    if (LegendArea.Parent != LegendBelow)
+                        dc.DrawRectangle(Theme.Surface, null, new Rect(0, header + h, width, height - header - h));
+                    Paint(Legend, new Rect(Math.Round(pad + (contentWidth - Legend.ActualWidth) / 2), header + h + 8, Legend.ActualWidth, legendHeight));
+                }
             }
             result.Render(visual);
             result.Freeze();

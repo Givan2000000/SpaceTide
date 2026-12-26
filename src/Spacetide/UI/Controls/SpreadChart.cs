@@ -27,7 +27,7 @@ namespace Spacetide.UI.Controls
             public string Label, Short, Sub, Long;   // (Short: the label where the column is narrow)
         }
 
-        const int MaxStacks = 11, FirstYear = 1990;
+        const int MaxStacks = 11;
 
         // What was counted, and of what: counting visits every file below the folder, so it is done once for a
         // folder and kept while the window is only resized or recoloured - and for the last few folders shown, so
@@ -38,6 +38,7 @@ namespace Spacetide.UI.Controls
         int _forVersion, _forBuckets;
         bool _forDecimal;
         SizeMetric _forMetric;
+        long[] _forMonths;
         const int Remembered = 8;
         readonly List<Counted> _counted = new List<Counted>(Remembered + 1);   // the latest first
 
@@ -56,7 +57,9 @@ namespace Spacetide.UI.Controls
         readonly List<(double X, double W, long Bytes, int Column)> _drawn = new List<(double, double, long, int)>();
         double _plotTop, _plotBottom;
 
-        static long[] _months = new long[0];   // when each month began, from January of FirstYear to this month
+        static long[] _months = new long[0];   // when each month began, from the first one of _firstYear to this month
+        static int _firstYear, _monthsOf = -1;   // (made for which region: Region.Changes)
+        static string[] _monthNames;
         static readonly int[] KindIndex = MakeKindIndex();
 
         static int[] MakeKindIndex()
@@ -68,7 +71,7 @@ namespace Spacetide.UI.Controls
             return map;
         }
 
-        /// <summary>The month a time falls in, counted from January of <see cref="FirstYear"/>: earlier is the first,
+        /// <summary>The month a time falls in, counted from the first of <paramref name="months"/>: earlier is that one,
         /// later than now the last.</summary>
         internal static int MonthOf(long fileTime, long[] months)
         {
@@ -82,11 +85,29 @@ namespace Spacetide.UI.Controls
             return lo;
         }
 
-        internal static long[] MonthStarts(DateTime today)
+        static int MonthsUntil(DateTime today, Calendar calendar, int firstYear) => (calendar.GetYear(today) - firstYear) * 12 + calendar.GetMonth(today);
+
+        internal static long[] MonthStarts(DateTime today, Calendar calendar, int firstYear)
         {
-            var starts = new long[(today.Year - FirstYear) * 12 + today.Month];
-            for (int i = 0; i < starts.Length; i++) starts[i] = new DateTime(FirstYear + i / 12, i % 12 + 1, 1).ToFileTime();
+            var starts = new long[MonthsUntil(today, calendar, firstYear)];
+            for (int i = 0; i < starts.Length; i++) starts[i] = calendar.ToDateTime(firstYear + i / 12, i % 12 + 1, 1, 0, 0, 0, 0).ToFileTime();
             return starts;
+        }
+
+        /// <summary>The months of the region's own calendar, from the year that 1990 began in.</summary>
+        static void MakeMonths()
+        {
+            var format = DateTimeFormatInfo.CurrentInfo;
+            // (some Hebrew years have thirteen months, and Japanese ones begin again with an emperor: western months there)
+            if (format.Calendar is HebrewCalendar || format.Calendar.Eras.Length > 1) format = Region.Western;
+            var calendar = format.Calendar;
+            var today = DateTime.Now;
+            int firstYear = calendar.GetYear(new DateTime(1990, 1, 1));
+            if (_monthsOf == Region.Changes && _months.Length == MonthsUntil(today, calendar, firstYear)) return;
+            _months = MonthStarts(today, calendar, firstYear);
+            _monthNames = format.AbbreviatedMonthNames;
+            _firstYear = firstYear;
+            _monthsOf = Region.Changes;
         }
 
         // ------------------------------------------------------------------ counting
@@ -96,8 +117,7 @@ namespace Spacetide.UI.Controls
             var t = Tree;
             if (By == Spread.When)
             {
-                var today = DateTime.Now;
-                if (_months.Length != (today.Year - FirstYear) * 12 + today.Month) _months = MonthStarts(today);
+                MakeMonths();
                 _buckets = _months.Length;
             }
             else if (By == Spread.Size)
@@ -107,13 +127,14 @@ namespace Spacetide.UI.Controls
                 _buckets = _edges.Length + 1;
             }
             else _buckets = FileTypes.All.Length;
-            if (!(ReferenceEquals(t, _forTree?.Target) && t.Version == _forVersion && t.Metric == _forMetric && _buckets == _forBuckets && Format.DecimalUnits == _forDecimal))
+            if (!(ReferenceEquals(t, _forTree?.Target) && t.Version == _forVersion && t.Metric == _forMetric && _buckets == _forBuckets && _months == _forMonths && Format.DecimalUnits == _forDecimal))
             {
                 _counted.Clear();
                 _forTree = new WeakReference(t);
                 _forVersion = t.Version;
                 _forMetric = t.Metric;
                 _forBuckets = _buckets;
+                _forMonths = _months;
                 _forDecimal = Format.DecimalUnits;
             }
             for (int i = 0; i < _counted.Count; i++)
@@ -266,15 +287,15 @@ namespace Spacetide.UI.Controls
             if (By == Spread.Size)
             {
                 string[] label = { "< 10 KB", "10 - 100 KB", "100 KB - 1 MB", "1 - 10 MB", "10 - 100 MB", "100 MB - 1 GB", "1 - 10 GB", "> 10 GB" };
-                string[] say = { "under 10 KB", "of 10 to 100 KB", "of 100 KB to 1 MB", "of 1 to 10 MB", "of 10 to 100 MB", "of 100 MB to 1 GB", "of 1 to 10 GB", "over 10 GB" };
+                string[] say = { "in files under 10 KB", "in files of 10 to 100 KB", "in files of 100 KB to 1 MB", "in files of 1 to 10 MB", "in files of 10 to 100 MB", "in files of 100 MB to 1 GB", "in files of 1 to 10 GB", "in files over 10 GB" };
                 string[] brief = { "< 10K", "10-100K", "0.1-1M", "1-10M", "10-100M", "0.1-1G", "1-10G", "> 10G" };
-                for (int i = 0; i < _buckets; i++) _columns.Add(new Column { From = i, To = i, Label = label[i], Short = brief[i], Long = "in files " + say[i] });
+                for (int i = 0; i < _buckets; i++) _columns.Add(new Column { From = i, To = i, Label = label[i], Short = brief[i], Long = Words.Get(say[i]) });
                 return;
             }
             if (By == Spread.Kind)
             {
                 for (int i = 0; i < _buckets; i++)
-                    if (BucketBytes(i) > 0) _columns.Add(new Column { From = i, To = i, Label = FileTypes.ShortName(FileTypes.All[i]), Long = FileTypes.Name(FileTypes.All[i]) });
+                    if (BucketBytes(i) > 0) _columns.Add(new Column { From = i, To = i, Label = Words.Get(FileTypes.ShortName(FileTypes.All[i])), Long = Words.Get(FileTypes.Name(FileTypes.All[i])) });
                 return;
             }
             int first = 0, last = _buckets - 1;
@@ -283,20 +304,20 @@ namespace Spacetide.UI.Controls
             // Months while they fit, then quarters, then years; years that still do not fit give way from the old
             // end, where they are added up as "earlier".
             int room = Math.Max(3, (int)(width / 34)), span = last - first + 1;
-            var names = CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedMonthNames;
+            var names = _monthNames;
             if (span <= room && span <= 30)
             {
                 for (int m = first; m <= last; m++)
-                    _columns.Add(new Column { From = m, To = m, Label = names[m % 12], Sub = m == first || m % 12 == 0 ? (FirstYear + m / 12).ToString() : null, Long = $"last changed in {names[m % 12]} {FirstYear + m / 12}" });
+                    _columns.Add(new Column { From = m, To = m, Label = names[m % 12], Sub = m == first || m % 12 == 0 ? (_firstYear + m / 12).ToString() : null, Long = string.Format(Words.Get("last changed in {0} {1}"), Region.InText(names[m % 12]), _firstYear + m / 12) });
             }
             else if (last / 3 - first / 3 + 1 <= room && span <= 60)
             {
                 for (int q = first / 3; q <= last / 3; q++)
                     _columns.Add(new Column
                     {
-                        From = Math.Max(first, q * 3), To = Math.Min(last, q * 3 + 2), Label = "Q" + (q % 4 + 1),
-                        Sub = q == first / 3 || q % 4 == 0 ? (FirstYear + q / 4).ToString() : null,
-                        Long = $"last changed {names[q * 3 % 12]} to {names[(q * 3 + 2) % 12]} {FirstYear + q / 4}",
+                        From = Math.Max(first, q * 3), To = Math.Min(last, q * 3 + 2), Label = string.Format(Words.Get("Q{0}"), q % 4 + 1),
+                        Sub = q == first / 3 || q % 4 == 0 ? (_firstYear + q / 4).ToString() : null,
+                        Long = string.Format(Words.Get("last changed {0} to {1} {2}"), Region.InText(names[q * 3 % 12]), Region.InText(names[(q * 3 + 2) % 12]), _firstYear + q / 4),
                     });
             }
             else
@@ -304,9 +325,9 @@ namespace Spacetide.UI.Controls
                 int firstYear = first / 12, lastYear = last / 12;
                 int from = lastYear - firstYear + 1 > room ? lastYear - (room - 2) : firstYear;
                 if (from > firstYear)
-                    _columns.Add(new Column { From = first, To = from * 12 - 1, Label = "earlier", Long = $"last changed before {FirstYear + from}" });
+                    _columns.Add(new Column { From = first, To = from * 12 - 1, Label = Words.Get("earlier"), Long = string.Format(Words.Get("last changed before {0}"), _firstYear + from) });
                 for (int y = from; y <= lastYear; y++)
-                    _columns.Add(new Column { From = Math.Max(first, y * 12), To = Math.Min(last, y * 12 + 11), Label = (FirstYear + y).ToString(), Short = "'" + ((FirstYear + y) % 100).ToString("00"), Long = $"last changed in {FirstYear + y}" });
+                    _columns.Add(new Column { From = Math.Max(first, y * 12), To = Math.Min(last, y * 12 + 11), Label = (_firstYear + y).ToString(), Short = "'" + ((_firstYear + y) % 100).ToString("00"), Long = string.Format(Words.Get("last changed in {0}"), _firstYear + y) });
             }
         }
 
@@ -372,7 +393,7 @@ namespace Spacetide.UI.Controls
             {
                 long from = _months[col.From], to = col.To + 1 < _months.Length ? _months[col.To + 1] : now;
                 int age = FileTypes.AgeBucket(from + (to - from) / 2, now);
-                own = Palette == null ? FileTypes.AgeColor(age) : Palette[age];
+                own = Palette == null ? Theme.Look.Ages[age] : Palette[age];
             }
             // (stack -1: everything too small for a part of its own - muted, in the column's colour where it has one)
             if (own != 0) return stack < 0 ? Visuals.Shade(Visuals.Desaturate(own, 0.4), -0.25) : Visuals.Shade(own, Math.Min(0.42, stack * 0.07));
@@ -403,10 +424,10 @@ namespace Spacetide.UI.Controls
             foreach (var d in _drawn)
             {
                 var col = _columns[d.Column];
-                if (col.Short != null && Text(col.Label, 11, Ink).Width > d.W - 4) brief = true;
+                if (col.Short != null && Text(col.Label, 12, Ink).Width > d.W - 4) brief = true;
                 for (int b = col.From; b <= col.To; b++) files[d.Column] += _files[b];
-                if (counts == 2 && Text(files[d.Column].ToString("N0") + " files", 10.5, Ink).Width > d.W - 4) counts = 1;
-                if (counts == 1 && Text(files[d.Column].ToString("N0"), 10.5, Ink).Width > d.W - 4) counts = 0;
+                if (counts == 2 && Text(files[d.Column].ToString("N0") + " " + Words.Get("files"), 11, Ink).Width > d.W - 4) counts = 1;
+                if (counts == 1 && Text(files[d.Column].ToString("N0"), 11, Ink).Width > d.W - 4) counts = 0;
             }
             foreach (var d in _drawn)
             {
@@ -415,16 +436,16 @@ namespace Spacetide.UI.Controls
                 // the amount above the column, where it is told in full; the name under it, cut if it must be
                 if (d.Bytes > 0)
                 {
-                    var amount = Text(Format.Bytes(d.Bytes), 10.5, InkSoft);
-                    if (amount.Width <= d.W - 2) dc.DrawText(amount, new Point(mid - amount.Width / 2, _plotBottom - plotH * d.Bytes / tallest - amount.Height - 2));
+                    var amount = Text(Format.Bytes(d.Bytes), 11, InkSoft);
+                    if (amount.Width <= d.W - 2) dc.Write(amount, new Point(mid - amount.Width / 2, _plotBottom - plotH * d.Bytes / tallest - amount.Height - 2));
                 }
-                var ft = Line(brief && col.Short != null ? col.Short : col.Label, 11, d.Bytes > 0 ? Ink : Theme.Muted, d.W - 2);
-                dc.DrawText(ft, new Point(mid - ft.Width / 2, _plotBottom + 5));
+                var ft = Line(brief && col.Short != null ? col.Short : col.Label, 12, d.Bytes > 0 ? Ink : Theme.Muted, d.W - 2);
+                dc.Write(ft, new Point(mid - ft.Width / 2, _plotBottom + 5));
                 string sub = col.Sub;
-                if (counts > 0 && d.Bytes > 0) sub = files[d.Column].ToString("N0") + (counts == 1 ? "" : files[d.Column] == 1 ? " file" : " files");
+                if (counts > 0 && d.Bytes > 0) sub = counts == 1 ? files[d.Column].ToString("N0") : Views.ToolList.Count(files[d.Column], "file", "files");
                 if (string.IsNullOrEmpty(sub)) continue;
-                var st = Text(sub, 10.5, Theme.Muted);
-                dc.DrawText(st, new Point(Math.Max(0, Math.Min(ActualWidth - st.Width, mid - st.Width / 2)), _plotBottom + 19));
+                var st = Text(sub, 11, Theme.Muted);
+                dc.Write(st, new Point(Math.Max(0, Math.Min(ActualWidth - st.Width, mid - st.Width / 2)), _plotBottom + 19));
             }
         }
     }

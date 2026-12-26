@@ -30,9 +30,14 @@ namespace Spacetide.UI.Views
             foreach (var panel in _panels)
                 if (panel.Chart is TreemapChart map) map.Zoomed = Treemap.Zoomed;
             SetValue(ZoomFolderIdProperty, _kind == ChartKind.Treemap && Treemap.Zoomed ? S.Folder : -1);
+            var way = S.CanGoUp ? Visibility.Visible : Visibility.Collapsed;
+            if (ZoomOutBtn.Visibility == way) return;
+            ZoomOutBtn.Visibility = way;
+            if (_panels.Count > 0 || Settings.Current.Simple) FitPanelHeaders();
+            else FitToolbar();
         }
 
-        void UpdateLegendVisibility() => Legend.Visibility = (_fullScreenPanel == null && (_kind == ChartKind.Treemap ?
+        void UpdateLegendVisibility() => LegendArea.Visibility = Legend.Visibility = (_fullScreenPanel == null && (_kind == ChartKind.Treemap ?
             DisplayFor(_kind).Legend ?? Settings.Current.TreemapLegend : _kind == ChartKind.FolderMap || ChartCard.ActualHeight >= 300))
             ? Visibility.Visible : Visibility.Collapsed;
 
@@ -48,10 +53,10 @@ namespace Spacetide.UI.Views
         {
             var settings = Settings.Current;
             bool page = _room == ChartRoom.Page;
-            bool charts = settings.ExploreChartVisible;
+            bool charts = settings.ExploreChartVisible, list = settings.ExploreTreeVisible || !charts || Searching;
             bool stacked = settings.ChartStacked;
-            bool verticalSplit = page && charts && !stacked;
-            bool horizontalSplit = page && charts && stacked;
+            bool verticalSplit = page && charts && list && !stacked;
+            bool horizontalSplit = page && charts && list && stacked;
             int chartCol = settings.ExploreChartPosition == ChartPosition.Left ? 0 : 2;
             int chartRow = settings.ExploreChartPosition == ChartPosition.Top ? 0 : 2;
 
@@ -67,12 +72,20 @@ namespace Spacetide.UI.Views
                 Place(ChartCard, chartCol, 0, 1, 3);
                 Place(Splitter, 1, 0, 1, 3);
             }
-            if (!page) Place(ChartCard, 0, 0, 3, 3);
-            if (!charts) Place(ListCard, 0, 0, 3, 3);
-            ListCard.Visibility = page ? Visibility.Visible : Visibility.Collapsed;
+            // the one that is closed leaves its edge, at the side it would be on
+            bool edge = page && charts != list;
+            int edgeCol = stacked ? charts ? 0 : 2 : charts ? 2 - chartCol : chartCol;
+            Edge.Visibility = edge ? Visibility.Visible : Visibility.Collapsed;
+            Edge.Pane = Words.Get(charts ? "Folders" : "Charts");
+            Grid.SetColumn(Edge, edgeCol);
+            Edge.AtStart = edgeCol == 0;
+            if (edge) Place(charts ? ChartCard : ListCard, 2 - edgeCol, 0, 1, 3);
+            else if (!page) Place(ChartCard, 0, 0, 3, 3);
+            GuideArea.ListPlain = !page;
+            ListCard.Visibility = page && list ? Visibility.Visible : Visibility.Collapsed;
             UpdateArrangement();
-            ChartCard.Visibility = LayoutButton.Visibility = charts ? Visibility.Visible : Visibility.Collapsed;
-            ShowChartBtn.Visibility = charts ? Visibility.Collapsed : Visibility.Visible;
+            ChartCard.Visibility = charts ? Visibility.Visible : Visibility.Collapsed;
+            ChartPath.Visibility = charts && S.Folder != S.ExploreRoot ? Visibility.Visible : Visibility.Collapsed;
             Splitter.Visibility = verticalSplit ? Visibility.Visible : Visibility.Collapsed;
             HeightSplitter.Visibility = horizontalSplit ? Visibility.Visible : Visibility.Collapsed;
             var cols = Body.ColumnDefinitions;
@@ -80,17 +93,48 @@ namespace Spacetide.UI.Views
             cols[1].Width = verticalSplit ? GridLength.Auto : new GridLength(0);
             rows[1].Height = horizontalSplit ? GridLength.Auto : new GridLength(0);
             int left = chartCol == 0 ? 100 - settings.ExploreTreeWidth : settings.ExploreTreeWidth;
-            int bottom = chartRow == 0 ? 100 - settings.TreemapHeightPercent : settings.TreemapHeightPercent;
+            int chart = Searching ? Math.Min(50, settings.TreemapHeightPercent) : settings.TreemapHeightPercent;   // (what was found has at least half)
+            int bottom = chartRow == 0 ? 100 - chart : chart;
             cols[0].Width = new GridLength(verticalSplit ? left : 1, GridUnitType.Star);
             cols[2].Width = verticalSplit ? new GridLength(100 - left, GridUnitType.Star) : new GridLength(0);
+            if (edge) (cols[edgeCol].Width, cols[2 - edgeCol].Width) = (GridLength.Auto, new GridLength(1, GridUnitType.Star));
             rows[0].Height = new GridLength(horizontalSplit ? 100 - bottom : 1, GridUnitType.Star);
             rows[2].Height = horizontalSplit ? new GridLength(bottom, GridUnitType.Star) : new GridLength(0);
             FitPaneMinimums();
+            ApplyColumns();   // a wide list has room for more of them
+            if (!_ready) return;
+            UpdateFilterBars();   // over the list, or over the chart without one
+            if (ListCard.Visibility == Visibility.Visible) Main.StandGuide();
+            else Main.ShowGuide(null);   // (it goes with the box it explains)
+        }
+
+        /// <summary>Where the guide to the search stands beside the list; null where the window's end is that place.</summary>
+        internal TwoPanes BesideList => Splitter.Visibility == Visibility.Visible && Grid.GetColumn(ChartCard) == 2 ? GuideArea : null;
+
+        void Edge_Click(object sender, RoutedEventArgs e)
+        {
+            if (Settings.Current.ExploreChartVisible) SetTreePaneVisible(true);
+            else SetChartPaneVisible(true);
+        }
+
+        /// <summary>The list of folders, or the charts on the whole page.  One of the two is always there.</summary>
+        void SetTreePaneVisible(bool visible)
+        {
+            var settings = Settings.Current;
+            settings.ExploreTreeVisible = visible;
+            if (!visible) settings.ExploreChartVisible = true;
+            settings.Save();
+            ApplyPaneLayout();
+        }
+
+        internal void OpenList()
+        {
+            if (ListCard.Visibility != Visibility.Visible) SetTreePaneVisible(true);
         }
 
         static (double Tree, double Chart) PaneMinimums(double room, bool stacked)
         {
-            if (!stacked) return (Math.Min(330, room * .48), Math.Min(305, room * .48));
+            if (!stacked) return (Math.Min(240, room * .48), Math.Min(305, room * .48));
             double tree = Math.Min(110, room * .5);
             return (tree, Math.Min(210, room - tree));
         }
@@ -98,8 +142,8 @@ namespace Spacetide.UI.Views
         // Keep both panes reachable even at large interface scales or with a maximized chart on a small monitor.
         void FitPaneMinimums()
         {
-            double width = Math.Max(0, Body.ActualWidth - Splitter.ActualWidth);
-            double height = Math.Max(0, Body.ActualHeight - HeightSplitter.ActualHeight);
+            double width = Math.Max(0, Body.ActualWidth - DividerSizes.Room(Splitter.ActualWidth));
+            double height = Math.Max(0, Body.ActualHeight - DividerSizes.Room(HeightSplitter.ActualHeight));
             bool splitX = Splitter.Visibility == Visibility.Visible, splitY = HeightSplitter.Visibility == Visibility.Visible;
             var settings = Settings.Current;
             bool chartLeft = settings.ExploreChartPosition == ChartPosition.Left;
@@ -137,7 +181,7 @@ namespace Spacetide.UI.Views
         {
             Arrange(() =>
             {
-                if (sender == Splitter) Settings.Current.ExploreTreeWidth = 55;
+                if (sender == Splitter) Settings.Current.ExploreTreeWidth = Settings.DefaultTreeWidth;
                 else Settings.Current.TreemapHeightPercent = 50;
             });
             e.Handled = true;
@@ -154,19 +198,20 @@ namespace Spacetide.UI.Views
 
         internal static readonly (string Label, ChartPosition Value)[] ChartPositions =
         {
-            ("Right of tree", ChartPosition.Right), ("Left of tree", ChartPosition.Left),
-            ("Above tree", ChartPosition.Top), ("Below tree", ChartPosition.Bottom),
+            ("Right of the folders", ChartPosition.Right), ("Left of the folders", ChartPosition.Left),
+            ("Above the folders", ChartPosition.Top), ("Below the folders", ChartPosition.Bottom),
         };
 
         internal void UseClassicTreemap()
         {
             var settings = Settings.Current;
+            settings.SetChartColoring(ChartKind.Treemap, ChartColoring.Extensions);
             settings.Treemap.SelectTheme(ChartTheme.Classic);
             settings.Treemap.Gradient = TileGradient.Cushion;
+            settings.TreemapHeadings = false;
             settings.Treemap.Strength = GradientStrength.Strong;
             settings.ExploreChartVisible = true;
             settings.ExploreChartPosition = ChartPosition.Bottom;
-            settings.SetChartColoring(ChartKind.Treemap, ChartColoring.Extensions);
             var display = DisplayFor(ChartKind.Treemap);
             display.Coloring = null;
             display.Labels = false;
@@ -179,11 +224,25 @@ namespace Spacetide.UI.Views
 
         void SetChartPosition(ChartPosition position) => Arrange(() => Settings.Current.ExploreChartPosition = position);
 
-        void AddChartPositions(ItemCollection items)
+        /// <summary>Where the charts stand and how much of the page they have.</summary>
+        void AddPlaceMenu(ItemCollection items)
         {
-            MenuHeading(items, "Chart position");
-            foreach (var (label, position) in ChartPositions)
-                LayoutChoice(items, label, () => SetChartPosition(position), Settings.Current.ExploreChartPosition == position, Sketch(position));
+            var menu = new PageMenu(items).Sub(Words.Get("Chart position"));
+            AddChartPositions(menu.Items, heading: false);
+            menu.Line();
+            menu.Add(Words.Get("More room for the folders"), () => GiveTree(60));
+            menu.Add(Words.Get("Split equally"), SplitEqually);
+            menu.Add(Words.Get("More room for the chart"), () => GiveTree(Settings.DefaultTreeWidth));
+        }
+
+        void AddChartPositions(ItemCollection items, bool heading = true)
+        {
+            if (heading) MenuHeading(items, Words.Get("Chart position"));
+            foreach (var (label, side) in ChartPositions)
+            {
+                var position = Reading.Side(side);
+                LayoutChoice(items, Words.Get(label), () => SetChartPosition(position), Settings.Current.ExploreChartPosition == position, Sketch(position));
+            }
         }
 
         static MenuItem LayoutChoice(ItemCollection items, string text, Action action, bool selected, FrameworkElement sketch)
@@ -192,13 +251,6 @@ namespace Spacetide.UI.Views
             item.Icon = sketch;
             item.SetResourceReference(StyleProperty, "LayoutChoice");
             return item;
-        }
-
-        static void MenuNote(ItemCollection items, string text)
-        {
-            var note = new MenuItem { Header = text };
-            note.SetResourceReference(StyleProperty, "MenuNote");
-            items.Add(note);
         }
 
         /// <summary>
@@ -238,14 +290,6 @@ namespace Spacetide.UI.Views
             return canvas;
         }
 
-        /// <summary>The tree and the chart change sides.</summary>
-        void SwapPanes()
-        {
-            var position = Settings.Current.ExploreChartPosition;
-            SetChartPosition(position == ChartPosition.Right ? ChartPosition.Left : position == ChartPosition.Left ? ChartPosition.Right :
-                position == ChartPosition.Top ? ChartPosition.Bottom : ChartPosition.Top);
-        }
-
         /// <summary>The tree's share of the room it shares with the chart, in percent.</summary>
         void GiveTree(int percent) => Arrange(() =>
         {
@@ -253,28 +297,6 @@ namespace Spacetide.UI.Views
             if (settings.ChartStacked) settings.TreemapHeightPercent = 100 - percent;   // the chart's share of the height
             else settings.ExploreTreeWidth = percent;
         });
-
-        void Layout_Click(object sender, RoutedEventArgs e) => ToggleMenu(LayoutButton, LayoutMenu);
-
-        /// <summary>
-        /// The ways to lay Explore out, each drawn small beside its name: where the chart goes and how the room is
-        /// shared. Arrange layout offers the same choices by dragging.
-        /// </summary>
-        internal ContextMenu LayoutMenu()
-        {
-            var menu = new ContextMenu();
-            var settings = Settings.Current;
-            AddChartPositions(menu.Items);
-            Choice(menu.Items, Words.Get("Swap tree and chart"), SwapPanes);
-            menu.Items.Add(new Separator());
-            MenuHeading(menu.Items, "Room");
-            Choice(menu.Items, Words.Get("More room for the tree"), () => GiveTree(65));
-            Choice(menu.Items, Words.Get("Split equally"), SplitEqually);
-            Choice(menu.Items, Words.Get("More room for the chart"), () => GiveTree(35));
-            menu.Items.Add(new Separator());
-            MenuNote(menu.Items, "Choose Arrange layout, then drag the tree or charts to any side.");
-            return menu;
-        }
 
         void SplitEqually() => Arrange(() =>
         {
@@ -292,6 +314,7 @@ namespace Spacetide.UI.Views
         }
 #if TESTS
         internal MenuItem FolderMapMenuForTest() => FolderMapMenu();
+        internal ContextMenu ChartOptionsForTest => ChartSettingsMenu();
 #endif
 
         internal void FolderMapAppearanceChanged()
@@ -299,36 +322,12 @@ namespace Spacetide.UI.Views
             FolderMap.Refresh();
             foreach (var panel in _panels)
                 if (panel.Kind == ChartKind.FolderMap) panel.Chart.Refresh();
-            UpdateFreeSpaceToggle();
             if (_kind == ChartKind.FolderMap) BuildLegend();
         }
 
-        // The single-chart toolbar can give drive free space its own switch.
-        bool ShowsFreeSpace => _kind == ChartKind.FolderMap || _kind == ChartKind.Treemap;
         bool FreeSpaceOn(ChartKind kind, ChartPanel panel = null) =>
             DisplayFor(kind, panel).FreeSpace ?? (kind == ChartKind.Treemap ? Settings.Current.TreemapFreeSpace : Settings.Current.FolderMapFreeSpace);
         bool CanShowFreeSpace => S.Tree == null || S.Tree.Metric == Core.SizeMetric.OnDisk;
-
-        void UpdateFreeSpaceToggle()
-        {
-            bool shown = ShowsFreeSpace;
-            FreeSpaceHost.Visibility = shown && !_freeSpaceInMenu ? Visibility.Visible : Visibility.Collapsed;
-            if (!shown) return;
-            _syncingFreeSpace = true;
-            FreeSpaceToggle.IsChecked = FreeSpaceOn(_kind);
-            _syncingFreeSpace = false;
-            // the free space is part of the drive's size on disk; with the files' own sizes there is nothing to set it against
-            bool onDisk = CanShowFreeSpace;
-            FreeSpaceToggle.IsEnabled = onDisk;
-            FreeSpaceToggle.ToolTip = onDisk ? Words.Get("Show the drive's free space in the chart")
-                : Words.Get("The free space is shown with sizes on disk. Choose On disk to see it.");
-        }
-
-        bool _syncingFreeSpace;
-        void FreeSpace_Changed(object sender, RoutedEventArgs e)
-        {
-            if (!_syncingFreeSpace && _ready) SetFreeSpace(_kind, null, FreeSpaceToggle.IsChecked == true);
-        }
 
         void SetFreeSpace(ChartKind kind, ChartPanel panel, bool on)
         {
@@ -352,7 +351,7 @@ namespace Spacetide.UI.Views
                 AddLegendOption(menu.Items);
                 menu.Items.Add(new Separator());
                 Choice(menu.Items, Words.Get("Use classic treemap"), UseClassicTreemap);
-                Choice(menu.Items, Words.Get("View file types in this folder"), () => FileTypesRequested?.Invoke(S.Folder));
+                Choice(menu.Items, Words.Get("View file types in this folder"), () => (Owner as MainWindow)?.ShowFileTypesIn(S.Folder));
             }
             return menu;
         }

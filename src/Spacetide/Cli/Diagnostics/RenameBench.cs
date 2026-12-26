@@ -15,8 +15,7 @@ namespace Spacetide.Cli
     /// <summary>
     /// --bench-rename: the Rename page's engine on files made for the purpose - reading the folders, working out the
     /// new names, renaming, undoing (through the open folder, and the plain way a file system that needs it gets) -
-    /// and the planning alone on lists of up to 500,000 made-up names.  (How files were renamed before the page, and
-    /// what that took, is in docs/how-it-works.md.)
+    /// and the planning alone on lists of up to 500,000 made-up names.
     /// </summary>
     static class RenameBench
     {
@@ -28,13 +27,49 @@ namespace Spacetide.Cli
             int each = files / folders;
             files = each * folders;
             sb.AppendLine($"Renaming {files:N0} files in {folders:N0} {(folders == 1 ? "folder" : "folders")} under {root} ({VolumeInfo.GetVolumeRoot(Path.GetPathRoot(root))})");
-            var data = new byte[1000];
+            string Folder(int f) => Path.Combine(root, "f" + f.ToString("D4"));
+            string Original(int i) => "IMG_" + i.ToString("D6") + ".JPG";
+            byte[] Data(int f, int i)
+            {
+                var bytes = new byte[1000];
+                BitConverter.GetBytes(f * each + i).CopyTo(bytes, 0);
+                return bytes;
+            }
             Parallel.For(0, folders, new ParallelOptions { MaxDegreeOfParallelism = 8 }, f =>
             {
-                string dir = Path.Combine(root, "f" + f.ToString("D4"));
+                string dir = Folder(f);
                 Directory.CreateDirectory(dir);
-                for (int i = 0; i < each; i++) File.WriteAllBytes(Path.Combine(dir, "IMG_" + i.ToString("D6") + ".JPG"), data);
+                for (int i = 0; i < each; i++) File.WriteAllBytes(Path.Combine(dir, Original(i)), Data(f, i));
             });
+
+            // Outside the stopwatch, check every name and payload. Counts alone miss two files trading places.
+            void CheckFiles(RenamePlan renamedPlan = null)
+            {
+                var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (renamedPlan != null)
+                {
+                    var source = renamedPlan.List;
+                    for (int i = 0; i < source.Count; i++)
+                    {
+                        var folder = source.Folders[source.Folder[i]];
+                        expected.Add(folder.PathOf(source.Name[i]), folder.PathOf(renamedPlan.NewName[i]));
+                    }
+                }
+                var actual = new HashSet<string>(Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories), StringComparer.Ordinal);
+                for (int f = 0; f < folders; f++)
+                {
+                    string dir = Folder(f);
+                    if (!actual.Remove(dir)) throw new IOException("Missing benchmark folder: " + dir);
+                    for (int i = 0; i < each; i++)
+                    {
+                        string path = Path.Combine(dir, Original(i));
+                        if (renamedPlan != null) path = expected[path];
+                        if (!actual.Remove(path) || !File.ReadAllBytes(path).SequenceEqual(Data(f, i)))
+                            throw new IOException("Missing or incorrect benchmark file: " + path);
+                    }
+                }
+                if (actual.Count != 0) throw new IOException("Unexpected benchmark item: " + actual.First());
+            }
             var progress = new OrganizeRun.Progress();
             var sw = new Stopwatch();
             double Lap()
@@ -56,10 +91,12 @@ namespace Spacetide.Cli
             sw.Restart();
             string log = RenameRun.Apply(plan, "bench now", progress, CancellationToken.None);
             double nRun = Lap();
+            CheckFiles(plan);
             int renamed = plan.State.Count(s => s == FileState.Renamed);
             sw.Restart();
             int back = OrganizeRun.Undo(log, progress, CancellationToken.None, out _);
             double nUndo = Lap();
+            CheckFiles();
             // the same once more the plain way (MoveFileEx by whole paths): what a file system that cannot rename through a folder gets
             RenameRun.PlainOnlyForTests = true;
             double pRun, pUndo;
@@ -70,10 +107,12 @@ namespace Spacetide.Cli
                 sw.Restart();
                 string plainLog = RenameRun.Apply(again, "bench plain", progress, CancellationToken.None);
                 pRun = Lap();
+                CheckFiles(again);
                 plainRenamed = again.State.Count(s => s == FileState.Renamed);
                 sw.Restart();
                 plainBack = OrganizeRun.Undo(plainLog, progress, CancellationToken.None, out _);
                 pUndo = Lap();
+                CheckFiles();
             }
             finally { RenameRun.PlainOnlyForTests = false; }
             sb.AppendLine();
@@ -85,9 +124,6 @@ namespace Spacetide.Cli
             sb.AppendLine($"  the plain way: renaming    {Per(pRun)}   {plainRenamed:N0} renamed");
             sb.AppendLine($"  the plain way: undoing     {Per(pUndo)}   {plainBack:N0} back");
             ok &= ready == files && renamed == files && back == files && plainRenamed == files && plainBack == files;
-            // the files are as they were made
-            var names = Directory.GetFiles(Path.Combine(root, "f0000")).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-            ok &= names.Length == each && names[0] == "IMG_000000.JPG";
             try { Directory.Delete(root, true); } catch { }
 
             // ---- what the files say of themselves (photos with EXIF): read once, the first time a rule asks for it.

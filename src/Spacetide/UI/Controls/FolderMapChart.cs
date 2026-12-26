@@ -31,8 +31,6 @@ namespace Spacetide.UI.Controls
         }
 
         readonly Layer[] _layers = new Layer[LevelCount];
-        readonly Brush[] _levelInk = new Brush[LevelCount];
-        internal static Brush LabelInk(uint color) => Theme.Contrast(color, 0xFFFFFFFF) >= 4.58 ? Brushes.White : Brushes.Black;
         long _capacity;
         internal int LevelsOverride;
         internal bool? FreeSpaceOverride;
@@ -41,7 +39,6 @@ namespace Spacetide.UI.Controls
 
         protected override void Layout(Size size, long now)
         {
-            for (int level = 0; level < LevelCount; level++) _levelInk[level] = LabelInk((Palette ?? Blues)[level]);
             var area = new Rect(size);
             long bytes = Tree.MetricOf(Root);
             _capacity = 0;
@@ -74,7 +71,7 @@ namespace Spacetide.UI.Controls
                               : new Rect(area.X, area.Y, area.Width, Math.Max(0, edge - area.Y));
             if (tile.Width < Px || tile.Height < Px) return;
             uint color = ClassicSpace ? (kind == FreeSpace ? ChartAppearance.ClassicFree : ChartAppearance.ClassicOther)
-                                      : (kind == FreeSpace ? 0xFFAC13B7 : 0xFF4F5464);
+                                      : (kind == FreeSpace ? Theme.TrackArgb : 0xFF4F5464);
             Cells.Add(new Cell { Node = kind, Parent = -1, Bytes = bytes, Box = tile, Color = color });
         }
 
@@ -129,11 +126,11 @@ namespace Spacetide.UI.Controls
             switch (cell.Node)
             {
                 case UpNode: return NameOf(Root);
-                case DirectFiles: return cell.Count == 1 ? "[1 file]" : $"[{cell.Count:N0} files]";
-                case SmallFolders: return cell.Count == 1 ? "1 smaller folder" : $"{cell.Count:N0} smaller folders";
-                case FolderAllocation: return "Folder overhead";
-                case FreeSpace: return "Free space";
-                case Unaccounted: return "Unaccounted space";
+                case DirectFiles: return cell.Count == 1 ? Words.Get("[1 file]") : string.Format(Words.Get("[{0} files]"), cell.Count.ToString("N0"));
+                case SmallFolders: return cell.Count == 1 ? Words.Get("1 smaller folder") : string.Format(Words.Get("{0} smaller folders"), cell.Count.ToString("N0"));
+                case FolderAllocation: return Words.Get("Folder overhead");
+                case FreeSpace: return Words.Get("Free space");
+                case Unaccounted: return Words.Get("Unaccounted space");
                 default: return NameOf(cell.Node);
             }
         }
@@ -145,7 +142,7 @@ namespace Spacetide.UI.Controls
         }
 
         protected override string HoverText(Cell cell) => Caption(cell) + "   " + Format.Bytes(cell.Bytes) +
-            " (" + Share(cell).ToString("0.0%") + (cell.Parent < 0 ? " of drive)" : " of parent)");
+            " (" + string.Format(Words.Get(cell.Parent < 0 ? "{0} of drive" : "{0} of parent"), Format.Percent(Share(cell), 1)) + ")";
 
         protected override int BrowsableNode(Cell cell) => cell.Node < UpNode ? cell.Parent : base.BrowsableNode(cell);
 
@@ -156,7 +153,7 @@ namespace Spacetide.UI.Controls
             {
                 var box = cell.Box;
                 if (box.Width < 37 || box.Height < TitleHeight) continue;
-                Brush ink = cell.Parent < 0 && cell.Node != UpNode ? LabelInk(cell.Color) : _levelInk[cell.Depth];
+                Brush ink = Theme.LettersOn(cell.Color);
                 double x = box.X + 4;
                 if (box.Width >= 59 && cell.Parent >= 0)
                 {
@@ -165,8 +162,8 @@ namespace Spacetide.UI.Controls
                         x, box.Y + 3, 13, file ? ink : Visuals.FolderBrush);
                     x += 17;
                 }
-                string caption = Caption(cell) + "  (" + Share(cell).ToString("0.0%") + ")";
-                dc.DrawText(Line(caption, 11.5, ink,
+                string caption = Caption(cell) + "  (" + Format.Percent(Share(cell), 1) + ")";
+                dc.Write(Line(caption, 12, ink,
                     box.Right - x - 2, cell.Depth == 0), new Point(x, box.Y + 1));
             }
         }

@@ -1,197 +1,215 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Spacetide.Core;
 using Spacetide.Core.Programs;
+using Spacetide.Core.Scanning;
+using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    public sealed class AppRow : INotifyPropertyChanged
+    /// <summary>
+    /// The installed apps and games by what they take on the drives, a map of where that is, the details of the chosen one and
+    /// its uninstaller.
+    /// </summary>
+    public partial class AppsView : UserControl, IActivatable, IDetachable, IThemeAware, IPageBar, IPageMenu, IRefreshable
+#if TESTS
+        , IRenderPrep
+#endif
     {
-        public InstalledApp App { get; set; }
-        public string Name => App.Name;
-        public string Publisher => App.Publisher.Length > 0 ? App.Publisher + (App.IsStore ? " (Microsoft Store)" : "") : App.Source;
-        public string Version => App.Version;
-        public string Installed => App.InstallDate?.ToString("yyyy-MM-dd") ?? "";
-        public string Folder => App.Folder.Length > 0 ? App.Folder : App.OwnFolder;
-        public bool HasFolder => App.Node >= 0 || App.DiskFolder.Length > 0;
-        public string FolderTip => App.Node >= 0 ? "Show this app's folder in Explore"
-            : App.DiskFolder.Length > 0 ? "Open this app’s folder in File Explorer"
-            : "Windows has no install location for this app.";
-        public bool CanUninstall => App.CanUninstall;
-        public string UninstallTip => !App.CanUninstall ? App.WhyNotUninstall : App.UninstallInLauncher ? App.HowUninstalled : null;
-        public long Bytes { get; set; }
-        long _combinedBytes = -1;
-        public bool Measured { get; set; }
-        public string SizeText => Measured && App.SharesFolder ? "Shared" : Measured || Bytes > 0 ? Format.Bytes(Bytes) : "-";
-        // Measured sizes are the normal case and need no label; only the exceptions say what they are.
-        public string SizeNote => Measured && App.EditionFolder.Length > 0 ? Words.Get("edition only") :
-            Bytes <= 0 || (Measured && App.MatchedBy != "folder name") ? "" : Measured ? Words.Get("by name") : "estimate";
-        public Visibility NoteVisibility => SizeNote.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public string SizeTip => Measured && App.SharesFolder ? Format.Bytes(_combinedBytes) + " in a folder used by multiple apps. Counted once in the total."
-            : Measured && App.EditionFolder.Length > 0 ? "Files in this edition's folder. Other game data is stored outside it." +
-                (_combinedBytes >= 0 ? " The whole installation uses " + Format.Bytes(_combinedBytes) + "." : "")
-            : !Measured && Bytes <= 0 ? Words.Get("No size is known for this app.")
-            : !Measured ? Words.Get("Size reported by the installer. Scan the drive to measure it.")
-            : App.MatchedBy == "folder name" ? Words.Get("Estimated from a folder with a matching name.")
-            : Words.Get("Space used by the app's folder in this scan.");
-        public Brush SizeBrush => Measured ? Theme.Live("Text") : Theme.Live("Text2");
-        public double Proportion { get; set; }
-        public Brush BarBrush => Measured ? ShareBars.Fill(0) : Theme.Live("Muted");
-
-        internal static List<AppRow> Measure(InstalledApps apps, FileTree tree, out long total)
-        {
-            var rows = new List<AppRow>(apps.All.Count);
-            var folders = new HashSet<int>();
-            foreach (var app in apps.All)
-            {
-                var row = new AppRow { App = app, Bytes = app.EstimatedBytes };
-                rows.Add(row);
-                int node = app.Node;
-                if (tree == null || node < 0 || node >= tree.Count || !tree.IsAlive(node)) continue;
-                row.Measured = true;
-                row.Bytes = app.SharesFolder ? 0 : tree.Alloc[node];
-                node = app.InstallationNode(tree);
-                if (node != app.Node || app.SharesFolder) row._combinedBytes = tree.Alloc[node];
-                folders.Add(node);
-            }
-            bool CountedByParent(int node)
-            {
-                while (node != tree.Root)
-                {
-                    node = tree.Parent[node];
-                    if (folders.Contains(node)) return true;
-                }
-                return false;
-            }
-            total = 0;
-            foreach (int node in folders)
-                if (!CountedByParent(node)) total += tree.Alloc[node];
-            return rows;
-        }
-
-        ImageSource _icon;
-        public ImageSource Icon
-        {
-            get => _icon;
-            set
-            {
-                _icon = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon)));
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AvatarVisibility)));
-            }
-        }
-
-        // Many apps register no icon.  Instead of a grey placeholder they get their initial on a colour that is always
-        // the same for the same name, so the list still reads as a list of different things.
-        public string Initial
-        {
-            get
-            {
-                foreach (char c in App.Name)
-                    if (char.IsLetterOrDigit(c)) return char.ToUpperInvariant(c).ToString();
-                return "?";
-            }
-        }
-        public Visibility AvatarVisibility => _icon == null ? Visibility.Visible : Visibility.Collapsed;
-        public Brush AvatarBrush
-        {
-            get
-            {
-                int h = 17;
-                foreach (char c in App.Name) h = unchecked(h * 31 + c);
-                var b = new SolidColorBrush(Visuals.FromArgb(Visuals.Shade(Visuals.PaletteColor(Math.Abs(h % 997)), -0.28)));
-                b.Freeze();
-                return b;
-            }
-        }
-        public event PropertyChangedEventHandler PropertyChanged;
-
-        /// <summary>The initial's tile takes the palette of the new theme.</summary>
-        public void Recolor() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AvatarBrush)));
-
-        /// <summary>The share bars took other colours (Settings).</summary>
-        public void Rebar() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(BarBrush)));
-    }
-
-    public partial class AppsView : UserControl, IActivatable, IDetachable, IThemeAware
-    {
-        Action _unwatch;
-
-        /// <summary>Stops listening to the scan (the page is being replaced).</summary>
-        public void ThemeChanged()
-        {
-            foreach (var r in _all) r.Recolor();
-        }
-
-        public void Detach()
-        {
-            _measure?.Cancel();
-            _unwatch?.Invoke();
-            _columns?.Detach();
-        }
+        const string Hidden = "apps.hidden";   // what View leaves out, kept beside the widths of the columns
+        static readonly long Untouched = TimeSpan.FromDays(182).Ticks;
 
         readonly MainWindow _main;
-        List<AppRow> _all = new List<AppRow>();
+        internal readonly LocationFilter Locations = new LocationFilter();
+        internal readonly SearchBox Search = new SearchBox
+        {
+            Tag = Words.Get("Filter by name or publisher"),
+            ToolTip = null,
+            Answers = NameSearch.RowFacts.Size | NameSearch.RowFacts.Date | NameSearch.RowFacts.Path
+        };
+        readonly Figure _games = new Figure(Words.Get("Games")), _programs = new Figure(Words.Get("Apps")), _untouched = new Figure(Words.Get("Unchanged 6+ months"));
         readonly HeaderSort _sort;
-        int _version = -1, _format;
-        string _bars = ShareBars.Key;
-        string _inventorySummary = "";
+        readonly GridColumns _columns;
+        readonly Action _unwatch;
+        PageBar _bar;
+
+        List<AppRow> _all = new List<AppRow>();
+        long _measured;   // what the measured ones take
+        AppRow _chosen;
+        InstalledApps _apps, _inventory;
         FileTree _tree, _measuredTree;
+        int _version = -1;
+        (int, FileDateStyle) _format;
+        string _bars = ShareBars.Key;
+        bool _behind = ShareBars.BehindRows, _details = true, _syncing;
+        CancellationTokenSource _measure;
+
 #if TESTS
         internal FileTree MeasuredSourceForTest => _measuredTree;
 #endif
-        CancellationTokenSource _measure;
-        InstalledApps _apps;
-        readonly GridColumns _columns;
 
         public AppsView(MainWindow main)
         {
             _main = main;
             InitializeComponent();
-            PathCopy.Attach<AppRow>(List, row => row.App.Node >= 0 ? _tree?.GetPath(row.App.Node) : row.App.DiskFolder);
-            _columns = new GridColumns(List, "apps")
-                .Add(AppColumn, "app", min: 190)
-                .Add(BarColumn, "bar")
-                .Add(SizeColumn, "size", min: 78, max: 120, texts: () => _all.Select(r => r.SizeText), semiBold: true)
-                .Add(VersionColumn, "version", min: 70, max: 150, texts: () => _all.Select(r => r.Version))
-                .Add(InstalledColumn, "installed", min: 80, max: 120, texts: () => _all.Select(r => r.Installed))
-                .Add(LocationColumn, "location", min: 140, max: 380, texts: () => _all.Select(r => r.Folder))
-                .Add(ActionsColumn, "actions");
+            RowOnChart.Follow(List, row => row is AppRow { InScan: true } app ? app.App.Node : -1, Map.Point);
+            Top.Box = Search;
+            Figures.Children.Add(_games);
+            Figures.Children.Add(_programs);
+            Figures.Children.Add(_untouched);
+            var hidden = ColumnFit.Load(Hidden);
+            AppRow.Icons = !hidden.ContainsKey("icons");
+            _details = !hidden.ContainsKey("details");
+
             _sort = new HeaderSort(List, (key, descending) => ApplyFilter())
                 .Column(AppColumn, "app", descendingFirst: false)
                 .Column(BarColumn, "share", descendingFirst: true)
                 .Column(SizeColumn, "size", descendingFirst: true)
+                .Column(PublisherColumn, "publisher", descendingFirst: false)
                 .Column(VersionColumn, "version", descendingFirst: true)
                 .Column(InstalledColumn, "installed", descendingFirst: true)
+                .Column(ChangedColumn, "changed", descendingFirst: true)
                 .Column(LocationColumn, "location", descendingFirst: false);
             _sort.Set("size", true);
-            _unwatch = AppState.I.Watch(onTree: () => { if (IsVisible) Rebuild(); }, onData: () => { if (IsVisible) Rebuild(); }, onApps: () => { if (IsVisible) Rebuild(); });
+            _columns = new GridColumns(List, "apps")
+                .Add(AppColumn, "app", min: 190)
+                .Add(BarColumn, "bar", min: 62)
+                .Add(SizeColumn, "size", min: 78, max: 120, texts: () => _all.Select(r => r.SizeText), semiBold: true)
+                .Add(PublisherColumn, "publisher", min: 90, max: 160, texts: () => _all.Select(r => r.Publisher))
+                .Add(VersionColumn, "version", min: 62, max: 150, texts: () => _all.Select(r => r.Version))
+                .Add(InstalledColumn, "installed", min: 80, max: 130, texts: () => _all.Select(r => r.Installed))
+                .Add(ChangedColumn, "changed", min: 90, max: 170, texts: () => _all.Select(r => r.Changed))
+                .Add(ActionsColumn, "actions", min: 80, max: 186, texts: () => new[] { Words.Get("Uninstall…") }, pad: GridColumns.ButtonPad)
+                .Add(LocationColumn, "location", min: 120)
+                .Fill(AppColumn, LocationColumn, BarColumn).GiveWay(PublisherColumn, InstalledColumn, ChangedColumn).LeaveEmpty(ChangedColumn).BarsTo(SizeColumn)
+                .Choose(_sort, SizeColumn, column => column != VersionColumn && column != LocationColumn && (column != BarColumn || !ShareBars.BehindRows));
+            ButtonMenu.Under(ColumnsButton, _columns.Menu);
+
+            Search.FilterChanged += Filter_Changed;
+            Search.LeadsTo(List);
+            Locations.Changed += Filter_Changed;
+            Panes.SideUseful = false;   // until the list was read
+            PathCopy.Keys(List, () => List.SelectedItems.Cast<AppRow>().Select(row => row.Folder));
+            Panes.SideChanged += PanesChanged;
+            Map.Closed += () => Panes.SideOpen = false;
+            Map.Picked += node => Choose(RowAt(node));
+            Map.MenuOf = node =>
+            {
+                if (!(RowAt(node) is AppRow row)) return null;
+                Choose(row);
+                return RowMenu(row);
+            };
+            Left.Closed += () => { Left.Forget(); ShowChosen(); };
+            Left.Changed += ShowStrip;
+            ShowStrip();
+            Facts.SizeChanged += (s, e) => { if (e.WidthChanged) LayFacts(); };
+            _unwatch = AppState.I.Watch(onTree: OtherData, onData: OtherData, onApps: OtherData);
+        }
+
+        void OtherData()
+        {
+            if (!IsVisible) return;
+            Rebuild();
+            Left.LookAgain(read: false);
+        }
+
+        /// <summary>Stops listening to the scan (the page is being replaced).</summary>
+        public void Detach()
+        {
+            _measure?.Cancel();
+            Left.Forget();
+            _unwatch();
+            _columns.Detach();
+        }
+
+        public void ThemeChanged()
+        {
+            foreach (var r in _all) r.Redraw();
         }
 
         public void Activated()
         {
-            string bars = ShareBars.Key;
-            if (bars != _bars)
+#if TESTS
+            if (CleanupView.NothingRunningForScreenshots) Cli.DemoApps.Show();   // the made-up drive never shows the apps of this PC
+#endif
+            if (ShareBars.Key != _bars || ShareBars.BehindRows != _behind)
             {
-                _bars = bars;
-                foreach (var r in _all) r.Rebar();
+                (_bars, _behind) = (ShareBars.Key, ShareBars.BehindRows);
+                _columns.ApplyChoice();
+                foreach (var r in _all) r.Redraw();
             }
             _measuredTree = IgnoredPaths.Current.Apply(_measuredTree);
             var t = _measuredTree ?? AppState.I.Tree;
-            if (_format != Format.SizeFormatKey || _apps != AppState.I.Apps || t != _tree || (t != null && t.Version != _version)) Rebuild();
+            if (_format != Settings.Current.Written || _apps != AppState.I.Apps || t != _tree || (t != null && t.Version != _version)) Rebuild();
+            Left.LookAgain(read: true);
         }
+
+        // ---- the row under the title, and its menus
+
+        public PageBar Bar => _bar ??= new PageBar { Start = PlaceBar(), Top = Top };
+
+        void MeasureLocations_Click(object sender, RoutedEventArgs e) => MeasureSizes();
+
+        FrameworkElement PlaceBar()
+        {
+            var says = V.Text(Words.Get("Apps on"), brush: V.Res("Text2"));
+            says.VerticalAlignment = VerticalAlignment.Center;
+            says.Margin = V.Space(left: 4, right: 8, bottom: 1);   // (on the line of the words on the button)
+            OneLine.SetDrop(says, 1);
+            return new OneLine { VerticalAlignment = VerticalAlignment.Center, Children = { says, Locations } };
+        }
+
+        public void FillMenu(PageMenu menu)
+        {
+            menu.Add(Words.Get("Details"), () =>
+            {
+                bool shown = _details && Panes.SideShown;
+                _details = !shown;
+                if (_details) Panes.SideOpen = true;
+                RememberLook();
+                ShowChosen();
+            }, on: _details && Panes.SideOpen);
+            Panes.Offer(menu, Words.Get("Large numbers and a map beside the list"));
+            menu.Add(Words.Get("App icons"), () => ShowIcons(!AppRow.Icons), on: AppRow.Icons, tip: Words.Get("Without them each app has its initial in the color of its kind: games green, apps blue"));
+            menu.Line();
+            menu.Add(Words.Get("Read the list again"), Refresh, "IcRefresh", keys: "F5");
+            menu.Add(Words.Get("Windows app settings"), InstalledApps.OpenAppsSettings, "IcOpenExternal", tip: Words.Get("Open the list of installed apps in Windows Settings"));
+        }
+
+#if TESTS
+        internal GridColumns ColumnsForTest => _columns;
+#endif
+
+        void RememberLook()
+        {
+            var hidden = new Dictionary<string, double>();
+            if (!AppRow.Icons) hidden["icons"] = 100;
+            if (!_details) hidden["details"] = 101;
+            ColumnFit.Save(Hidden, hidden);
+        }
+
+        void ShowIcons(bool on)
+        {
+            AppRow.Icons = on;
+            RememberLook();
+            foreach (var row in _all) row.Redraw();
+            if (on) LoadIcons(_all);
+        }
+
+        void OpenSettings_Click(object sender, RoutedEventArgs e) => InstalledApps.OpenAppsSettings();
+
+        public bool CanRefresh => true;
+        public string RefreshTip => Words.Get("Read the list again") + " (F5)";
+        public void Refresh() => AppState.I.LoadAppsAsync();
+
+        // ---- what is installed
 
         async void Rebuild()
         {
@@ -199,49 +217,91 @@ namespace Spacetide.UI.Views
             var t = _measuredTree ?? AppState.I.Tree;
             _tree = t;
             _version = t?.Version ?? -1;
-            _format = Format.SizeFormatKey;
+            _format = Settings.Current.Written;
             _apps = AppState.I.Apps;
             if (_apps.All.Count == 0)
             {
                 _all.Clear();
-                List.ItemsSource = null;
                 var reading = AppState.I.AppsLoading;
                 if (reading != null && !reading.IsCompleted)
                 {
                     using var loading = Loading.Begin(this, Words.Get("Reading installed apps and games"));
-                    Subtitle.Text = Words.Get("Reading the list of apps and games...");
+                    Total(0, 0, Words.Get("Reading the list of apps and games…"), known: false);
                     await reading;
                     if (_apps.All.Count > 0 || reading != AppState.I.AppsLoading) return;
                 }
-                Subtitle.Text = Words.Get("No installed apps found.");
+                Total(0, 0, Words.Get("No installed apps found."));
                 return;
             }
-            var inventory = t == AppState.I.Tree ? _apps : _apps.ForMeasurement(t);
-            _all = AppRow.Measure(inventory, t, out long measured);
+            _inventory = t == AppState.I.Tree ? _apps : _apps.ForMeasurement(t);
+            _all = AppRow.Measure(_inventory, t, out long measured, out long games);
             if (IgnoredPaths.Current.Active) _all.RemoveAll(r => IgnoredPaths.Current.Hides(r.App.DiskFolder));
-            int matched = _all.Count(r => r.Measured);
-            int games = _all.Count(r => r.App.IsGame);
-            string counted = games > 0 ? $"{_all.Count - games:N0} apps and {games:N0} games" : $"{_all.Count:N0} apps";
-            _inventorySummary = t == null || matched == 0
-                ? counted + " on this Windows installation. Scan the drive to measure sizes on disk."
-                : counted + $". Measured {Format.Bytes(measured)} across {matched:N0} on {t.RootPath}";
             // bars compare every app with the largest one
-            long largest = _all.Count == 0 ? 1 : Math.Max(1, _all.Max(r => r.Bytes));
-            foreach (var r in _all) r.Proportion = r.Bytes / (double)largest;
-            ApplyFilter();
-            _columns.ContentChanged();
+            long most = _all.Count == 0 ? 0 : _all.Max(r => r.Bytes);
+            foreach (var r in _all) r.Most = most;
+            Total(measured, games, null);
             LoadIcons(_all);
         }
 
-        bool _syncing;
+        /// <summary>The numbers of the page, its list and its map.</summary>
+        /// <param name="empty">Why nothing is listed.</param>
+        /// <param name="known">The list was read: until then there is nothing to count.</param>
+        void Total(long measured, long games, string empty, bool known = true)
+        {
+            int counted = _all.Count(r => r.Measured), gameCount = _all.Count(r => r.App.IsGame), programCount = _all.Count - gameCount;
+            string programs = known ? ToolList.Count(programCount, "app", "apps") : "", played = known ? ToolList.Count(gameCount, "game", "games") : "";
+            Found.Text = known ? programs : Words.Get("Apps and games");
+            _measured = measured;
+
+            // Until something was measured, what the installers reported.
+            string Size(long bytes, bool game)
+            {
+                if (counted > 0) return Format.Bytes(bytes);
+                long said = _all.Where(r => r.App.IsGame == game).Sum(r => r.Bytes);
+                return said > 0 ? "~" + Format.Bytes(said) : Format.Unknown;
+            }
+            // A total that some are missing from says how many it is of.
+            string Of(bool game, int all, string count)
+            {
+                int some = _all.Count(r => r.App.IsGame == game && (counted > 0 ? r.Measured : r.Bytes > 0));
+                return some == all || counted == 0 && some == 0 ? count : string.Format(Words.Get(counted > 0 ? "{0} of {1} measured" : "{0} of {1} sizes known"), some.ToString("N0"), counted > 0 ? count : all.ToString("N0"));
+            }
+            var (green, blue) = (Theme.Live("ItemInk" + FileCategory.Data), Theme.Live("ItemInk" + FileCategory.Apps));
+            _games.Show(Size(games, true), Of(true, gameCount, played));
+            if (measured > 0) _games.Picture.Parts(new double[] { games, measured - games }, new[] { green, blue });
+            else _games.Picture.Clear();
+            _programs.Show(Size(measured - games, false), Of(false, programCount, programs));
+            _programs.Picture.Bars(_all.Where(r => r.Measured && !r.App.IsGame).Select(r => (double)r.Bytes).OrderByDescending(bytes => bytes).Take(12).ToArray(), color: blue);
+            long since = DateTime.Now.ToFileTimeUtc() - Untouched;
+            var still = _all.Where(r => r.Modified > 0 && r.Modified < since).ToList();
+            long idle = still.Sum(r => r.Bytes);
+            _untouched.Show(counted == 0 ? Format.Unknown : Format.Bytes(idle), counted == 0 ? Words.Get("not measured yet") : ToolList.Count(still.Count, "app or game", "apps and games"));
+            _untouched.Picture.Bars(still.Select(r => (double)r.Bytes).OrderByDescending(bytes => bytes).Take(12).ToArray(), color: Theme.Live("Muted"));
+
+            bool map = _tree != null && counted > 0;
+            Map.Visibility = map ? Visibility.Visible : Visibility.Collapsed;
+            NoMap.Visibility = map || _all.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Panes.SideUseful = known && _all.Count > 0;
+            if (map) Map.Show(_tree, _tree.Root);
+            MeasureLocations.ToolTip = Words.Get(Locations.Paths.Length == 0 ? "Read the drives your apps are on to measure them on disk." : "Scan the selected locations to measure installed apps on disk.");
+            Empty.Say(empty);
+            ApplyFilter();
+            ShowStrip();
+            _columns.ContentChanged();
+        }
+
+        // ---- the list
 
         void SortHeader_Loaded(object sender, RoutedEventArgs e)
         {
             var header = (GridViewColumnHeader)sender;
-            if (header.Role != GridViewColumnHeaderRole.Normal || header.Column == null || header.Column == ActionsColumn) return;
-            // WPF creates these headers from right to left.
-            header.TabIndex = ((GridView)List.View).Columns.IndexOf(header.Column);
-            header.Focusable = true;
+            if (header.Role != GridViewColumnHeaderRole.Normal || header.Column == null) return;
+            header.Focusable = header.Column != ActionsColumn;
+            // WPF creates these headers from right to left, and again when other columns are chosen.
+            var columns = ((GridView)List.View).Columns;
+            var row = VisualTreeHelper.GetParent(header);
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(row); i++)
+                if (VisualTreeHelper.GetChild(row, i) is GridViewColumnHeader { Column: not null } other) other.TabIndex = columns.IndexOf(other.Column);
         }
 
         void SortHeader_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -253,66 +313,59 @@ namespace Spacetide.UI.Views
 
         void Filter_Changed(object sender, EventArgs e) => ApplyFilter();
 
-        void Locations_Changed(object sender, EventArgs e)
-        {
-            MeasureLocations.Visibility = Locations.Paths.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ApplyFilter();
-        }
-
-        async void MeasureLocations_Click(object sender, RoutedEventArgs e)
-        {
-            string source = Locations.Target;
-            if (source == null || _measure != null) return;
-            using var stop = _measure = new CancellationTokenSource();
-            using var button = new Controls.RunningButton(MeasureLocations, stop, Words.Get("Stop"));
-            using var loading = Loading.Begin(this, Words.Get("Measuring installed apps"));
-            using var turn = _main.ScheduleWork("apps", Words.Get("Measure install locations"), stop.Token);
-            Locations.IsEnabled = false;
-            try
-            {
-                if (!await turn.Ready) return;
-                var tree = await ToolFileSource.Read(source, stop.Token);
-                if (!stop.IsCancellationRequested) { _measuredTree = tree; Rebuild(); }
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex) { _main.Toast("Could not measure install locations. " + ex.Message); }
-            finally { _measure = null; Locations.IsEnabled = MeasureLocations.IsEnabled = true; }
-        }
-
         void ApplyFilter()
         {
             if (_sort == null || _syncing) return;
             string q = Search.Text.Trim();
-            string kind = KindApps.IsChecked == true ? "Apps" : KindGames.IsChecked == true ? "Games"
-                : KindStore.IsChecked == true ? "Apps from the Microsoft Store" : null;
             var paths = Locations.Paths;
-            ActiveFilters.Show(ClearFilters,
-                (kind, () => KindAll.IsChecked = true, null),
-                (paths.Length == 0 ? null : paths.Length == 1 ? "Location: " + paths[0] : $"{paths.Length} locations",
-                    () => Locations.SetTarget(null), string.Join(", ", paths)),
-                (q.Length == 0 ? null : "Search: " + q, () => Search.Text = "", null));
-            IEnumerable<AppRow> rows = _all;
-            if (Locations.Paths.Length > 0) rows = rows.Where(r => Locations.Paths.Any(p =>
+            // The tab is a section of the list, which its own head counts; what is typed or picked in a menu filters that.
+            bool onlyGames = KindGames.IsChecked == true;
+            var section = onlyGames ? _all.FindAll(r => r.App.IsGame) : KindAll.IsChecked == true ? _all
+                : _all.FindAll(r => !r.App.IsGame && r.App.IsStore == (KindStore.IsChecked == true));
+            if (_all.Count > 0)
+            {
+                int games = section.Count(r => r.App.IsGame), programs = section.Count - games;
+                string played = ToolList.Count(games, "game", "games"), others = ToolList.Count(programs, "app", "apps");
+                Found.Text = games == 0 && !onlyGames ? others : programs == 0 ? played : string.Format(Words.Get("{0} and {1}"), others, played);
+            }
+            IEnumerable<AppRow> rows = section;
+            if (paths.Length > 0) rows = rows.Where(r => paths.Any(p =>
                 (!string.IsNullOrEmpty(r.Folder) && ScanSet.Contains(p, r.Folder)) ||
                 (!string.IsNullOrEmpty(r.App.DiskFolder) && ScanSet.Contains(p, r.App.DiskFolder))));
-            if (KindApps.IsChecked == true) rows = rows.Where(r => !r.App.IsGame && !r.App.IsStore);
-            else if (KindGames.IsChecked == true) rows = rows.Where(r => r.App.IsGame);
-            else if (KindStore.IsChecked == true) rows = rows.Where(r => r.App.IsStore && !r.App.IsGame);
-            var filter = Search.ReadFilter();
-            if (q.Length > 0) rows = rows.Where(r => filter.Matches(r.Name) || filter.Matches(r.App.Publisher));
+            var filter = Search.ReadQuery();
+            if (q.Length > 0) rows = rows.Where(r => NameSearch.Matches(new NameSearch.Row
+                { Name = r.Name, Text = r.Name + "\n" + r.App.Publisher, Folder = r.Folder, Size = r.Bytes, Modified = r.Modified }, filter));
             bool d = _sort.Descending;
-            switch (_sort.Key)
+            IOrderedEnumerable<AppRow> Texts(Func<AppRow, string> text) => d ? rows.OrderByDescending(text, StringComparer.CurrentCultureIgnoreCase) : rows.OrderBy(text, StringComparer.CurrentCultureIgnoreCase);
+            // (without a day last, whichever way)
+            IOrderedEnumerable<AppRow> Days(Func<AppRow, long> day) => d ? rows.OrderByDescending(day) : rows.OrderBy(r => day(r) is long at && at > 0 ? at : long.MaxValue);
+            var sorted = _sort.Key switch
             {
-                case "app": rows = d ? rows.OrderByDescending(r => r.Name, StringComparer.CurrentCultureIgnoreCase) : rows.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase); break;
-                case "version": rows = d ? rows.OrderByDescending(r => VersionKey(r.Version)) : rows.OrderBy(r => VersionKey(r.Version)); break;
-                case "installed": rows = d ? rows.OrderByDescending(r => r.App.InstallDate ?? DateTime.MinValue) : rows.OrderBy(r => r.App.InstallDate ?? DateTime.MaxValue); break;
-                case "location": rows = d ? rows.OrderByDescending(r => r.Folder, StringComparer.CurrentCultureIgnoreCase) : rows.OrderBy(r => r.Folder, StringComparer.CurrentCultureIgnoreCase); break;
-                default: rows = d ? rows.OrderByDescending(r => r.Bytes) : rows.OrderBy(r => r.Bytes); break;
-            }
-            var visible = rows.ToList();
+                "app" => Texts(r => r.Name),
+                "publisher" => Texts(r => r.Publisher),
+                "version" => d ? rows.OrderByDescending(r => VersionKey(r.Version)) : rows.OrderBy(r => VersionKey(r.Version)),
+                "installed" => Days(r => r.App.InstallDate?.Ticks ?? 0),
+                "changed" => Days(r => r.Modified),
+                "location" => Texts(r => r.Folder),
+                _ => d ? rows.OrderByDescending(r => r.Bytes) : rows.OrderBy(r => r.Bytes),
+            };
+            var visible = sorted.ToList();
             if (filter.Problem != null) visible.Clear();
+            string chosen = _chosen?.App.Key;
+            _syncing = true;
             List.ItemsSource = visible;
-            Subtitle.Text = filter.Problem ?? (Locations.Paths.Length == 0 ? _inventorySummary : $"{visible.Count:N0} matching installations");
+            _syncing = false;
+            List.SelectedItem = visible.FirstOrDefault(r => r.App.Key == chosen);
+            if (List.SelectedItem == null && _chosen != null) Take(null);
+
+            if (_all.Count > 0 && section.Count == 0) Empty.Say(Words.Get(onlyGames ? "No installed games found." : "No installed apps found."));
+            else if (_all.Count > 0) Empty.Show(visible.Count == 0, filter.Problem);
+            ActiveFilters.Say(visible.Count, section.Count, Search.PatternNotice);
+            ActiveFilters.Show(ClearFilters,
+                (paths.Length == 0 ? null : paths.Length == 1 ? string.Format(Words.Get("Location: {0}"), paths[0]) : string.Format(Words.Get("{0} locations"), paths.Length),
+                    () => Locations.SetTarget(null), string.Join(", ", paths)),
+                (q.Length == 0 ? null : ActiveFilterBar.Typed(q), () => Search.Text = "", null));
+            if (Map.Visibility == Visibility.Visible) Map.Light(visible.Where(r => r.InScan).Select(r => r.App.Node));
         }
 
         void ClearFilters()
@@ -320,7 +373,6 @@ namespace Spacetide.UI.Views
             _syncing = true;
             try
             {
-                KindAll.IsChecked = true;
                 Locations.SetTarget(null);
                 Search.Text = "";
             }
@@ -338,104 +390,38 @@ namespace Spacetide.UI.Views
             return sb.ToString();
         }
 
-        // ------------------------------------------------------------------ icons
+        // ---- measuring
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+        /// <summary>The drives the apps are on.</summary>
+        string AppDrives() => ScanSet.Canonical(_all.Where(r => r.App.DiskFolder.Length > 0).Select(r => Path.GetPathRoot(r.App.DiskFolder)).Distinct(StringComparer.OrdinalIgnoreCase));
 
-        [DllImport("user32.dll")]
-        static extern bool DestroyIcon(IntPtr h);
+        void MeasureHere_Click(object sender, RoutedEventArgs e) => MeasureSizes();
 
-        static readonly Dictionary<string, ImageSource> IconCache = new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
-
-        async void LoadIcons(List<AppRow> rows)
+        async void MeasureSizes()
         {
-            using var loading = Loading.Begin(this, Words.Get("Loading app icons"));
-            var work = rows.Where(r => r.Icon == null && !string.IsNullOrEmpty(r.App.DisplayIcon)).ToList();
-            foreach (var r in work)
+            if (_measure != null) return;
+            string source = Locations.Target ?? AppDrives();
+            if (source.Length == 0) source = Path.GetPathRoot(Environment.SystemDirectory);
+            // The scan on show has them already: what changed since is read.
+            if (_tree != null && _tree == AppState.I.Tree && MainWindow.AvailableTree("explore", source) == _tree)
             {
-                string spec = r.App.DisplayIcon;
-                if (IconCache.TryGetValue(spec, out var cached))
-                {
-                    r.Icon = cached;
-                    continue;
-                }
-                var img = await Task.Run(() => LoadIcon(spec));
-                IconCache[spec] = img;
-                r.Icon = img;
+                _main.Rescan();
+                return;
             }
-        }
-
-        static ImageSource LoadIcon(string spec)
-        {
+            using var stop = _measure = new CancellationTokenSource();
+            using var button = new RunningButton(MeasureLocations, stop, Words.Get("Stop"));
+            using var turn = _main.ScheduleWork("apps", Words.Get("Measure install locations"), stop.Token);
+            Locations.IsEnabled = MeasureHere.IsEnabled = false;
             try
             {
-                string s = Environment.ExpandEnvironmentVariables(spec.Trim());
-                int index = 0;
-                string path = s.Trim('"');
-                int comma = s.LastIndexOf(',');
-                if (comma > 2 && int.TryParse(s.Substring(comma + 1).Trim(), out int idx))
-                {
-                    index = idx;
-                    path = s.Substring(0, comma).Trim().Trim('"');
-                }
-                if (!File.Exists(path)) return null;
-                var large = new IntPtr[1];
-                if (ExtractIconEx(path, index, large, null, 1) == 0 || large[0] == IntPtr.Zero) return null;
-                try
-                {
-                    var src = Imaging.CreateBitmapSourceFromHIcon(large[0], Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                    src.Freeze();
-                    return src;
-                }
-                finally { DestroyIcon(large[0]); }
+                if (!await turn.Ready) return;
+                using var loading = Loading.Begin(this, Words.Get("Measuring installed apps"));
+                var tree = await ToolFileSource.Read(source, stop.Token);
+                if (!stop.IsCancellationRequested) { _measuredTree = tree; Rebuild(); }
             }
-            catch { return null; }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { _main.Toast(Words.Get("Could not measure install locations.") + " " + ScanException.Said(ex.Message, Words.Get), kind: NoteKind.Problem); }
+            finally { _measure = null; Locations.IsEnabled = MeasureLocations.IsEnabled = MeasureHere.IsEnabled = true; }
         }
-
-        // ------------------------------------------------------------------ actions
-
-        static AppRow RowOf(object sender) => (sender as FrameworkElement)?.DataContext as AppRow;
-
-        void Folder_Click(object sender, RoutedEventArgs e)
-        {
-            var r = RowOf(sender);
-            if (r == null) return;
-            if (r.App.Node >= 0 && _tree != null) ShowFolder(r);
-            else if (r.App.DiskFolder.Length > 0) ShellOps.OpenFolder(r.App.OwnFolder);
-        }
-
-        void List_MouseDoubleClick(object sender, MouseButtonEventArgs e)
-        {
-            if (ListSelection.ItemAt(List, e)?.Content is AppRow r && r.App.Node >= 0 && _tree != null) ShowFolder(r);
-        }
-
-        void ShowFolder(AppRow row)
-        {
-            if (_tree != AppState.I.Tree) AppState.I.SetTree(_tree);
-            Actions.ShowInExplore(row.App.Node);
-        }
-
-        void Uninstall_Click(object sender, RoutedEventArgs e)
-        {
-            var r = RowOf(sender);
-            if (r == null) return;
-            var app = r.App;
-            string size = r.Bytes > 0 && app.EditionFolder.Length == 0 && !app.SharesFolder ? $" It uses about {Format.Bytes(r.Bytes)}." : "";
-            if (!app.UninstallInLauncher && !Dialogs.Confirm(Window.GetWindow(this), "Uninstall " + app.Name + "?",
-                    app.HowUninstalled + size + "\n\nSpaceTide updates the charts after the uninstall finishes.",
-                    Words.Get("Uninstall"), danger: true, review: app.IsStore))
-                return;
-            string err = InstalledApps.Uninstall(app);
-            if (err != null) Dialogs.Error(Window.GetWindow(this), Words.Get("Could not uninstall"), err);
-            else
-            {
-                _main.Toast(app.UninstallInLauncher ? app.HowUninstalled
-                                                    : "Started the uninstaller for " + app.Name + " - SpaceTide will update when it finishes");
-                UninstallWatcher.Watch(app);
-            }
-        }
-
-        void OpenSettings_Click(object sender, RoutedEventArgs e) => InstalledApps.OpenAppsSettings();
     }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Spacetide.Core;
+using Spacetide.Core.Recover;
 using Spacetide.Core.Scanning;
 
 namespace Spacetide.Cli
@@ -45,6 +46,9 @@ namespace Spacetide.Cli
                 int revision = 0;
                 var first = scanner.Browse(root, ref revision, out var complete);
                 check(first.ChildCount[first.Root] == 3 && !complete[first.Root], "the unfinished drive exposes its folders before any of them is read");
+                int rootRevision = revision;
+                check(scanner.Browse(root, ref revision, out var unchanged) == null && unchanged == null && revision == rootRevision,
+                    "polling an unchanged folder leaves its revision and listing alone");
                 var index = live.Snapshot(opts.Metric, opts.RecentDays, null, CancellationToken.None);
                 check(index.LiveSession == live && index.Dirs[index.Root] == 3 && index.Files[index.Root] == 0,
                     "tools share the index of committed directories before a single-drive scan finishes");
@@ -60,6 +64,15 @@ namespace Spacetide.Cli
                 var chosen = scanner.Browse(path, ref revision, out complete);
                 check(chosen?.GetName(chosen.Children(chosen.Root).Single()) == "payload.bin" && complete[0],
                     "the next folder read is the one opened, and its file is immediately available");
+                check(scanner.Browse(new string(path.ToCharArray()), ref revision, out _) == null &&
+                    scanner.Browse(Path.Combine(path, "missing"), ref revision, out _) == null,
+                    "repeated requests compare path contents and a missing child cannot reuse its parent");
+                var parentView = scanner.Browse(root, ref rootRevision, out complete);
+                check(parentView != null && parentView.ChildCount[parentView.Root] == 3 && complete.Count(value => value) == 1,
+                    "returning to the parent shows the newly completed child");
+                revision = 0;
+                check(scanner.Browse(path, ref revision, out complete)?.Files[0] == 1 && complete[0],
+                    "returning to a published child starts a fresh view");
                 var direct = DirectoryScanner.BrowseOne(path, CancellationToken.None);
                 check(direct.Size[direct.Root] == 8192 && direct.Files[direct.Root] == 1,
                     "an on-demand listing for a sequential drive scan reads only the opened folder");
@@ -136,6 +149,16 @@ namespace Spacetide.Cli
             check(new[] { overlay, updated }.All(t => t.FindByPath(Path.Combine(added, "new.txt")) >= 0 &&
                     t.FindByPath(Path.Combine(deep, "first.txt")) >= 0) && combined.FindByPath(added) < 0,
                 "a newly requested folder appears beside saved results and survives the next progress update");
+
+            var partial = new LiveScan(queued.Target);
+            partial.For(third).Ready = combined;
+            string pasted = Path.Combine(deep, "pasted.txt");
+            File.WriteAllText(pasted, "new");
+            var refreshed = partial.Snapshot(opts.Metric, opts.RecentDays, deep, CancellationToken.None, refresh: true);
+            var next = partial.Snapshot(opts.Metric, opts.RecentDays, null, CancellationToken.None);
+            check(refreshed.FindByPath(pasted) >= 0 && next.FindByPath(pasted) >= 0 &&
+                next.FindByPath(Path.Combine(deep, "first.txt")) >= 0 && combined.FindByPath(pasted) < 0,
+                "a paste on a completed location stays visible while other locations scan without changing the saved index");
 
             // MFT workers can finish chunks out of order. Record 1 names a parent in the next chunk.
             var b = new TreeBuilder(8, 64, false);
@@ -226,6 +249,29 @@ namespace Spacetide.Cli
             try { paused.Wait(5000); }
             catch (AggregateException ex) when (ex.InnerException is OperationCanceledException) { stopped = true; }
             check(stopped && held.Paused, "Stop ends a paused scan at once, without resuming it first");
+
+            using var cancel = new CancellationTokenSource();
+            var middle = new WorkPause();
+            int queries = 0, listedWhilePaused = 0;
+            var reading = new LiveScan(root)
+            {
+                DirectoryStatusForTest = (_, status) =>
+                {
+                    if (Interlocked.Increment(ref queries) == 1) middle.Set(true);
+                    return status;
+                },
+                ListedForTest = (_, id) => Interlocked.Increment(ref listedWhilePaused)
+            };
+            var partial = Task.Run(() => ScanEngine.Scan(stopOptions, new ScanProgress { Live = reading, Pause = middle }, cancel.Token));
+            WaitUntilPaused(middle);
+            Thread.Sleep(100);
+            bool waiting = !partial.IsCompleted && Volatile.Read(ref listedWhilePaused) == 0;
+            cancel.Cancel();
+            stopped = false;
+            try { partial.Wait(5000); }
+            catch (AggregateException ex) when (ex.InnerException is OperationCanceledException) { stopped = true; }
+            check(waiting && stopped && middle.Paused && queries == 1,
+                "Pause and Stop between directory reads prevent another query before the folder finishes");
         }
 
         /// <summary>Pause of the other tools' work: what runs inside WorkPause.Run - on its own thread, on the threads it
@@ -281,10 +327,115 @@ namespace Spacetide.Cli
             finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
         }
 
+        /// <summary>Stop of every kind of scan while its drive does not answer (<see cref="StallFixtures"/>).</summary>
+        public static void Unanswered(string root, Action<bool, string> check)
+        {
+            string Folders(string name)
+            {
+                string at = Path.Combine(root, name);
+                for (int i = 0; i < 40; i++) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(at, "folder " + i)).FullName, "file"), "data");
+                return at;
+            }
+            // the scan's threads wait for the drive one after the other, from the third answer on
+            Task<(bool Stopped, long Ms)> Stop(Func<Action, CancellationToken, object> scan, Action silent = null) => Task.Run(async () =>
+            {
+                var stop = new CancellationTokenSource();
+                var stuck = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int asked = 0;
+                var work = Task.Factory.StartNew(() => scan(() =>
+                {
+                    if (Interlocked.Increment(ref asked) <= 2) return;
+                    stuck.TrySetResult(true);
+                    (silent ?? (() => StallFixtures.Silent()))();
+                }, stop.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                await Task.WhenAny(stuck.Task, work, Task.Delay(10_000));
+                await Task.Delay(100);
+                bool waited = stuck.Task.IsCompleted && !work.IsCompleted;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                stop.Cancel();
+                await Task.WhenAny(work, Task.Delay(20_000));
+                long ms = clock.ElapsedMilliseconds;
+                bool stopped = waited && work.IsFaulted && work.Exception.InnerException is OperationCanceledException;
+                stop.Dispose();   // (as the page does, whatever is left of the scan)
+                return (stopped, ms);
+            });
+            ScanProgress Live(string target, Action listed)
+            {
+                var live = new LiveScan(target) { DirectoryStatusForTest = (_, status) => { listed(); return status; } };
+                return new ScanProgress { Live = live };
+            }
+            string one = Folders("one"), two = Folders("two"), set = ScanSet.Canonical(new[] { Folders("three"), Folders("four") }), lost = Folders("lost");
+            var options = new ScanOptions { Path = two, Method = ScanMethod.Enumerate, Threads = 4 };
+            var before = ScanEngine.Scan(options, new ScanProgress(), CancellationToken.None);
+            string added = Directory.CreateDirectory(Path.Combine(two, "added")).FullName;
+            for (int i = 0; i < 10; i++) Directory.CreateDirectory(Path.Combine(added, "new " + i));
+            ScanOptions Of(string path) => new ScanOptions { Path = path, Method = ScanMethod.Enumerate, Threads = 4 };
+
+            var image = MftBench.Make(120_000, out _);
+            using var release = new ManualResetEventSlim();
+            int left = 0;
+            var stops = new (string What, Task<(bool Stopped, long Ms)> Run)[]
+            {
+                ("a scan of a folder", Stop((silent, token) => ScanEngine.Scan(Of(one), Live(one, silent), token))),
+                ("a scan of several places", Stop((silent, token) => ScanEngine.Scan(Of(set), Live(set, silent), token))),
+                ("a Fast scan", Stop((silent, token) =>
+                {
+                    var progress = new ScanProgress { Live = new LiveScan(image.Root) };
+                    progress.Live.ChunkPublishedForTest = silent;
+                    return StuckCalls.Guard(token, _ => NtfsMftScanner.ScanImage(image, progress: progress, token: token));
+                })),
+                ("a search for deleted files", Stop((silent, token) =>
+                {
+                    var progress = new DeletedSearchProgress(false) { IndexBlockForTest = silent };
+                    return StuckCalls.Guard(token, _ => NtfsMftScanner.FindDeletedInImage(image, null, 0, progress, token));
+                })),
+                ("a scan whose disk ignores that a read was cancelled", Stop((silent, token) => ScanEngine.Scan(Of(lost), Live(lost, silent), token), () =>
+                {
+                    Interlocked.Increment(ref left);
+                    StallFixtures.Deaf(release);
+                    Interlocked.Decrement(ref left);
+                })),
+                ("a refresh", !before.VolumeRoot.StartsWith("\\\\", StringComparison.Ordinal) && before.JournalId != 0
+                    ? Stop((silent, token) => ScanEngine.Refresh(before, options, Live(two, silent), token, out _)) : null),
+            };
+            foreach (var (what, run) in stops)
+            {
+                if (run == null) continue;
+                var (stopped, ms) = run.GetAwaiter().GetResult();
+                check(stopped && ms < StallFixtures.Soon, $"Stop: {what} ends when the drive does not answer ({ms:N0} ms)");
+            }
+            bool behind = Volatile.Read(ref left) > 0;
+            release.Set();
+            bool gone = false;
+            for (int i = 0; i < 100 && !gone; i++)
+            {
+                Thread.Sleep(50);
+                if (Volatile.Read(ref left) != 0) continue;
+                try { Directory.Delete(lost, true); gone = true; } catch (IOException) { }
+            }
+            check(behind && gone, "a scan left behind by Stop lets go of the drive once it answers");
+        }
+
         static void QueuedMft(string root, Action<bool, string> check)
         {
-            var image = MftBench.Make(40_967, out _);
-            var reference = NtfsMftScanner.ScanImage(image);
+            var image = MftBench.Make(40_967, out var made);
+            // Mix a torn sector, a hidden file and a wide name into an otherwise ordinary batch.
+            int r = 32;
+            int NextFile()
+            {
+                while (made.Kind[r] != 1) r++;
+                return 2 * image.ClusterSize + r++ * image.RecordSize;
+            }
+            image.Bytes[NextFile() + 510] ^= 1;
+            image.Bytes[NextFile() + 56 + 24 + 32] |= 2;
+            image.Bytes[NextFile() + 152 + 24 + 66 + 1] = 0x65;
+            var reference = NtfsMftScanner.ScanImage(image, managedParser: true);
+            var parsed = NtfsMftScanner.ScanImage(image);
+            check(TreeDiff.Compare(reference, parsed).Same &&
+                parsed.Notes.Any(note => note.StartsWith("1 damaged MFT", StringComparison.Ordinal)) &&
+                (!NativeAcceleration.Expected || parsed.Notes.Any(note => note.StartsWith("The native parser handled ", StringComparison.Ordinal) &&
+                    !note.StartsWith("The native parser handled 0 ", StringComparison.Ordinal))),
+                "ordinary, wide, hidden and damaged MFT records match the general parser");
             var volume = new VolumeInfo { BusType = "NVMe", SeekPenalty = false };
             string file = Path.Combine(root, "queued-mft.img");
             // Split a read inside its first 128 KiB, leave three physical clusters between the two runs,
@@ -333,6 +484,43 @@ namespace Spacetide.Cli
                 pause.Set(false);
                 check(holding && TreeDiff.Compare(tree, reading.Result).Same,
                     "a paused Fast scan reads no more of the index until it is resumed, then matches every entry");
+
+                // Give every 4 MiB window a bitmap entry. The sparse tail reads as zeros.
+                // The first request straddles extents, then the reader can queue the next pair.
+                var bitmap = image.Bitmap;
+                image.Bitmap = (byte[])bitmap.Clone();
+                for (int i = 0; i < image.Records; i += (4 << 20) / image.RecordSize)
+                    image.Bitmap[i >> 3] |= 1;
+                var disk = NtfsMftScanner.ScanImageFile(image, file, new VolumeInfo { SeekPenalty = true });
+                check(disk.Notes.Any(note => note.Contains("queue depth 2,")) && TreeDiff.Compare(reference, disk).Same,
+                    "two-slot hard disk reads preserve every entry across fragmented and sparse runs");
+                // Make record queries see the same three-cluster gap as the on-disk reader.
+                // Two initial misses, cached records, then a sparse tail exercise both hand-offs.
+                image.Bytes = File.ReadAllBytes(file);
+                int published = 0;
+                var resumedProgress = new ScanProgress { Live = new LiveScan(image.Root) };
+                resumedProgress.Live.ChunkPublishedForTest = () => published++;
+                var resumed = NtfsMftScanner.ScanImageFile(image, file, new VolumeInfo { SeekPenalty = true },
+                    progress: resumedProgress, stallFirstTwo: true);
+                check(resumed.Notes.Any(note => note.Contains("queried from NTFS, the rest straight from the disk")) &&
+                    resumedProgress.BytesRead == resumedProgress.BytesToRead &&
+                    published == (resumedProgress.BytesToRead + (4 << 20) - 1) / (4 << 20) &&
+                    TreeDiff.Compare(reference, resumed).Same,
+                    "a hard disk finds cached records after two slow chunks and counts each chunk only once");
+                using var stopAfterHandoff = new CancellationTokenSource();
+                var live = new ScanProgress { Live = new LiveScan(image.Root) };
+                int seen = 0;
+                live.Live.ChunkPublishedForTest = () => { if (++seen == 7) stopAfterHandoff.Cancel(); };
+                cancelled = false;
+                try
+                {
+                    NtfsMftScanner.ScanImageFile(image, file, new VolumeInfo { SeekPenalty = true },
+                        progress: live, cancel: stopAfterHandoff.Token, stallFirstTwo: true);
+                }
+                catch (OperationCanceledException) { cancelled = true; }
+                check(cancelled && seen == 7 && live.Records == null,
+                    "canceling after the return to cached records stops publication and retires the live reader");
+                image.Bitmap = bitmap;
 
                 using (var stream = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.None))
                     stream.SetLength(stream.Length - cluster);

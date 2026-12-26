@@ -43,8 +43,8 @@ namespace Spacetide.Core.Organize
         public FileCategory Kind;
         public bool CloudOnly, Reparse, HiddenSystem, Folder;
         public int Node = -1;            // in the scan (for the screen only: nothing is done by node)
-        public string Name => System.IO.Path.GetFileName(Path);
-        public string Dir => System.IO.Path.GetDirectoryName(Path) ?? "";
+        public string Name => FileTree.NameIn(Path);
+        public string Dir => FileTree.FolderOf(Path);
 
         /// <summary>A file of the scan, as the organize tools see it.</summary>
         internal static Source FromNode(FileTree t, int n) => new Source
@@ -156,7 +156,7 @@ namespace Spacetide.Core.Organize
                     {
                         if (snap.State != 0) return snap.State == 1 ? snap : null;
                         string listDir = dir.Length == 2 && dir[1] == ':' ? dir + "\\" : dir;
-                        var entries = Rename.FolderListing.List(listDir);
+                        var entries = Rename.FolderListing.ListWithoutIds(listDir);
                         if (entries == null) { snap.State = 2; return null; }
                         var exact = new Dictionary<string, Rename.FolderEntry>(entries.Count, StringComparer.Ordinal);
                         var folded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -250,16 +250,38 @@ namespace Spacetide.Core.Organize
             else { stem = name.Substring(0, dot); ext = name.Substring(dot); }
         }
 
+        const string NotAllowed = "the new name has a character Windows does not allow (\\ / : * ? \" < > |)";
+
+        /// <summary>Whether a scanned path has a name in it that Windows' own programs cannot open: on a drive Linux has
+        /// written to, one can hold any character but "/".</summary>
+        internal static bool CannotBeOpened(string path)
+        {
+            for (int i = 2; i < path.Length; i++)
+            {
+                char c = path[i];
+                if (c < ' ' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return true;
+            }
+            return false;
+        }
+
         /// <summary>Why a file or folder name cannot be used on Windows; null when it can.  Checked on the text itself:
         /// Windows' own path calls quietly drop a trailing dot or space instead of refusing it.</summary>
         public static string BadName(string name)
         {
             if (string.IsNullOrEmpty(name)) return "the new name is empty";
             if (name.Length > MaxName) return "the new name is longer than 255 characters";
-            // (the characters of Path.GetInvalidFileNameChars, looked for in one pass: a plan of 100,000 names asks this of each)
+            // The characters of Path.GetInvalidFileNameChars, a bit for each: a plan of 100,000 names asks this of every character.
+            const ulong first64 = uint.MaxValue | 1UL << '"' | 1UL << '*' | 1UL << '/' | 1UL << ':' | 1UL << '<' | 1UL << '>' | 1UL << '?',
+                next64 = 1UL << '\\' - 64 | 1UL << '|' - 64;
+            bool pairs = false;
             foreach (char c in name)
-                if (c < ' ' || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
-                    return "the new name has a character Windows does not allow (\\ / : * ? \" < > |)";
+                if (c >= 128) pairs |= char.IsSurrogate(c);
+                else if (((c < 64 ? first64 : next64) >> c & 1) != 0) return NotAllowed;   // (a shift counts from 0 again at 64)
+            // half an emoji shows as an empty box, and an undo record could not hold the name
+            if (pairs)
+                for (int i = 0; i < name.Length; i++)
+                    if (char.IsSurrogate(name[i]) && (i + 1 == name.Length || !char.IsSurrogatePair(name[i], name[++i])))
+                        return "the new name cuts a character in two (an emoji or another symbol)";
             char last = name[name.Length - 1];
             if (last == '.' || last == ' ') return "the new name ends in a dot or a space";
             if (char.IsWhiteSpace(last) && name.Trim().Length == 0) return "the new name has no letters";
@@ -296,6 +318,7 @@ namespace Spacetide.Core.Organize
 
         // ------------------------------------------------------------------ templates
 
+#if TESTS
         /// <summary>A template filled in for one file.  Unknown placeholders are an error; {{ and }} are braces.
         /// What a placeholder gives never contains a folder separator (it would make a new folder by accident).</summary>
         public static string Expand(string template, Source s, int number, int digits, out string error)
@@ -308,6 +331,7 @@ namespace Spacetide.Core.Organize
         /// without its extension, the extension with its dot, when it was last changed, the name of its folder.</summary>
         public static string Expand(string template, string stem, string ext, long modified, string folder, FileCategory kind, int number, int digits, out string error) =>
             Expand(template, stem, ext, modified, folder, kind, number, digits, null, out error);
+#endif
 
         static readonly string[] TagNames = { "taken", "camera", "artist", "title", "album", "track" };
 
@@ -396,8 +420,10 @@ namespace Spacetide.Core.Organize
                 CompileError = error;
             }
 
-            public static CompiledTemplate Compile(string template, bool allowTags)
+            /// <summary><paramref name="say"/> puts <see cref="CompileError"/> into the reader's language; without it the error is in English.</summary>
+            public static CompiledTemplate Compile(string template, bool allowTags, Func<string, string> say = null)
             {
+                string Say(string english) => say == null ? english : say(english);
                 var parts = new List<Part>();
                 var lit = new StringBuilder();
                 void FlushLit()
@@ -413,7 +439,7 @@ namespace Spacetide.Core.Organize
                     if (c == '}' && i + 1 < template.Length && template[i + 1] == '}') { lit.Append('}'); i++; continue; }
                     if (c != '{') { lit.Append(c); continue; }
                     int end = template.IndexOf('}', i + 1);
-                    if (end < 0) return new CompiledTemplate(null, "a { without its }");
+                    if (end < 0) return new CompiledTemplate(null, Say("a { without its }"));
                     FlushLit();
                     string token = template.Substring(i + 1, end - i - 1);
                     string arg = null;
@@ -429,7 +455,7 @@ namespace Spacetide.Core.Organize
                         _ => key
                     };
                     if (!allowTags && Array.IndexOf(TagNames, key) >= 0)
-                        return new CompiledTemplate(null, "{" + key + "} is for the Rename page, which reads what each file says of itself");
+                        return new CompiledTemplate(null, string.Format(Say("{0} is for the Rename page, which reads what each file says of itself"), "{" + key + "}"));
                     switch (key)
                     {
                         case "name": parts.Add(new Part { Kind = PartKind.Name }); break;
@@ -440,7 +466,7 @@ namespace Spacetide.Core.Organize
                         case "folder number" when allowTags:
                             int d = 0;
                             if (arg != null && (!int.TryParse(arg, out d) || d < 1 || d > 9))
-                                return new CompiledTemplate(null, "{" + token + ":...} takes a number of digits from 1 to 9");
+                                return new CompiledTemplate(null, string.Format(Say("{0} takes a number of digits from 1 to 9"), "{" + token + ":...}"));
                             parts.Add(new Part { Kind = key == "n" ? PartKind.Number : PartKind.FolderNumber, Digits = d });
                             break;
                         case "date":
@@ -449,7 +475,7 @@ namespace Spacetide.Core.Organize
                         case "taken":
                             string fmt = string.IsNullOrEmpty(arg) ? "yyyy-MM-dd" : arg;
                             try { DateTime.MinValue.ToString(fmt, CultureInfo.InvariantCulture); }
-                            catch (FormatException) { return new CompiledTemplate(null, "{" + token + ":...} has a date format .NET does not understand"); }
+                            catch (FormatException) { return new CompiledTemplate(null, string.Format(Say("{0} has a date format .NET does not understand"), "{" + token + ":...}")); }
                             var date = key switch
                             {
                                 "date" => PartKind.Date, "created" => PartKind.Created, "taken" => PartKind.Taken,
@@ -466,12 +492,13 @@ namespace Spacetide.Core.Organize
                         case "track":
                             int td = 2;
                             if (arg != null && (!int.TryParse(arg, out td) || td < 1 || td > 9))
-                                return new CompiledTemplate(null, "{" + token + ":...} takes a number of digits from 1 to 9");
+                                return new CompiledTemplate(null, string.Format(Say("{0} takes a number of digits from 1 to 9"), "{" + token + ":...}"));
                             parts.Add(new Part { Kind = PartKind.Track, Digits = td });
                             break;
                         default:
-                            return new CompiledTemplate(null, allowTags ? "unknown variable {" + token + "}. Try {name}, {number}, {date modified}, {folder} or {artist}. See Insert variable for all choices" :
-                                "{" + token + "} is not a placeholder (use {name} {n} {date} {folder} {kind} {ext})");
+                            // ({0} is filled by Replace: the rest of the text has braces of its own)
+                            return new CompiledTemplate(null, (allowTags ? Say("unknown variable {0}. Try {name}, {number}, {date modified}, {folder} or {artist}. See Insert variable for all choices") :
+                                Say("{0} is not a placeholder (use {name} {n} {date} {folder} {kind} {ext})")).Replace("{0}", "{" + token + "}"));
                     }
                     if (allowTags)
                     {
@@ -618,6 +645,8 @@ namespace Spacetide.Core.Organize
                             AppendNumber(ref buf, ref len, tags.Track, p.Digits);
                             break;
                     }
+                    // Rename can feed one template's result into the next, many times in one name.
+                    if (original != null && len > Rename.Replacement.MaxResult) { error = "Too long to preview"; return 0; }
                     if (showPart != null && p.Kind != PartKind.Literal) showPart(i, new string(buf, start, len - start));
                 }
                 return len;
@@ -712,20 +741,25 @@ namespace Spacetide.Core.Organize
 
         // ------------------------------------------------------------------ plans
 
-        /// <summary>The same names, in new folders: another folder (or drive), sub folders made from a template, or both.</summary>
-        public static Plan Move(IList<Source> sources, MoveRule move, ClashMode clash, World world)
+#if TESTS
+        /// <summary>The same names, in new folders: another folder (or drive), sub folders made from a template, or both.
+        /// <paramref name="say"/> puts the plan's problem into the reader's language; without it the problem is in English.</summary>
+        public static Plan Move(IList<Source> sources, MoveRule move, ClashMode clash, World world, Func<string, string> say = null)
             => Move(sources, move, clash, world, 0, sources.Count,
-                move.KeepStructure ? CommonFolder(sources.Select(s => s.Dir)) : null);
+                move.KeepStructure ? CommonFolder(sources.Select(s => s.Dir)) : null, say);
+#endif
 
         // Subfolder numbering and the common parent belong to the whole queue, even when planned in groups.
         internal static Plan Move(IList<Source> sources, MoveRule move, ClashMode clash, World world,
-            int offset, int total, string common)
+            int offset, int total, string common, Func<string, string> say = null)
         {
+            string Say(string english) => say == null ? english : say(english);
+            const string wholePath = "Choose a whole folder path to put the files in, such as D:\\Archive.";
             var plan = new Plan();
             string dest = (move.Destination ?? "").Trim().Replace('/', '\\').TrimEnd('\\');
             if (!string.IsNullOrWhiteSpace(move.Destination) && dest.Length == 0)
             {
-                plan.Problem = "Choose a whole folder path to put the files in, such as D:\\Archive.";
+                plan.Problem = Say(wholePath);
                 return plan;
             }
             if (dest.Length == 2 && dest[1] == ':') dest += "\\";
@@ -748,19 +782,19 @@ namespace Spacetide.Core.Organize
                 }
                 catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is System.IO.IOException)
                 {
-                    plan.Problem = "Choose a whole folder path to put the files in, such as D:\\Archive.";
+                    plan.Problem = Say(wholePath);
                     return plan;
                 }
                 if (world.Protected(dest) is string why)
                 {
-                    plan.Problem = "Files cannot be put in " + dest + ": " + why;
+                    plan.Problem = string.Format(Say("Files cannot be put in {0}: {1}"), dest, SafetyReasons.Say(why, say));
                     return plan;
                 }
             }
             // {n} in the folders to sort into: the file's place in the list, with digits enough for all
             int digits = Math.Max(1, total.ToString(CultureInfo.InvariantCulture).Length);
             string subTemplate = string.IsNullOrWhiteSpace(move.Subfolders) ? null : move.Subfolders.Trim().Replace('/', '\\').Trim('\\');
-            var compiledSub = subTemplate != null ? CompiledTemplate.Compile(subTemplate, allowTags: false) : null;
+            var compiledSub = subTemplate != null ? CompiledTemplate.Compile(subTemplate, allowTags: false, say) : null;
             var protectedDirs = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             // Each file on its own: most of it is asking the disk where a file is and where it would go, so a long list
             // is gone through on all cores.  The steps keep the files' order, and a template's error is the first file's.
@@ -772,6 +806,7 @@ namespace Spacetide.Core.Organize
                 var step = new Step { From = s };
                 steps[i] = step;
                 if (Refuse(step, world)) return;
+                if (CannotBeOpened(s.Path)) { step.Status = StepStatus.Invalid; step.Note = NotAllowed; return; }   // (that one, not the whole plan)
 
                 string sDir = s.Dir;
                 string dir = dest.Length == 0 ? sDir : dest;
@@ -828,14 +863,14 @@ namespace Spacetide.Core.Organize
             });
             plan.Steps.AddRange(steps);
             string firstError = errors.FirstOrDefault(e => e != null);
-            if (firstError != null) plan.Problem = plan.Problem ?? "The folders to sort into: " + firstError + ".";
+            if (firstError != null) plan.Problem = plan.Problem ?? string.Format(Say("The folders to sort into: {0}."), say == null ? firstError : say(firstError));
             Settle(plan, clash, world);
             // room on each drive the files go to (they arrive there before they leave here)
             foreach (var g in plan.Steps.Where(x => x.Status == StepStatus.Ready && x.CrossDrive).GroupBy(x => world.DriveOf(x.To), StringComparer.OrdinalIgnoreCase))
             {
                 long need = g.Sum(x => x.From.Size), free = world.FreeBytes(g.Key);
                 if (free >= 0 && need > free - (64L << 20))
-                    plan.Problem = plan.Problem ?? $"{g.Key} has {Format.Bytes(Math.Max(0, free))} free; these files need {Format.Bytes(need)} there.";
+                    plan.Problem = plan.Problem ?? string.Format(Say("{0} has {1} free; these files need {2} there."), g.Key, Format.Bytes(Math.Max(0, free)), Format.Bytes(need));
             }
             return plan;
         }
@@ -871,7 +906,7 @@ namespace Spacetide.Core.Organize
                     return;
                 }
                 string listDir = kv.Key.Length == 2 && kv.Key[1] == ':' ? kv.Key + "\\" : kv.Key;
-                var entries = Rename.FolderListing.List(listDir);
+                var entries = Rename.FolderListing.ListWithoutIds(listDir);
                 if (entries == null)
                 {
                     for (int i = 0; i < list.Count; i++) RefreshOne(list[i]);
@@ -1125,6 +1160,7 @@ namespace Spacetide.Core.Organize
 
         // ------------------------------------------------------------------ the files of a folder
 
+#if TESTS
         /// <summary>
         /// The files of a folder, as they are now on disk (not as at the last scan): its own, or with those of its sub
         /// folders.  <paramref name="filter"/> works as on the Search page (words, or patterns such as *.jpg).  Folders
@@ -1133,61 +1169,69 @@ namespace Spacetide.Core.Organize
         /// </summary>
         public static List<Source> FilesIn(string folder, bool subfolders, string filter, int max, out bool more, System.Threading.CancellationToken ct)
             => FilesIn(new[] { folder }, subfolders, filter, max, out more, ct);
+#endif
 
         internal static List<Source> FilesIn(string[] folders, bool subfolders, string filter, int max, out bool more, System.Threading.CancellationToken ct)
             => FilesIn(folders, subfolders, new NameSearch.Query(filter), max, out more, ct);
 
         internal static List<Source> FilesIn(string[] folders, bool subfolders, NameSearch.Query q, int max, out bool more, System.Threading.CancellationToken ct)
+            => FilesIn(folders, subfolders, q, max, out more, ct, (path, e) => new Source
+            {
+                Path = path, Size = e.Size, Created = e.Created, FileId = e.FileId, Modified = e.Modified,
+                Kind = FileTypes.OfName(e.Name), CloudOnly = e.IsCloudOnly, Reparse = e.IsLink, HiddenSystem = e.IsHiddenSystem,
+            });
+
+        // A preview needs only part of each entry. Keep the same walk and order, and offer
+        // subfolders from that listing when the caller wants to add them separately.
+        internal static List<T> FilesIn<T>(string[] folders, bool subfolders, NameSearch.Query q, int max, out bool more,
+            System.Threading.CancellationToken ct, Func<string, Rename.FolderEntry, T> make, List<string> inside = null)
         {
             more = false;
-            var list = new List<Source>();
-            var stack = new Stack<string>();
+            var list = new List<T>();
+            var stack = new Stack<ListAhead.Folder>();
+            using var ahead = new ListAhead(ct);
             if (subfolders && folders.Length > 1) folders = ScanSet.Parts(ScanSet.Canonical(folders));
-            for (int i = folders.Length - 1; i >= 0; i--) stack.Push(folders[i].TrimEnd('\\'));
-            const FileAttributes hiddenSystem = FileAttributes.Hidden | FileAttributes.System;
-            const FileAttributes cloud = FileAttributes.Offline | (FileAttributes)0x400000 | (FileAttributes)0x40000;
+            for (int i = folders.Length - 1; i >= 0; i--)
+                if (folders[i].TrimEnd('\\') is string top && !IgnoredPaths.Current.Hides(top)) stack.Push(ahead.Add(top));
             while (stack.Count > 0)
             {
                 ct.ThrowIfCancellationRequested();
-                string dir = stack.Pop();
-                if (IgnoredPaths.Current.Hides(dir)) continue;
-                var entries = Rename.FolderListing.List(dir.Length == 2 && dir[1] == ':' ? dir + "\\" : dir);
-                if (entries == null) continue;
+                var folder = stack.Pop();
+                string dir = folder.Path;
+                var entries = ahead.Take(folder);
+                if (entries == null)
+                {
+                    // Preserve the folder picker’s usual fallback and errors on drives that cannot supply a listing.
+                    if (inside != null)
+                    {
+                        const FileAttributes own = FileAttributes.Hidden | FileAttributes.System;
+                        inside.AddRange(new DirectoryInfo(dir.Length == 2 && dir[1] == ':' ? dir + "\\" : dir).EnumerateDirectories()
+                            .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0 && (d.Attributes & own) != own && !IgnoredPaths.Current.Hides(d.FullName))
+                            .Select(d => d.FullName));
+                    }
+                    continue;
+                }
                 try
                 {
                     foreach (var e in entries)
                     {
-                        var a = (FileAttributes)e.Attributes;
                         string path = dir + "\\" + e.Name;
                         if (IgnoredPaths.Current.Hides(path)) continue;
-                        if ((a & FileAttributes.Directory) != 0)
+                        if (e.IsFolder)
                         {
-                            if (subfolders && (a & FileAttributes.ReparsePoint) == 0 && (a & hiddenSystem) != hiddenSystem) stack.Push(path);
+                            if (e.IsLink || e.IsHiddenSystem) continue;
+                            if (subfolders) stack.Push(ahead.Add(path, folder));
+                            else inside?.Add(path);
                             continue;
                         }
                         // (with what the listing says of the file, for a filter that asks about its size, its date or its folder)
-                        if (q.IsRegex)
-                        {
-                            if (q.Problem != null || (q.HasRegexSize && !q.SizeMatches(e.Size)) || !q.Regex.IsMatch(e.Name)) continue;
-                        }
-                        else if (!q.IsEmpty && !NameSearch.Matches(e.Name, q, e.Size, e.Modified, dir, folder: false)) continue;
+                        if (!q.IsEmpty && !NameSearch.Matches(e.Name, q, e.Size, e.Modified, dir, folder: false, attributes: e.Attributes)) continue;
                         if (list.Count >= max)
                         {
                             more = true;
                             return list;
                         }
-                        list.Add(new Source
-                        {
-                            Path = path,
-                            Size = e.Size,
-                            Created = e.Created,
-                            FileId = e.FileId,
-                            Modified = e.Modified,
-                            Kind = FileTypes.OfName(e.Name),
-                            CloudOnly = (a & cloud) != 0,
-                            Reparse = (a & FileAttributes.ReparsePoint) != 0,
-                            HiddenSystem = (a & hiddenSystem) == hiddenSystem,
-                        });
+                        list.Add(make(path, e));
                     }
                 }
                 catch (UnauthorizedAccessException) { }
@@ -1228,8 +1272,8 @@ namespace Spacetide.Core.Organize
             return common;
         }
 
-        internal static string Long(string p) => p.StartsWith(@"\\?\") ? p :
-            p.StartsWith(@"\\") ? @"\\?\UNC\" + p.Substring(2) : @"\\?\" + p;
+        internal static string Long(string p) => p.StartsWith(@"\\?\", StringComparison.Ordinal) ? p :
+            p.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + p.Substring(2) : @"\\?\" + p;
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
         internal struct BY_HANDLE_FILE_INFORMATION
@@ -1251,7 +1295,7 @@ namespace Spacetide.Core.Organize
         /// taken from the one answer; anything else Windows says - a file it holds open itself, a name it cannot make
         /// sense of - is asked the way it was.
         /// </summary>
-        static bool There(string longPath)
+        internal static bool There(string longPath)
         {
             if (GetFileAttributesW(longPath) != 0xFFFFFFFF) return true;
             int error = Marshal.GetLastWin32Error();

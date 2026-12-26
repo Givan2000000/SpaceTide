@@ -38,6 +38,19 @@ namespace Spacetide.Core.Scanning
         /// <summary>Records the last refresh read again, ascending (for checks).</summary>
         public int[] LastRead = new int[0];
 
+        /// <summary>When a folder itself was last changed (in the scan it has the date of the newest thing in it); 0: not known.</summary>
+        internal long TimeOf(int record)
+        {
+            int lo = 0, hi = DirRec.Length - 1;
+            while (lo <= hi)
+            {
+                int mid = lo + hi >> 1, at = DirRec[mid];
+                if (at == record) return DirTime[mid];
+                if (at < record) lo = mid + 1; else hi = mid - 1;
+            }
+            return 0;
+        }
+
         internal void TrimWorkingSet()
         {
             _arena?.TrimWorkingSet();
@@ -128,6 +141,7 @@ namespace Spacetide.Core.Scanning
             public int Folders;                // folders among them (for the user)
             public long JournalRecords, JournalMs;
             public Dictionary<long, long> OpenFiles;
+            public bool OpenFilesKnown;        // all of them (UsnJournal.KnowsAllOpenFiles)
             public long EndUsn, OverlapUsn;
         }
 
@@ -232,7 +246,7 @@ namespace Spacetide.Core.Scanning
             if (_image == null)
             {
                 UsnJournal.Changes h = null;
-                try { h = history.Result; } catch { }
+                try { history.Wait(_ct); h = history.Result; } catch { }
                 // without Windows' record of changes the scan stands as it is; it just cannot be refreshed
                 if (h == null || h.End.JournalId != at.JournalId) return;
                 st.JournalId = at.JournalId;
@@ -319,7 +333,8 @@ namespace Spacetide.Core.Scanning
             {
                 VerifySource = verifySource,
                 Ids = ids, Folders = changes.Parents.Count, JournalRecords = changes.Records, JournalMs = sw.ElapsedMilliseconds,
-                OpenFiles = changes.OpenFiles, EndUsn = changes.End.Usn, OverlapUsn = Math.Min(changes.RecentUsn, changes.End.Usn),
+                OpenFiles = changes.OpenFiles, OpenFilesKnown = UsnJournal.KnowsAllOpenFiles(vol.Root, changes.End, old.FullScanAt),
+                EndUsn = changes.End.Usn, OverlapUsn = Math.Min(changes.RecentUsn, changes.End.Usn),
             };
             // NTFS can serve sparse requests directly from its metadata cache. A growing index still needs the
             // allocation bitmap. A rejected record query retries the original grouped reader from the same baseline.
@@ -407,12 +422,14 @@ namespace Spacetide.Core.Scanning
                     if (touched != null)
                         foreach (int id in touched)
                             if (id < st.Records) Want(id, first);
-                    // the largest files: a virtual disk or a database can be held open for days, and nothing is recorded meanwhile
+                    // the largest files: a virtual disk or a database can be held open for days, and nothing is recorded
+                    // meanwhile (while all open files are known, only Windows' own: its page file and restore points)
                     var big = new List<KeyValuePair<long, int>>();
                     for (int r = 0; r < st.Records; r++)
                     {
                         var f = old.Flags[r];
                         if ((f & NodeFlags.Exists) == 0 || (f & (NodeFlags.Directory | NodeFlags.Deleted)) != 0) continue;
+                        if (input.OpenFilesKnown && (f & NodeFlags.System) == 0) continue;
                         long bytes = Math.Max(old.Alloc[r], old.Size[r]);
                         if (bytes >= DirectoryScanner.LargeFileBytes) big.Add(new KeyValuePair<long, int>(bytes, r));
                     }
@@ -647,7 +664,7 @@ namespace Spacetide.Core.Scanning
                         for (int i = 0; i < n; i++)
                         {
                             var w = workers[i];
-                            threads[i] = new Thread(() => RefreshLoop(w)) { IsBackground = true, Name = "mft-" + i, Priority = _p.WorkerPriority };
+                            threads[i] = new Thread(StuckCalls.Shared(() => RefreshLoop(w))) { IsBackground = true, Name = "mft-" + i, Priority = _p.WorkerPriority };
                             threads[i].Start();
                         }
                         foreach (var t in threads) t.Join();
@@ -881,15 +898,18 @@ namespace Spacetide.Core.Scanning
             _records = img.Records;
             _mftExtents = new List<Extent>();
             foreach (var r in img.MftRuns) _mftExtents.Add(new Extent { Vcn = r[0], Lcn = r[1], Clusters = r[2] });
+            _orderedExtents = OrderedExtents();
             _bitmap = img.Bitmap;
             if (_bitmap != null && _bitmap.Length * 8L < _records) _records = _bitmap.Length * 8;
             _vd = new NTFS_VOLUME_DATA_BUFFER { TotalClusters = img.TotalClusters, FreeClusters = img.FreeClusters, VolumeSerialNumber = 1 };
         }
 
         /// <summary>Tests: a full scan of an index held in memory.</summary>
-        internal static FileTree ScanImage(MftImage img, bool keepState = true, ScanProgress progress = null)
+        internal static FileTree ScanImage(MftImage img, bool keepState = true, ScanProgress progress = null, bool managedParser = false,
+            CancellationToken token = default)
         {
-            var s = new NtfsMftScanner("image", progress ?? new ScanProgress(), CancellationToken.None);
+            var s = new NtfsMftScanner("image", progress ?? new ScanProgress(), token);
+            s._managedParser = managedParser;
             s.PrepareImage(img);
             return s.Run(new VolumeInfo { Root = img.Root }, SizeMetric.OnDisk, 30, keepState);
         }

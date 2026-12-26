@@ -16,8 +16,9 @@ namespace Spacetide.Cli
     /// </summary>
     static class DemoHistory
     {
-        public static bool Run(StringBuilder sb, string folder, int weeks, int scans, long dropGb = 0)
+        public static bool Run(StringBuilder sb, string folder, int weeks, int scans, long dropGb = 0, int driveGb = 931)
         {
+            DemoTree.DriveGB = driveGb;
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA")))
             {
                 sb.AppendLine("Set SPACETIDE_DATA to a scratch folder first: this writes history there.");

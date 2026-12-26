@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 namespace Spacetide.Core.Scanning
 {
@@ -23,14 +24,16 @@ namespace Spacetide.Core.Scanning
             return empty >= (bytes + 15) / 16 && (long)(bytes - empty + 1) * 8 * _recSize >= (32L << 20);
         }
 
+        // Return true only to resume record queries at the next unclaimed chunk.
         // Each slot owns its buffer until Windows finishes the read and the worker finishes parsing it.
         // Consume in submission order so consecutive records stay together in each worker's name pool.
-        void ReadQueued(Worker w, int depth, int stride)
+        bool ReadQueued(Worker w, int depth, int stride, SafeFileHandle[] queries, ref int probeGap)
         {
             var chunks = new Chunk[depth];
             var events = new EventWaitHandle[depth];
             var pending = new bool[depth];
             NativeOverlapped* operations = stackalloc NativeOverlapped[depth];
+            var calls = StuckCalls.Mine;
             using (var file = OpenData(overlapped: true))
             {
                 try
@@ -39,6 +42,9 @@ namespace Spacetide.Core.Scanning
                         events[i] = new EventWaitHandle(false, EventResetMode.ManualReset);
 
                     int head = 0, count = 0;
+                    // Only the single hard-disk reader can have record handles here.
+                    // Double the interval on misses, from 16 MiB to 1 GiB.
+                    int retry = queries == null ? -1 : _nextChunk + 1 + probeGap;
                     bool end = false;
                     while (!_ct.IsCancellationRequested && _error == null)
                     {
@@ -49,6 +55,16 @@ namespace Spacetide.Core.Scanning
 #endif
                         while (!end && count < depth)
                         {
+                            // A split extent needs the synchronous reader. Do not
+                            // seek past it and back on the two-slot disk path.
+                            if (depth == 2 && count != 0 && !pending[head]) break;
+                            if (queries != null && _nextChunk + 1 == retry && retry < _chunks.Length)
+                            {
+                                if (count != 0) break; // drain the queue before handing off this chunk
+                                probeGap = Math.Min(256, probeGap * 2);
+                                if (RecordReady(queries[0], _chunks[retry])) return true;
+                                retry += probeGap;
+                            }
                             int ci = Interlocked.Increment(ref _nextChunk);
                             if (ci >= _chunks.Length) { end = true; break; }
                             int slot = (head + count) % depth;
@@ -75,7 +91,7 @@ namespace Spacetide.Core.Scanning
                         bool read;
                         if (pending[head])
                         {
-                            read = Native.GetOverlappedResult(file, operations + head, out uint bytes, true) && bytes == (uint)c.Bytes;
+                            read = Finish(calls, file, operations + head, out uint bytes) && bytes == (uint)c.Bytes;
                             pending[head] = false;
                         }
                         else
@@ -98,12 +114,16 @@ namespace Spacetide.Core.Scanning
                     // Join those reads before releasing their events or returning the worker's buffer.
                     for (int i = 0; i < depth; i++)
                     {
-                        if (pending[i]) Native.GetOverlappedResult(file, operations + i, out _, true);
+                        if (pending[i]) Finish(calls, file, operations + i, out _);
                         events[i]?.Dispose();
                     }
                 }
             }
+            return false;
         }
+
+        static bool Finish(StuckCalls calls, SafeFileHandle file, NativeOverlapped* read, out uint bytes) =>
+            calls == null ? Native.GetOverlappedResult(file, read, out bytes, true) : calls.Read(file.DangerousGetHandle(), read, out bytes);
 
         // A malformed run list can describe the same bytes twice. Only use the single-extent shortcut when
         // it agrees with ReadStream's coverage check for every chunk.
@@ -120,13 +140,16 @@ namespace Spacetide.Core.Scanning
 
         bool DiskOffset(Chunk c, out long offset)
         {
-            foreach (var run in _mftExtents)
+            int index = _mftExtents.Count == 1 ? 0 : FirstRun(c.StreamOffset);
+            if (index < _mftExtents.Count)
             {
+                var run = _mftExtents[index];
                 long start = run.Vcn * _clusterSize;
-                if (c.StreamOffset < start) break;
-                if (run.Lcn < 0 || c.StreamOffset + c.Bytes > start + run.Clusters * _clusterSize) continue;
-                offset = _dataBase + run.Lcn * _clusterSize + (c.StreamOffset - start);
-                return true;
+                if (c.StreamOffset >= start && run.Lcn >= 0 && c.StreamOffset + c.Bytes <= start + run.Clusters * _clusterSize)
+                {
+                    offset = _dataBase + run.Lcn * _clusterSize + (c.StreamOffset - start);
+                    return true;
+                }
             }
             offset = 0;
             return false;

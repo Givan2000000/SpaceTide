@@ -34,13 +34,13 @@ namespace Spacetide.UI.Views
                 TickFrequency = step, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center,
             };
             var text = new TextBlock { Width = 46, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = V.Res("Text2"), Text = value + "%" };
+                Foreground = V.Res("Text2"), Text = Core.Format.Percent(value / 100.0, 0) };
             AutomationProperties.SetAutomationId(slider, "settings-" + id);
-            AutomationProperties.SetName(slider, name);
+            AutomationProperties.SetName(slider, Words.Get(name));
             slider.ValueChanged += (s, e) =>
             {
                 int v = (int)Math.Round(e.NewValue);
-                text.Text = v + "%";
+                text.Text = Core.Format.Percent(v / 100.0, 0);
                 set(v);
                 SaveSoon();
             };
@@ -52,13 +52,13 @@ namespace Spacetide.UI.Views
         {
             var chip = new LayoutBorder(3) { Width = 23, Height = 18, BorderThickness = new Thickness(1) };
             chip.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            var button = new Button { Width = 31, Height = 30, Padding = new Thickness(3), Content = chip };
+            var button = new Button { Width = 31, Padding = new Thickness(3, 2, 3, 2), Content = chip };
             void Show()
             {
                 uint colour = get();
                 if (colour == 0) chip.SetResourceReference(Border.BackgroundProperty, fallback);
                 else chip.Background = new SolidColorBrush(Visuals.FromArgb(colour));
-                string label = colour == 0 ? name + ", the theme's color" : $"{name}  #{colour & 0xFFFFFF:X6}";
+                string label = colour == 0 ? string.Format(Words.Get("{0}, the theme's color"), name) : $"{name}  #{colour & 0xFFFFFF:X6}";
                 button.ToolTip = label;
                 AutomationProperties.SetName(button, label);
             }
@@ -122,20 +122,20 @@ namespace Spacetide.UI.Views
             }
             Gradient(appearance.Gradient);
 
-            rows.Add(Row("Treemap light direction", "Drag the dot to where the light comes from. Glow and Cushion each keep their own.", direction));
-            rows.Add(Row("Treemap brightness", "Darken or lighten every tile. 100% shows the colors as chosen.",
+            rows.Add(Row("Treemap light direction", "Drag the dot to where the light comes from.", direction));
+            rows.Add(Row("Treemap brightness", null,
                 Slide("treemap-brightness", "Treemap brightness", light.Brightness, TreemapLighting.MinBrightness, TreemapLighting.MaxBrightness, 5,
                     v => { light.Brightness = v; refresh(); })));
-            rows.Add(Row("Treemap tile height", "Set how high each tile rises in the middle. Lower is flatter.", height));
-            rows.Add(Row("Treemap inner tile height", "Set how high tiles inside a folder rise compared with the folder. Lower makes the folders stand out.", falloff));
-            var gridColour = ColourButton("Grid color", () => light.GridColour, "CardBg", v => { light.GridColour = v; refresh(); });
+            rows.Add(Row("Treemap tile height", "Lower looks flatter.", height));
+            rows.Add(Row("Treemap inner tile height", "Lower makes the folders stand out.", falloff));
+            var gridColour = ColourButton(Words.Get("Grid color"), () => light.GridColour, "CardBg", v => { light.GridColour = v; refresh(); });
             gridColour.IsEnabled = light.Grid;
             var gridSwitch = Toggle(light.Grid, v => { light.Grid = v; gridColour.IsEnabled = v; refresh(); });
             AutomationProperties.SetName(gridSwitch, Words.Get("Treemap grid"));
-            rows.Add(Row("Treemap grid", "Draw a line between all tiles, in the color of your choice.", Pair(gridSwitch, gridColour)));
-            rows.Add(Row("Treemap selection outline", "Choose the color of the outline around the selected tile.",
-                ColourButton("Selection outline color", () => light.SelectionColour, "Accent", v => { light.SelectionColour = v; refresh(); })));
-            rows.Add(Row("Treemap lighting defaults", "Restore the light, brightness, heights, grid and outline.",
+            rows.Add(Row("Treemap grid", "A thin line between all boxes.", Pair(gridSwitch, gridColour)));
+            rows.Add(Row("Treemap selection outline", null,
+                ColourButton(Words.Get("Selection outline color"), () => light.SelectionColour, "Accent", v => { light.SelectionColour = v; refresh(); })));
+            rows.Add(Row("Treemap lighting defaults", null,
                 V.Button(Words.Get("Restore default lighting"), (s, e) =>
                 {
                     light.Reset();

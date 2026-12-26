@@ -41,6 +41,8 @@ namespace Spacetide.Core.Recover
             Add("wav", 0, "RF64");             // a sound of more than 4 GB
             Add("tif tiff cr2 nef arw dng", 0, "II*\u0000");
             Add("tif tiff nef", 0, "MM\u0000*");
+            Add("tif tiff", 0, "II+\u0000");      // BigTIFF, for pictures of more than 4 GB
+            Add("tif tiff", 0, "MM\u0000+");
             Add("mp4 m4v m4a mov 3gp heic heif avif cr3", 4, "ftyp");
             Add("mov", 4, "moov");
             Add("mov", 4, "mdat");
@@ -78,6 +80,7 @@ namespace Spacetide.Core.Recover
             Add("woff2", 0, "wOF2");
             Add("ico", 0, "\u0000\u0000\u0001\u0000");
             Add("pdb", 0, "Microsoft C/C++ MSF 7.00");
+            Add("pdb", 0, "BSJB");             // .NET's own
             Add("lib", 0, "!<arch>");
             Add("evtx", 0, "ElfFile");
             return d;

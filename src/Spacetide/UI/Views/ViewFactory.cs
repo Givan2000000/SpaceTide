@@ -9,7 +9,6 @@ namespace Spacetide.UI.Views
         {
             switch (key)
             {
-                case "search": return new SearchView(main);
                 case "rename": return new RenameView(main);
                 case "files": return new LargestFilesView(main);
                 case "types": return new FileTypesView(main);
@@ -22,6 +21,8 @@ namespace Spacetide.UI.Views
                 case "changes": return new GrowthView(main);
                 case "drives": return new DrivesView(main);
                 case "about": return new AboutView(main);
+                case "log": return new LogView(main, new ActionSource());
+                case "scans": return new LogView(main, new ScanSource());
                 case "settings": return new SettingsView(main);
                 default:
                     return new TextBlock { Text = "Unknown page: " + key, Margin = new Thickness(32), Style = (Style)Application.Current.FindResource("Sub") };

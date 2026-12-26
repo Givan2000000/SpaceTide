@@ -1,46 +1,25 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using Spacetide.Core;
+using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    public sealed class FileSelectionList : ListView
-    {
-        public FileSelectionList()
-        {
-            SelectionMode = SelectionMode.Extended;
-            SetResourceReference(StyleProperty, typeof(ListView));
-        }
-
-        internal void ReplaceSelection(IEnumerable items) => SetSelectedItems(items);
-    }
-
     /// <summary>
-    /// What the lists of files where several rows can be picked (Search, Largest files) share: the line under the
-    /// list that says how to pick several, and the right-click menu for the rows picked - for one file the usual file
-    /// menu, for several what can be done to all of them at once (open them in Rename, move or sort, copy the paths,
-    /// recycle or delete) - and the keys that remove them, as in File Explorer: Del to the Recycle Bin, Shift+Del for
-    /// good.  Renaming itself happens on the Rename page only: here the files are sent there.
+    /// What lists of files share: the row under the pointer, the menu for everything a filter found, and for the rows
+    /// picked the usual file menu with its keys, as in File Explorer: Del to the Recycle Bin, Shift+Del for good.
     /// </summary>
     static class ListSelection
     {
-        public static string ScanSummary(FileTree tree, int folder, bool includeFolders)
+        internal static void ResultMenu(Button button, Action rename, Action move, Action exportMatches) => ButtonMenu.Toggle(button, () =>
         {
-            long count = tree.Files[folder] + (includeFolders ? tree.Dirs[folder] : 0);
-            string items = includeFolders ? "files and folders" : count == 1 ? "file" : "files";
-            return $"{Words.Get("Explore scan")} ({count:N0} {Words.Get(items)}" + (tree.LiveSession == null ? ")" : " so far)");
-        }
-
-        internal static void ResultMenu(Button button, Action rename, Action move, Action exportMatches = null)
-        {
-            var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-            bool page = exportMatches == null;
+            var menu = new ContextMenu();
             MenuItem Item(string label, Action open)
             {
                 var item = new MenuItem { Header = label };
@@ -48,81 +27,104 @@ namespace Spacetide.UI.Views
                 menu.Items.Add(item);
                 return item;
             }
-            Item(page ? Words.Get("Rename files on this page…") : move == null ? Words.Get("Rename matching folders…") : Words.Get("Rename matching files…"), rename);
-            if (move != null) Item(page ? Words.Get("Move files on this page…") : Words.Get("Move matching files…"), move);
-            if (exportMatches != null)
-            {
-                menu.Items.Add(new Separator());
-                var export = Item(Words.Get("Export current view to CSV…"), exportMatches);
-                export.IsEnabled = AppState.I.Tree?.LiveSession == null;
-                ToolTipService.SetShowOnDisabled(export, true);
-                export.ToolTip = export.IsEnabled ? Words.Get("All results on every page with the current filters applied.") : Words.Get("Wait for the scan to finish.");
-            }
-            button.ContextMenu = menu;
-            ButtonMenu.Open(menu);
-        }
-
-        public static void UpdateButtons(int count, Button copy, Button open, Button explore, Button delete)
-        {
-            copy.Content = count > 1 ? $"Copy {count:N0} paths" : Words.Get("Copy path");
-            delete.Content = count > 1 ? $"Delete {count:N0}..." : Words.Get("Delete...");
-            open.Visibility = explore.Visibility = count == 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        public static void ShowActions(FrameworkElement actions, bool show, bool reserveSpace = true)
-        {
-            var visibility = show ? Visibility.Visible : reserveSpace ? Visibility.Hidden : Visibility.Collapsed;
-            if (actions.Visibility == visibility) return;
-            actions.BeginAnimation(UIElement.OpacityProperty, null);
-            if (show && Settings.Current.Animations && SystemParameters.ClientAreaAnimation)
-                actions.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
-                {
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
-                    FillBehavior = FillBehavior.Stop
-                });
-            actions.Visibility = visibility;
-        }
+            Item(move == null ? Words.Get("Rename matching folders…") : Words.Get("Rename matching files…"), rename);
+            if (move != null) Item(Words.Get("Move matching files…"), move);
+            menu.Items.Add(new Separator());
+            var export = Item(Words.Get("Export current view to CSV…"), exportMatches);
+            export.IsEnabled = AppState.I.Tree?.LiveSession == null;
+            ToolTipService.SetShowOnDisabled(export, true);
+            export.ToolTip = export.IsEnabled ? Words.Get("All results with the current filters applied.") : Words.Get("Wait for the scan to finish.");
+            return menu;
+        });
 
         public static ListViewItem ItemAt(ListView list, RoutedEventArgs e) =>
             e.OriginalSource is DependencyObject hit ? ItemsControl.ContainerFromElement(list, hit) as ListViewItem : null;
 
-        /// <summary>The line under the list: how to pick several while none is picked, then how many are.</summary>
-        public static string Status(int selected, int folders)
+        /// <summary>What was double-clicked. Two quick clicks on a check box or a button in a row are two clicks, not one on the row.</summary>
+        internal static object DoubleClicked(ListView list, MouseButtonEventArgs e)
         {
-            // short: in a small window the line is cut at the end (the tooltip has it whole)
-            if (selected == 0) return "Ctrl+A selects this page. Ctrl+click adds items. Shift+click selects a range.";
-            string what = selected == 1 ? Words.Get("1 selected") : $"{selected:N0} selected";
-            if (folders > 0 && folders < selected) what += $" ({folders:N0} {(folders == 1 ? "folder" : "folders")}, not moved from here)";
-            return what + ". Right-click for more. Ctrl+click to add or remove an item.";
+            if (e.ChangedButton != MouseButton.Left || !(ItemAt(list, e) is ListViewItem row)) return null;
+            for (var hit = e.OriginalSource as DependencyObject; hit != null && hit != row;
+                 hit = hit is Visual ? VisualTreeHelper.GetParent(hit) : LogicalTreeHelper.GetParent(hit))
+                if (hit is ButtonBase) return null;
+            return row.Content;
         }
+
+        /// <summary>
+        /// One click on a row of a list of folders opens or closes it, as its arrow does.  Not where rows are picked together or dragged,
+        /// nor on a button, a check box or the pin in the row; and of a double click only the first, or the folder would close again.
+        /// The times and places are those of the hand, not those of the moment the program gets round to them: a click counts also
+        /// where the pointer is far away by then, or the list was made anew in between.
+        /// </summary>
+        /// <param name="follow">Asked with the press: what finds the item when the button is let go, in a list that may be another one
+        /// by then; null where it is gone.</param>
+        /// <returns>To be called when a drag begins: the button is then let go of for the drag, not for a click.</returns>
+        internal static Action OnRowClick(ListView list, Action<object> clicked, Func<object, Func<object>> follow = null)
+        {
+            const int Twice = 300, Quick = 300, Slip = 12;   // (Windows' own time for a double click is longer than between two clicks of a quick hand)
+            (Func<object> Item, Rect Row, Point From, int At) pressed = default;
+            int last = 0;
+            list.AddHandler(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((s, e) =>
+            {
+                pressed = default;
+                bool twice = e.ClickCount % 2 == 0 && unchecked(e.Timestamp - last) < Twice;
+                last = e.Timestamp;
+                if (twice || Keyboard.Modifiers != ModifierKeys.None || !(ItemAt(list, e) is ListViewItem row)) return;
+                for (var hit = e.OriginalSource as DependencyObject; hit != null && hit != row; hit = FileDrag.Above(hit))
+                    if (hit is ButtonBase) return;
+                object item = row.Content;
+                pressed = (follow?.Invoke(item) ?? (() => list.Items.Contains(item) ? item : null),
+                    row.TransformToAncestor(list).TransformBounds(new Rect(row.RenderSize)), FileDrag.Pointer(list), e.Timestamp);
+            }), handledEventsToo: true);
+            list.AddHandler(UIElement.MouseLeftButtonUpEvent, new MouseButtonEventHandler((s, e) =>
+            {
+                var (find, row, from, at) = pressed;
+                pressed = default;
+                if (find == null) return;
+                bool quick = unchecked(e.Timestamp - at) < Quick;
+                var to = FileDrag.Pointer(list);
+                bool there = row.Contains(to) || quick && (to - from).Length < Slip;
+#if TESTS
+                there |= OverForTest;
+#endif
+                if (!there || find() is not { } item) return;
+                if (list.SelectedItems.Count != 1 || list.SelectedItem != item)
+                {
+                    // (beside the names the mouse picks all rows it is pulled over)
+                    if (!quick && list.SelectedItems.Count > 0) return;
+                    list.SelectedItems.Clear();
+                    list.SelectedItem = item;
+                }
+                clicked(item);
+            }), handledEventsToo: true);
+            return () => pressed = default;
+        }
+
+#if TESTS
+        /// <summary>For the checks, whose clicks have no pointer: it is let go of on the row it was pressed on.</summary>
+        internal static bool OverForTest;
+#endif
 
         /// <summary>
         /// The right-click menu of <paramref name="list"/>.  A right-click on a row that is not picked picks it alone
         /// first, as File Explorer does; on no row (the headers, the empty space below), no menu.
         /// </summary>
-        /// <param name="move">Opens the files picked in Copy / Move.</param>
-        public static void Attach(ListView list, MainWindow main, Func<FileTree> displayedTree, Func<List<int>> picked,
-                                  Action move, Action afterDelete = null)
+        internal static void Attach(RangeList list, MainWindow main, Func<FileTree> displayedTree, Func<IList<int>> picked)
         {
-            PathCopy.Keys(list, () =>
+            list.FilesDragged = () =>
             {
                 var tree = displayedTree();
-                return tree != null && tree == AppState.I.Tree ? picked().Select(tree.GetPath) : Enumerable.Empty<string>();
-            });
+                if (tree != null && tree == AppState.I.Tree) FileDrag.Start(list, tree, picked());
+            };
+            list.SetValue(ItemMenu.PickedProperty, new Func<(FileTree, IList<int>)>(() => displayedTree() is { } tree && tree == AppState.I.Tree ? (tree, picked()) : default));
             if (list.ContextMenu == null) list.ContextMenu = new ContextMenu();   // without one, the event does not come
             list.ContextMenuOpening += (s, e) =>
             {
                 var t = displayedTree();
-                var item = ItemAt(list, e);
-                if (t == null || t != AppState.I.Tree || item == null)
+                if (t == null || t != AppState.I.Tree || !ToolList.PickRowAt(list, e))
                 {
                     e.Handled = true;
                     return;
-                }
-                if (!item.IsSelected)
-                {
-                    list.SelectedItems.Clear();
-                    item.IsSelected = true;
                 }
                 var nodes = picked();
                 if (nodes.Count == 0)
@@ -130,87 +132,21 @@ namespace Spacetide.UI.Views
                     e.Handled = true;
                     return;
                 }
-                int version = t.Version;
-                list.ContextMenu = Menu(main, t, nodes, () =>
-                {
-                    if (displayedTree() == t && t == AppState.I.Tree && t.Version == version && nodes.SequenceEqual(picked())) move();
-                    else main.Toast(Words.Get("The selection changed. Select the files again."));
-                }, afterDelete);
+                list.ContextMenu = ItemMenu.For(main, t, nodes);
             };
             list.KeyDown += (s, e) =>
             {
-                if (e.Key != System.Windows.Input.Key.Delete) return;
+                bool remove = e.Key == System.Windows.Input.Key.Delete;
+                if (!remove && !ItemMenu.IsKey(e)) return;
                 var t = displayedTree();
+                if (t == null || t != AppState.I.Tree) return;
                 var nodes = picked();
-                if (nodes.Count == 0) return;
-                if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift) Actions.DeletePermanently(main, t, nodes, afterDelete);
-                else Actions.Recycle(main, t, nodes, afterDelete);
+                if (!remove) ItemMenu.OnKey(e, main, t, nodes);
+                if (!remove || nodes.Count == 0) return;
+                if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Shift) Actions.DeletePermanently(main, t, nodes);
+                else Actions.Recycle(main, t, nodes);
                 e.Handled = true;
             };
-        }
-
-        internal static ContextMenu Menu(MainWindow main, FileTree t, List<int> nodes, Action move, Action afterDelete)
-        {
-            var m = new ContextMenu();
-            void Item(string header, string icon, Action a)
-            {
-                var mi = new MenuItem { Header = header };
-                mi.Icon = new System.Windows.Shapes.Path { Data = Visuals.Icon(icon), Width = 14, Height = 14, Stretch = Stretch.Uniform, Fill = Theme.Live("Text2") };
-                mi.Click += (s, e) => a();
-                m.Items.Add(mi);
-            }
-            int files = nodes.Count(n => !t.IsDir(n));
-            void Rename()
-            {
-                if (t.Source == AppState.I.Tree && nodes.All(n => t.IsAlive(n))) main.RenameFiles(t, nodes);
-                else main.Toast(Words.Get("The scan changed. Select the files again."));
-            }
-            if (nodes.Count == 1)
-            {
-                int node = nodes[0];
-                string path = t.GetPath(node);
-                bool dir = t.IsDir(node);
-                Item(Words.Get("Open"), dir ? "IcFolderOpen" : "IcFile", () => ShellOps.Open(path));
-                Item(Words.Get("Show in Explore"), "IcPie", () => Actions.ShowInExplore(node));
-                Item(Words.Get("Open in File Explorer"), "IcOpenExternal", () => ShellOps.ShowInExplorer(path));
-                Item(ShellOps.PowerShellLabel, "IcTerminal", () => ShellOps.OpenPowerShell(dir ? path : FileTree.FolderOf(path)));
-                PathCopy.Add(m, main, () => new[] { path });
-                m.Items.Add(new Separator());
-                Item(Words.Get("Add to Copy / Move…"), "IcCopy", () => main.AddToCopy(t, nodes));
-                Item(Words.Get("Add to Delete…"), "IcTrash", () => main.ReviewDeletion(t, nodes));
-                if (dir)
-                {
-                    Item(Words.Get("Open folder in Rename"), "IcLabel", Rename);
-                    Item(Words.Get("Open its files in Rename"), "IcLabel", () => main.RenameFolder(path));
-                    Item(Words.Get("Sort the files in here..."), "IcFolderOpen", () => OrganizeDialog.ShowFolder(main, path));
-                }
-                else
-                {
-                    Item(Words.Get("Open in Rename"), "IcLabel", Rename);
-                    Item(Words.Get("Move or sort..."), "IcFolderOpen", move);
-                }
-                FileStorageMenu.Add(m, main, t, nodes);
-                m.Items.Add(new Separator());
-                Actions.AddDeleteItems(m, 1, () => Actions.Recycle(main, t, nodes, afterDelete), () => Actions.DeletePermanently(main, t, nodes, afterDelete));
-                PermissionsDialog.AddItem(m, main, t, node, path);
-                Item(Words.Get("Properties"), "IcInfo", () => ShellOps.ShowProperties(path));
-                return m;
-            }
-            Item(Words.Get("Add to Copy / Move…"), "IcCopy", () => main.AddToCopy(t, nodes));
-            Item(Words.Get("Add to Delete…"), "IcTrash", () => main.ReviewDeletion(t, nodes));
-            Item($"Open {nodes.Count:N0} items in Rename", "IcLabel", Rename);
-            if (files > 0)
-            {
-                string n = files == 1 ? "1 file" : $"{files:N0} files";
-                Item("Move or sort " + n + "...", "IcFolderOpen", move);
-                m.Items.Add(new Separator());
-            }
-            PathCopy.Add(m, main, () => nodes.Select(t.GetPath), $"Copy {nodes.Count:N0} paths");
-            FileStorageMenu.Add(m, main, t, nodes);
-            Item(Words.Get("Permission report for selected items…"), "IcShield", () => PermissionReportDialog.Show(main, t, nodes.ToArray()));
-            m.Items.Add(new Separator());
-            Actions.AddDeleteItems(m, nodes.Count, () => Actions.Recycle(main, t, nodes, afterDelete), () => Actions.DeletePermanently(main, t, nodes, afterDelete));
-            return m;
         }
     }
 }

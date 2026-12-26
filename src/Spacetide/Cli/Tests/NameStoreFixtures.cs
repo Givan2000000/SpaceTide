@@ -57,6 +57,26 @@ namespace Spacetide.Cli
             }
             finally { Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData); }
 
+            // the memory files a power cut left behind: those of a program that has ended go, everything else stays
+            string temp = dir + "-temp";
+            Directory.CreateDirectory(temp);
+            int ended, own = System.Diagnostics.Process.GetCurrentProcess().Id;
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c exit") { CreateNoWindow = true, UseShellExecute = false }))
+            {
+                p.WaitForExit();
+                ended = p.Id;
+            }
+            string[] gone = { $"spacetide-mem-{ended}-1.tmp", $"spacetide-mem-{ended}-27.tmp" };
+            string[] stays = { $"spacetide-mem-{own}-1.tmp", "spacetide-mem-notes.tmp", $"spacetide-mem-{ended}-1.tmp.txt", $"spacetide-mem-{ended}-x.tmp", $"my-spacetide-mem-{ended}-1.tmp", "other.tmp" };
+            foreach (string name in gone.Concat(stays)) File.WriteAllText(Path.Combine(temp, name), name);
+            NativeArena.RemoveLeftovers(temp);
+            NativeArena.RemoveLeftovers(Path.Combine(temp, "not there"));
+            check(gone.All(name => !File.Exists(Path.Combine(temp, name))) && stays.All(name => File.Exists(Path.Combine(temp, name))),
+                "memory files of a SpaceTide that no longer runs are removed, those of one that does and other files stay");
+            string collision = Path.Combine(temp, stays[0]);
+            using (var arena = NativeArena.MapNewFile(collision, 1 << 20, false))
+                check(arena == null && File.ReadAllText(collision) == stays[0], "a scan cannot replace an existing memory file");
+
             void Verify(FileTree tree, string what)
             {
                 // where each name is kept, and every path both ways

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 446" width="760" height="446" font-family="Segoe UI Variable Display,Segoe UI,system-ui,-apple-system,Helvetica,Arial,sans-serif">
+<defs><linearGradient id="a"><stop stop-color="#2468a6"/><stop offset="1" stop-color="#6fb0e6"/></linearGradient></defs>
+<rect width="760" height="446" rx="12" fill="#1b232c"/>
+<text x="28" y="48" fill="#f1f5f9" font-size="30" font-weight="700">Sao chép một tệp 5 GB</text>
+<text x="28" y="110" fill="#f1f5f9" font-size="30" font-weight="700">SpaceTide</text><text x="732" y="110" fill="#f1f5f9" font-size="30" font-weight="700" text-anchor="end">1,31 s</text>
+<rect x="28" y="122" width="704" height="30" rx="4" fill="#0b0f13"/><rect x="28" y="122" width="268.2" height="30" rx="4" fill="url(#a)"/>
+<text x="28" y="190" fill="#c5cfda" font-size="23">FastCopy</text><text x="732" y="190" fill="#c5cfda" font-size="23" text-anchor="end">1,46 s</text>
+<rect x="28" y="202" width="704" height="16" rx="4" fill="#0b0f13"/><rect x="28" y="202" width="300.3" height="16" rx="4" fill="#7c8794"/>
+<text x="28" y="256" fill="#c5cfda" font-size="23">Robocopy</text><text x="732" y="256" fill="#c5cfda" font-size="23" text-anchor="end">1,51 s</text>
+<rect x="28" y="268" width="704" height="16" rx="4" fill="#0b0f13"/><rect x="28" y="268" width="310.4" height="16" rx="4" fill="#7c8794"/>
+<text x="28" y="322" fill="#c5cfda" font-size="23">Windows</text><text x="732" y="322" fill="#c5cfda" font-size="23" text-anchor="end">2,21 s</text>
+<rect x="28" y="334" width="704" height="16" rx="4" fill="#0b0f13"/><rect x="28" y="334" width="453.8" height="16" rx="4" fill="#7c8794"/>
+<text x="28" y="388" fill="#c5cfda" font-size="23">TeraCopy</text><text x="732" y="388" fill="#c5cfda" font-size="23" text-anchor="end">3,43 s</text>
+<rect x="28" y="400" width="704" height="16" rx="4" fill="#0b0f13"/><rect x="28" y="400" width="704.0" height="16" rx="4" fill="#7c8794"/>
+</svg>

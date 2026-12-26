@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Media;
+using Spacetide.Core;
 
 namespace Spacetide.UI.Controls
 {
@@ -18,11 +19,21 @@ namespace Spacetide.UI.Controls
             typeof(int), typeof(FolderShareBar), new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
         public int Depth { get => (int)GetValue(DepthProperty); set => SetValue(DepthProperty, value); }
 
+        /// <summary>What the item is: it picks the colour when bars are coloured by kind.</summary>
+        public static readonly DependencyProperty KindProperty = DependencyProperty.Register(nameof(Kind),
+            typeof(FileCategory), typeof(FolderShareBar), new FrameworkPropertyMetadata(FileCategory.Folder, FrameworkPropertyMetadataOptions.AffectsRender));
+        public FileCategory Kind { get => (FileCategory)GetValue(KindProperty); set => SetValue(KindProperty, value); }
+
+        /// <summary>When the item last changed: it picks the colour when bars are coloured by age.</summary>
+        public static readonly DependencyProperty ChangedProperty = DependencyProperty.Register(nameof(Changed),
+            typeof(long), typeof(FolderShareBar), new FrameworkPropertyMetadata(0L, FrameworkPropertyMetadataOptions.AffectsRender));
+        public long Changed { get => (long)GetValue(ChangedProperty); set => SetValue(ChangedProperty, value); }
+
         public static readonly DependencyProperty FillProperty = DependencyProperty.Register(nameof(Fill),
             typeof(Brush), typeof(FolderShareBar), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
         public Brush Fill { get => (Brush)GetValue(FillProperty); set => SetValue(FillProperty, value); }
 
-        // Other lists supply a single proportion with their own fill.
+        // Other lists supply a single proportion, some of them with their own fill.
         public bool CompareFolders { get; set; }
 
         internal double SolidFraction => CompareFolders && Settings.Current.CompareBars == BarComparison.Parent ? Fraction : TotalFraction;
@@ -36,14 +47,14 @@ namespace Spacetide.UI.Controls
             if (classic) dc.DrawRectangle(Theme.Line, null, new Rect(0, top - 1, ActualWidth, height + 2));
             LayoutMetrics.DrawBox(dc, Theme.Live("Track"), new Rect(0, top, ActualWidth, height), height / 2);
             if (Fraction > 0 && (!CompareFolders || Settings.Current.CompareBars == BarComparison.Both))
-                LayoutMetrics.DrawBox(dc, ShareBars.Share(Depth),
+                LayoutMetrics.DrawBox(dc, ShareBars.Share(Depth, Kind),
                     new Rect(0, top, ActualWidth * Fraction, height), height / 2);
             double solid = SolidFraction;
             if (solid > 0)
             {
                 double width = ActualWidth * solid;
-                if (Fill != null) width = Math.Min(ActualWidth, Math.Max(2, width));
-                LayoutMetrics.DrawBox(dc, Fill ?? ShareBars.Fill(Depth),
+                if (!CompareFolders) width = Math.Min(ActualWidth, Math.Max(2, width));
+                LayoutMetrics.DrawBox(dc, ShareBars.Toned(Fill ?? ShareBars.Fill(Depth, Kind, Changed), solid, full: true),
                     new Rect(0, top, width, height), height / 2);
             }
         }

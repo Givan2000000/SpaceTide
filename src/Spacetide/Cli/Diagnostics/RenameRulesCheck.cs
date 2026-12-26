@@ -9,16 +9,17 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Spacetide.Core.Rename;
 using Spacetide.UI.Controls;
+using PartKind = Spacetide.Core.Organize.Organizer.CompiledTemplate.PartKind;
 
 namespace Spacetide.UI.Views
 {
     public partial class RenameView
     {
-        internal void DragRulesToList(bool cancel, bool previewOnly = false)
+        void DragRulesToList(bool cancel, bool previewOnly = false)
         {
-            var handles = Sections.Children.OfType<Thumb>().Where(t => !(t is GridSplitter)).ToArray();
-            var rules = handles.Single(t => Equals(t.Tag, "Rename rules"));
-            var list = handles.Single(t => Equals(t.Tag, "File list"));
+            var handles = Panes.Children.OfType<Thumb>().Where(t => !(t is GridSplitter)).ToArray();
+            var rules = handles.Single(t => Equals(t.Tag, Words.Get("Rename rules")));
+            var list = handles.Single(t => Equals(t.Tag, Words.Get("File list")));
             var delta = list.TranslatePoint(new Point(), rules);
             rules.RaiseEvent(new DragStartedEventArgs(10, 10));
             rules.RaiseEvent(new DragDeltaEventArgs(delta.X, delta.Y));
@@ -50,12 +51,29 @@ namespace Spacetide.UI.Views
             }
 
             await Layout();
-            double ButtonsAt() => AddStep.TranslatePoint(new Point(), Page).Y;
-            double empty = ButtonsAt();
-            Check(!RuleDetails.IsVisible && ExampleName.Text.Length == 0 && FileTools.IsVisible, "file list first, no default rule or sample");
-            var beside = StartHint.TranslatePoint(new Point(0, StartHint.ActualHeight / 2), Presets);
-            Check(StartHint.IsVisible && Math.Abs(beside.X - Presets.ActualWidth - 12) < 2 &&
-                Math.Abs(beside.Y - Presets.ActualHeight / 2) < 2, "the starting hint sits beside Presets");
+            Check(!RuleDetails.IsVisible && ExampleName.Text.Length == 0 && EmptyPreview.IsVisible && AddBtn.IsVisible, "no default rule or sample, and the empty list offers to add files");
+            // Selecting an empty folder's heading and asking for its menu used to ask for the first file.
+            var empty = new AddedFolder(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Empty"), FolderUse.Files);
+            SetList(RenameList.Empty.AddedWithFolders(0, new[] { empty }, default), sameFiles: false);
+            await Layout();
+            List.Pick(0, 0);
+            var headings = RowMenu().Items.OfType<MenuItem>().ToArray();
+            Check(_rows.Count == 1 && !_rows[0].IsName && List.PickedCount == 1 && !Picked().Any() &&
+                headings.Any(item => Equals(item.Header, Words.Get("Clear list")) && item.IsEnabled) &&
+                headings.Any(item => Equals(item.Header, Words.Get("Select all")) && !item.IsEnabled) &&
+                !headings.Any(item => Equals(item.Header, Words.Get("Remove from list"))),
+                "an empty folder heading offers list commands without acting on a file");
+            SetList(RenameList.Empty, sameFiles: false);
+            await Layout();
+            var offered = StartRules.Children.OfType<Button>().ToArray();
+            Check(StartHint.IsVisible && !RuleCard.IsVisible && offered.Length == Kinds.Length &&
+                Kinds.All(k => offered.Count(o => Descend(o).OfType<TextBlock>().Any(s => s.Text == k.Name) && Descend(o).OfType<TextBlock>().Any(s => s.Text == k.Tip)) == 1),
+                "without rules each kind of rule is offered with what it does");
+            Click(offered[3]);
+            await Layout();
+            Check(Rules.Count == 1 && Rules[0].Kind == RuleKind.Number && RuleDetails.IsVisible && !StartHint.IsVisible, "a kind picked there becomes the first rule, open");
+            Click(ClearRules);
+            await Layout();
             string Why(params Rule[] rules) => ExplainReads(RuleSet.Compile(rules));
             string date = Why(new Rule(RuleKind.Name) { Text = "{artist}", On = false }, new Rule(RuleKind.Name) { Text = "{taken:yyyy}" });
             string music = Why(new Rule(RuleKind.Name) { Text = "{artist} {album}" }, new Rule(RuleKind.Name) { Text = "{track}" });
@@ -65,23 +83,57 @@ namespace Spacetide.UI.Views
                 Why(new Rule(RuleKind.Date) { Of = DateOf.Taken }).Contains("date taken") &&
                 music.Contains("Rules 1, 2") && music.Contains("artist, album, track number"),
                 "read explanations name the active rules, fields and sources, ignoring escaped braces and Windows dates");
-            var guideCheck = Dispatcher.BeginInvoke(new Action(() =>
-            {
-                var guide = _main.OwnedWindows.OfType<Window>().Single(w => w.Title == "Guide to rules and variables");
-                var words = Descend(guide).OfType<TextBlock>().Select(t => t.Text).ToList();
-                Check(words.Contains("{date modified}") && words.Contains("{date taken}") && words.Contains("{number}") &&
-                    Kinds.All(k => words.Contains(k.Name)), "guide includes each rule and named date and numbering fields");
-                guide.Close();
-            }), DispatcherPriority.ApplicationIdle);
             Click(RuleGuide);
-            await guideCheck;
+            await Layout();
+            var guide = _main.PageArea.Side as GuidePane;
+            Check(guide?.IsVisible == true && RulesPane.IsVisible && RuleGuide.IsVisible && RuleGuide.IsChecked == true, "the guide opens in this window, beside the rules, and its button stays pressed");
+            Check(guide.Topics.Select(topic => (string)topic.Header).SequenceEqual(new[] { "Overview", "Rename rules", "Variables", "File dates" }), "the guide has its four topics");
+            Check(guide.Topics.Select(topic => topic.IsExpanded).SequenceEqual(new[] { true, false, false, false }), "the first topic is open");
+            foreach (var topic in guide.Topics)
+            {
+                topic.IsExpanded = true;
+                await Layout();
+                Check(((FrameworkElement)topic.Content).IsVisible, "the guide opens " + topic.Header);
+            }
+            var words = Descend(guide).OfType<TextBlock>().Select(s => s.Text).ToArray();
+            Check(Kinds.All(k => words.Contains(k.Name)) && words.Contains("Trip {date modified} {number:3}") &&
+                Enum.GetValues(typeof(PartKind)).Cast<PartKind>().Where(k => k != PartKind.Literal).All(k => words.Contains("{" + Variable(k).Token + "}")),
+                "guide includes each rule, the template and every variable");
+            Button Use(string name) => Descend(guide).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
+            Click(Use("Insert {number}"));
+            Click(Use("Insert {folder}"));
+            await Layout();
+            Check(Rules.Count == 1 && Rules[0].Kind == RuleKind.Name && Rules[0].Text == "{number}{folder}", "a variable clicked in the guide goes into the Build whole name rule, which is added when there is none");
+            Click(Use("Use Trip {date modified} {number:3}"));
+            Check(Rules.Count == 1 && Rules[0].Text == "Trip {date modified} {number:3}", "the template clicked there becomes the whole new name");
+            Click(Use("Add Tidy up"));
+            Check(Rules.Count == 2 && Rules[1].Kind == RuleKind.Tidy, "a rule clicked in the guide is added");
+            Click(ClearRules);
+            Click(RuleGuide);
+            await Layout();
+            Check(!guide.IsVisible && RuleGuide.IsChecked == false, "the same button closes the guide again");
+            // Rules of one kind are told apart by what each does: the example of what it gives has only the rest of the line.
+            foreach (double room in new[] { 500d, 240d, 90d })
+            {
+                var does = new TextBlock { Text = "[Windows date modified] [Containing folder]", TextTrimming = TextTrimming.CharacterEllipsis };
+                var gives = new TextBlock();
+                NameDiff.Compare("IMG_0001.jpg", "2024-07-15 Summer in the mountains.jpg", out _, out var added);
+                DiffText.SetLine(gives, new NameLine { Parts = added, KeepInView = true, Ink = "Text" });
+                var line = new TwoTexts { Children = { does, gives } };
+                line.Measure(new Size(5000, 20));
+                double wants = does.DesiredSize.Width;
+                line.Measure(new Size(room, 20));
+                line.Arrange(new Rect(0, 0, room, 20));
+                Check((room > wants ? Math.Abs(does.DesiredSize.Width - wants) < 1 : does.DesiredSize.Width > room - 15) && (gives.Opacity == 0) == (room - does.DesiredSize.Width < 48),
+                    $"in {room:0} units a rule says what it does in {does.DesiredSize.Width:0} of the {wants:0} it needs, before its example (seen: {gives.Opacity})");
+            }
             foreach (var button in new[] { AddStep, Presets })
             {
                 Click(button);
                 var open = button.ContextMenu;
                 Click(button);
                 await Layout();
-                Check(!open.IsOpen && button.ContextMenu == open && button.ClickMode == ClickMode.Press, button.Content + " closes on the second press");
+                Check(!open.IsOpen && button.ContextMenu == open && button.ClickMode == ClickMode.Press, button.Name + " closes on the second press");
             }
 
             Rules.Clear();
@@ -92,13 +144,14 @@ namespace Spacetide.UI.Views
             BuildRules(Rules.Count - 1, focus: true);
             RulesChanged();
             await Layout();
-            Check(Math.Abs(ButtonsAt() - empty) < 2 && RuleList.ActualHeight <= 162 && EmptyPreview.IsVisible,
-                "201 rules scroll inside the editor without moving Add a rule");
+            Check(AddStep.IsVisible && AddStep.TranslatePoint(new Point(0, AddStep.ActualHeight), RulesPane).Y <= RulesPane.ActualHeight && EmptyPreview.IsVisible,
+                "201 rules scroll in their list and Add a rule stays in view");
             int realized = Descend(RuleList).OfType<ListBoxItem>().Count();
             Check(realized > 0 && realized < 40 && InView() && !Later.IsEnabled && Earlier.IsEnabled,
                 $"{realized} of {Rules.Count} rule rows created, last rule in view with correct move actions");
             var box = FirstBox(EditorFields);
             Check(box?.Text == "Trip " && box.IsKeyboardFocused, "new rule has editing focus");
+            Check(Descend(Selected()).Contains(box) && Descend(Selected()).Contains(RemoveRule), "a rule's settings and tools stand in its own row");
             Click(Earlier);
             await Layout();
             Check(Rules[199] == last && RuleList.SelectedIndex == 199 && InView() && FirstBox(EditorFields) == box,
@@ -111,17 +164,14 @@ namespace Spacetide.UI.Views
             Check(last.Text == "Trip " && copy.Text == "Photo " && ((RuleItem)RuleList.SelectedItem).Explanation.Contains("Photo Trip "),
                 "editing a copy preserves its source and shows the cumulative result");
 
-            var toggle = Selected() == null ? null : Descend(Selected()).OfType<ToggleSwitch>().Single();
-            if (toggle != null)
-            {
-                toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
-                Click(toggle);
-            }
-            Check(!copy.On && ((RuleItem)RuleList.SelectedItem).Explanation == "Off", "switch pauses a rule without losing its settings");
+            CheckBox Switch() => Descend(Selected()).OfType<CheckBox>().First(c => c.DataContext == RuleList.SelectedItem && c.Content == null);
+            Switch().SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+            Click(Switch());
+            Check(!copy.On && ((RuleItem)RuleList.SelectedItem).Explanation == "Off", "the check box pauses a rule without losing its settings");
             MoveRule(0);
             await Layout();
             Check(InView() && !Earlier.IsEnabled && Later.IsEnabled && Rules[0] == copy &&
-                Descend(Selected()).OfType<ToggleSwitch>().Single().IsChecked == false, "first rule remains off after scrolling and recycling");
+                Switch().IsChecked == false, "first rule remains off after scrolling and recycling");
             Click(RemoveRule);
             await Layout();
             Check(!Rules.Contains(copy) && _editing == Rules[0] && InView(), "removal selects the adjacent rule");
@@ -135,13 +185,26 @@ namespace Spacetide.UI.Views
             await Layout();
             Check(InView() && _editing == Rules[0] && FirstBox(EditorFields).Text == "[", "fix link reveals and focuses the invalid rule");
             FirstBox(EditorFields).Text = "IMG_";
-            Click(FoldRules);
             await Layout();
-            Check(!RuleDetails.IsVisible && ClearRules.IsVisible && !FixRule.IsVisible, "folding keeps rule tools available");
-            Check(!Sections.Children.OfType<GridSplitter>().Any(s => s.IsVisible), "folded rules use their natural height");
+            // Esc closes the open rule, and a click on its name opens and closes it
+            var kept = Rules[0];
+            UIElement inRule = FirstBox(EditorFields);
+            inRule.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(inRule), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            await Layout();
+            Check(!RuleDetails.IsVisible && RuleList.SelectedIndex < 0 && Rules[0] == kept && ClearRules.IsVisible && !FixRule.IsVisible, "Esc in a rule closes it and keeps it");
+            RuleList.SelectedIndex = 1;
+            await Layout();
+            Check(RuleDetails.IsVisible && _editing == Rules[1] && InView(), "a rule opens when it is chosen");
+            void Mouse_(RoutedEvent what) => ((UIElement)RuleList.ItemTemplate.FindName("Head", (FrameworkElement)VisualTreeHelper.GetChild(Selected(), 0))).RaiseEvent(
+                new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = what });
+            Mouse_(Mouse.PreviewMouseDownEvent);
+            Mouse_(Mouse.MouseUpEvent);
+            await Layout();
+            Check(!RuleDetails.IsVisible && RuleList.SelectedIndex < 0, "a click on the open rule closes it");
             Click(ClearRules);
             await Layout();
-            Check(RuleList.Items.Count == 0 && !RuleDetails.IsVisible && !ClearRules.IsEnabled, "clear removes the editor and all rules");
+            Check(RuleList.Items.Count == 0 && !RuleDetails.IsVisible && !ClearRules.IsVisible, "clear removes the editor and all rules");
             var preset = PresetMenu(Presets).Items.OfType<MenuItem>().SelectMany(m => m.Items.OfType<MenuItem>()).Single(m => Equals(m.Header, "Web friendly"));
             preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Layout();
@@ -179,7 +242,6 @@ namespace Spacetide.UI.Views
             single.Items.OfType<MenuItem>().Single().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Rules.Count == 1 && Rules[0].Pattern, "a custom rule is available from Add a rule");
             await Layout();
-            Check(!Sections.Children.OfType<GridSplitter>().Any(s => s.IsVisible), "a single rule has no empty space to resize");
             var saved = PresetMenu(Presets).Items.OfType<MenuItem>().Single(m => Equals(m.Header, "My presets"));
             saved.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Cleanup set")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Rules.Count == 4 && Rules[1] != Rules[0] && Rules[1].Text == Rules[0].Text && Rules[3].Kind == RuleKind.Extension,
@@ -199,12 +261,17 @@ namespace Spacetide.UI.Views
                 new Rule(RuleKind.Remove), new Rule(RuleKind.Replace) { Text = "_", With = " " } });
             SelectRule(2);
             await Layout();
-            Check(FixRule.IsVisible && RuleProblem.Text.Contains("Missing track number") && RuleProblem.Text.Contains("skipped") &&
-                ((RuleItem)RuleList.Items[2]).Explanation.Contains("rule 1"), "a missing tag explains why later rules did not run");
-            Click(FixRule);
+            // the sample photo has no track number: the rule does not match it, as any rule that finds nothing to change,
+            // and the rules after it still run on its name
+            var track = (RuleItem)RuleList.Items[0];
+            Check(!FixRule.IsVisible && !RuleProblem.IsVisible && track.Result.Note == "No change" && !track.Problem &&
+                track.Explanation.Contains("does not say its track") &&
+                ((RuleItem)RuleList.Items[2]).Explanation != null && !((RuleItem)RuleList.Items[2]).Explanation.Contains("rule 1") &&
+                ExampleName.Text != "Preview paused",
+                $"a missing tag is no error: that rule leaves the name as it is and the later rules run ({track.Explanation}; {((RuleItem)RuleList.Items[2]).Explanation})");
+            SelectRule(0);
             await Layout();
-            Check(_editing == Rules[0] && InView(), "fix jumps to the rule missing a tag");
-            var variables = Descend(EditorFields).OfType<Button>().Single(b => Equals(b.Content, "Insert variable…"));
+            var variables = Descend(EditorFields).OfType<Button>().Single(b => Equals(b.Content, "Insert variable"));
             Click(variables);
             var popup = variables.ContextMenu;
             Click(variables);
@@ -269,89 +336,82 @@ namespace Spacetide.UI.Views
             Check(_suggestions.Popup.IsOpen && matches.Items.Count == 0, "unknown prefixes show help without a false match");
             Press(Key.Escape);
             Check(!_suggestions.Popup.IsOpen && template.Text == "{abc", "Escape leaves partial text alone");
+            await TypePrefix("Trip ");
+            TextCompositionManager.StartComposition(new TextComposition(InputManager.Current, template, "{"));
+            await Layout();
+            Check(template.Text == "Trip {" && _suggestions.Popup.IsOpen && !RuleProblem.IsVisible && !FixRule.IsVisible && !RenameBtn.IsEnabled,
+                "a variable being written is not called a mistake yet, and nothing is renamed meanwhile");
+            Press(Key.Escape);
+            await Layout();
+            Check(!_suggestions.Popup.IsOpen && RuleProblem.IsVisible && FixRule.IsVisible, "left without its }, it is");
             await TypePrefix("{{");
             Check(!_suggestions.Popup.IsOpen, "a literal brace does not open suggestions");
             FirstBox(EditorFields).Text = "{name}";
             await Layout();
-            Check(!RuleWarning.IsVisible && ((RuleItem)RuleList.Items[2]).Explanation.Contains("MG "), "later rules run after correction");
+            Check(!RuleProblem.IsVisible && ((RuleItem)RuleList.Items[2]).Explanation.Contains("MG "), "later rules run after correction");
             var alignment = Cli.TextAlignCheck.Find(this, "Rename rule sequence");
             Check(alignment.Count == 0, "rule and action alignment " + string.Join(", ", alignment));
-            var divider = Sections.Children.OfType<GridSplitter>().Single();
-            double start = divider.TranslatePoint(new Point(), Sections).Y;
-            bool normal = _main.ArrangePage.IsVisible && divider.IsVisible && !Sections.Children.OfType<Thumb>().Any(t => t != divider);
+            var divider = Panes.Children.OfType<GridSplitter>().Single();
+            double start = RulesPane.ActualWidth;
             divider.RaiseEvent(new DragStartedEventArgs(0, 0));
-            divider.RaiseEvent(new DragDeltaEventArgs(0, 44));
+            divider.RaiseEvent(new DragDeltaEventArgs(-60, 0));
             await Layout();
-            divider.RaiseEvent(new DragCompletedEventArgs(0, 44, false));
-            double height = Sections.ChosenHeight(1);
-            Check(normal && Math.Abs(divider.TranslatePoint(new Point(), Sections).Y - start - 44) <= 1 && height > 0,
-                "the list divider resizes the rules outside Arrange layout");
-            Click(_main.ArrangePage);
+            divider.RaiseEvent(new DragCompletedEventArgs(-60, 0, false));
             await Layout();
-            var handles = Sections.Children.OfType<Thumb>().Where(t => t != divider).ToArray();
-            var rules = handles.Single(t => Equals(t.Tag, "Rename rules"));
-            var list = handles.Single(t => Equals(t.Tag, "File list"));
+            double wide = RulesPane.ActualWidth;
+            Check(divider.IsVisible && Math.Abs(wide - start - 60) <= 2, $"the divider gives the rules more of the page ({start:F0} to {wide:F0})");
+            Panes.SideOpen = false;
+            await Layout();
+            var edge = Panes.Children.OfType<PaneEdge>().Single();
+            Check(!RulesPane.IsVisible && edge.IsVisible && edge.Pane == Words.Get("Rename rules"), "the rules can be put away, and leave a button with their name at the edge");
+            Click(edge);
+            await Layout();
+            Check(RulesPane.IsVisible && !edge.IsVisible && Math.Abs(RulesPane.ActualWidth - wide) <= 2, "they come back as wide as they were");
+            void OpenAgain(string what, bool rulesFirst)
+            {
+                var again = new RenameView(_main);
+                var room = new Size(ActualWidth, ActualHeight);
+                again.Measure(room);
+                again.Arrange(new Rect(room));
+                again.UpdateLayout();
+                Check(again.Panes.SideOpen && again.RuleList.Items.Count == Rules.Count && Math.Abs(again.RulesPane.ActualWidth - wide) <= 2 &&
+                    RulesFirst(again) == rulesFirst, $"{what} ({again.RulesPane.ActualWidth:F0} wide)");
+                again.Detach();
+            }
+            bool RulesFirst(RenameView page) => page.RulesPane.TranslatePoint(new Point(), page.Panes).X < page.List.TranslatePoint(new Point(), page.Panes).X;
+            OpenAgain("the page opens again with the same rules beside its list, as wide as they were", rulesFirst: false);
+
+            // Arrange layout: the rules can stand on the other side of the list
+            Check(_main.CanArrange && !Panes.Children.OfType<Thumb>().Any(t => t != divider), "the panes stay put outside Arrange layout");
+            MainWindow.Pick(_main.BuildViewMenu(), "Arrange layout");
+            await Layout();
             var current = RuleList.SelectedItem;
             DragRulesToList(true, previewOnly: true);
             await Layout();
-            // The dragged preview passes above the other one. Identify the panels by their live contents, not paint order.
-            Border[] Previews() => Descend(Sections).OfType<Border>().Where(b => b.IsVisible && b.Background is VisualBrush)
-                .OrderByDescending(b => Grid.GetRow((FrameworkElement)((VisualBrush)b.Background).Visual))
-                .Select(b => (Border)((Grid)b.Parent).Parent).ToArray();
-            var frames = Previews();
-            // The rules can be taller than the list in a short window. Each preview must keep the source's actual height.
-            Check(frames.Length == 2 && Canvas.GetTop(frames[0]) == 0 &&
-                Canvas.GetTop(frames[1]) == rules.ActualHeight + divider.ActualHeight &&
-                frames[0].Height == rules.ActualHeight && frames[1].Height == list.ActualHeight &&
-                _main.ArrangeHint.Text.Contains("swap") &&
-                Descend(Sections).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == "↑  Up"),
-                $"the upward guide previews both destinations at their exact heights (rules {rules.ActualHeight}, list {list.ActualHeight})");
-            double Y(Border frame) => frame.TranslatePoint(new Point(frame.ActualWidth / 2, frame.ActualHeight / 2), Sections).Y;
-            bool InTransit() => frames.Length == 2 && Y(frames[0]) > rules.ActualHeight / 2 + 1 &&
-                Y(frames[0]) < rules.ActualHeight / 2 + list.ActualHeight + divider.ActualHeight - 1 &&
-                Y(frames[1]) > list.ActualHeight / 2 + 1 && Y(frames[1]) < list.ActualHeight / 2 + rules.ActualHeight + divider.ActualHeight - 1;
-            if (Settings.Current.Animations)
-            {
-                for (int i = 0; i < 30 && !InTransit(); i++) await Task.Delay(12);
-                Check(InTransit() && frames.All(f => Descend(f).OfType<TextBlock>().Any()) &&
-                    Panel.GetZIndex(frames[0]) > Panel.GetZIndex(frames[1]) && Grid.GetRow(rules) == 2 && Grid.GetRow(list) == 0,
-                    "both full panels and their labels travel before release while the live controls stay in place");
-                await Task.Delay(330);
-                await Layout();
-                Check(frames.Length == 2 && Math.Abs(Y(frames[0]) - rules.ActualHeight / 2) < 1 &&
-                    Math.Abs(Y(frames[1]) - list.ActualHeight / 2 - rules.ActualHeight - divider.ActualHeight) < 1,
-                    "the moving panels settle at the previewed positions while the drag is still held");
-            }
-            rules.RaiseEvent(new DragCompletedEventArgs(0, 0, true));
-            Check(!Sections.Children.OfType<Canvas>().Any() && _main.ArrangeHint.Text == MainWindow.ArrangeInstructions,
-                "canceling removes the drag preview and restores the instructions");
-            Check(Grid.GetRow(rules) == 2 && divider.IsVisible, "canceling a drag leaves the rules below the list");
-            bool animations = Settings.Current.Animations;
-            try
-            {
-                Settings.Current.Animations = false;
-                DragRulesToList(true, previewOnly: true);
-                await Layout();
-                var still = Previews();
-                Check(still.Length == 2 && still.All(f => f.RenderTransform.Value.IsIdentity && !f.HasAnimatedProperties) &&
-                    Canvas.GetTop(still[0]) == 0 && Canvas.GetTop(still[1]) == rules.ActualHeight + divider.ActualHeight,
-                    "turning off animations shows both destinations immediately");
-                rules.RaiseEvent(new DragCompletedEventArgs(0, 0, true));
-            }
-            finally { Settings.Current.Animations = animations; }
+            Check(_main.ArrangeHint.Text.Contains("swap") && Panes.Children.OfType<Canvas>().Any() && !RulesFirst(this), "the drag previews the swap while the live panes stay in place");
+            Panes.Children.OfType<Thumb>().Single(t => Equals(t.Tag, Words.Get("Rename rules"))).RaiseEvent(new DragCompletedEventArgs(0, 0, true));
+            await Layout();
+            Check(!Panes.Children.OfType<Canvas>().Any() && _main.ArrangeHint.Text == MainWindow.ArrangeInstructions && !RulesFirst(this),
+                "canceling removes the drag preview and leaves the rules after the list");
             DragRulesToList(false);
             await Layout();
-            Check(Grid.GetRow(rules) == 0 && Grid.GetRow(list) == 2 && RuleList.SelectedItem == current &&
-                Math.Abs(Sections.ChosenHeight(1) - height) < 1, "dragging rules above the list keeps their height and selection");
-            var reopened = new RenameView(_main);
-            Check(Math.Abs(reopened.Sections.ChosenHeight(1) - height) < 1 &&
-                reopened.Sections.RowDefinitions[0].Height.IsAbsolute, "Rename reopens with the same order and sizes");
-            reopened.Detach();
+            Check(RulesFirst(this) && RuleList.SelectedItem == current && Math.Abs(RulesPane.ActualWidth - wide) <= 2, "dragging the rules to the list swaps them and keeps their width and what is open");
+            OpenAgain("Rename opens again with the rules first", rulesFirst: true);
             Click(_main.ResetArrangement);
             Click(_main.FinishArrangement);
             await Layout();
-            Check(Sections.ChosenHeight(1) == 0 && !rules.IsVisible && !_main.Arranging &&
-                Math.Abs(divider.TranslatePoint(new Point(), Sections).Y - start) <= 1, "Reset layout restores automatic sizing and order");
+            Check(!RulesFirst(this) && !_main.Arranging && Math.Abs(RulesPane.ActualWidth - start) <= 2, "Reset layout restores the order and the widths");
+
+            // where one button gives its place to another, a double click presses only the first
+            bool Pressed(Button b, int click)
+            {
+                var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = PreviewMouseLeftButtonDownEvent };
+                typeof(MouseButtonEventArgs).GetProperty("ClickCount").SetValue(press, click);
+                b.RaiseEvent(press);
+                return !press.Handled;
+            }
+            Button one = new Button { Content = "Stop" }, other = new Button { Content = "Rename the other 2 files…" };
+            Check(Pressed(one, 1) && Pressed(one, 2) && Pressed(one, 1) && !Pressed(other, 2) && Pressed(other, 1), "a double click on a button does not press the one that took its place");
             RenderReport.Add(passed ? "RENAME RULES PASSED" : "RENAME RULES FAILED");
         }
     }

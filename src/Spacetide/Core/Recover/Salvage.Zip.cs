@@ -228,7 +228,7 @@ namespace Spacetide.Core.Recover
 
         /// <summary>What the list of contents at the end says of each entry, by where the entry's own header lies -
         /// null when the list is gone or damaged.  <paramref name="count"/>: how many entries it names.</summary>
-        static Dictionary<long, Listed> ZipList(Stream s, long len, out long count)
+        internal static Dictionary<long, Listed> ZipList(Stream s, long len, out long count, Action<long, string> named = null)
         {
             count = 0;
             int tail = (int)Math.Min(len, 65557);
@@ -276,6 +276,9 @@ namespace Spacetide.Core.Recover
                     }
                     x += 4 + size;
                 }
+                // (bit 11: the name is UTF-8)
+                if (named != null && at + 46 + nameLen <= list.Length)
+                    named(where, ((LE16(list, at + 8) & 0x800) != 0 ? System.Text.Encoding.UTF8 : System.Text.Encoding.Default).GetString(list, at + 46, nameLen));
                 at += 46 + nameLen + extraLen + commentLen;
                 by[where] = l;
             }

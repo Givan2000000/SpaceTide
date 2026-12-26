@@ -24,6 +24,9 @@ namespace Spacetide.UI
 
     internal enum BarComparison { Both, Location, Parent }
 
+    /// <summary>The colour of folder icons: of the kind of file that fills the folder, or one for all of them.</summary>
+    internal enum FolderColoring { Contents, One }
+
     /// <summary>How the scan's threads share the processor with other programs: as any program does, or giving way to
     /// them (games and video stay smooth; a scan may take longer while they are busy).</summary>
     public enum ScanPriority { Normal, Low }
@@ -34,42 +37,49 @@ namespace Spacetide.UI
         /// <summary>What Explore leaves out of its view of a scan (every other page sees all of it).</summary>
         internal readonly ItemFilter ExploreFilter = new ItemFilter();
         internal readonly TreemapLighting TreemapLight = new TreemapLighting();
-        internal BarColoring Bars = BarColoring.Levels;
+        internal BarColoring Bars = BarColoring.Kinds;
+        internal FolderColoring FolderColors;
         internal string ExploreSort = "size";
         internal bool ExploreDescending = true;
-        internal BarComparison CompareBars;
+        internal BarComparison CompareBars = BarComparison.Location;
         internal int BoldFolderPercent;
 
         internal FontWeight FolderWeight(double fraction) =>
             BoldFolderPercent > 0 && fraction >= BoldFolderPercent / 100.0 ? FontWeights.Bold : FontWeights.Normal;
         internal bool ExploreChartVisible = true;
+        /// <summary>The folder list beside the charts; hidden, the charts have the whole page.</summary>
+        internal bool ExploreTreeVisible = true;
         internal readonly ChartDisplay[][] ChartDisplays = new ChartDisplay[Charts.MostPanels + 1][];
-        internal readonly uint[] BarLevels = (uint[])ShareBars.DefaultLevels.Clone();
+        internal readonly uint[] BarLevels = new uint[ShareBars.LevelCount];   // 0: the theme's
         public ScanPriority ScanPriority;
 
-        internal ChartColoring ChartColoringFor(ChartKind kind)
+        internal ChartColoring ChartColoringFor(ChartKind kind) => Appearance(kind).Coloring;
+
+        /// <summary>What the colors of a chart can stand for, in the order they are offered everywhere: how it comes first.</summary>
+        internal static IEnumerable<(string Name, ChartColoring Value)> ColoringsOf(ChartKind kind)
         {
-            var mode = Appearance(kind).Mode;
-            if (mode == ColorMode.Type) return ChartColoring.FileTypes;
-            if (mode == ColorMode.Age) return ChartColoring.Activity;
-            if (kind == ChartKind.Treemap && TreemapExtensions) return ChartColoring.Extensions;
+            if (kind == ChartKind.FolderMap) yield break;   // (its colors are the levels of the folders)
+            var types = (Words.Get("File types"), ChartColoring.FileTypes);
+            if (kind == ChartKind.Treemap)
+            {
+                yield return types;
+                yield return (Words.Get("Extensions"), ChartColoring.Extensions);
+            }
+            yield return (Words.Get("Items"), ChartColoring.Items);
             if (kind == ChartKind.Sunburst)
             {
-                if (SunburstColorGrouping == SunburstGrouping.Folders) return ChartColoring.Folders;
-                if (SunburstColorGrouping == SunburstGrouping.Files) return ChartColoring.Files;
+                yield return (Words.Get("Folders"), ChartColoring.Folders);
+                yield return (Words.Get("Files"), ChartColoring.Files);
             }
-            return ChartColoring.Items;
+            if (kind != ChartKind.Treemap) yield return types;
+            yield return (Words.Get("Activity"), ChartColoring.Activity);
         }
 
         internal void SetChartColoring(ChartKind kind, ChartColoring coloring)
         {
-            var mode = ChartAppearance.ModeFor(coloring);
-            Appearance(kind).Mode = mode;
-            if (mode != ColorMode.Folder) return;
-            if (kind == ChartKind.Treemap) TreemapExtensions = coloring == ChartColoring.Extensions;
-            if (kind == ChartKind.Sunburst)
-                SunburstColorGrouping = coloring == ChartColoring.Folders ? SunburstGrouping.Folders :
-                    coloring == ChartColoring.Files ? SunburstGrouping.Files : SunburstGrouping.Items;
+            var appearance = Appearance(kind);
+            appearance.Mode = ChartAppearance.ModeFor(coloring);
+            if (appearance.Mode == ColorMode.Folder) appearance.Items = coloring;
         }
 
         void ReadExplore(Dictionary<string, string> map)
@@ -77,11 +87,16 @@ namespace Spacetide.UI
             string Get(string key) => map.TryGetValue(key, out string value) ? value : null;
             ExploreFilter.Read(Get);
             TreemapLight.Read(Get);
-            // Earlier versions omitted the accent setting but always saved the chart.
-            Bars = Choice(map, "BarColoring", map.ContainsKey("Chart") ? BarColoring.Accent : BarColoring.Levels);
+            // Earlier versions had the bars in a column, by level or in the accent: what was their usual look becomes today's,
+            // colours someone picked stay.
+            bool own = Get("BarLevelColours") != null;
+            Bars = map.ContainsKey("RowBars") || own ? Choice(map, "BarColoring", BarColoring.Kinds) : BarColoring.Kinds;
+            ReadLook(map);
+            FolderColors = Choice(map, "FolderColors", FolderColoring.Contents);
+            ExploreTreeVisible = Bool(map, "ExploreTreeVisible", true);
             ExploreSort = Get("ExploreSort") ?? "size";
             ExploreDescending = Bool(map, "ExploreDescending", true);
-            CompareBars = Choice(map, "BarComparison", BarComparison.Both);
+            CompareBars = Choice(map, "BarComparison", BarComparison.Location);
             int percent = Int(map, "BoldFolderPercent", 0);
             BoldFolderPercent = percent is 5 or 10 or 25 or 50 ? percent : 0;
             ExploreChartVisible = Bool(map, "ExploreChartVisible", true);
@@ -114,9 +129,12 @@ namespace Spacetide.UI
             ExploreFilter.Write(w);
             TreemapLight.Write(w);
             w("BarColoring", Bars);
+            WriteLook(w);
+            if (FolderColors != FolderColoring.Contents) w("FolderColors", FolderColors);
+            if (!ExploreTreeVisible) w("ExploreTreeVisible", false);
             if (ExploreSort != "size") w("ExploreSort", ExploreSort);
             if (!ExploreDescending) w("ExploreDescending", false);
-            if (CompareBars != BarComparison.Both) w("BarComparison", CompareBars);
+            if (CompareBars != BarComparison.Location) w("BarComparison", CompareBars);
             if (BoldFolderPercent != 0) w("BoldFolderPercent", BoldFolderPercent);
             if (!ExploreChartVisible) w("ExploreChartVisible", false);
             string levels = ShareBars.Save(BarLevels);

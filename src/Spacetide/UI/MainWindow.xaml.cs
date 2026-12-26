@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -30,25 +30,48 @@ namespace Spacetide.UI
         readonly DispatcherTimer _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         bool _navSuppress;
         string _current = "";
-        readonly LocationButton _browseLocation = new LocationButton();
 
         public MainWindow(string[] args) : this(args, args == null ? null : ScanArgument(args)) { }
 
-        internal MainWindow(string[] args, string scan)
+        readonly string _explorerItem;
+
+        internal MainWindow(string[] args, string scan, string explorerItem = null)
         {
+            NameRefresh();
             InitializeComponent();
-            SourceInitialized += (s, e) => ((System.Windows.Interop.HwndSource)PresentationSource.FromVisual(this)).AddHook(DriveNotification);
-            _browseLocation.Click += (s, e) => ChooseLocations(_current, AppState.I.FolderTarget, sharedFolder: true);
+            MoveByTopRows();
+            ButtonMenu.Under(ViewMenu, BuildViewMenu);
+            RootGrid.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler(Page_Click));
+            WatchKeys();
+            WatchUndo();
+            ScanLocationsProgress.Opened = OpenTasks;
+            WaitingRows.Ordered += OrderQueue;
+            WaitingRows.Resizing += more => SizeQueue(more);
+            WaitingRows.Resized += QueueSized;
+            V.OnClick(ScanFooter, () => { if (BrowseScan.Visibility == Visibility.Visible) BrowseScan_Click(this, null); });
+            SourceInitialized += (s, e) =>
+            {
+                var window = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                if (window == IntPtr.Zero) return;   // (told to close while it was opening)
+                System.Windows.Interop.HwndSource.FromHwnd(window)?.AddHook(WindowsNotification);
+                ApplyEdge();
+            };
+            Tabs.KeyOf = tab => KeyTable.Commands.FirstOrDefault(command => command.Page == tab) is { } opens ? KeyNames.Say(KeyTable.Of(opens).FirstOrDefault()) : null;
+            Tabs.FillMenu = items => new PageMenu(items).AddLineThen(Words.Get("Show all tools"), () => SetSimple(!Settings.Current.Simple), !Settings.Current.Simple);
+            LocationButton.DrivesNoted += FitPlace;
             AppState.I.FolderChanged += BrowseFolderChanged;
             System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ContentControl.ContentProperty, typeof(ContentControl))
                 .AddValueChanged(ViewHost, ViewLocationChanged);
             _args = args ?? new string[0];
             _startupScan = scan;
+            _explorerItem = explorerItem;
             RootGrid.SizeChanged += (s, e) => { if (e.WidthChanged) FitSidebarRoom(); };
+            TitleBar.SizeChanged += (s, e) => { if (e.WidthChanged) FitOwnTabs(); };
             ApplyScale(initial: true);
             bool timingTest = false;
             PrepareTestWindow(ref timingTest);         // screenshot and timing modes (developer copy only)
             RefreshStartupReminder();
+            ShowKeyRow();
             if (!Settings.Disabled && !Settings.Current.HideAdminNotice && !FastScanOn)
             {
                 AdminNotice.Visibility = Visibility.Visible;
@@ -57,12 +80,23 @@ namespace Spacetide.UI
             if (!Settings.Disabled && !timingTest) RestorePlacement();
             Closing += (s, e) =>
             {
+                if (!BackgroundTasks.Exiting && System.Windows.Interop.ComponentDispatcher.IsThreadModal)
+                {
+                    e.Cancel = true;
+                    AnswerFirst();
+                    return;
+                }
+                if (!timingTest && !BackgroundTasks.KeepsRunning && StaysForTasks())
+                {
+                    e.Cancel = true;
+                    return;
+                }
                 // The first close asks: close, or wait in the notification area?  The answer is kept (Settings changes it).
                 if (!timingTest && !Settings.Disabled && !BackgroundTasks.Exiting && !Settings.Current.TrayAsked && !Settings.Current.TrayMode)
                 {
                     int choice = Dialogs.Choose(this, Words.Get("Keep SpaceTide running in the system tray?"),
-                        "Keep scans and other work running when you close the window. Click the icon by the clock to return." +
-                        Environment.NewLine + Environment.NewLine + "SpaceTide remembers this choice. You can change it in Settings under Background work.",
+                        Words.Get("Keep scans and other work running when you close the window. Click the icon by the clock to return.") +
+                        Environment.NewLine + Environment.NewLine + Words.Get("You can change this later in Settings."),
                         new[] { Words.Get("Keep in tray"), Words.Get("Exit SpaceTide"), Words.Get("Cancel") }, -1, 0);
                     if (choice < 0)
                     {
@@ -83,12 +117,15 @@ namespace Spacetide.UI
                 }
                 LeaveChartRoom();   // the size to remember is the window's own, not the screen's
                 if (!timingTest) SavePlacement();
-                SaveHistoryNow();
+                SaveHistoryNow(ending: true);
                 SaveScanOnExit();
             };
             PreviewKeyDown += OnShortcut;
+            PreviewKeyUp += OnKeyUp;
+            TakeDrops();
             ScanEngine.DeferTidyUp = true;      // memory is tidied up after the results are on screen (TidyUpLater)
-            Deactivated += (s, e) => TidyUpNow();
+            Deactivated += (s, e) => { TidyUpNow(); EndTips(); };
+            WatchForRest();
             StateChanged += (s, e) =>
             {
                 UpdateMaxState();
@@ -96,9 +133,19 @@ namespace Spacetide.UI
                 if (WindowState == WindowState.Minimized && IsVisible && BackgroundTasks.KeepsRunning) HideToTray();
             };
             Loaded += OnLoaded;
+            // (after what the change itself says)
+            void NotSaved(string reason) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (IsClosed || !IsVisible || Settings.Current.FailureTold) return;
+                Settings.Current.FailureTold = true;
+                Toast(Words.Get("Could not save settings") + ": " + reason, kind: NoteKind.Problem);
+            }));
+            Settings.SaveFailed += NotSaved;
             Closed += (s, e) =>
             {
                 IsClosed = true;
+                Settings.SaveFailed -= NotSaved;
+                PasteHere.End();
                 CloseActivityList();
                 AppState.I.FolderChanged -= BrowseFolderChanged;
                 if (Opening?.FirstLayout == null) Opening?.Stop.Cancel();
@@ -109,21 +156,42 @@ namespace Spacetide.UI
                     .RemoveValueChanged(ViewHost, ViewLocationChanged);
             };
             _scanTimer.Tick += (s, e) => UpdateScanProgress();
+            PageLoadingBar.IsVisibleChanged += (s, e) => ShowWork();
+            ThisPc.ToolTip = string.Format(Words.Get("Show all of {0}"), Words.Get("This PC"));
+            // a notice waits while the pointer is on it, then goes a few seconds after it leaves
+            ToastHost.MouseEnter += (s, e) => _toastTimer.Stop();
+            ToastHost.MouseLeave += (s, e) =>
+            {
+                if (ToastHost.Visibility != Visibility.Visible) return;
+                _toastTimer.Interval = TimeSpan.FromSeconds(4);
+                _toastTimer.Start();
+            };
+            void ToastGone()
+            {
+                ToastHost.Visibility = Visibility.Collapsed;
+                _toastAct = null;   // (an Undo holds the list it would bring back)
+            }
             _toastTimer.Tick += (s, e) =>
             {
                 _toastTimer.Stop();
                 if (!Settings.Current.Animations)
                 {
                     ToastHost.BeginAnimation(OpacityProperty, null);
-                    ToastHost.Visibility = Visibility.Collapsed;
+                    ToastGone();
                     return;
                 }
                 // fade out rather than vanish; a toast that arrived in the meantime keeps the card on screen
-                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(260));
-                fade.Completed += (s2, e2) => { if (!_toastTimer.IsEnabled) ToastHost.Visibility = Visibility.Collapsed; };
+                var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(Settings.Current.Moves(260)));
+                fade.Completed += (s2, e2) => { if (!_toastTimer.IsEnabled) ToastGone(); };
                 ToastHost.BeginAnimation(OpacityProperty, fade);
             };
             Theme.Changed += Recolor;   // Windows switched between light and dark while the app follows it
+            // an undo made anywhere: the Rename page, if it is open, follows the names it gave back (through here, so
+            // a page let go of is not kept alive by the event)
+            Core.Organize.OrganizeRun.Undone += (log, items) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_views.TryGetValue("rename", out var page) && page is RenameView rename) rename.FollowUndo(log, items);
+            }));
             AppState.I.TreeChanged += UpdateStatus;
             AppState.I.DataChanged += UpdateStatus;
             if (string.IsNullOrEmpty(_startupScan) || Settings.Disabled) AppState.I.LoadAppsAsync();
@@ -133,11 +201,13 @@ namespace Spacetide.UI
             UpdateStatus();
             ApplySimple();
             ApplySidebarColors();
+            ButtonMenu.Under(WorkMode, WorkMenu);
             ApplyWorkMode();
             ApplyTaskAnimation();
-            // A requested or saved scan goes straight to Explore. Overview discovers drives when opened.
-            if (StartupPreload.IsPending || (!Settings.Disabled && !string.IsNullOrEmpty(_startupScan))) _current = "home";
-            else ShowView("home");
+            // A requested scan goes straight to Explore. Overview discovers drives when opened.
+            if (explorerItem != null) ShowView("explore");
+            else if (!Settings.Disabled && !string.IsNullOrEmpty(_startupScan)) _current = "home";
+            else ShowFirstPage();
         }
 
         // The screenshot and timing modes (MainWindow.TestModes.cs) are only in the developer copy that
@@ -145,8 +215,9 @@ namespace Spacetide.UI
         partial void PrepareTestWindow(ref bool timingTest);
         partial void RunTestMode(string scan, ref Task<bool> handled);
 
-        IntPtr DriveNotification(IntPtr hwnd, int message, IntPtr change, IntPtr data, ref bool handled)
+        IntPtr WindowsNotification(IntPtr hwnd, int message, IntPtr change, IntPtr data, ref bool handled)
         {
+            if (message == 0xA1) CloseStart();   // (WM_NCLBUTTONDOWN: the title row, where Windows moves the window, sends no click)
             // Top-level windows receive volume arrivals and removals. Several partitions can arrive together.
             if (message == 0x219 && (change.ToInt64() == 0x8000 || change.ToInt64() == 0x8004) &&
                 data != IntPtr.Zero && System.Runtime.InteropServices.Marshal.ReadInt32(data, 4) == 2 && !_driveUpdateQueued)
@@ -160,10 +231,21 @@ namespace Spacetide.UI
                     if (_views.TryGetValue("drives", out var page)) ((DrivesView)page).DrivesChanged();
                 }));
             }
+            // The regional format was changed in Windows, which says so several times.
+            else if (message == 0x1A && data != IntPtr.Zero && !_regionQueued &&
+                System.Runtime.InteropServices.Marshal.PtrToStringUni(data) == "intl")
+            {
+                _regionQueued = true;
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    _regionQueued = false;
+                    if (!IsClosed && Core.Region.FollowWindows()) FormatsChanged();
+                }));
+            }
             return IntPtr.Zero;
         }
 
-        bool _driveUpdateQueued;
+        bool _driveUpdateQueued, _regionQueued;
 
         string Arg(string name) => Arg(_args, name);
 
@@ -178,8 +260,11 @@ namespace Spacetide.UI
         internal static string ScanArgument(string[] args)
         {
             string scan = Arg(args, "--scan");
-            if (scan != null) return scan;
-            // a folder on its own: started from File Explorer's "Analyze with SpaceTide" (or a shortcut) - after any
+            // Explorer appends \. to protect a drive's trailing slash inside quotes. Resolve it
+            // before looking up the requested folder in a whole-drive index.
+            if (scan != null) return scan.EndsWith(@"\.", StringComparison.Ordinal) && !ScanSet.IsSet(scan)
+                ? ShellIntegration.TransferPath(scan, destination: true) ?? scan : scan;
+            // A folder on its own: an older Explorer command or a shortcut, after any
             // switches that take no value, so "--no-elevate D:\Photos" scans it too
             int first = 0;
             while (first < args.Length && Array.Exists(PlainSwitches, s => string.Equals(s, args[first], StringComparison.OrdinalIgnoreCase))) first++;
@@ -193,7 +278,8 @@ namespace Spacetide.UI
             Task<bool> testMode = null;
             RunTestMode(scan, ref testMode);
             if (testMode != null && await testMode) return;
-            if (Arg("--recover-locations") is string locations && locations.Length > 0)
+            if (_explorerItem != null) await OpenExplorerItem(_explorerItem);
+            else if (Arg("--recover-locations") is string locations && locations.Length > 0)
             {
                 GetView<RecoverView>("recover").InitialLocations = ScanSet.Canonical(locations);
                 ShowView("recover");
@@ -206,134 +292,113 @@ namespace Spacetide.UI
                     var opening = Opening;
                     Opening = null;
                     opening.FirstLayout ??= opening.Scan.Status == TaskStatus.RanToCompletion
-                        ? ShowFinishedScan(opening) : StartScanAsync(scan, opening: opening);
+                        ? ShowFinishedScan(opening) : StartScanAsync(scan, run: opening);
                 }
                 if (ViewHost.Content == null && !IsClosed) ShowView("home");
             }
             else if (!Settings.Disabled && Settings.Current.ReopenLastScan)
                 await OpenLastScanAtStartup();
-            else GetView<HomeView>("home").LoadInitialDrives();
+            else (ViewHost.Content as HomeView)?.LoadInitialDrives();
             StartWarmUp();   // (a saved scan started it once it was drawn)
-            // the background helper the user switched on: make sure it is running and registered for this copy of the app
-            if (!Settings.Disabled && Settings.Current.FollowChanges && !JournalFollower.IsRunning)
-                await Task.Run(() => JournalFollower.SetEnabled(true));
+            WatchForUpdates();
+            // A previous preference alone cannot create or move the Windows sign-in command.
+#if TESTS
+            if (BackgroundTasks.SkipStartupRegistration) return;
+#endif
+            if (!Settings.Disabled && Settings.Current.FollowChanges)
+                await Task.Run(JournalFollower.ResumeIfRegistered);
+        }
+
+        /// <summary>A folder or drive chosen in File Explorer while the window is open.  A folder of a scan at work, or of one that
+        /// Windows' record of changes brings up to date, is shown at once.  Any other place is scanned.</summary>
+        internal async Task OpenExplorerFolder(string path)
+        {
+            path = ScanSet.Canonical(path);
+            bool inside = AvailableTree("explore", path) is { } held && QuickToUpdate(held) && !string.Equals(held.Target, path, StringComparison.OrdinalIgnoreCase);
+            if (!inside && ActiveScan == null)
+            {
+                StartScan(path);
+                return;
+            }
+            await OpenLocations("explore", path);
+            var shown = AppState.I.Tree;
+            if (IsClosed || shown == null || shown.LiveSession != null) return;
+            if (!inside || IsBusy)
+            {
+                RefreshAfterFileChanges(new[] { path });   // (an older scan has it: brought up to date once the scan at work is done)
+                return;
+            }
+            if (!await RefreshAsync(quiet: true) && ReferenceEquals(AppState.I.Tree, shown)) StartScan(path);
+        }
+
+        internal async Task OpenExplorerItem(string path)
+        {
+            bool folder = await Task.Run(() => Directory.Exists(path));
+            string parent = folder ? path : FileTree.Above(path);
+            if (IsClosed || string.IsNullOrEmpty(parent)) return;
+            var opening = OpenLocations("explore", parent);
+            int request = _locationRequest;
+            await opening;
+            var state = AppState.I;
+            if (folder) return;
+            bool InParent() => !IsClosed && request == _locationRequest && _current == "explore" && state.Tree != null &&
+                state.Tree.FindByPath(parent) == state.Folder;
+            if (!InParent()) return;
+            bool SelectFile()
+            {
+                int node = state.Tree.FindByPath(path);
+                if (node < 0 || !state.Tree.IsAlive(node)) return false;
+                state.Select(node);
+                return true;
+            }
+            bool selected = SelectFile();
+            var finished = _foregroundFinished?.Task;
+            if (selected && finished == null) return;
+            int navigation = state.NavigationVersion;
+            bool StillWanted() => navigation == state.NavigationVersion && InParent() &&
+                (state.Selected == state.Folder || state.Selected == state.Tree.FindByPath(path));
+            // Explorer may have just pasted this file into an already indexed folder.
+            async Task<bool> Exists() => !IgnoredPaths.Current.Hides(path) && await Task.Run(() => File.Exists(path));
+            void Missing() => Toast(Words.Get("File not found") + "  " + path, kind: NoteKind.Problem);
+            if (!selected && !await Exists())
+            {
+                if (StillWanted()) Missing();
+                return;
+            }
+            if (!StillWanted()) return;
+            if (finished != null)
+            {
+                if (!selected && !finished.IsCompleted && ActiveScan?.For(parent) != null && !SelectFile())
+                {
+                    await Task.WhenAny(RequestLiveFolder(parent, refresh: true), finished);
+                    if (!StillWanted()) return;
+                    SelectFile();
+                }
+                // The final index can predate the live listing. Resolve the path again unless
+                // the scan stopped or the user chose another item in the meantime.
+                if (!await finished || !StillWanted() || SelectFile() || !await Exists()) return;
+            }
+            if (_quietUpdate) await _quietFinished;
+            if (!StillWanted() || IsBusy || SelectFile()) return;
+            if (!Settings.Current.JournalRefresh || !await RefreshAsync())
+            {
+                if (!StillWanted() || IsBusy) return;
+                await StartScanAsync(parent, restoreFolder: parent, forceFull: true, resultView: "explore");
+                if (!InParent() || state.Selected != state.Folder) return;
+            }
+            else if (!StillWanted()) return;
+            if (!SelectFile()) Missing();
         }
 
         // ------------------------------------------------------------------ keyboard shortcuts
 
-        void OnShortcut(object sender, System.Windows.Input.KeyEventArgs e)
+        /// <summary>Enter does what the page's main button says, unless what has the keyboard has a use for it.</summary>
+        bool EnterIsForPage(object at) => InUse switch
         {
-            var mods = System.Windows.Input.Keyboard.Modifiers;
-            bool typing = System.Windows.Input.Keyboard.FocusedElement is TextBox;
-            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
-            var s = AppState.I;
-            if (BusyOverlay.IsVisible && !(key == System.Windows.Input.Key.F && mods == System.Windows.Input.ModifierKeys.Control)) return;
-            if (Arranging)
-            {
-                if (key == System.Windows.Input.Key.Escape)
-                {
-                    if (System.Windows.Input.Mouse.Captured is System.Windows.Controls.Primitives.Thumb thumb && thumb.IsDragging)
-                        thumb.CancelDrag();
-                    else SetArranging(false);
-                    e.Handled = true;
-                }
-                return;
-            }
-            if (key == System.Windows.Input.Key.Enter && mods == 0 && ViewHost.Content is RenameView or DeleteFilesView or CopyView or DuplicatesView &&
-                (e.IsRepeat || System.Windows.Input.Keyboard.FocusedElement is not
-                    (System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.Selector or MenuItem or TextBox { AcceptsReturn: true })))
-            {
-                e.Handled = true;
-                if (e.IsRepeat) return;
-                switch (ViewHost.Content)
-                {
-                    case RenameView rename: rename.DefaultAction(typing); break;
-                    case DeleteFilesView delete: delete.DefaultAction(typing); break;
-                    case CopyView copy: copy.DefaultAction(typing); break;
-                    case DuplicatesView duplicates: duplicates.DefaultAction(); break;
-                }
-            }
-            else if (key == System.Windows.Input.Key.F5 && PageLocation.Content != null && (mods == 0 || mods == System.Windows.Input.ModifierKeys.Control) && (s.Tree != null || s.IsScanning))
-            {
-                Rescan(full: mods != 0); // F5 refreshes what changed; Ctrl+F5 scans everything again
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.Back && mods == 0 && !typing && UpBtn.IsEnabled)
-            {
-                NavigateUp();
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.Left && mods == System.Windows.Input.ModifierKeys.Alt && BackBtn.IsEnabled)
-            {
-                NavigateBack();
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.B && mods == System.Windows.Input.ModifierKeys.Control && _chartRoom == ChartRoom.Page)
-            {
-                if (!e.IsRepeat) ToggleSidebar();
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.F && mods == System.Windows.Input.ModifierKeys.Control &&
-                     _current == "settings" && GetView<SettingsView>("settings").FocusSearch())
-            {
-                e.Handled = true;   // the settings' own search first; a second Ctrl+F goes on to Search
-            }
-            else if (key == System.Windows.Input.Key.F && mods == System.Windows.Input.ModifierKeys.Control)
-            {
-                ShowView("search");   // every file and folder by name
-                GetView<SearchView>("search")?.FocusQuery();
-                e.Handled = true;
-            }
-            else if (mods == System.Windows.Input.ModifierKeys.Control && (key == System.Windows.Input.Key.OemPlus || key == System.Windows.Input.Key.Add))
-            {
-                ChangeZoom(+0.1);
-                e.Handled = true;
-            }
-            else if (mods == System.Windows.Input.ModifierKeys.Control && (key == System.Windows.Input.Key.OemMinus || key == System.Windows.Input.Key.Subtract))
-            {
-                ChangeZoom(-0.1);
-                e.Handled = true;
-            }
-            else if (mods == System.Windows.Input.ModifierKeys.Control && (key == System.Windows.Input.Key.D0 || key == System.Windows.Input.Key.NumPad0))
-            {
-                ChangeZoom(0);
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.Escape && mods == 0 && ViewHost.Content is ExploreView escapeView && escapeView.LeaveEnlarged())
-            {
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.F11 && mods == 0 && ViewHost.Content is ExploreView fullView && s.Tree != null &&
-                     Settings.Current.ExploreChartVisible)
-            {
-                fullView.ToggleFullScreen();
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.C && (mods == 0 || mods == System.Windows.Input.ModifierKeys.Shift) && !typing && ViewHost.Content is ExploreView chartView && s.Tree != null &&
-                     Settings.Current.ExploreChartVisible && !Settings.Current.Simple)
-            {
-                chartView.NextChart(mods == 0 ? 1 : -1);
-                e.Handled = true;
-            }
-            else if (key == System.Windows.Input.Key.N && mods == 0 && !typing && ViewHost.Content is ExploreView namesView &&
-                     Settings.Current.ExploreChartVisible)
-            {
-                namesView.ToggleNames();
-                e.Handled = true;
-            }
-            else if (_current == "rename" && GetView<RenameView>("rename")?.OnKey(key, mods, typing) == true)
-            {
-                e.Handled = true;   // Ctrl+V: files copied in File Explorer; Ctrl+Enter: rename
-            }
-            else if (ViewHost.Content is DeleteFilesView deletion && deletion.OnKey(key, mods, typing))
-            {
-                e.Handled = true;
-            }
-            else if (ViewHost.Content is CopyView copying && copying.OnKey(key, mods, typing))
-            {
-                e.Handled = true;   // Ctrl+V: files copied in File Explorer
-            }
-        }
+            CopyView copy => copy.Picked.TakesEnter(at),
+            DeleteFilesView delete => delete.Picked.TakesEnter(at),
+            _ => at is not (System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.Selector or MenuItem or TextBox { AcceptsReturn: true } or SearchBox { Leads: true })
+        };
 
         // ------------------------------------------------------------------ navigation
 
@@ -344,7 +409,6 @@ namespace Spacetide.UI
             if (_navMap.Count > 0) return;
             _navMap["home"] = NavHome;
             _navMap["explore"] = NavExplore;
-            _navMap["search"] = NavSearch;
             _navMap["rename"] = NavRename;
             _navMap["files"] = NavFiles;
             _navMap["types"] = NavTypes;
@@ -358,10 +422,15 @@ namespace Spacetide.UI
             _navMap["drives"] = NavDrives;
             _navMap["about"] = NavAbout;
             _navMap["settings"] = NavSettings;
+            _navMap["log"] = NavLog;
+            _navMap["scans"] = NavScans;
         }
 
         internal void ApplySidebarColors()
         {
+            Application.Current.Resources["TabIcons"] = Settings.Current.TabIcons ? Visibility.Visible : Visibility.Collapsed;
+            Application.Current.Resources["TabDot"] = Settings.Current.TabIcons ? V.Space(20, 9, 0, 0) : V.Space(3, 10, 0, 0);
+            FitOwnTabs();
             // Use the palette's contrast-adjusted inks, including when Windows changes the theme.
             foreach (var entry in _navMap)
             {
@@ -374,7 +443,7 @@ namespace Spacetide.UI
                 {
                     "home" or "rename" or "about" => "ItemInkDocuments",
                     "explore" or "copy" or "drives" => "ItemInkCode",
-                    "search" or "clean" => "ItemInkArchives",
+                    "clean" => "ItemInkArchives",
                     "files" or "dupes" => "ItemInkAudio",
                     "types" or "apps" => "ItemInkImages",
                     "changes" or "recover" => "ItemInkData",
@@ -396,8 +465,8 @@ namespace Spacetide.UI
         // ------------------------------------------------------------------ the simple view
 
         /// <summary>The tools of the simple view, which are what the app is for: seeing what fills the disk, finding
-        /// any file, and giving files new names.</summary>
-        static readonly string[] MainTools = { "home", "explore", "search", "rename", "settings", "about" };
+        /// any file there, and giving files new names.</summary>
+        static readonly string[] MainTools = { "home", "explore", "rename", "settings", "about", "log", "scans" };
 
         /// <summary>Tools opened another way while the list is short (Ctrl+F, a button on a page): each stays in the
         /// list from then on, so the page on screen is never one the list does not name.</summary>
@@ -412,14 +481,33 @@ namespace Spacetide.UI
         {
             EnsureNavMap();
             bool simple = Settings.Current.Simple;
-            foreach (var kv in _navMap)
-                kv.Value.Visibility = !simple || Loading.GetPending(kv.Value) > 0 || kv.Key == _current || _opened.Contains(kv.Key) || Array.IndexOf(MainTools, kv.Key) >= 0 ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var kv in _navMap) ListPage(kv.Key);
             NavMore.Content = simple ? Words.Get("More tools") : Words.Get("Fewer tools");
             NavMore.Tag = FindResource(simple ? "IcChevronDown" : "IcChevronUp");
+            Tabs.InvalidateMeasure();
             NavMore.ToolTip = simple ? Words.Get("Show all tools and Explore chart controls")
-                                     : Words.Get("Show only the main tools: Overview, Explore, Search and Rename");
+                                     : Words.Get("Show only the main tools: Overview, Explore and Rename");
             if (_views.TryGetValue("explore", out var explore)) (explore as ExploreView)?.ApplySimple();
             if (_views.TryGetValue("home", out var home)) (home as HomeView)?.Refresh();
+        }
+
+        /// <summary>Whether the short list leaves this page out.  (In the title row a page it does list can still wait in the menu
+        /// there, <see cref="PageTabs"/>: hidden then, not collapsed.)</summary>
+        void ListPage(string key)
+        {
+            var page = _navMap[key];
+            bool listed = !Settings.Current.Simple || Loading.GetPending(page) > 0 || key == _current || _opened.Contains(key) ||
+                Array.IndexOf(MainTools, key) >= 0;
+            if (listed == (page.Visibility != Visibility.Collapsed)) return;
+            page.Visibility = listed ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        internal void SetSimple(bool simple)
+        {
+            Settings.Current.Simple = simple;
+            Settings.Current.Save();
+            _opened.Clear();
+            ApplySimple();
         }
 
         /// <summary>"More tools" / "Fewer tools" was chosen - by a click, a key, or a screen reader selecting it (which
@@ -427,10 +515,7 @@ namespace Spacetide.UI
         void More_Checked(object sender, RoutedEventArgs e)
         {
             NavMore.IsChecked = false;   // a switch, not a page: it never stays marked
-            Settings.Current.Simple = !Settings.Current.Simple;
-            Settings.Current.Save();
-            _opened.Clear();
-            ApplySimple();
+            SetSimple(!Settings.Current.Simple);
         }
 
         // In a short window the list scrolls. Show the selection after the sidebar has been laid out.
@@ -441,8 +526,20 @@ namespace Spacetide.UI
 
         void ShowView(string key, bool rememberPane)
         {
+            RestLater();
+            if (key == "search")   // it is a part of Explore
+            {
+                ShowView("explore", rememberPane);
+                FocusSearch();
+                return;
+            }
             EnsureNavMap();
-            if (_navMap.TryGetValue(key, out var rb) && rb.Visibility != Visibility.Visible)
+            if (IsSheet(key))
+            {
+                OpenSheet(key);
+                return;
+            }
+            if (_navMap.TryGetValue(key, out var rb) && rb.Visibility == Visibility.Collapsed)
             {
                 _opened.Add(key);   // a tool the short list leaves out, opened another way: it joins the list
                 rb.Visibility = Visibility.Visible;
@@ -454,18 +551,21 @@ namespace Spacetide.UI
                 _navSuppress = false;
             }
             if (rb != null) RevealNavItem(rb);
+            LowerSheet();
             // another page opens while Explore's chart has the whole window: the window is itself again
             if (key != "explore" && _chartRoom != ChartRoom.Page && _views.TryGetValue("explore", out var chartPage)) (chartPage as ExploreView)?.LeaveFull();
             var view = GetView(key);
             if (!ReferenceEquals(ViewHost.Content, view))
             {
                 if (Arranging) SetArranging(false);
+                ShowGuide(null);   // (it was for the page that is left)
                 ViewHost.Content = view;
+                PagePurpose.Text = rb == NavSettings || rb == NavAbout ? null : rb?.ToolTip as string;
                 if (Settings.Current.Animations)
                 {
                     view.Opacity = 0;
                     // brief: the page can be read and used at once, the fade only softens the change
-                    view.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(80)));
+                    view.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(Settings.Current.Moves(80))));
                 }
                 else
                 {
@@ -474,11 +574,15 @@ namespace Spacetide.UI
                 }
             }
             string left = _current;
-            if (rememberPane && left != key && left.Length > 0) RememberPane(left);
-            _current = key;
+            if (rememberPane && left != key) AppState.I.Leave();
+            AppState.I.Page = _current = key;
+            if (Array.IndexOf(Pages, key) >= 0) Settings.Current.LastPage = key;
             ShowCurrentCard();
+            if (left != key) LeaveTasks();
+            ShowTasks();
             if (left != key || key == "explore") UpdateStatus();
             (view as IActivatable)?.Activated();
+            WarmUp.Behind(view);
             UpdateNavigation();
             // files renamed on the Rename page: the scan follows once the page is left, so the others show the new names
             if (left == "rename" && key != "rename" && _views.TryGetValue("rename", out var rename)) (rename as RenameView)?.Left();
@@ -491,73 +595,119 @@ namespace Spacetide.UI
             FrameworkElement picker = view switch
             {
                 ExploreView page => page.Locations,
-                LiveScanView page => page.ScanLocations,
-                SearchView page => page.Locations,
                 LargestFilesView page => page.Locations,
                 FileTypesView page => page.LocationControl,
                 GrowthView page => page.Locations,
-                HomeView => _browseLocation,
                 _ => null
             };
             if (picker?.Parent is Panel panel) panel.Children.Remove(picker);
             if (picker != null)
             {
                 picker.Margin = new Thickness(0);
-                Grid.SetColumnSpan(PageLocation, view is ExploreView ? 1 : 2);
-                if (picker is LocationButton button) button.UseInHeader(besideTrail: view is ExploreView);
+                if (picker is LocationButton button)
+                {
+                    button.UseInHeader();
+                    button.Named = FitPlace;   // a page may choose its place only after it is shown
+                }
             }
             PageLocation.Content = picker;
             PlaceExplorePath();
             ScopeBand.Visibility = picker == null ? Visibility.Collapsed : Visibility.Visible;
+            var bar = (view as IPageBar)?.Bar;
+            PageStart.Content = bar?.Start;
+            CloseStart();
+            FollowTop(bar?.Top);
             BrowseFolderChanged();
         }
 
+        int _statusOf = -1;   // the folder the status line speaks of
+
         void BrowseFolderChanged()
         {
+            if (_statusOf != StatusScope(AppState.I.Tree)) UpdateStatus();
             UpdateBrowseLocation();
             if (ViewHost.Content is GrowthView growth) growth.UpdateLocation();
+            else if (ViewHost.Content is LargestFilesView or FileTypesView) ((IActivatable)ViewHost.Content).Activated();
             UpdateNavigation();
         }
 
         void UpdateBrowseLocation()
         {
-            if (PageLocation.Content == _browseLocation) _browseLocation.SetTarget(AppState.I.FolderTarget);
+            FitPlace();
+            NameFind();
         }
 
-        void ChangeLocation_Click(object sender, RoutedEventArgs e)
+        /// <summary>The row under the title in the width there is: a long way to the folder gives up its middle, then the way back to
+        /// This PC goes, before the page's own buttons lose their room.</summary>
+        const double Between = 25, LeastPlace = 124;   // what stands between the parts of the row; the least that still tells where the page looks
+
+        void FitPlace()
         {
-            if (PageLocation.Content is Button button && button.IsEnabled) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            double rest = PaneHeader.ActualWidth - LocationNav.ActualWidth - Between, all = OfferAll();
+            PickTransfer.MaxWidth = Math.Max(110, Math.Min(380, rest - PageStart.ActualWidth));
+            double place = ScopeBand.IsVisible ? 210 + all : 0;
+            if (rest > 0) StartArea.MaxWidth = Math.Max(LeastPlace, rest - place);
+            double room = rest - StartArea.ActualWidth;
+            if (room > 0) ScopeBand.MaxWidth = Math.Max(120 + all, room);
+            room = Math.Max(1, room - all);
+            if (ThisPc.IsVisible) _wayToPc = ThisPc.DesiredSize.Width + 24;   // (with the arrow after it)
+            if (room > 0 && PageLocation.Content is LocationButton shown) shown.Fit(room - _wayToPc - ((ScopeTrail.Content as OneLine)?.Whole ?? 0));
+            bool roomy = room <= 0 || room >= _wayToPc + PageLocation.DesiredSize.Width + Math.Min(150, ScopeTrail.DesiredSize.Width);
+            ThisPc.Visibility = PageUnder != "home" && roomy && PageLocation.Content is not LocationButton { NamesThisPc: true } ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        /// <summary>While the page shows a drive or a folder of the place alone, a button beside the path leads back to all of it.  Its width.</summary>
+        double OfferAll()
+        {
+            string whole = (PageLocation.Content as LocationButton)?.Whole;
+            ShowAll.Visibility = whole != null ? Visibility.Visible : Visibility.Collapsed;
+            if (whole == null) return 0;
+            ShowAllText.Text = string.Format(Words.Get("Show all of {0}"), whole);
+            System.Windows.Automation.AutomationProperties.SetName(ShowAll, ShowAllText.Text);
+            ShowAll.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            ShowAll.ToolTip = ShowAllText.DesiredSize.Width >= ShowAllText.MaxWidth ? ShowAllText.Text : null;   // (a long name is cut)
+            return ShowAll.DesiredSize.Width;
+        }
+
+        void ShowAll_Click(object sender, RoutedEventArgs e) => (PageLocation.Content as LocationButton)?.ShowWhole();
+
+        double _wayToPc = 90;
+
+        void PlaceRow_SizeChanged(object sender, SizeChangedEventArgs e) => FitPlace();
+
+        /// <summary>All drives on the page one is on, as This PC in the menu of the place: a click in the path never leaves the page.</summary>
+        void ThisPc_Click(object sender, RoutedEventArgs e) => OpenThisPc(PageUnder);
 
         void PlaceExplorePath()
         {
             var view = ViewHost.Content;
-            PaneHeader.Visibility = _chartRoom == ChartRoom.Page && PageLocation.Content != null
-                ? Visibility.Visible : Visibility.Collapsed;
-            ScopeTrail.Content = null;
+            ShowBands();
+            ScopeTrail.Content = (PageLocation.Content as LocationButton)?.Trail;
             if (NavTools.Parent is Panel old) old.Children.Remove(NavTools);
-            if (_chartRoom == ChartRoom.Page) LocationNav.Content = NavTools;
+            if (_chartRoom == ChartRoom.Page) LocationNav.Child = NavTools;
             if (!(view is ExploreView explore)) return;
+            // Enlarged charts keep navigation and measurement controls in their own toolbar.
+            UIElement measures = explore.Measures;
             if (_chartRoom != ChartRoom.Page)
             {
-                LocationNav.Content = null;
+                LocationNav.Child = null;
+                explore.MeasureHost.Content = null;
                 explore.ControlsLeft.Children.Insert(0, NavTools);
-            }
-            var crumbs = explore.CrumbScroll;
-            if (_chartRoom != ChartRoom.Page)
-            {
-                if (crumbs.Parent == null) explore.Toolbar.Children.Add(crumbs);
+                if (!explore.ControlsLeft.Children.Contains(measures)) explore.ControlsLeft.Children.Add(measures);
             }
             else
             {
-                if (crumbs.Parent is Panel panel) panel.Children.Remove(crumbs);
-                ScopeTrail.Content = crumbs;
+                explore.ControlsLeft.Children.Remove(measures);
+                explore.MeasureHost.Content = measures;
             }
         }
 
-        async void ScanHistory_Click(object sender, RoutedEventArgs e) => await ScanHistoryDialog.Toggle(this);
-
-        void ActionLog_Click(object sender, RoutedEventArgs e) => FileHistoryDialog.Show(this);
+        /// <summary>Opens the log on one kind of entry, whatever it was filtered by before.</summary>
+        internal void ShowLog(string log, int kind)
+        {
+            ShowView(log);
+            GetView<LogView>(log).ShowOnly(kind);
+        }
 
         internal async void ReviewDeletion(FileTree tree, IList<int> nodes)
         {
@@ -567,18 +717,30 @@ namespace Spacetide.UI
         }
 
         /// <summary>Opens Copy / Move with these items of the open scan added to its list.</summary>
-        internal void AddToCopy(FileTree tree, IList<int> nodes)
+        internal void AddToCopy(FileTree tree, IList<int> nodes, bool? move = null)
         {
             if (!ReferenceEquals(tree, AppState.I.Tree)) { Toast(Words.Get("The scan changed. Select the files again.")); return; }
+            var list = TransferForSelection();
             ShowView("copy");
-            GetView<CopyView>("copy").AddSelection(tree, nodes);
+            if (move != null) list.Move(move.Value);
+            list.AddSelection(tree, nodes);
         }
 
         internal void MoveFiles(FileTree tree, IList<int> nodes)
         {
             tree = tree?.Source;
             if (tree == null || tree != AppState.I.Tree) { Toast(Words.Get("The scan changed. Select the files again.")); return; }
-            if (nodes.Count > 0 && GetView<CopyView>("copy").OpenMove(tree, nodes)) ShowView("copy");
+            if (nodes.Count > 0 && TransferForSelection().OpenMove(tree, nodes)) ShowView("copy");
+        }
+
+        /// <summary>Opens Copy / Move on the files of a folder, to sort them into subfolders; asks which when none is given.</summary>
+        internal async void SortFolder(string folder)
+        {
+            folder ??= await ScanSetDialog.AskAsync(this, null, LocationUse.Organize);
+            if (string.IsNullOrEmpty(folder)) return;
+            var list = TransferForSelection();
+            ShowView("copy");
+            list.SortFolder(folder);
         }
 
         /// <summary>Opens the Rename page on these files added to the preview from Search, Largest files or Explore.</summary>
@@ -592,15 +754,29 @@ namespace Spacetide.UI
         {
             tree = tree?.Source;   // from Explore's filtered view: the same entries in the scan
             if (tree == null || tree != AppState.I.Tree) return;
-            ShowView("rename");
+            if (files.Count == 1 && tree.IsDir(files[0]))
+            {
+                ShowView("rename");
+                GetView<RenameView>("rename").AddItems(tree.GetPath(files[0]));
+                return;
+            }
+            // Take includes the usual refresh on entry. Start it before Activated can queue a separate read.
             GetView<RenameView>("rename")?.Take(tree, files);
+            ShowView("rename");
         }
 
-        /// <summary>Opens the Rename page on the files of a folder.</summary>
-        public void RenameFolder(string folder)
+        // The log and the original page can both undo a run. Update only the result still showing that journal.
+        internal async Task FollowMoveUndo(string journal, IEnumerable<string> restored)
         {
-            ShowView("rename");
-            GetView<RenameView>("rename")?.TakeFolder(folder);
+            foreach (var page in _transfers.ToArray()) await page.FollowUndo(journal, restored);
+        }
+
+        internal async Task FollowRecycleUndo(string file, IEnumerable<string> restored, bool fromDuplicates)
+        {
+            if (_views.TryGetValue("delete", out var page) && page is DeleteFilesView delete)
+                await delete.FollowUndo(file, restored);
+            if (_views.TryGetValue("dupes", out page) && page is DuplicatesView duplicates)
+                await duplicates.FollowUndo(file, fromDuplicates);
         }
 
         public T GetView<T>(string key) where T : FrameworkElement => GetView(key) as T;
@@ -618,12 +794,29 @@ namespace Spacetide.UI
         public void Recolor()
         {
             Redraw(this);
+            ApplyEdge();
             foreach (var v in _views.Values)
             {
                 if (v.Parent == null) Redraw(v);   // the pages not on screen (the one on screen was drawn again above)
                 (v as IThemeAware)?.ThemeChanged();
             }
             UpdateStatus();
+        }
+
+        /// <summary>Dates, times and numbers are written another way from now on.  The charts and the page on screen say it at
+        /// once, the other pages when they are opened (they compare <see cref="Format.SizeFormatKey"/>).</summary>
+        internal void FormatsChanged()
+        {
+            Recolor();
+            AppState.I.NotifyDataChanged();
+            (GetView(_current) as IActivatable)?.Activated();
+        }
+
+        /// <summary>The bars and the marks of files changed: the lists of every page draw them again.</summary>
+        internal void RedrawRows()
+        {
+            foreach (var view in _views.Values) ShareBars.Repaint(view);
+            if (_views.TryGetValue("explore", out var explore)) ((ExploreView)explore).BarsMoved();
         }
 
         /// <summary>Every chart and other self-drawn control below <paramref name="root"/> draws again.</summary>
@@ -638,15 +831,17 @@ namespace Spacetide.UI
         /// <summary>Makes every page anew (the window went to the notification area and lets go of them).</summary>
         public void RebuildViews()
         {
-            string current = string.IsNullOrEmpty(_current) ? "home" : _current;
+            string sheet = _sheet != null ? _current : null, current = string.IsNullOrEmpty(PageUnder) ? "home" : PageUnder;
             foreach (var v in _views.Values)
             {
                 Loading.Observe(v, null);
                 (v as IDetachable)?.Detach();
             }
+            ClearTransfers();
             _views.Clear();
             ViewHost.Content = null;
             ShowView(current);
+            if (sheet != null) ShowView(sheet);
             UpdateStatus();
         }
 
@@ -656,38 +851,52 @@ namespace Spacetide.UI
             switch (key)
             {
                 case "home": v = new HomeView(this); break;
-                case "explore":
-                    var ex = new ExploreView();
-                    ex.FindDuplicatesRequested += node => ShowDuplicatesFor(node);
-                    ex.LargestFilesRequested += node => ShowLargestFilesIn(node);
-                    ex.FileTypesRequested += node => ShowFileTypesIn(node);
-                    v = ex;
-                    break;
+                case "explore": v = new ExploreView(); break;
                 default: v = ViewFactory.Create(key, this); break;
             }
             _views[key] = v;
+            if (v is IPageMenu page && (v as IPageBar)?.Bar.Top is { } top) top.Page = page;
             Loading.Observe(v, (load, started) => PageLoadChanged(key, load, started));
             return v;
         }
 
         /// <summary>Opens the File types page on one folder: "what kinds of files fill this?".</summary>
-        public void ShowFileTypesIn(int node)
-        {
-            (GetView("types") as IFolderTarget)?.SetFolder(node);
-            ShowView("types");
-        }
+        public void ShowFileTypesIn(int node) => ShowIn(node, "types");
 
         /// <summary>Opens the Largest files page on one folder: the quick way to "what is big in here?".</summary>
-        public void ShowLargestFilesIn(int node)
+        public void ShowLargestFilesIn(int node) => ShowIn(node, "files");
+
+        void ShowIn(int node, string page)
         {
-            ShowView("files");
-            (GetView("files") as IFolderTarget)?.SetFolder(node);
+            AppState.I.Open(node);
+            ShowView(page);
+        }
+
+        /// <summary>The same page with only the files of one ending.</summary>
+        internal void ShowFilesEnding(int folder, string ending)
+        {
+            ShowLargestFilesIn(folder);
+            GetView<LargestFilesView>("files").ShowExtension(ending);
+        }
+
+        internal void ShowOnlyFolder(int node)
+        {
+            AppState.I.Open(node);
+            if (_current is "files" or "types" or "changes") return;
+            ShowInFolders();
+            GetView<ExploreView>("explore").ExpandCurrentFolder();
+        }
+
+        internal void AddToRecover(string folder)
+        {
+            ShowView("recover");
+            GetView<RecoverView>("recover").ChooseLocations(folder);
         }
 
         public void ShowDuplicatesFor(int node)
         {
             ShowView("dupes");
-            (GetView("dupes") as IFolderTarget)?.SetFolder(node);
+            GetView<DuplicatesView>("dupes").SetFolder(node, add: true);
         }
     }
 }

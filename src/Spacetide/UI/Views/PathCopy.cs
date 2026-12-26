@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using Spacetide.Core;
 
 namespace Spacetide.UI.Views
 {
@@ -52,23 +53,32 @@ namespace Spacetide.UI.Views
             if (text.Length != 0) Actions.CopyPath(text, Window.GetWindow(owner));
         }
 
-        internal static void Keys(ListBox list, Func<IEnumerable<string>> paths)
+        /// <summary>Ctrl+C and Ctrl+Shift+C of a list.</summary>
+        /// <param name="files">The rows are files and folders on the disk: Ctrl+C takes them themselves, as in File Explorer.  Else their paths alone.</param>
+        internal static void Keys(ListBox list, Func<IEnumerable<string>> paths, bool files = false)
         {
             list.KeyDown += (s, e) =>
             {
-                if (e.Key != Key.C || list.SelectedItems.Count == 0 || Keyboard.FocusedElement is TextBoxBase) return;
+                if (e.Key != Key.C || Keyboard.FocusedElement is TextBoxBase) return;
                 var mods = Keyboard.Modifiers;
                 if (mods != ModifierKeys.Control && mods != (ModifierKeys.Control | ModifierKeys.Shift)) return;
                 e.Handled = true;
-                Copy(list, paths, mods == ModifierKeys.Control ? Form.Full : Form.Quoted);
+                if (mods == ModifierKeys.Control && files) Actions.CopyFiles(paths(), Window.GetWindow(list));
+                else Copy(list, paths, mods == ModifierKeys.Control ? Form.Full : Form.Quoted);
             };
         }
 
+        /// <summary>The files and folders themselves; to be put before their paths.</summary>
+        /// <param name="keys">Ctrl+C of the list the menu belongs to does the same.</param>
+        internal static void AddFiles(PageMenu menu, FrameworkElement owner, Func<IEnumerable<string>> paths, bool keys = false) =>
+            menu.Add(Words.Get("Copy"), () => Actions.CopyFiles(paths(), Window.GetWindow(owner)), "IcFiles", keys: keys ? "Ctrl+C" : null,
+                tip: Words.Get("To paste in File Explorer or another program with Ctrl+V."));
+
         internal static MenuItem Add(ContextMenu menu, FrameworkElement owner, Func<IEnumerable<string>> paths,
-            string label = "Copy path", bool shortcuts = true, Action ignored = null, bool canIgnore = true)
+            string label = null, bool shortcuts = true, Action ignored = null, bool canIgnore = true)
         {
-            var copy = new MenuItem { Header = label, Icon = V.Icon("IcCopy", 14, V.Res("Text2")) };
-            if (shortcuts) copy.InputGestureText = "Ctrl+C";
+            var copy = new MenuItem { Header = label ?? Words.Get("Copy path"), Icon = V.Icon("IcCopy", 14, V.Res("Text2")) };
+            if (shortcuts && !menu.Items.OfType<MenuItem>().Any(item => item.InputGestureText == "Ctrl+C")) copy.InputGestureText = "Ctrl+C";   // (else it is the files')
             copy.Click += (s, e) => Copy(owner, paths, Form.Full);
             menu.Items.Add(copy);
             var formats = new MenuItem { Header = Words.Get("Copy as") };
@@ -87,9 +97,9 @@ namespace Spacetide.UI.Views
             return copy;
         }
 
-        internal static void AddIgnore(ContextMenu menu, Func<IEnumerable<string>> paths, Action ignored = null, string title = "Add to ignore list")
+        internal static void AddIgnore(ContextMenu menu, Func<IEnumerable<string>> paths, Action ignored = null, string title = null)
         {
-            var item = new MenuItem { Header = title, Icon = V.Icon("IcShield", 14, V.Res("Text2")) };
+            var item = new MenuItem { Header = title ?? Words.Get("Add to ignore list"), Icon = V.Icon("IcFilter", 14, V.Res("Text2")) };
             item.Click += (s, e) =>
             {
                 if (Application.Current.MainWindow is MainWindow main && main.Ignore(paths())) ignored?.Invoke();
@@ -103,6 +113,7 @@ namespace Spacetide.UI.Views
             Keys(list, Paths);
             var menu = list.ContextMenu = new ContextMenu();
             if (remove != null) menu.Items.Add(ToolList.RemoveItem(remove));
+            var open = new PageMenu(menu.Items).Add(Words.Get("Open in File Explorer"), () => Actions.ShowInExplorer(Paths().First()), "IcOpenExternal");
             var copy = Add(menu, list, Paths, ignored: ignored);
             list.ContextMenuOpening += (s, e) =>
             {
@@ -111,7 +122,9 @@ namespace Spacetide.UI.Views
                     e.Handled = true;
                     return;
                 }
-                copy.Header = list.SelectedItems.Count == 1 ? Words.Get("Copy path") : Words.Get("Copy paths");
+                bool one = list.SelectedItems.Count == 1;
+                open.IsEnabled = one && !string.IsNullOrEmpty(Paths().First());
+                copy.Header = one ? Words.Get("Copy path") : Words.Get("Copy paths");
             };
         }
     }

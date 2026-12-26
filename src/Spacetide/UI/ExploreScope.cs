@@ -44,6 +44,9 @@ namespace Spacetide.UI
         /// <summary>Diagnostics: how long the last view took to make.</summary>
         public static string LastViewInfo = "";
 
+        /// <summary>Why the filters hide nothing of the scan on screen (a pattern that takes too long), or null.</summary>
+        public string Problem { get; private set; }
+
         public FileTree Tree
         {
             get
@@ -51,6 +54,7 @@ namespace Spacetide.UI
                 var source = A.Tree;
                 if (source == null || source.LiveSession != null || !Rules.Active)
                 {
+                    Problem = null;
                     if (_view != null) { _view = null; _source = null; }
                     return source;
                 }
@@ -59,6 +63,7 @@ namespace Spacetide.UI
                     _recentDays == source.RecentDays && _key == key) return _view;
                 var sw = Stopwatch.StartNew();
                 var result = Rules.Evaluate(source);
+                Problem = result.Problem;
                 long tRules = sw.ElapsedMilliseconds;
                 var fresh = source.WithHidden(result.Hide);
                 LastViewInfo = $"{source.Count:N0} entries: rules {tRules} ms, view {sw.ElapsedMilliseconds - tRules} ms, {fresh.FilteredFiles:N0} files hidden";
@@ -100,24 +105,27 @@ namespace Spacetide.UI
             var view = _view;
             if (node < 0 || view == null || !Filtering || A.Tree != _source) return node;
             var tree = Tree;
-            while (node >= 0 && node != tree.Root && (tree.Flags[node] & NodeFlags.Exists) == 0) node = tree.Parent[node];
+            while (node >= 0 && node != ExploreRoot && node != tree.Root && (tree.Flags[node] & NodeFlags.Exists) == 0) node = tree.Parent[node];
             return node < 0 ? tree.Root : node;
         }
 
         public int Folder => Shown(A.Folder);
         public int Selected => Shown(A.Selected);
-        public int ExploreRoot => Shown(A.ExploreRoot);
-        public string BrowseTarget => A.BrowseTarget;
-        public string FolderTarget => A.FolderTarget;
+        public int ExploreRoot => A.ExploreRoot;
         public InstalledApps Apps => A.Apps;
 
         public void Select(int id) => A.Select(id);
-        public void Navigate(int folder, bool pushHistory = true) => A.Navigate(folder, pushHistory);
-        public void GoUp()
+        // A chart can never leave the location, even from a secondary panel or a delayed menu action.
+        public void Navigate(int folder)
         {
             var tree = Tree;
-            int folder = Folder;
-            if (tree != null && folder >= 0 && folder != ExploreRoot) A.Navigate(tree.Parent[folder]);
+            if (tree != null && tree.IsAlive(folder) && (ExploreRoot == tree.Root || tree.IsAncestorOrSelf(ExploreRoot, folder)))
+                A.Navigate(folder);
+        }
+        public bool CanGoUp => Folder >= 0 && Folder != ExploreRoot;
+        public void GoUp()
+        {
+            if (CanGoUp) Navigate(Tree.Parent[Folder]);
         }
         public void NotifyDataChanged() => A.NotifyDataChanged();
         internal void RequestFolder(int node) => A.RequestFolder(node);

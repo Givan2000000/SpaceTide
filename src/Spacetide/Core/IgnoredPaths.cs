@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Spacetide.Core.Scanning;
 
 namespace Spacetide.Core
@@ -33,7 +32,8 @@ namespace Spacetide.Core
             Paths = list.ToArray();
             // Keep nested entries in Settings, even when a parent currently covers them.
             ScanSet.SortRoots(list);
-            _prefixes = list.Select(p => p.TrimEnd('\\') + "\\").ToArray();
+            _prefixes = new string[list.Count];
+            for (int i = 0; i < _prefixes.Length; i++) _prefixes[i] = list[i].TrimEnd('\\') + "\\";
             Array.Sort(_prefixes, StringComparer.OrdinalIgnoreCase);
         }
 
@@ -41,7 +41,7 @@ namespace Spacetide.Core
             path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + path.Substring(8) :
             path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4) : path;
 
-        static readonly char[] Invalid = Path.GetInvalidFileNameChars().Where(c => c != '\\' && c != ':').ToArray();
+        static readonly char[] Invalid = Array.FindAll(Path.GetInvalidFileNameChars(), c => c != '\\' && c != ':');
 
         internal static string Normalize(string input)
         {
@@ -61,6 +61,9 @@ namespace Spacetide.Core
         }
 
         internal bool Active => Paths.Length != 0;
+
+        /// <summary>The listed paths that no other listed one covers.</summary>
+        internal IEnumerable<string> Tops => _prefixes;
 
         internal bool Hides(string path)
         {

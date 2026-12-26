@@ -11,11 +11,12 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Spacetide.Core;
+using Spacetide.UI.Views;
 
 namespace Spacetide.UI.Controls
 {
     /// <summary>
-    /// "MEMORY 84.3 MB" in the title bar: what SpaceTide itself uses, counted the way Task Manager's Memory column counts
+    /// "Memory 84.3 MB" in the status line: what SpaceTide itself uses, counted the way Task Manager's Memory column counts
     /// it (the private working set - the program's own memory in RAM, not the Windows files every program shares).  It
     /// is read once a second, Task Manager's own pace, and only while it can be seen: not while the window is minimized,
     /// in the notification area or on the whole screen, nor when Settings turns it off (Appearance, Memory use).
@@ -32,6 +33,7 @@ namespace Spacetide.UI.Controls
         readonly MemoryHistory _history = new MemoryHistory();
         Window _window;
         string _shown;
+        int _room;
         MemoryCard _card;
         Popup _popup;
         DispatcherTimer _hover;
@@ -39,12 +41,13 @@ namespace Spacetide.UI.Controls
 
         public MemoryReadout()
         {
-            Background = Brushes.Transparent;   // the space between the two lines takes the mouse too
+            Background = Brushes.Transparent;   // the space between the two words takes the mouse too
             Cursor = Cursors.Hand;
-            var caption = new TextBlock { Text = Words.Get("Memory").ToUpperInvariant(), FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Right };
-            caption.SetResourceReference(StyleProperty, "Label");
-            _value = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 1, 0, 0) };
-            _value.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+            Orientation = Orientation.Horizontal;
+            var caption = new TextBlock { Text = Words.Get("Memory") };
+            caption.SetResourceReference(StyleProperty, "Caption");
+            _value = new TextBlock { TextAlignment = TextAlignment.Right, Margin = new Thickness(5, 0, 0, 0) };
+            _value.SetResourceReference(StyleProperty, "Caption");
             Children.Add(caption);
             Children.Add(_value);
 
@@ -69,7 +72,8 @@ namespace Spacetide.UI.Controls
             };
             MouseLeftButtonUp += (s, e) =>
             {
-                if (!_timer.IsEnabled || _pinned) return;
+                if (_pinned) { CloseCard(); return; }
+                if (!_timer.IsEnabled) return;
                 _pinned = true;
                 _window.AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(DismissOnClick), true);
                 (PresentationSource.FromVisual(_window) as HwndSource)?.AddHook(DismissOnCaptionClick);
@@ -85,12 +89,12 @@ namespace Spacetide.UI.Controls
             if (_popup == null)
             {
                 _card = new MemoryCard(_history);
-                var frame = new Border { Child = _card };
+                var frame = new Border { Child = _card, FlowDirection = Reading.Flow };
                 frame.SetResourceReference(StyleProperty, "ToolTipFrame");
                 _popup = new Popup
                 {
                     Child = frame, PlacementTarget = this, Placement = PlacementMode.Custom,
-                    CustomPopupPlacementCallback = UnderRightEdge, AllowsTransparency = true
+                    CustomPopupPlacementCallback = OverRightEdge, AllowsTransparency = true
                 };
                 _popup.SetResourceReference(Popup.PopupAnimationProperty, SystemParameters.ToolTipPopupAnimationKey);
             }
@@ -113,7 +117,7 @@ namespace Spacetide.UI.Controls
         // Leave capture with the window so the same click can dismiss the card and press another control.
         void DismissOnClick(object sender, MouseButtonEventArgs e)
         {
-            if (e.OriginalSource is Visual source &&
+            if (V.Seen(e.OriginalSource) is { } source &&
                 (source == this || IsAncestorOf(source) || source == _popup.Child || _popup.Child.IsAncestorOf(source))) return;
             CloseCard();
         }
@@ -124,6 +128,9 @@ namespace Spacetide.UI.Controls
             if (message == left || message == right || message == middle || message == extra) CloseCard();
             return IntPtr.Zero;
         }
+
+        /// <summary>Shown as its share of the PC's memory, "0.17%" (Settings, Memory use).</summary>
+        internal bool AsShare { get; set; }
 
         /// <summary>The value as it shows, "84.3 MB"; empty before the first reading.</summary>
         public string Value => _value.Text;
@@ -141,15 +148,15 @@ namespace Spacetide.UI.Controls
         sealed class Peer : FrameworkElementAutomationPeer
         {
             public Peer(MemoryReadout owner) : base(owner) { }
-            protected override string GetNameCore() => "Memory " + ((MemoryReadout)Owner).Value;
+            protected override string GetNameCore() => string.Format(Words.Get("Memory {0}"), ((MemoryReadout)Owner).Value);
             protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
             protected override string GetClassNameCore() => nameof(MemoryReadout);
             protected override List<AutomationPeer> GetChildrenCore() => null;
         }
 
-        // right-aligned under the figure, a little below it
-        static CustomPopupPlacement[] UnderRightEdge(Size popup, Size target, Point offset) =>
-            new[] { new CustomPopupPlacement(new Point(target.Width - popup.Width, target.Height + 8), PopupPrimaryAxis.Horizontal) };
+        // right-aligned over the figure, a little above it
+        CustomPopupPlacement[] OverRightEdge(Size popup, Size target, Point offset) =>
+            new[] { new CustomPopupPlacement(MenuPopup.From(this, new Point(target.Width - popup.Width, -popup.Height - 8), popup, target), PopupPrimaryAxis.Horizontal) };
 
         void Watch()
         {
@@ -166,19 +173,39 @@ namespace Spacetide.UI.Controls
             if (on) Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => Show(false)));
         }
 
+#if TESTS
+        /// <summary>A reading now, for a picture taken between two of the once-a-second readings.</summary>
+        internal void ReadForTest() => Show(false);
+#endif
+
         void Show(bool opening)
         {
             if (!_timer.IsEnabled) return;
             var usage = ReadUsage();
             if (usage.Own <= 0) return;
             _history.Add(Stopwatch.GetTimestamp(), usage.Own);
-            string text = Format.Bytes(usage.Own);
+            string text = Written(usage.Own, AsShare);
             if (text != _shown)
             {
                 _shown = text;
+                if (text.Length > _room) KeepRoom(text);
                 _value.Text = text;
             }
             if (opening || _popup?.IsOpen == true) _card.Show(usage);
+        }
+
+        /// <summary>Room for any figure of this length: "45.1" is set a little closer than "45.2", and the buttons
+        /// beside the figure would move with it every second.</summary>
+        void KeepRoom(string figure)
+        {
+            _room = figure.Length;
+            var widest = figure.ToCharArray();
+            for (int i = 0; i < widest.Length; i++)
+                if (char.IsDigit(widest[i])) widest[i] = '0';
+            _value.MinWidth = 0;
+            _value.Text = new string(widest);
+            _value.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _value.MinWidth = _value.DesiredSize.Width;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -197,6 +224,15 @@ namespace Spacetide.UI.Controls
         internal static readonly int WithPrivateWorkingSet = Marshal.SizeOf(typeof(Counters)),
             WithoutPrivateWorkingSet = (int)Marshal.OffsetOf(typeof(Counters), nameof(Counters.PrivateWorkingSet));
         static bool _noPrivateWorkingSet;
+
+#if TESTS
+        internal static (ulong Resident, ulong Commit) Peaks(IntPtr process)
+        {
+            var c = new Counters();
+            if (!GetProcessMemoryInfo(process, ref c, WithoutPrivateWorkingSet)) return default;
+            return (c.PeakWorkingSet.ToUInt64(), c.PeakPagefile.ToUInt64());
+        }
+#endif
 
         /// <summary>One reading, every figure of it from the same call into Windows.</summary>
         internal struct Usage
@@ -222,6 +258,10 @@ namespace Spacetide.UI.Controls
             privateWorkingSet = usage.PrivateWorkingSet;
             return usage.Own;
         }
+
+        /// <summary>The figure as the status line says it.</summary>
+        internal static string Written(long own, bool asShare) =>
+            asShare && MemoryCard.Installed() is long ram && ram > 0 ? Format.Percent(own / (double)ram, 2) : Format.Bytes(own);
 
         /// <summary>Every figure of one reading (see <see cref="Read(out bool)"/>); all 0 if Windows gives none.</summary>
         internal static Usage ReadUsage()

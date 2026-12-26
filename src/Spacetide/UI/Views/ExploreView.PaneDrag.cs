@@ -17,12 +17,12 @@ namespace Spacetide.UI.Views
 
         void UpdateArrangement()
         {
-            bool page = _arranging && _room == ChartRoom.Page && Settings.Current.ExploreChartVisible;
+            bool page = _arranging && _room == ChartRoom.Page && Splitter.Visibility != HeightSplitter.Visibility;
             TreeGrip.Visibility = ChartGrip.Visibility = page ? Visibility.Visible : Visibility.Collapsed;
             Place(TreeGrip, Grid.GetColumn(ListCard), Grid.GetRow(ListCard), Grid.GetColumnSpan(ListCard), Grid.GetRowSpan(ListCard));
             Place(ChartGrip, Grid.GetColumn(ChartCard), Grid.GetRow(ChartCard), Grid.GetColumnSpan(ChartCard), Grid.GetRowSpan(ChartCard));
             if (!page) StopPanePreview();
-            ChartGrip.Tag = _panels.Count > 0 ? Words.Get("All charts") : "Chart";
+            ChartGrip.Tag = _panels.Count > 0 ? Words.Get("All charts") : Words.Get("Chart");
             _chartMoves?.Show(_arranging && _room != ChartRoom.Screen);
         }
 
@@ -30,10 +30,12 @@ namespace Spacetide.UI.Views
         {
             var settings = Settings.Current;
             settings.ExploreChartPosition = Settings.DefaultChartPosition;
-            settings.ExploreTreeWidth = 55;
+            settings.ExploreTreeWidth = Settings.DefaultTreeWidth;
+            settings.ExploreTreeVisible = settings.ExploreChartVisible = true;
             settings.TreemapHeightPercent = 50;
             foreach (string key in settings.SectionLayouts.Keys.Where(k => k.StartsWith("Charts.")).ToArray())
                 settings.SectionLayouts.Remove(key);
+            GuideArea.ResetPlace();
             ApplyPaneLayout();
             ArrangePanels();
         }
@@ -58,7 +60,7 @@ namespace Spacetide.UI.Views
         void PaneGrip_KeyDown(object sender, KeyEventArgs e)
         {
             if (((Thumb)sender).IsDragging) return;
-            switch (e.Key)
+            switch (Reading.Along(e.Key))
             {
                 case Key.Left: DockPane(sender, ChartPosition.Left); break;
                 case Key.Right: DockPane(sender, ChartPosition.Right); break;
@@ -100,7 +102,9 @@ namespace Spacetide.UI.Views
             var chart = grip == ChartGrip ? _dropEdge : Opposite(_dropEdge);
             var current = Settings.Current.ExploreChartPosition;
             string hint = chart == current ? Words.Get("Already on this side") : chart == Opposite(current)
-                ? $"Release to swap {TreeGrip.Tag} and {ChartGrip.Tag}" : $"Release to place {grip.Tag} at the {_dropEdge.ToString().ToLowerInvariant()}";
+                ? string.Format(Words.Get("Release to swap {0} and {1}"), TreeGrip.Tag, ChartGrip.Tag)
+                // "Release to place {0} at the right" ... "at the top"
+                : string.Format(Words.Get("Release to place {0} at the " + Reading.Side(_dropEdge).ToString().ToLowerInvariant()), grip.Tag);
             if (!_paneDrag.Select((int)_dropEdge, pointer, _dropEdge, hint)) return;
 
             // Project the saved proportions and minimums for the destination orientation.

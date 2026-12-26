@@ -8,8 +8,8 @@ namespace Spacetide.Core.Drives
 {
     /// <summary>
     /// The speed tests run on this PC, so a drive's result can be set beside its last one: speed-tests.txt in the
-    /// data folder, one test a line (tab-separated: when, the drive's key, the letter, the file size, then the six
-    /// speeds in MB/s).  The last 12 of each drive are kept.
+    /// data folder, one test a line (tab-separated: when, the drive's key, the letter, the file size, the six
+    /// speeds in MB/s, then how many seconds it took, which older lines do not have).  The last 12 of each drive are kept.
     /// </summary>
     public static class SpeedHistory
     {
@@ -75,7 +75,7 @@ namespace Spacetide.Core.Drives
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         internal static string Line(SpeedResult r) => string.Join("\t", r.When.ToString("yyyy-MM-ddTHH:mm:ss", Inv), r.DriveKey.Replace('\t', ' '),
-            r.Letter.ToString(), r.FileBytes.ToString(Inv), F(r.SeqRead), F(r.SeqWrite), F(r.Rnd32Read), F(r.Rnd32Write), F(r.Rnd1Read), F(r.Rnd1Write));
+            r.Letter.ToString(), r.FileBytes.ToString(Inv), F(r.SeqRead), F(r.SeqWrite), F(r.Rnd32Read), F(r.Rnd32Write), F(r.Rnd1Read), F(r.Rnd1Write), F(r.Seconds));
 
         static string F(double v) => v.ToString("0.0", Inv);
 
@@ -87,9 +87,11 @@ namespace Spacetide.Core.Drives
             var v = new double[6];
             for (int i = 0; i < 6; i++)
                 if (!double.TryParse(p[4 + i], NumberStyles.Float, Inv, out v[i]) || v[i] < 0) return null;
+            double seconds = 0;
+            if (p.Length > 10) double.TryParse(p[10], NumberStyles.Float, Inv, out seconds);
             return new SpeedResult
             {
-                When = when, DriveKey = p[1], Letter = p[2][0], FileBytes = size,
+                Seconds = seconds, When = when, DriveKey = p[1], Letter = p[2][0], FileBytes = size,
                 SeqRead = v[0], SeqWrite = v[1], Rnd32Read = v[2], Rnd32Write = v[3], Rnd1Read = v[4], Rnd1Write = v[5],
             };
         }

@@ -77,14 +77,20 @@ namespace Spacetide.Core
         }
 
         static readonly object Gate = new object();
-        static readonly Dictionary<string, DirIndex> Indexes = new Dictionary<string, DirIndex>(StringComparer.OrdinalIgnoreCase);
+        // Keep the headers hot during a run. At idle the readers still using an
+        // index must keep sharing its lock, but unused histories can be collected.
+        static readonly Dictionary<string, WeakReference<DirIndex>> Indexes =
+            new Dictionary<string, WeakReference<DirIndex>>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<DirIndex> WarmIndexes = new HashSet<DirIndex>();
 
         static DirIndex IndexOf(string dir)
         {
             dir = Path.GetFullPath(dir).TrimEnd('\\');
             lock (Gate)
             {
-                if (!Indexes.TryGetValue(dir, out var idx)) Indexes[dir] = idx = new DirIndex(dir);
+                if (!Indexes.TryGetValue(dir, out var entry) || !entry.TryGetTarget(out var idx))
+                    Indexes[dir] = new WeakReference<DirIndex>(idx = new DirIndex(dir));
+                WarmIndexes.Add(idx);
                 return idx;
             }
         }

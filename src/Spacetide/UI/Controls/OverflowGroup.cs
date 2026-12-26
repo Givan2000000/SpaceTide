@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace Spacetide.UI.Controls
@@ -12,13 +14,59 @@ namespace Spacetide.UI.Controls
     [ContentProperty(nameof(Items))]
     public sealed class OverflowGroup : Panel
     {
-        readonly StackPanel _row = new StackPanel { Orientation = Orientation.Horizontal };
+        readonly OneLine _row = new OneLine();
         internal readonly Button More = new Button { Visibility = Visibility.Collapsed };
         public UIElementCollection Items => _row.Children;
         public string Label { get => (string)More.Content; set => More.Content = value; }
         public string MenuTip { get => (string)More.ToolTip; set => More.ToolTip = value; }
         public double ReserveWidth { get; set; }
+
+        /// <summary>Behind the menu whatever room there is; and how wide they are side by side, for the row that decides it.</summary>
+        internal bool Folded
+        {
+            get => _folded;
+            set
+            {
+                if (_folded == value) return;
+                _folded = value;
+                InvalidateMeasure();
+            }
+        }
+        bool _folded;
+        double _whole;
+        internal double Whole
+        {
+            get
+            {
+                _row.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                return _whole = _row.DesiredSize.Width;
+            }
+        }
         internal Action<ItemCollection> FillMenu;
+
+        /// <summary>They are the actions of the strip under a page: signs and words without a plate.</summary>
+        public bool Strip
+        {
+            set
+            {
+                if (value) Look("StripButton");
+            }
+        }
+
+        /// <summary>Folded, they are a word with an arrow like the other menus in the head of a pane, not a button with a plate.</summary>
+        public bool Plain
+        {
+            set
+            {
+                if (value) Look("HeadMenu");
+            }
+        }
+
+        void Look(string style)
+        {
+            More.SetResourceReference(StyleProperty, style);
+            More.ClearValue(MinHeightProperty);
+        }
 
         public OverflowGroup()
         {
@@ -35,7 +83,9 @@ namespace Spacetide.UI.Controls
         {
             // Hidden still measures, including when the choices, text or theme change while compact.
             _row.Measure(new Size(double.PositiveInfinity, available.Height));
-            bool compact = _row.DesiredSize.Width + ReserveWidth > available.Width;
+            // (behind the menu nothing changes its size: the line asks again whether they have room side by side by now)
+            if (_folded && _row.DesiredSize.Width != _whole) (VisualTreeHelper.GetParent(this) as UIElement)?.InvalidateMeasure();
+            bool compact = _folded || _row.DesiredSize.Width + ReserveWidth > available.Width;
             if (compact != (More.Visibility == Visibility.Visible))
             {
                 bool focused = IsKeyboardFocusWithin;
@@ -61,32 +111,25 @@ namespace Spacetide.UI.Controls
             return finalSize;
         }
 
-        void Open(object sender, RoutedEventArgs e)
+        void Open(object sender, RoutedEventArgs e) => ButtonMenu.Toggle(More, () =>
         {
-            var menu = new ContextMenu { PlacementTarget = More, Placement = PlacementMode.Bottom };
+            var menu = new ContextMenu();
             if (FillMenu != null) FillMenu(menu.Items);
             else
-            {
-                // Rebuild from the live radio groups. The same Checked handlers apply either way.
-                foreach (Picker picker in Items)
+                foreach (Control item in Items)
                 {
-                    if (picker.Visibility != Visibility.Visible) continue;
-                    var group = new MenuItem { Header = picker.Caption, IsEnabled = picker.IsEnabled, ToolTip = picker.ToolTip };
-                    foreach (var choice in picker.Choices)
-                    {
-                        if (choice.Visibility != Visibility.Visible) continue;
-                        var item = new MenuItem { Header = choice.Content, IsEnabled = choice.IsEnabled,
-                            IsCheckable = true, IsChecked = choice.IsChecked == true, ToolTip = choice.ToolTip };
-                        item.Click += (s, args) => choice.IsChecked = true;
-                        group.Items.Add(item);
-                        if (item.IsChecked) group.Header = $"{picker.Caption} ({choice.Content})";
-                    }
-                    menu.Items.Add(group);
+                    if (item.Visibility != Visibility.Visible) continue;
+                    if (item is Picker picker) menu.Items.Add(picker.AsMenu());
+                    else AddAction(new PageMenu(menu.Items), (Button)item);
                 }
-            }
-            More.ContextMenu = menu;
-            menu.Closed += (s, args) => { if (More.ContextMenu == menu) More.ContextMenu = null; };
-            ButtonMenu.Open(menu);
+            return menu;
+        });
+
+        /// <summary>What a click on the button does, as an entry with its words and its sign.</summary>
+        static void AddAction(PageMenu menu, Button action)
+        {
+            var item = menu.Add((string)action.Content, () => action.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)), enabled: action.IsEnabled);
+            if (action.Tag is Geometry sign) item.Icon = new Path { Data = sign, Width = 14, Height = 14, Stretch = Stretch.Uniform, Fill = Theme.Live("Text2") };
         }
     }
 }

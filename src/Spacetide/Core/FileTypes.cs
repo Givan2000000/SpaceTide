@@ -253,45 +253,21 @@ namespace Spacetide.Core
             }
         }
 
-        /// <summary>ARGB color per category (tuned for the dark theme).</summary>
-        public static uint Color(FileCategory c)
-        {
-            switch (c)
-            {
-                case FileCategory.Video: return 0xFFFF5C8A;
-                case FileCategory.Audio: return 0xFFFF9F43;
-                case FileCategory.Images: return 0xFF2ED573;
-                case FileCategory.Documents: return 0xFF3E9BFF;
-                case FileCategory.Archives: return 0xFFA66CFF;
-                case FileCategory.Apps: return 0xFF18D2C5;
-                case FileCategory.Code: return 0xFFFFD24A;
-                case FileCategory.Data: return 0xFFF368E0;
-                case FileCategory.System: return 0xFF8496B0;
-                case FileCategory.Folder: return 0xFF4A5470;
-                default: return 0xFF5F6A85;
-            }
-        }
-
         // ---- age buckets (for "activity" colouring) ----
 
         public static readonly string[] AgeBucketNames = { "Today", "This week", "This month", "Last 3 months", "This year", "1-3 years", "Older" };
-        // hot to cold: red for today through to violet for older than three years.  Old is a colour too, not grey: a
-        // folder of old files is the usual case deep down, and a chart of grey looked broken.
-        static readonly uint[] AgeColors = { 0xFFFF4D6D, 0xFFFF8C42, 0xFFFFC94A, 0xFF9BE15D, 0xFF33C6FF, 0xFF5B7CFA, 0xFF9A7BE8 };
 
         public static int AgeBucket(long fileTime, long nowFileTime)
         {
             if (fileTime <= 0) return 6;
-            double days = (nowFileTime - fileTime) / 864000000000.0;
-            if (days < 1) return 0;
-            if (days < 7) return 1;
-            if (days < 31) return 2;
-            if (days < 92) return 3;
-            if (days < 366) return 4;
-            if (days < 1096) return 5;
+            long age = nowFileTime - fileTime;
+            if (age < TimeSpan.TicksPerDay) return 0;
+            if (age < 7 * TimeSpan.TicksPerDay) return 1;
+            if (age < 31 * TimeSpan.TicksPerDay) return 2;
+            if (age < 92 * TimeSpan.TicksPerDay) return 3;
+            if (age < 366 * TimeSpan.TicksPerDay) return 4;
+            if (age < 1096 * TimeSpan.TicksPerDay) return 5;
             return 6;
         }
-
-        public static uint AgeColor(int bucket) => AgeColors[Math.Max(0, Math.Min(6, bucket))];
     }
 }
