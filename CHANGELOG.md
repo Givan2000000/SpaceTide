@@ -6,6 +6,7 @@ yours and keeps your settings and scan history.
 
 | Version | Released | In short |
 | --- | --- | --- |
+| [1.5.4](#154) | 27 December 2026 | Scans of Linux distros work again, and long network paths show their server |
 | [1.5.3](#153) | 27 December 2026 | Every chart shows just what your search found |
 | [1.5.2](#152) | 26 December 2026 | Choose how Explore sorts each drive and folder you open |
 | [1.5.1](#151) | 26 December 2026 | Fixes for paste in File Explorer, lists that go straight to the item you choose, and sizes as percentages |
@@ -18,6 +19,14 @@ yours and keeps your settings and scan history.
 | [1.2.0](#120) | 14 December 2026 | Copy / Move with every copy checked, and up to four charts side by side |
 | [1.1.0](#110) | 5 December 2026 | Rename, Recover, Drive health and search |
 | [1.0.0](#100) | 2 December 2026 | The first version |
+
+## 1.5.4
+
+### Fixed
+
+- The scan of a Linux distro (WSL), such as the one of Docker Desktop, no longer stops with "Index was out of range". A network folder whose drive does not tell its size could stop the same way.
+- Where a long network or Linux path is shortened, as in **Compression** and **Permissions**, its server and share stay in view.
+- The **Columns** menu of **Explore** no longer ticks **Installed app** where the location has no installed apps, and says when that column shows.
 
 ## 1.5.3
 

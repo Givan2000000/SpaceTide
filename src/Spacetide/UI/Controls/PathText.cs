@@ -64,14 +64,22 @@ namespace Spacetide.UI.Controls
             int cut = path.LastIndexOf('\\', Math.Max(0, path.Length - 2)) + 1;
             _whole = path.Substring(0, cut);
             _name.Text = path.Substring(cut);
-            int from = path.StartsWith(@"\\", StringComparison.Ordinal) ? path.IndexOf('\\', 2) + 1 : 0;
-            int root = _whole.IndexOf('\\', from) + 1;
+            int root = RootEnd(_whole);
             _parts = root == 0 ? Array.Empty<string>() : _whole.Substring(root).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
             _root = _whole.Substring(0, root);
             if (_ink == null) ToolTip = path;
         }
 
         string _root = "";
+
+        /// <summary>How much of a folder's path is its drive or share: "C:\", "\\server\share\".  Nothing where it is a server alone,
+        /// as the place a Linux distro lies in: "\\wsl.localhost\".</summary>
+        internal static int RootEnd(string folder)
+        {
+            if (!folder.StartsWith(@"\\", StringComparison.Ordinal)) return folder.IndexOf('\\') + 1;
+            int server = folder.IndexOf('\\', 2);
+            return server < 0 ? 0 : folder.IndexOf('\\', server + 1) + 1;
+        }
 
         // The first folders and the last ones stay as long as they can: they say where it is and what it belongs to.
         string Without(int middle)

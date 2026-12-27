@@ -203,11 +203,13 @@ namespace Spacetide.UI.Views
                     item.ToolTip = Words.Get("Always shown, as the default sorting for Explore. You can change it in Settings.");
                     ToolTipService.SetShowOnDisabled(item, true);
                 }
-                else
+                else if (key == "app" && !LocationHasApps())
                 {
-                    item.Click += (s, e) => ToggleColumn(key);
-                    if (key == "app" && !LocationHasApps()) item.ToolTip = Words.Get("Shown where this location has installed apps.");
+                    (item.IsEnabled, item.IsChecked) = (false, false);   // (a tick would say that it is in the list)
+                    item.ToolTip = Words.Get("Shown where this location has installed apps.");
+                    ToolTipService.SetShowOnDisabled(item, true);
                 }
+                else item.Click += (s, e) => ToggleColumn(key);
                 items.Add(item);
             }
             items.Add(new Separator());

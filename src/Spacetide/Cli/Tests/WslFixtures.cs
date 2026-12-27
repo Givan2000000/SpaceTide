@@ -4,6 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using Spacetide.Core;
 using Spacetide.Core.Scanning;
 using Spacetide.UI;
@@ -23,6 +26,7 @@ namespace Spacetide.Cli
         {
             sb.AppendLine("-- Linux distros (WSL): paths, records, and a distro's own list of its files (made up) --");
             Paths(check);
+            Shown(check);
             Records(check);
             LeftAlone(check);
             Whole(check);
@@ -54,6 +58,41 @@ namespace Spacetide.Cli
                 "a distro's scan is called a Linux scan - neither a Fast scan nor a standard one");
             check(ScanEngine.WhyNotFast(@"\\wsl.localhost\NoSuchDistro", ScanMethod.Auto) == null && ScanEngine.WhyNotFast(@"\\wsl.localhost\NoSuchDistro", ScanMethod.Enumerate) == null,
                 "nothing is called slow about a distro's scan, with Fast scan on or off (and asking does not go near the distro)");
+        }
+
+        /// <summary>The place a distro lies in is a server without a share, which no other path the app shows is.</summary>
+        static void Shown(Action<bool, string> check)
+        {
+            string wrong = "";
+            var thread = new Thread(() =>
+            {
+                foreach (string path in new[] { @"\\wsl.localhost\", @"\\wsl$\", @"\\wsl.localhost", @"\\wsl.localhost\Ubuntu", @"\\wsl.localhost\Ubuntu\home\sam",
+                                                @"\\server\share\", @"\\server\share\Photos\2023", @"C:\", @"C:\Users\Sam\", @"\\", "" })
+                    try
+                    {
+                        var line = new UI.Controls.PathText { Path = path };
+                        line.Measure(new Size(2000, 30));
+                        string said = string.Concat(line.Children.OfType<TextBlock>().Select(text => text.Text));
+                        if (said != path) wrong += $" [{path} reads {said}]";
+                        line.Measure(new Size(20, 30));
+                    }
+                    catch (Exception ex) { wrong += $" [{path}: {ex.Message}]"; }
+                foreach (var (path, start) in new[] { (@"\\wsl.localhost\Ubuntu\home\sam\projects\garden\2023\notes.txt", @"\\wsl.localhost\Ubuntu\…\"),
+                                                      (@"\\server\share\Photos\2023\Summer at the lake\IMG_0001.jpg", @"\\server\share\…\"),
+                                                      (@"C:\Users\Sam\Pictures\2023\Summer at the lake\IMG_0001.jpg", @"C:\…\") })
+                {
+                    var line = new UI.Controls.ChosenLine();
+                    line.ShowPath(path);
+                    line.Measure(new Size(2000, 30));
+                    line.Measure(new Size(line.DesiredSize.Width * 0.8, 30));
+                    if (!line.Text.StartsWith(start, StringComparison.Ordinal)) wrong += $" [{path} is cut to {line.Text}]";
+                }
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            check(wrong.Length == 0, "the place above a distro, and every other kind of path, is shown whole where there is room; where there is not, its drive or share stays" + wrong);
         }
 
         static void Records(Action<bool, string> check)

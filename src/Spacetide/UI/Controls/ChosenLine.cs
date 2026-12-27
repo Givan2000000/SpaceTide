@@ -55,7 +55,7 @@ namespace Spacetide.UI.Controls
         // never from the size it had: a line as wide as its text would change its own room and be fitted over and over.
         protected override Size MeasureOverride(Size room)
         {
-            int facts = _facts.Length, drive = _folder.IndexOf('\\') + 1;
+            int facts = _facts.Length, drive = PathText.RootEnd(_folder);
             string folder = _folder;
             while (room.Width >= Least && Width() > room.Width)
             {

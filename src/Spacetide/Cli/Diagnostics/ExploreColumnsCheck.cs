@@ -243,7 +243,7 @@ namespace Spacetide.UI
             check(Has(page.AppColumn) && cols.IndexOf(page.AppColumn) == cols.Count - 1, "Installed app is at the end while the location has an app.");
             state.SetAppsForTest(InstalledApps.ForTest());
             await Settle();
-            check(!Has(page.AppColumn) && Item("Installed app")?.ToolTip != null, "Without an app here, Installed app takes no room and says when it shows.");
+            check(!Has(page.AppColumn) && Item("Installed app") is { IsChecked: false, IsEnabled: false, ToolTip: not null }, "Without an app here, Installed app takes no room, is not ticked and says when it shows.");
 
             page.ResetColumns();
             await Settle();
