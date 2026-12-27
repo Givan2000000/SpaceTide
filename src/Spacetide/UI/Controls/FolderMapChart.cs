@@ -40,9 +40,9 @@ namespace Spacetide.UI.Controls
         protected override void Layout(Size size, long now)
         {
             var area = new Rect(size);
-            long bytes = Tree.MetricOf(Root);
+            long bytes = Whole;
             _capacity = 0;
-            if ((FreeSpaceOverride ?? Settings.Current.FolderMapFreeSpace) && Tree.Metric == SizeMetric.OnDisk)
+            if (Files.Found == null && (FreeSpaceOverride ?? Settings.Current.FolderMapFreeSpace) && Tree.Metric == SizeMetric.OnDisk)
             {
                 var drive = Tree.Capacity(Root);
                 _capacity = drive.Total;
@@ -80,18 +80,18 @@ namespace Spacetide.UI.Controls
             if (depth >= levels || Tree.ChildCount[folder] == 0 ||
                 box.Width < 15 || box.Height < TitleHeight + 8) return;
             var inside = new Rect(box.X + Pad, box.Y + TitleHeight, box.Width - 2 * Pad, box.Height - TitleHeight - Pad);
-            long total = Tree.MetricOf(folder);
+            long total = BytesOf(folder);
             double scale = inside.Width * inside.Height / total;
             var layer = _layers[depth] ??= new Layer();
             var items = layer.Items;
             items.Clear();
             int files = 0, small = 0;
             long fileBytes = 0, smallBytes = 0, ownBytes = total;
-            int end = Tree.ChildStart[folder] + Tree.ChildCount[folder];
-            for (int i = Tree.ChildStart[folder]; i < end; i++)
+            var entries = EntriesOf(folder);
+            for (int i = 0; i < entries.Count; i++)
             {
-                int node = Tree.ChildList[i];
-                long bytes = Tree.MetricOf(node);
+                int node = entries[i];
+                long bytes = BytesOf(node);
                 ownBytes -= bytes;
                 if (!Tree.IsDir(node)) { files++; fileBytes += bytes; }
                 else if (bytes > 0)
@@ -102,7 +102,7 @@ namespace Spacetide.UI.Controls
             }
             layer.InsertGroup(DirectFiles, files, fileBytes);
             layer.InsertGroup(SmallFolders, small, smallBytes);
-            layer.InsertGroup(FolderAllocation, 0, ownBytes);
+            if (Files.AllOf(folder)) layer.InsertGroup(FolderAllocation, 0, ownBytes);
             layer.Areas.Clear();
             foreach (var item in items) layer.Areas.Add(item.Bytes * scale);
             if (layer.Boxes.Length < items.Count) layer.Boxes = new Rect[items.Capacity];
@@ -137,12 +137,12 @@ namespace Spacetide.UI.Controls
 
         double Share(Cell cell)
         {
-            long denominator = cell.Parent < 0 ? _capacity : Tree.MetricOf(cell.Parent);
+            long denominator = cell.Parent < 0 ? _capacity : BytesOf(cell.Parent);
             return denominator > 0 ? cell.Bytes / (double)denominator : 0;
         }
 
         protected override string HoverText(Cell cell) => Caption(cell) + "   " + Format.Bytes(cell.Bytes) +
-            " (" + string.Format(Words.Get(cell.Parent < 0 ? "{0} of drive" : "{0} of parent"), Format.Percent(Share(cell), 1)) + ")";
+            " (" + string.Format(Files.Found != null ? "{0}" : Words.Get(cell.Parent < 0 ? "{0} of drive" : "{0} of parent"), Format.Percent(Share(cell), 1)) + ")";
 
         protected override int BrowsableNode(Cell cell) => cell.Node < UpNode ? cell.Parent : base.BrowsableNode(cell);
 

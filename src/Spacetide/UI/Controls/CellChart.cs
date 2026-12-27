@@ -20,6 +20,8 @@ namespace Spacetide.UI.Controls
         bool ShowNames { get; set; }
         /// <summary>How the sizes written on the chart are said, when not in bytes.  The label at the mouse has them in bytes always.</summary>
         Func<long, string> Amount { get; set; }
+        /// <summary>What is drawn of the folder.  Set it before <see cref="SetData"/> or <see cref="Refresh"/>.</summary>
+        ChartFiles Files { get; set; }
         void SetData(FileTree tree, int root);
         void Refresh();
         void SetHighlight(int node);
@@ -40,6 +42,8 @@ namespace Spacetide.UI.Controls
         /// <summary>A double click at this point (a test's): the first click is a click as usual, the second opens a
         /// file clicked twice; on what leads up it goes up again, as a button would.</summary>
         void DoubleClickAt(Point p);
+        /// <summary>How large the shown folder is on the chart, and all shapes with what they stand for (below 0 for several items in one).</summary>
+        (long Whole, List<(int Node, int Parent, int Depth, long Bytes)> Shapes) DrawnForTest();
 #endif
         event Action<int> NodeClicked;
         event Action<int, Point> NodeContextMenu;
@@ -98,11 +102,23 @@ namespace Spacetide.UI.Controls
         public ColorMode Mode { get; set; } = ColorMode.Folder;
         public bool ShowNames { get; set; } = true;
         public Func<long, string> Amount { get; set; }
+        public ChartFiles Files { get; set; } = ChartFiles.All;
+        /// <summary>How large the shown folder is on the chart.</summary>
+        protected long Whole { get; private set; }
+        protected long BytesOf(int node) => Files.Bytes(Tree, node);
+        private protected ChartEntries EntriesOf(int folder) => Files.In(Tree, folder);
+        private protected long RestOf(ChartEntries entries, int from) => Files.Rest(Tree, entries, from);
+        protected uint ColorOf(int node, int branch, int depth, long now) => Files.Color(Tree, node, Mode, branch, depth, now, Palette);
         protected string Said(long bytes) => Amount?.Invoke(bytes) ?? Format.Bytes(bytes);
 
         public event Action<int> NodeClicked;
         public event Action<int, Point> NodeContextMenu;
         public event Action<int> NodeOpened;
+
+#if TESTS
+        public (long Whole, List<(int Node, int Parent, int Depth, long Bytes)> Shapes) DrawnForTest() =>
+            (Whole, Cells.ConvertAll(cell => (cell.Node, cell.Parent, cell.Depth, cell.Bytes)));
+#endif
 
         protected CellChart()
         {
@@ -177,7 +193,7 @@ namespace Spacetide.UI.Controls
         protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
         {
             base.OnPropertyChanged(e);
-            if (e.Property == VisibilityProperty && IsVisible && _dirty) InvalidateVisual();
+            if (e.Property == IsVisibleProperty && IsVisible && _dirty) InvalidateVisual();   // (its own, or that of the pane it is in)
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -197,6 +213,7 @@ namespace Spacetide.UI.Controls
         {
             if (!IsVisible) return false;
             if (!_dirty) return true;
+            if (!Files.Fits(Tree)) return false;
             _dirty = false;
             _undrawn = true;
             _hover = -1;
@@ -204,6 +221,7 @@ namespace Spacetide.UI.Controls
             Px = 1 / DeviceScale();
             bool usable = Tree != null && Root >= 0 && Root < Tree.Count && ActualWidth >= 60 && ActualHeight >= 60;
             _laidOut = usable;
+            Whole = usable ? BytesOf(Root) : 0;
             if (usable) Layout(RenderSize, DateTime.UtcNow.ToFileTimeUtc());
             return true;
         }
@@ -293,22 +311,7 @@ namespace Spacetide.UI.Controls
         /// steamapps); the folder itself when it holds more than that.  A chart shows such a chain as one thing -
         /// one circle, one patch - named after all of them, and gives the room to what is inside the last.
         /// </summary>
-        protected int ChainEnd(int dir)
-        {
-            for (;;)
-            {
-                int s = Tree.ChildStart[dir], c = Tree.ChildCount[dir], only = -1;
-                for (int k = 0; k < c; k++)
-                {
-                    int ch = Tree.ChildList[s + k];
-                    if (Tree.MetricOf(ch) <= 0) continue;
-                    if (only >= 0 || !Tree.IsDir(ch) || Tree.ChildCount[ch] == 0) return dir;
-                    only = ch;
-                }
-                if (only < 0) return dir;
-                dir = only;
-            }
-        }
+        protected int ChainEnd(int dir) => Files.ChainEnd(Tree, dir);
 
         /// <summary>A chain's name: its folders from the first to the last ("Program Files (x86)  ›  Steam").</summary>
         protected string ChainName(int first, int last)
@@ -346,7 +349,7 @@ namespace Spacetide.UI.Controls
                 if (_laidOut) DrawOver(dc);
                 if (!any)
                 {
-                    var ft = Text(Visuals.Nothing(Tree, Root), 14, Visuals.FileBrush);
+                    var ft = Text(Files.Nothing(Tree, Root), 14, Visuals.FileBrush);
                     dc.Write(ft, new Point((ActualWidth - ft.Width) / 2, (ActualHeight - ft.Height) / 2));
                 }
             }
@@ -410,9 +413,8 @@ namespace Spacetide.UI.Controls
         protected virtual string HoverText(Cell cell)
         {
             string name = cell.Node >= 0 ? NameOf(cell.Node) : string.Format(Words.Get("{0} smaller items"), cell.Count.ToString("N0"));
-            long whole = Tree.MetricOf(Root);
-            string share = cell.Note != null ? ", " + cell.Note : whole > 0 && cell.Bytes > 0
-                ? " (" + string.Format(Words.Get("{0} of this folder"), Format.Percent(cell.Bytes / (double)whole)) + ")" : "";
+            string share = cell.Note != null ? ", " + cell.Note : Whole > 0 && cell.Bytes > 0
+                ? " (" + Files.Share(cell.Bytes / (double)Whole) + ")" : "";
             return name + "   " + Format.Bytes(cell.Bytes) + share;
         }
 
@@ -438,7 +440,7 @@ namespace Spacetide.UI.Controls
         {
             bool canGoUp = AppState.I.CanGoUpFrom(Tree, Root);
             DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
-            var size = Text(Said(Tree.MetricOf(Root)), 13, InkSoft);
+            var size = Text(Said(Whole), 13, InkSoft);
             var title = Line(NameOf(Root), 13, Ink, Math.Max(30, width - 22 - size.Width - 12), semibold: true);
             dc.Write(title, new Point(22, 3));
             dc.Write(size, new Point(22 + title.Width + 9, 3));

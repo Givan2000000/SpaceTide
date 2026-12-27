@@ -94,13 +94,15 @@ namespace Spacetide.UI
 
         static int _asked;
 
+        /// <summary>The folder in the scan that is open; -1 where it is not part of it.</summary>
+        internal static int InScan(string path) => AppState.I.Tree is { } tree && tree.FindByPath(path) is var node && node >= 0 && tree.IsAlive(node) ? node : -1;
+
         /// <summary>Shows the folder in Explore, or on the page given: from the scan that is open, else from one kept, else it is scanned.</summary>
         internal static async void Open(MainWindow main, string path, string view = "explore", bool only = false)
         {
             int asked = ++_asked;
-            var tree = AppState.I.Tree;
-            int node = view == "explore" && tree != null ? tree.FindByPath(path) : -1;
-            if (node >= 0 && tree.IsAlive(node))
+            int node = view == "explore" ? InScan(path) : -1;
+            if (node >= 0)
             {
                 if (only) { main.ShowOnlyFolder(node); return; }
                 Actions.ShowInExplore(node);

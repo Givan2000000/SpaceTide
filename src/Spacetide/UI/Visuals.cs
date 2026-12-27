@@ -111,14 +111,16 @@ namespace Spacetide.UI
             return 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
         }
 
-        /// <summary>Colour of a node for the given mode.  <paramref name="branch"/> is the index of its top-level ancestor.</summary>
-        public static uint NodeColor(FileTree t, int id, ColorMode mode, int branch, int depth, long now, uint[] palette = null)
+        /// <summary>Colour of a node for the given mode.  <paramref name="branch"/> is the index of its top-level ancestor;
+        /// <paramref name="largest"/> and <paramref name="changed"/> say which file gives a folder its kind and which time its age,
+        /// where not all that is in it counts.</summary>
+        public static uint NodeColor(FileTree t, int id, ColorMode mode, int branch, int depth, long now, uint[] palette = null, int largest = -1, long changed = 0)
         {
             switch (mode)
             {
                 case ColorMode.Type:
                 {
-                    int leaf = t.IsDir(id) ? t.LargestLeaf(id) : id;
+                    int leaf = largest >= 0 ? largest : t.IsDir(id) ? t.LargestLeaf(id) : id;
                     var cat = FileTypes.Of(t, leaf);
                     if (cat == FileCategory.Folder) cat = FileCategory.Other;
                     uint c = ChartAppearance.CategoryColour(palette, cat);
@@ -126,7 +128,7 @@ namespace Spacetide.UI
                 }
                 case ColorMode.Age:
                 {
-                    int age = FileTypes.AgeBucket(t.Modified[id], now);
+                    int age = FileTypes.AgeBucket(changed != 0 ? changed : t.Modified[id], now);
                     uint c = palette == null ? Theme.Look.Ages[age] : palette[age];
                     return t.IsDir(id) ? Shade(c, -0.15) : c;
                 }

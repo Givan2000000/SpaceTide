@@ -45,6 +45,7 @@ namespace Spacetide.UI.Controls
         sealed class Counted
         {
             public int Root, Stacks, RestCount;
+            public System.Collections.BitArray Found;
             public long[] Sum;
             public int[] Files, StackNode;
         }
@@ -137,10 +138,11 @@ namespace Spacetide.UI.Controls
                 _forMonths = _months;
                 _forDecimal = Format.DecimalUnits;
             }
+            _counted.RemoveAll(old => old.Found != null && old.Found != Files.Found);
             for (int i = 0; i < _counted.Count; i++)
             {
                 var known = _counted[i];
-                if (known.Root != Root) continue;
+                if (known.Root != Root || known.Found != Files.Found) continue;
                 _counted.RemoveAt(i);
                 _counted.Insert(0, known);
                 _sum = known.Sum;
@@ -151,13 +153,14 @@ namespace Spacetide.UI.Controls
                 return;
             }
 
-            long total = t.MetricOf(Root);
-            int s = t.ChildStart[Root], c = t.ChildCount[Root], k = 0;
+            long total = Whole;
+            var entries = EntriesOf(Root);
+            int c = entries.Count, k = 0;
             var kids = new List<int>();
             for (; k < c && kids.Count < MaxStacks; k++)
             {
-                int ch = t.ChildList[s + k];
-                long m = t.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 if (m <= 0 || (k > 0 && m < total / 250)) break;
                 kids.Add(ch);
             }
@@ -172,17 +175,18 @@ namespace Spacetide.UI.Controls
             // together: the same sums.  (One walk on one thread took 60-90 ms for a scan of millions the first time the
             // chart was drawn; with the files gathered by one thread and placed by all, that one walk was still 20 ms.)
             var pieces = new List<KeyValuePair<int, int>>(c);   // an entry, and the stack it is counted in
-            for (int j = 0; j < c; j++) pieces.Add(new KeyValuePair<int, int>(t.ChildList[s + j], j < k ? j : kids.Count));
-            int below = t.IsDir(Root) ? t.Files[Root] : 1;
+            for (int j = 0; j < c; j++) pieces.Add(new KeyValuePair<int, int>(entries[j], j < k ? j : kids.Count));
+            int below = t.IsDir(Root) ? Files.Files(t, Root) : 1;
             int most = Math.Max(2048, below / 64);
             for (int i = 0; i < pieces.Count; i++)
             {
                 int node = pieces[i].Key, stack = pieces[i].Value;
-                if (!t.IsDir(node) || t.Files[node] <= most) continue;
-                int cs = t.ChildStart[node], cc = t.ChildCount[node];
+                if (!t.IsDir(node) || Files.Files(t, node) <= most) continue;
+                var inside = EntriesOf(node);
+                int cc = inside.Count;
                 if (cc == 0 || pieces.Count + cc > 8192) continue;   // (a folder of very many items stays one piece)
-                pieces[i] = new KeyValuePair<int, int>(t.ChildList[cs], stack);
-                for (int x = 1; x < cc; x++) pieces.Add(new KeyValuePair<int, int>(t.ChildList[cs + x], stack));
+                pieces[i] = new KeyValuePair<int, int>(inside[0], stack);
+                for (int x = 1; x < cc; x++) pieces.Add(new KeyValuePair<int, int>(inside[x], stack));
                 i--;   // its first child stands in its place, and is looked at next
             }
             var metric = t.MetricArray;
@@ -192,6 +196,8 @@ namespace Spacetide.UI.Controls
             var months = _months;
             var edges = _edges;
             int stacks = _stacks, buckets = _buckets;
+            var found = Files.Found;
+            var held = found == null ? null : Files.Folders(t);
             // every file at or below an entry, added to its bucket in one stack
             void Walk(int top, int stack, long[] sum, int[] filesIn, ref int[] todo)
             {
@@ -200,6 +206,7 @@ namespace Spacetide.UI.Controls
                 while (depth > 0)
                 {
                     int n = todo[--depth];
+                    if (found != null && (n >= found.Length || !found[n]) && held.Files(n) == 0) continue;   // (a file holds none)
                     if (t.IsDir(n))
                     {
                         int cs = t.ChildStart[n], cc = t.ChildCount[n];
@@ -249,7 +256,7 @@ namespace Spacetide.UI.Controls
                         }
                     });
             }
-            _counted.Insert(0, new Counted { Root = Root, Sum = all, Files = allFiles, StackNode = _stackNode, Stacks = _stacks, RestCount = _restCount });
+            _counted.Insert(0, new Counted { Root = Root, Found = found, Sum = all, Files = allFiles, StackNode = _stackNode, Stacks = _stacks, RestCount = _restCount });
             if (_counted.Count > Remembered) _counted.RemoveAt(Remembered);
         }
 
@@ -335,7 +342,7 @@ namespace Spacetide.UI.Controls
         {
             _drawn.Clear();
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             _columns.Clear();
             if (total <= 0) return;
@@ -397,7 +404,7 @@ namespace Spacetide.UI.Controls
             }
             // (stack -1: everything too small for a part of its own - muted, in the column's colour where it has one)
             if (own != 0) return stack < 0 ? Visuals.Shade(Visuals.Desaturate(own, 0.4), -0.25) : Visuals.Shade(own, Math.Min(0.42, stack * 0.07));
-            return stack < 0 ? Theme.BucketArgb : Visuals.NodeColor(Tree, _stackNode[stack], Mode, stack, 0, now, Palette);
+            return stack < 0 ? Theme.BucketArgb : ColorOf(_stackNode[stack], EntriesOf(Root).Place(stack), 0, now);
         }
 
         protected override void DrawUnder(DrawingContext dc)

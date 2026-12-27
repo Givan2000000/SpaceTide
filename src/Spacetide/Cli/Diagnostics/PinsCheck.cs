@@ -112,6 +112,38 @@ namespace Spacetide.UI
                 Pins.Open(this, folders[1]);
                 await Idle();
                 Check(ExploreScope.I.ExploreRoot == tree.Root && ExploreScope.I.Selected == shown, "Opening a pin again leaves the restored root alone");
+
+                // the mouse on a pin, as the window tells of it: how many presses in a row, then the button let go
+                void Click(int place, int presses)
+                {
+                    var button = Descendants<Button>(explore.Pinned.List).First(b => b.DataContext == explore.Pinned.List.Items[place]);
+                    var press = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left) { RoutedEvent = PreviewMouseLeftButtonDownEvent };
+                    typeof(MouseButtonEventArgs).GetProperty("ClickCount").GetSetMethod(true).Invoke(press, new object[] { presses });
+                    button.RaiseEvent(press);
+                    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                Click(0, 1);
+                await Idle();
+                int pinned = tree.FindByPath(folders[0]);
+                Check(ExploreScope.I.ExploreRoot == tree.Root && ExploreScope.I.Selected == pinned, "One click on a pin leaves the root alone");
+                Click(0, 2);
+                await Idle();
+                var top = explore.TreeList.Items.OfType<TreeRow>().First();
+                Check(ExploreScope.I.ExploreRoot == pinned && top.Node == pinned && top.IsExpanded && explore.Locations.Target == folders[0],
+                    "A double click on a pin shows only it, as its menu does");
+                Click(0, 3);
+                await Idle();
+                Check(ExploreScope.I.ExploreRoot == pinned, "One click more changes nothing");
+                AppState.I.Open(tree.Root);
+                await Idle();
+                Click(0, 1);
+                Click(0, 2);
+                await Idle();
+                Check(ExploreScope.I.ExploreRoot == pinned && explore.TreeList.Items.OfType<TreeRow>().First().Node == pinned, "Both clicks at once end there too");
+                AppState.I.Open(tree.Root);
+                Pins.Open(this, folders[1]);
+                await Idle();
+
                 int chosen = ExploreScope.I.Selected;
                 string its = folders[3];
                 void PressPin()

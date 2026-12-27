@@ -42,7 +42,7 @@ namespace Spacetide.UI.Controls
             _labels.Clear();
             _chains.Clear();
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             if (total <= 0) return;
             var area = new Rect(0, HeadH, w, h - HeadH);
@@ -66,26 +66,26 @@ namespace Spacetide.UI.Controls
             }
             double s = Math.Min((area.Width - 4) / (x1 - x0), (area.Height - 4) / (y1 - y0));
             double ox = area.X + area.Width / 2 - (x0 + x1) / 2 * s, oy = area.Y + area.Height / 2 - (y0 + y1) / 2 * s;
-            for (int i = 0; i < n; i++)
-                Place(node[i], Root, ox + x[i] * s, oy + y[i] * s, r[i] * s, 0, items.IndexOf(node[i]), rest, restCount, now);   // (its place in the folder is its colour)
+            var entries = EntriesOf(Root);
+            for (int i = 0; i < n; i++)   // (its place in the folder is its colour)
+                Place(node[i], Root, ox + x[i] * s, oy + y[i] * s, r[i] * s, 0, node[i] < 0 ? -1 : entries.Place(items.IndexOf(node[i])), rest, restCount, now);
         }
 
         /// <summary>The children of a folder worth a circle of their own, largest first; the others as one sum.</summary>
         List<int> Gather(int dir, int max, double minShare, out long rest, out int restCount)
         {
             var list = new List<int>();
-            long total = Tree.MetricOf(dir), used = 0;
-            int s = Tree.ChildStart[dir], c = Tree.ChildCount[dir], k = 0;
+            long total = BytesOf(dir);
+            var entries = EntriesOf(dir);
+            int c = entries.Count, k = 0;
             for (; k < c && list.Count < max; k++)
             {
-                int ch = Tree.ChildList[s + k];
-                long m = Tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 if (m <= 0 || m < total * minShare) break;
                 list.Add(ch);
-                used += m;
             }
-            rest = 0;
-            for (int j = k; j < c; j++) rest += Tree.MetricOf(Tree.ChildList[s + j]);
+            rest = RestOf(entries, k);
             restCount = c - k;
             if (rest < total * minShare) rest = 0;   // too little for a circle: left out
             return list;
@@ -98,7 +98,7 @@ namespace Spacetide.UI.Controls
             bool placed = rest <= 0;
             foreach (int ch in items)
             {
-                long m = Tree.MetricOf(ch);
+                long m = BytesOf(ch);
                 if (!placed && rest >= m)
                 {
                     r[at] = Math.Sqrt(rest);
@@ -126,8 +126,8 @@ namespace Spacetide.UI.Controls
                 if (pr >= 22) _labels.Add(new Label { Cell = Cells.Count - 1 });
                 return;
             }
-            long bytes = Tree.MetricOf(node);
-            uint color = Visuals.NodeColor(Tree, node, Mode, branch, depth, now, Palette);
+            long bytes = BytesOf(node);
+            uint color = ColorOf(node, branch, depth, now);
             bool open = Tree.IsDir(node) && Tree.ChildCount[node] > 0 && pr >= Math.Min(MinOpen, Math.Min(ActualWidth, ActualHeight) / 8) && depth + 1 < (Detail == 0 ? 1 : Detail == 2 ? 4 : MaxDepth);
             List<int> inner = null;
             long innerRest = 0;
@@ -151,7 +151,7 @@ namespace Spacetide.UI.Controls
             // a folder that shows its contents steps back: a dark (on the light theme, pale) disc of its own hue in
             // folder colouring, a neutral one otherwise, so that the colours of what is inside are the ones seen
             // (a disc inside a disc is a step nearer the hue, so that it is told from the one around it)
-            uint disc = Mode == ColorMode.Folder ? Visuals.Shade(Visuals.NodeColor(Tree, node, Mode, branch, 0, now, Palette), Theme.IsLight ? 0.7 - 0.16 * depth : -0.66 + 0.17 * depth)
+            uint disc = Mode == ColorMode.Folder ? Visuals.Shade(ColorOf(node, branch, 0, now), Theme.IsLight ? 0.7 - 0.16 * depth : -0.66 + 0.17 * depth)
                 : depth == 0 ? Theme.TreeFrameArgb : Theme.TreeHeadArgb;
             Cells.Add(new Cell { Node = node, Parent = parent, Depth = depth, Box = box, Color = disc, Bytes = bytes, Round = true });
             if (titled) _labels.Add(new Label { Cell = Cells.Count - 1, Title = true, End = end });

@@ -6,7 +6,7 @@
              Visibility="Collapsed">
     <UserControl.Resources>
         <DataTemplate x:Key="Pin">
-            <Button Click="Pin_Click" PreviewKeyDown="Pin_KeyDown" ContextMenuOpening="Pin_ContextMenuOpening" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}" Cursor="Hand" FocusVisualStyle="{StaticResource KeyboardFocusMark}">
+            <Button Click="Pin_Click" PreviewMouseLeftButtonDown="Pin_MouseDown" PreviewKeyDown="Pin_KeyDown" ContextMenuOpening="Pin_ContextMenuOpening" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}" Cursor="Hand" FocusVisualStyle="{StaticResource KeyboardFocusMark}">
                 <Button.ContextMenu><ContextMenu /></Button.ContextMenu>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">

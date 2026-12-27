@@ -149,9 +149,9 @@ whether to include the folder, its contents or both. **Tools** also offers large
 programs.
 
 **Pinned folders.** Right-click a folder or drive and choose **Pin folder** or **Pin drive**, or press **Ctrl+D**.
-Click a pin above the folder list to expand it in Explore. **Ctrl+1** to **Ctrl+9** open the first nine. Right-click a
-pin to unpin it, change its order or choose **Show only this folder** or **Show only this drive**.
-If you hide them, **Options → Pinned folders** in Explore shows them again.
+Click a pin above the folder list to expand it in Explore, or double-click it to show only that folder or drive.
+**Ctrl+1** to **Ctrl+9** open the first nine. Right-click a pin to unpin it, change its order or choose **Show only
+this folder** or **Show only this drive**. If you hide them, **Options → Pinned folders** in Explore shows them again.
 
 **Ignore list.** Right-click items and choose **Add to ignore list** to leave them out of every page. A button in the
 status line says how much is left out and opens the list, which is also in **Settings → Ignore list**. Ignoring never
@@ -171,7 +171,7 @@ and switching between these pages keeps that location.
 **The folder list.** Click a folder to open it, and again to close it. Zooming in a chart opens folders in the list
 and shows the chart path below. Zooming out stops at the location you chose. To make a drive or folder the new
 top row, right-click it in the list, a chart or your pins and choose **Show only this folder** or **Show only this
-drive**. Use **Up** or the path under the title to see the folders above it.
+drive**. A double click on a pin does the same. Use **Up** or the path under the title to see the folders above it.
 
 **Sorting.** Each drive or folder you open starts with the largest items first. **Settings → Explore → Default sorting
 for Explore** starts with **Size**, **Name**, **Files** or **Last change** instead, and that column is then always
@@ -248,8 +248,9 @@ Sizes in these files are in bytes.
 Type in the search box of Explore. **Ctrl+Shift+F** goes there from any page. It finds every file and folder of the
 scan as you type, and there is no index to wait for. Press **F5** first to include files made since the scan.
 
-The results take the place of the folder list, and the charts keep only what was found in color. **Folders** over the
-results brings the folder list back. An empty box offers your recent searches, and filters by kind, size and last
+The results take the place of the folder list, and every chart shows just what was found: its sizes add up to the
+**On disk** figure over the charts. Clear the box to see everything again. **Folders** over the results brings the
+folder list back. An empty box offers your recent searches, and filters by kind, size and last
 change to click.
 
 **Guide** in the box opens the **Search guide** beside the page. Click **Use** at an example to try it. Separate words

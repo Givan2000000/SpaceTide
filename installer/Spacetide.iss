@@ -69,6 +69,7 @@ VersionInfoVersion={#GetVersionNumbersString(SourceExe)}
 VersionInfoProductName={#AppName}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoDescription={#AppName} Setup
+VersionInfoOriginalFileName={#OutputName}.exe
 ; for every user, in the folder only administrators can change: the 64-bit Program Files on 64-bit Windows
 PrivilegesRequired=admin
 #ifdef SourceLauncher

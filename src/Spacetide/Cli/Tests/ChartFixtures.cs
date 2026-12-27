@@ -18,10 +18,70 @@ namespace Spacetide.Cli
     /// </summary>
     static class ChartFixtures
     {
+        /// <summary>What the charts of a search draw of each folder, against counting it one by one: its size, its files, its newest
+        /// time, its entries and their order.</summary>
+        static void FoundFiles(Action<bool, string> check)
+        {
+            var random = new Random(20261227);
+            var b = new TreeBuilder(12000, 120000, trackFileIds: false);
+            var dirs = new List<int> { b.AddNode(-1, @"X:\", NodeFlags.Directory) };
+            for (int i = 1; i < 12000; i++)
+            {
+                int around = dirs[random.Next(dirs.Count)];
+                if (random.Next(5) == 0) dirs.Add(b.AddNode(around, "d" + i, NodeFlags.Directory));
+                else if (b.AddNode(around, "f" + i, NodeFlags.None) is int file)
+                {
+                    b.Size[file] = b.Alloc[file] = random.Next(12) == 0 ? 0 : 4096L * random.Next(1, 5000);
+                    b.Modified[file] = 130000000000000000 + random.Next();
+                }
+            }
+            var t = FileTree.Build(b, dirs[0], @"X:\");
+            var found = new System.Collections.BitArray(t.Count);
+            void Find(int node)
+            {
+                found[node] = true;
+                if (t.IsDir(node)) foreach (int child in t.Children(node)) Find(child);
+            }
+            for (int id = 1; id < t.Count; id++) if (random.Next(t.IsDir(id) ? 90 : 25) == 0) Find(id);   // (a folder found counts with all in it)
+            (long Bytes, int Files, long Newest) Count(int node)
+            {
+                if (!t.IsDir(node)) return found[node] ? (t.MetricOf(node), 1, t.Modified[node]) : (0, 0, 0);
+                var sum = (Bytes: 0L, Files: 0, Newest: 0L);
+                foreach (int child in t.Children(node)) if (Count(child) is var part) sum = (sum.Bytes + part.Bytes, sum.Files + part.Files, Math.Max(sum.Newest, part.Newest));
+                return sum;
+            }
+            var files = new ChartFiles(t, found);
+            int wrong = 0, folders = 0, misplaced = 0, partly = 0;
+            for (int id = 0; id < t.Count; id++)
+            {
+                if (!t.IsDir(id)) continue;
+                folders++;
+                var want = Count(id);
+                if (files.Bytes(t, id) != want.Bytes || files.Files(t, id) != want.Files || want.Files > 0 && files.Changed(t, id) != want.Newest) wrong++;
+                var entries = files.In(t, id);
+                var all = t.Children(id).ToList();
+                var drawn = Enumerable.Range(0, entries.Count).Select(k => entries[k]).ToList();
+                bool right = Enumerable.Range(0, entries.Count).All(k => all[entries.Place(k)] == entries[k]) && files.Rest(t, entries, 0) == want.Bytes &&
+                    drawn.Zip(drawn.Skip(1), (one, next) => files.Bytes(t, one) >= files.Bytes(t, next)).All(ordered => ordered);
+                // (with nothing but empty folders found in it, it has nothing to draw)
+                right &= new HashSet<int>(drawn).SetEquals(all.Where(node => want.Files > 0 && (found[node] || Count(node).Files > 0))) && drawn.Distinct().Count() == drawn.Count;
+                if (!right) misplaced++;
+                if (drawn.Count > 0 && drawn.Count < all.Count) partly++;
+            }
+            check(wrong == 0 && misplaced == 0 && partly > 200,
+                $"what the charts draw of {folders:N0} folders during a search is what counting it one by one gives, the largest first ({partly:N0} with a part of them found; {wrong} wrong, {misplaced} with other entries or another order)");
+            files.LetGo();
+            check(files.Bytes(t, 0) == Count(0).Bytes && files.Fits(t) && !files.Fits(null) && ChartFiles.All.Fits(t) && ChartFiles.All.Bytes(t, 0) == t.MetricOf(0) && ChartFiles.All.In(t, 0).Count == t.ChildCount[0],
+                "after a rest it is worked out again, and without a search a chart draws all of the scan");
+            var none = new ChartFiles(t, new System.Collections.BitArray(0));
+            check(none.Bytes(t, 0) == 0 && none.Files(t, 0) == 0 && none.In(t, 0).Count == 0 && none.ChainEnd(t, 0) == 0, "with nothing found there is nothing to draw");
+        }
+
         /// <summary>What each folder holds of the files chosen in a list, which colors the boxes of the maps, against counting it
         /// one by one; and that a map is drawn again when its scan or its settings change.</summary>
         static void LitMaps(Action<bool, string> check)
         {
+            FoundFiles(check);
             var random = new Random(20261222);
             foreach (int folders in new[] { 40, 9000 })   // (from 4,096 folders on all cores add them up)
             {

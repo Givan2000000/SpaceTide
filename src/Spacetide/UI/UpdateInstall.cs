@@ -50,7 +50,7 @@ namespace Spacetide.UI
         /// <summary>
         /// Whether this copy can fetch and install a newer version itself: a signed copy that its installer put on the PC,
         /// and for the full app one that holds a buyer's key.  A portable copy, or a full app installed without a key (an
-        /// installer from before 1.5), is sent to the download page.  Reads two small files: call it when the card opens.
+        /// installer from before 1.5, or a renamed one), is sent to the download page.  Reads two small files: call it when the card opens.
         /// </summary>
         internal static bool Possible =>
             UpdateNotice.Official == true && UpdateDownload.Installed(Folder) && (Free || UpdateDownload.ReadKey(Folder) != null);

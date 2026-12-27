@@ -11,8 +11,9 @@ namespace Spacetide.Core
     /// <summary>
     /// Download and install: an installed copy fetches the newer version's installer itself, checks it and starts it.
     ///
-    /// SpaceTide asks www.spacetide.app for it with the key the website stamped into the buyer's installer (the
-    /// installer hands it to <c>SpaceTide.exe --take-key</c>, which keeps it beside the app as SpaceTide.key).  The
+    /// SpaceTide asks www.spacetide.app for it with the buyer's key, which the website puts in the name of the
+    /// installer they download.  Setup keeps it beside the app as SpaceTide.key (installer\Updates.iss) and then runs
+    /// <c>SpaceTide.exe --take-key</c>, which gives the copy its install number.  The
     /// website checks the key with the shop and answers with the newest installer, its version and its SHA-256.  SpaceTide
     /// Free needs no key: it fetches its own installer from free.spacetide.app.  Setup also counts
     /// each installation of the full app and is told whom it is licensed to (<see cref="ReportInstall"/>).  No download starts before the person chooses Download and install.  The installer
@@ -95,7 +96,7 @@ namespace Spacetide.Core
         // ------------------------------------------------------------------ the key in the installer
 
         /// <summary>
-        /// The key the website stamped into <paramref name="installer"/>, or null.  It is an unsigned attribute of the
+        /// The key inside <paramref name="installer"/>, or null: the website put it there until 26 December 2026.  It is an unsigned attribute of the
         /// signer in the file's Authenticode signature (outside what the signature covers): a string reading
         /// "SpaceTide-Key:" and the key.  Only the PE header and the certificate table at the file's end are read.
         /// </summary>
@@ -202,7 +203,8 @@ namespace Spacetide.Core
 
         /// <summary>
         /// <c>SpaceTide.exe --take-key &lt;installer&gt;</c>, which the installer runs as it finishes: keeps the key of that
-        /// installer beside this app.  An installer without one leaves the key that is there.  Only a key from an installer
+        /// installer beside this app.  An installer without one inside (every one since 27 December 2026, whose key is in its
+        /// name and kept by Setup) leaves the key that is there.  Only a key from an installer
         /// Zitah LLC signed is taken.  A copy with a key gets its install number then, once (an update keeps it).
         /// </summary>
         internal static bool Take(string installer, string folder, StringBuilder report)
@@ -210,7 +212,7 @@ namespace Spacetide.Core
             string key = StampedKey(installer);
             if (key == null)
             {
-                report.AppendLine("This installer carries no key: the one beside the app, if any, stays.");
+                report.AppendLine("No key inside this installer: the one beside the app, if any, stays.");
                 if (ReadKey(folder) != null) Number(folder, report);
                 return true;
             }

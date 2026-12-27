@@ -68,9 +68,9 @@ namespace Spacetide.UI.Views
             public long Bytes;
             /// <summary>The sizes of the largest files found, and how much each kind of file comes to; each file counted once.</summary>
             public long[] Top, Kinds;
-            /// <summary>What was found and everything in the folders found: in colour in the charts.</summary>
+            /// <summary>What was found and everything in the folders found: all that the charts draw.</summary>
             public BitArray Lit;
-            /// <summary>What each folder holds of it, for the maps on show: whoever draws them takes it.</summary>
+            /// <summary>What each folder holds of it, for the charts on show: whoever draws them takes it.</summary>
             public FileTree.LitFolders InFolders;
         }
 
@@ -140,8 +140,8 @@ namespace Spacetide.UI.Views
         internal event Action Chosen;
         /// <summary>The page shows its folders instead, with what is chosen here marked in them.</summary>
         internal event Action FoldersWanted;
-        /// <summary>A map is on show that has what was found in color.</summary>
-        internal Func<bool> MapShown;
+        /// <summary>The scan as the charts on show draw it; null while there is none.</summary>
+        internal Func<FileTree> Drawn;
 
         /// <param name="page">The page the list is on, whose bar moves while it searches.</param>
         /// <param name="box">The box of the page, in the row under the title.</param>
@@ -411,7 +411,7 @@ namespace Spacetide.UI.Views
             var tree = _tree;
             var read = AllMatches();
             using var activity = Loading.Begin(_page, Words.Get("Ordering the remaining search results"), delayBar: true);
-            bool inFolders = MapShown?.Invoke() == true;
+            var drawn = Drawn?.Invoke();
             try
             {
                 await Dispatcher.Yield(DispatcherPriority.Loaded);   // (it takes every processor, and drawing the rows beside it took three times as long)
@@ -419,7 +419,9 @@ namespace Spacetide.UI.Views
                 var (all, found) = await Task.Run(() =>
                 {
                     var matches = read(token);
-                    return (matches, Weigh(tree, matches, inFolders, token));
+                    var weighed = Weigh(tree, matches, token);
+                    if (drawn?.Source == tree) weighed.InFolders = new FileTree.LitFolders(drawn, weighed.Lit, token);
+                    return (matches, weighed);
                 }, token);
                 if (token.IsCancellationRequested || !Current) return;
                 bool pending = !PicksReady;
@@ -453,7 +455,7 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>What was found comes to so much.  What lies in a folder that was found too is counted with it, once.</summary>
-        static Found Weigh(FileTree t, List<int> matches, bool inFolders, CancellationToken stop)
+        static Found Weigh(FileTree t, List<int> matches, CancellationToken stop)
         {
             var found = new Found { Lit = new BitArray(t.Count) };
             var lit = found.Lit;
@@ -506,7 +508,6 @@ namespace Spacetide.UI.Views
                 }
             }
             (found.Kinds, found.Top) = (kinds, top);
-            if (inFolders) found.InFolders = new FileTree.LitFolders(t, lit, stop);
             return found;
         }
 

@@ -118,6 +118,7 @@ namespace Spacetide.UI.Views
             S.DataChanged += OnDataChanged;
             S.AppsChanged += OnAppsChanged;
             FolderKinds.Ready += OnKindsReady;
+            ChartCard.IsVisibleChanged += (s, e) => { if (_legendWaits && ChartCard.IsVisible) BuildLegend(); };
             Body.SizeChanged += (s, e) => FitPaneMinimums();
             HeightSplitter.SizeChanged += (s, e) => { if (e.HeightChanged) FitPaneMinimums(); };
             Splitter.SizeChanged += (s, e) => { if (e.WidthChanged) FitPaneMinimums(); };
@@ -441,11 +442,8 @@ namespace Spacetide.UI.Views
 
         void GiveFolder(IFolderChart chart, FileTree t, int folder)
         {
-            if (chart is TreemapChart map)
-            {
-                map.Scanning = t.LiveSession != null;
-                map.Light(_lit, refresh: false);
-            }
+            if (chart is TreemapChart map) map.Scanning = t.LiveSession != null;
+            chart.Files = _drawn;
             chart.Amount = Amount;
             chart.SetData(t, folder);
         }
@@ -453,8 +451,9 @@ namespace Spacetide.UI.Views
         void RedrawCharts()
         {
             if (_kind != ChartKind.Treemap && Treemap.HasData) Treemap.SetData(null, -1);   // (it is filled again when it is chosen)
-            foreach (var chart in _panels.Select(panel => panel.Chart).Prepend(_charts[(int)_kind]))
+            foreach (var chart in ChartsOnShow)
             {
+                chart.Files = _drawn;
                 chart.Amount = Amount;
                 chart.Refresh();
             }
@@ -1219,9 +1218,13 @@ namespace Spacetide.UI.Views
         Button _legendMore;
         double _legendMoreWidth;
         int _visibleLegendEntries;
+        bool _legendWaits;
 
         void BuildLegend()
         {
+            if (S.Tree != null && !_drawn.Fits(S.Tree)) return;   // (the charts keep their picture until the newer scan has been searched)
+            _legendWaits = _drawn.Found != null && !ChartCard.IsVisible;   // (what each folder has of it is counted for charts on show only)
+            if (_legendWaits) return;
             var palette = Settings.Current.Appearance(_kind).RenderPaletteFor(DisplayFor(_kind).Coloring ?? Settings.Current.ChartColoringFor(_kind));
             if (_legendMore?.ContextMenu != null) _legendMore.ContextMenu.IsOpen = false;
             _legendEntries.Clear();
@@ -1247,7 +1250,9 @@ namespace Spacetide.UI.Views
             }
             else if (_charts[(int)_kind].Mode == ColorMode.Type)
             {
-                foreach (var c in FolderKinds.Present(S.Tree) ?? (IEnumerable<FileCategory>)FileTypes.All)   // (only what is there, the largest first)
+                var there = _drawn.Found == null ? FolderKinds.Present(S.Tree) ?? (IEnumerable<FileCategory>)FileTypes.All
+                    : FileTypes.All.Where(c => _drawnKinds?[(int)c] > 0).OrderByDescending(c => _drawnKinds[(int)c]);
+                foreach (var c in there)   // (only what is there, the largest first)
                     AddChip(ChartAppearance.CategoryColour(palette, c), Words.Get(FileTypes.ShortName(c)));
             }
             else if (_charts[(int)_kind].Mode == ColorMode.Age)
@@ -1268,19 +1273,19 @@ namespace Spacetide.UI.Views
             {
                 // Name the largest items at this level in the same colors as their chart slices.
                 var t = S.Tree;
-                long total = t.MetricOf(S.Folder);
-                int start = t.ChildStart[S.Folder], count = t.ChildCount[S.Folder];
+                long total = _drawn.Bytes(t, S.Folder);
+                var entries = _drawn.In(t, S.Folder);
                 var grouping = _kind == ChartKind.Sunburst ? Sunburst.Grouping : SunburstGrouping.Items;
                 if (total > 0 && grouping != SunburstGrouping.Items)
                     AddChip(SunburstChart.NeutralItemColor, Words.Get(grouping == SunburstGrouping.Files ? "Folders" : SunburstChart.DirectFilesLabel));
-                for (int k = 0; k < count && k < 10; k++)
+                for (int k = 0; k < entries.Count && k < 10; k++)
                 {
-                    int node = t.ChildList[start + k];
-                    long bytes = t.MetricOf(node);
+                    int node = entries[k], place = entries.Place(k);
+                    long bytes = _drawn.Bytes(t, node);
                     if (bytes <= 0 || (k > 0 && bytes < total / 100)) break;
                     if (grouping == SunburstGrouping.Folders && !t.IsDir(node) || grouping == SunburstGrouping.Files && t.IsDir(node)) continue;
-                    uint colour = _kind == ChartKind.Treemap ? Treemap.BranchColour(k) : _charts[(int)_kind] is SunburstChart rings
-                        ? rings.ItemColor(t, node, k, 0, 0) : Visuals.NodeColor(t, node, ColorMode.Folder, k, 0, 0, palette);
+                    uint colour = _kind == ChartKind.Treemap ? Treemap.BranchColour(place) : _charts[(int)_kind] is SunburstChart rings
+                        ? rings.ItemColor(t, node, place, 0, 0) : Visuals.NodeColor(t, node, ColorMode.Folder, place, 0, 0, palette);
                     AddChip(colour, t.GetName(node), Amount?.Invoke(bytes) ?? Format.Bytes(bytes), node);
                 }
                 if (Legend.Children.Count == 0 && Visuals.IsEmpty(t, S.Folder))   // (else the chart says that there is nothing to show)

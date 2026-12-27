@@ -461,10 +461,11 @@ There is no separate pop-up, toast or sound. **Not now** puts it away until the 
 keeps it out of automatic offers until a later release. **Show again** in Settings clears the skip.
 **Don’t show again** turns off automatic checks. You can still check manually without changing those preferences.
 
-The full installer keeps its license in `SpaceTide.key` beside the program. It also makes a random installation
+Every buyer gets the same installer, with their license key in its file name. Setup keeps the key in `SpaceTide.key`
+beside the program. It also makes a random installation
 number in `SpaceTide.install`. Upgrades keep the number. Uninstalling removes it. When setup has finished,
 the app sends the key, number and version once, so the website can count the installation. The website answers
-with the email address of the purchase. The app keeps it on this PC and shows it in **About**. The software
+with the start of the email address of the purchase. The app keeps it on this PC and shows it in **About**. The software
 works offline. The number contains no information about your hardware, files or account.
 
 **Download and install** sends the key and number in the request body. The website checks that the license is

@@ -6,6 +6,7 @@ yours and keeps your settings and scan history.
 
 | Version | Released | In short |
 | --- | --- | --- |
+| [1.5.3](#153) | 27 December 2026 | Every chart shows just what your search found |
 | [1.5.2](#152) | 26 December 2026 | Choose how Explore sorts each drive and folder you open |
 | [1.5.1](#151) | 26 December 2026 | Fixes for paste in File Explorer, lists that go straight to the item you choose, and sizes as percentages |
 | [1.5.0](#150) | 26 December 2026 | A new interface, copy and paste in File Explorer, and a look at what can be recovered |
@@ -17,6 +18,16 @@ yours and keeps your settings and scan history.
 | [1.2.0](#120) | 14 December 2026 | Copy / Move with every copy checked, and up to four charts side by side |
 | [1.1.0](#110) | 5 December 2026 | Rename, Recover, Drive health and search |
 | [1.0.0](#100) | 2 December 2026 | The first version |
+
+## 1.5.3
+
+### New
+
+- Double-click a pinned folder or drive in **Explore** to show only that one, as **Show only this folder** and **Show only this drive** in its menu do. One click still opens it in the list.
+
+### Changed
+
+- While you search in **Explore**, all 15 charts show just what was found, and their sizes add up to it. Before, only the treemap did, and the others went on showing everything.
 
 ## 1.5.2
 

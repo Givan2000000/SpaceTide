@@ -93,11 +93,30 @@ namespace Spacetide.UI.Controls
         static Pin Of(object sender) => (Pin)((FrameworkElement)sender).DataContext;
         MainWindow Main => (MainWindow)Window.GetWindow(this);
 
-        void Pin_Click(object sender, RoutedEventArgs e) => Pins.Open(Main, Of(sender).Path);
+        int _presses;     // of the mouse: 2 for the second of a double click, 0 for a key
+        bool _inside;     // the first click was on a pin inside the scan
+
+        void Pin_MouseDown(object sender, MouseButtonEventArgs e) => _presses = e.ClickCount;
+
+        // The first click opens the pin at once, and the second shows only it.  A pin outside the scan is that already: it was opened
+        // as a location of its own.
+        void Pin_Click(object sender, RoutedEventArgs e)
+        {
+            int presses = _presses;
+            _presses = 0;
+            string path = Of(sender).Path;
+            if (presses < 2)
+            {
+                _inside = Pins.InScan(path) >= 0;
+                Pins.Open(Main, path);
+            }
+            else if (presses == 2 && _inside) Pins.Open(Main, path, only: true);
+        }
 
         /// <summary>Ctrl+D as in the list of folders.</summary>
         void Pin_KeyDown(object sender, KeyEventArgs e)
         {
+            _presses = 0;
             if (e.Handled = e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) Pins.Toggle(Main, Of(sender).Path);
         }
 

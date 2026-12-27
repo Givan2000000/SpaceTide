@@ -30,24 +30,23 @@ namespace Spacetide.UI.Controls
             _rows.Clear();
             _w = Math.Max(1, size.Width - 2 * Side);
             double h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             Cells.Add(new Cell { Node = UpNode, Parent = Root, Box = new Rect(0, 0, size.Width, HeaderH - 11), Flat = true, Bytes = total });
             if (total <= 0) return;
 
-            int s = Tree.ChildStart[Root], c = Tree.ChildCount[Root];
-            int n = 0;
-            while (n < c && Tree.MetricOf(Tree.ChildList[s + n]) > 0) n++;
+            var entries = EntriesOf(Root);
+            int c = entries.Count, n = 0;
+            while (n < c && BytesOf(entries[n]) > 0) n++;
             if (n == 0) return;
             double avail = h - HeaderH;
             int capacity = Math.Max(1, (int)(avail / (Detail == 0 ? 30 : Detail == 2 ? 50 : MinRowH)));
             // When not everything fits, the last row collects the rest so the bars still add up to the folder.
             int shown = n <= capacity ? n : capacity - 1;
-            long rest = 0;
-            for (int k = shown; k < n; k++) rest += Tree.MetricOf(Tree.ChildList[s + k]);
+            long rest = RestOf(entries, shown);
             int rows = shown + (rest > 0 ? 1 : 0);
             double rowH = Math.Min(Detail == 2 ? 66 : Detail == 0 ? 36 : MaxRowH, avail / rows);
             double barH = Snap(Math.Max(7, Math.Min(14, rowH - TextH - 9)));
-            long largest = Math.Max(rest, shown > 0 ? Tree.MetricOf(Tree.ChildList[s]) : 0);
+            long largest = Math.Max(rest, shown > 0 ? BytesOf(entries[0]) : 0);
             if (largest <= 0) return;
 
             double over = ShowNames ? (rowH - TextH - barH - 4) / 2 : 0;   // as much room over a row's name as under its bar
@@ -57,37 +56,37 @@ namespace Spacetide.UI.Controls
                 double y = Snap(HeaderH + k * rowH);
                 double barY = Snap(y + (ShowNames ? TextH : (rowH - barH) / 2));
                 bool bucket = k >= shown;
-                int node = bucket ? -1 : Tree.ChildList[s + k];
-                long m = bucket ? rest : Tree.MetricOf(node);
+                int node = bucket ? -1 : entries[k];
+                long m = bucket ? rest : BytesOf(node);
                 _rows.Add(new Row { Node = node, Y = y, BarY = barY, BarH = barH, Bytes = m, Count = bucket ? c - shown : 0 });
                 // the whole row takes the mouse; the coloured parts of its bar lie on top of it
                 Cells.Add(new Cell { Node = node, Parent = Root, Box = new Rect(0, Snap(y - over), size.Width, Math.Max(Px, Snap(rowH) - 2 * Px)), Flat = true, Bytes = m, Count = bucket ? c - shown : 0 });
                 double len = Math.Max(2 * Px, _w * m / largest);
                 if (bucket) Cells.Add(new Cell { Node = -1, Parent = Root, Depth = 1, Box = new Rect(Side, barY, Snap(len), barH), Color = Theme.BucketArgb, Bytes = m, Count = c - shown });
-                else AddParts(node, k, len, barY, barH, m, now);
+                else AddParts(node, entries.Place(k), len, barY, barH, m, now);
             }
         }
 
         /// <summary>Splits one bar into the largest things inside that folder; whatever is too thin to see ends the bar as one muted part.</summary>
         void AddParts(int node, int index, double len, double y, double h, long bytes, long now)
         {
-            uint color = Visuals.NodeColor(Tree, node, Mode, index, 0, now, Palette);
-            int cs = Tree.ChildStart[node], cc = Tree.IsDir(node) ? Tree.ChildCount[node] : 0;
+            uint color = ColorOf(node, index, 0, now);
+            var entries = Tree.IsDir(node) ? EntriesOf(node) : default;
             double x = Side;
             long used = 0;
             int j = 0;
             if (len >= 10)
             {
-                for (; j < cc; j++)
+                for (; j < entries.Count; j++)
                 {
-                    int sub = Tree.ChildList[cs + j];
-                    long sm = Tree.MetricOf(sub);
+                    int sub = entries[j];
+                    long sm = BytesOf(sub);
                     if (sm <= 0) break;
                     double sw = len * sm / bytes;
                     if (sw < 3) break;
                     // In folder colouring a bar keeps its folder's hue and its parts step towards lighter, so the bar
                     // still reads as one thing; in the other colourings every part shows its own type or age.
-                    uint part = Mode == ColorMode.Folder ? Visuals.Shade(color, Math.Min(0.42, j * 0.07)) : Visuals.NodeColor(Tree, sub, Mode, index, 1, now, Palette);
+                    uint part = Mode == ColorMode.Folder ? Visuals.Shade(color, Math.Min(0.42, j * 0.07)) : ColorOf(sub, index, 1, now);
                     double left = Snap(x), right = Snap(x + sw);
                     Cells.Add(new Cell { Node = sub, Parent = node, Depth = 1, Box = new Rect(left, y, Math.Max(Px, right - left - (sw >= 4 ? Px : 0)), h), Color = part, Bytes = sm });
                     x += sw;
@@ -98,7 +97,7 @@ namespace Spacetide.UI.Controls
             if (j == 0)
                 Cells.Add(new Cell { Node = node, Parent = Root, Depth = 1, Box = new Rect(Side, y, Math.Max(2 * Px, Snap(len)), h), Color = color, Bytes = bytes });
             else if (restW >= Px && bytes - used > 0)
-                Cells.Add(new Cell { Node = -1, Parent = node, Depth = 1, Box = new Rect(Snap(x), y, Math.Max(Px, Snap(Side + len) - Snap(x)), h), Color = Visuals.Shade(Visuals.Desaturate(color, 0.4), -0.5), Bytes = bytes - used, Count = cc - j });
+                Cells.Add(new Cell { Node = -1, Parent = node, Depth = 1, Box = new Rect(Snap(x), y, Math.Max(Px, Snap(Side + len) - Snap(x)), h), Color = Visuals.Shade(Visuals.Desaturate(color, 0.4), -0.5), Bytes = bytes - used, Count = entries.Count - j });
         }
 
         protected override void DrawUnder(DrawingContext dc)
@@ -110,7 +109,7 @@ namespace Spacetide.UI.Controls
 
         protected override void DrawOver(DrawingContext dc)
         {
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             // Narrow panes need the item names more than a separate percentage column. Hover still gives both.
             double percentWidth = _w >= 190 && Amount == null ? 46 : 2;
             const double textLeft = Side + 22;

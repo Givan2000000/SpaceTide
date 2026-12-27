@@ -26,20 +26,20 @@ namespace Spacetide.UI.Controls
 
         // Take equally spaced samples of bytes. Only directories containing a sample are opened, and each
         // visited directory's child array is read once. The key is ready before the chart footer is measured.
-        static List<ExtensionSample> SampleExtensions(FileTree tree, int root)
+        static List<ExtensionSample> SampleExtensions(FileTree tree, int root, ChartFiles files)
         {
             var byKey = new Dictionary<ulong, ExtensionSample>();
-            double step = tree.MetricOf(root) / 256.0;
+            double step = files.Bytes(tree, root) / 256.0;
             var pending = new Stack<(int Folder, double First, int Count)>();
             if (step > 0) pending.Push((root, step / 2, 256));
             while (pending.Count > 0)
             {
                 var (dir, next, left) = pending.Pop();
-                int end = tree.ChildStart[dir] + tree.ChildCount[dir];
-                for (int i = tree.ChildStart[dir]; i < end && left > 0; i++)
+                var entries = files.In(tree, dir);
+                for (int i = 0; i < entries.Count && left > 0; i++)
                 {
-                    int node = tree.ChildList[i];
-                    long bytes = tree.MetricOf(node);
+                    int node = entries[i];
+                    long bytes = files.Bytes(tree, node);
                     if (next < bytes)
                     {
                         int hits = Math.Min(left, (int)Math.Ceiling((bytes - next) / step));
@@ -75,7 +75,7 @@ namespace Spacetide.UI.Controls
                 _paletteMetric = tree.Metric;
                 _legendRoot = -1;
                 if (!continuing) _preferredSlots.Clear();
-                ranked = SampleExtensions(tree, tree.Root);
+                ranked = SampleExtensions(tree, tree.Root, ChartFiles.All);   // (all of the scan: an extension keeps its color in a search)
                 foreach (var sample in ranked)
                 {
                     if (_preferredSlots.Count == Settings.Current.Treemap.Colours.Length - 1) break;
@@ -84,7 +84,7 @@ namespace Spacetide.UI.Controls
                 }
             }
             if (folder == _legendRoot) return _legend;
-            if (folder != tree.Root || ranked == null) ranked = SampleExtensions(tree, folder);
+            if (folder != tree.Root || ranked == null || _files.Found != null) ranked = SampleExtensions(tree, folder, _files);
             _legendRoot = folder;
             _legend = new (string, int)[Math.Min(10, ranked.Count)];
             for (int i = 0; i < _legend.Length; i++)

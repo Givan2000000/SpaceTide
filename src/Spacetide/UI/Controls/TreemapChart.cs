@@ -197,7 +197,7 @@ namespace Spacetide.UI.Controls
         protected override void OnRender(DrawingContext dc)
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-            if ((_dirty || _stale || _paintSize != RenderSize) && IsVisible && !ReadsFirst())
+            if ((_dirty || _stale || _paintSize != RenderSize) && IsVisible && _files.Fits(_tree) && !ReadsFirst())
             {
                 if (_dirty || _paintSize != RenderSize)
                 {
@@ -222,11 +222,8 @@ namespace Spacetide.UI.Controls
         protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
         {
             base.OnPropertyChanged(e);
-            if (e.Property == VisibilityProperty)
-            {
-                if (IsVisible && _dirty) InvalidateVisual();
-                else if (!IsVisible) _spare = null;   // keep _bmp for fast revisits, release the offscreen swap buffer while hidden
-            }
+            if (e.Property == IsVisibleProperty && IsVisible && _dirty) InvalidateVisual();   // (its own, or that of the pane it is in)
+            else if (e.Property == VisibilityProperty && !IsVisible) _spare = null;   // keep _bmp for fast revisits, release the offscreen swap buffer while hidden
         }
 
         // ------------------------------------------------------------------ layout
@@ -300,7 +297,7 @@ namespace Spacetide.UI.Controls
         {
             long total = Weight(dir);
             int s = _tree.ChildStart[dir], c = _tree.ChildCount[dir];
-            bool capacity = _alone == null && _tree.Metric == SizeMetric.OnDisk && (_showFreeSpace || _showOtherSpace);
+            bool capacity = _files.Found == null && _alone == null && _tree.Metric == SizeMetric.OnDisk && (_showFreeSpace || _showOtherSpace);
             bool drives = capacity && _tree.IsSet && dir == _tree.Root && _tree.DriveSpace != null;
             if (drives)
             {
@@ -714,7 +711,7 @@ namespace Spacetide.UI.Controls
                 if (_tree == null) return;
                 if (_rects.Count == 0)
                 {
-                    var ft = Text(Visuals.Nothing(_tree, _root), 13, Visuals.FileBrush);
+                    var ft = Text(_files.Nothing(_tree, _root), 13, Visuals.FileBrush);
                     dc.Write(ft, new Point((ActualWidth - ft.Width) / 2, (ActualHeight - ft.Height) / 2));
                     return;
                 }
@@ -1014,6 +1011,15 @@ namespace Spacetide.UI.Controls
                 if (rc.Node >= 0) tell(rc.Node, new Rect(rc.X, rc.Y, rc.W, rc.H));
             }
         }
+
+#if TESTS
+        public (long Whole, List<(int Node, int Parent, int Depth, long Bytes)> Shapes) DrawnForTest()
+        {
+            var shapes = new List<(int, int, int, long)>();
+            for (int i = 0; i < _rects.Count; i++) shapes.Add((_rects[i].Node, _rects[i].Parent, 0, SizeOf(_rects[i])));
+            return (_files.Bytes(_tree, _root), shapes);
+        }
+#endif
 
         public Point Pointed => _mouse;
 

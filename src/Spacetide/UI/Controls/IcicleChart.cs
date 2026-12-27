@@ -22,7 +22,7 @@ namespace Spacetide.UI.Controls
         protected override void Layout(Size size, long now)
         {
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             Cells.Add(new Cell { Node = UpNode, Parent = Root, Box = new Rect(0, 0, RootW - 3 * Px, h), Color = Theme.ElevatedArgb, Bytes = total });
             if (total <= 0) return;
             // as many levels as fit with room for a name in each (a narrow window shows fewer, wider columns)
@@ -42,7 +42,7 @@ namespace Spacetide.UI.Controls
         void LayoutNode(int node, int depth, double y0, double y1, int branch, long now)
         {
             if (depth >= _levels) return;
-            long total = Tree.MetricOf(node);
+            long total = BytesOf(node);
             if (total <= 0) return;
             _deepest = Math.Max(_deepest, depth);
             double span = y1 - y0;
@@ -51,23 +51,23 @@ namespace Spacetide.UI.Controls
             double x = Snap(RootW + depth * _colW);
             double cw = Math.Max(Px, Snap(RootW + (depth + 1) * _colW) - x - 2 * Px);
             double y = y0;
-            int s = Tree.ChildStart[node], c = Tree.ChildCount[node];
-            int k = 0;
+            var entries = EntriesOf(node);
+            int c = entries.Count, k = 0;
             for (; k < c; k++)
             {
-                int ch = Tree.ChildList[s + k];
-                long m = Tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 if (m <= 0) break;
                 double hgt = span * m / total;
                 if (hgt < min) break;
-                int br = depth == 0 ? k : branch;
+                int br = depth == 0 ? entries.Place(k) : branch;
                 Cells.Add(new Cell
                 {
                     Node = ch,
                     Parent = node,
                     Depth = depth,
                     Box = Block(x, cw, y, y + hgt),
-                    Color = Visuals.NodeColor(Tree, ch, Mode, br, depth, now, Palette),
+                    Color = ColorOf(ch, br, depth, now),
                     Bytes = m,
                 });
                 if (Tree.IsDir(ch) && Tree.ChildCount[ch] > 0 && hgt >= 5) LayoutNode(ch, depth + 1, y, y + hgt, br, now);
@@ -75,8 +75,7 @@ namespace Spacetide.UI.Controls
             }
             if (k < c && y1 - y > 0.75)
             {
-                long rest = 0;
-                for (int j = k; j < c; j++) rest += Tree.MetricOf(Tree.ChildList[s + j]);
+                long rest = RestOf(entries, k);
                 if (rest > 0)
                     Cells.Add(new Cell { Node = -1, Parent = node, Depth = depth, Box = Block(x, cw, y, Math.Min(y1, y + span * rest / total)), Color = BucketColor, Bytes = rest, Count = c - k });
             }

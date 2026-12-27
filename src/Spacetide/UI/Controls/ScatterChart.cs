@@ -46,7 +46,7 @@ namespace Spacetide.UI.Controls
             _up.Clear();
             _labelled.Clear();
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             _plot = new Rect(54, HeadH + 10, Math.Max(0, w - 54 - 14), Math.Max(0, h - HeadH - 10 - 26));
             if (total <= 0 || _plot.Width < 60 || _plot.Height < 60) return;
@@ -99,9 +99,10 @@ namespace Spacetide.UI.Controls
             {
                 double r = Math.Max(4, Math.Sqrt(d.Bytes / (double)most) * rMax);
                 double cx = X(d.Days), cy = Y(d.Bytes);
-                uint color = Visuals.NodeColor(Tree, d.Node, Mode, d.Branch, 0, now, Palette);
+                uint color = ColorOf(d.Node, d.Branch, 0, now);
+                long changed = Files.Changed(Tree, d.Node);
                 string where = Tree.Parent[d.Node] == Root ? null : Within(Tree.Parent[d.Node]);
-                string age = Tree.Modified[d.Node] > 0 ? Words.Age(Tree.Modified[d.Node]) : null;
+                string age = changed > 0 ? Words.Age(changed) : null;
                 Cells.Add(new Cell
                 {
                     Node = d.Node, Parent = Root, Box = new Rect(cx - r, cy - r, 2 * r, 2 * r), Round = true, Bytes = d.Bytes,
@@ -118,17 +119,17 @@ namespace Spacetide.UI.Controls
         /// is in parts worth a dot), what is small is left out.</summary>
         void Cut(int node, int depth, int branch, long now)
         {
-            int s = Tree.ChildStart[node], c = Tree.ChildCount[node];
-            for (int k = 0; k < c && _dots.Count < MaxDots; k++)
+            var entries = EntriesOf(node);
+            for (int k = 0; k < entries.Count && _dots.Count < MaxDots; k++)
             {
-                int ch = Tree.ChildList[s + k];
-                long m = Tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 if (m < _minShare || m <= 0) break;
-                int br = depth == 0 ? k : branch;
+                int br = depth == 0 ? entries.Place(k) : branch;
                 if (depth < 5 && m >= _cutShare && Tree.IsDir(ch) && MostlyLarge(ch, m)) Cut(ch, depth + 1, br, now);
                 else
                 {
-                    long changed = Tree.Modified[ch];
+                    long changed = Files.Changed(Tree, ch);
                     _dots.Add(new Dot { Node = ch, Branch = br, Bytes = m, Days = changed <= 0 ? 1e9 : Math.Max(0, (now - changed) / 864000000000.0) });
                 }
             }
@@ -137,10 +138,10 @@ namespace Spacetide.UI.Controls
         bool MostlyLarge(int dir, long bytes)
         {
             long large = 0;
-            int s = Tree.ChildStart[dir], c = Tree.ChildCount[dir];
-            for (int k = 0; k < c; k++)
+            var entries = EntriesOf(dir);
+            for (int k = 0; k < entries.Count; k++)
             {
-                long m = Tree.MetricOf(Tree.ChildList[s + k]);
+                long m = BytesOf(entries[k]);
                 if (m < _minShare) break;
                 large += m;
             }

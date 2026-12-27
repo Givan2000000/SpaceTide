@@ -39,7 +39,7 @@ namespace Spacetide.UI.Controls
             _bands.Clear();
             _stops.Clear();
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             if (total <= 0) return;
             // as many levels as fit with room for a name beside each bar
@@ -98,23 +98,24 @@ namespace Spacetide.UI.Controls
         void Spread(int node, int level, double fromTop, double scale, int branch, long now, bool keep, ref double end)
         {
             if (level > _levels) return;
-            long total = Tree.MetricOf(node);
+            long total = BytesOf(node);
             if (total <= 0) return;
             _deepest = Math.Max(_deepest, level);
             double gap = level == 1 ? 8 : level == 2 ? 5 : 3, min = level == 1 ? 2 : 3;
             double x = _x[level], labelW = (level < _levels ? _x[level + 1] : ActualWidth) - x - BarW - 14;
             double from = fromTop;           // where on the folder's own bar the next band leaves
             double y = Math.Max(_next[level], fromTop);
-            int s = Tree.ChildStart[node], c = Tree.ChildCount[node], k = 0;
+            var entries = EntriesOf(node);
+            int c = entries.Count, k = 0;
             for (; k < c; k++)
             {
-                int ch = Tree.ChildList[s + k];
-                long m = Tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 if (m <= 0) break;
                 double hgt = m * scale;
                 if (hgt < min) break;
-                int br = level == 1 ? k : branch;
-                uint color = Visuals.NodeColor(Tree, ch, Mode, br, level - 1, now, Palette);
+                int br = level == 1 ? entries.Place(k) : branch;
+                uint color = ColorOf(ch, br, level - 1, now);
                 if (keep)
                 {
                     _stops.Add(new Stop { Node = ch, Parent = node, X = x, Y = y, H = hgt, Bytes = m, Color = color, LabelW = labelW });
@@ -127,8 +128,7 @@ namespace Spacetide.UI.Controls
             }
             if (k < c)
             {
-                long rest = 0;
-                for (int j = k; j < c; j++) rest += Tree.MetricOf(Tree.ChildList[s + j]);
+                long rest = RestOf(entries, k);
                 double hgt = rest * scale;
                 if (hgt >= 1)
                 {

@@ -11,8 +11,8 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    // Searching Explore: its box is the window's, at the top of the list (MainWindow.Search.cs).  What it finds takes the place of the folders, and is what the
-    // charts keep in colour.  The folders and what was found are two sides of one list: going back to the folders leaves the
+    // Searching Explore: its box is the window's, at the top of the list (MainWindow.Search.cs).  What it finds takes the place of the folders, and is all
+    // that the charts draw.  The folders and what was found are two sides of one list: going back to the folders leaves the
     // search in its box.
     public partial class ExploreView
     {
@@ -20,7 +20,8 @@ namespace Spacetide.UI.Views
         SearchView _results;
         FigureBand _figures;
         Figure _found, _onDisk, _largest;
-        BitArray _lit;      // what the charts keep in colour
+        ChartFiles _drawn = ChartFiles.All;   // what the charts draw
+        long[] _drawnKinds;                   // ...and what each kind of file has of that, during a search
         bool _aside;        // the folders are looked at while something is searched for
         bool _choosing;     // a row of the results is being chosen
 
@@ -46,7 +47,7 @@ namespace Spacetide.UI.Views
                 _results = new SearchView(Main, this, Find) { Visibility = Visibility.Collapsed };
                 RowOnChart.Follow(_results.List, row => row is SearchView.Row found ? found.Node : -1, PointAt);
                 _results.FoundChanged += ShowFound;
-                _results.MapShown = () => Maps.Any(map => map.IsVisible);
+                _results.Drawn = () => ChartsOnShow.Any(chart => ((UIElement)chart).IsVisible) ? S.Tree : null;
                 _results.FoldersWanted += ShowFolders;
                 _results.Chosen += Result_Chosen;
                 ListPanes.Children.Add(_results);
@@ -137,7 +138,7 @@ namespace Spacetide.UI.Views
 
         static readonly System.Collections.BitArray NoneLit = new System.Collections.BitArray(0);
 
-        IEnumerable<TreemapChart> Maps => _panels.Select(panel => panel.Chart).OfType<TreemapChart>().Prepend(Treemap);
+        IEnumerable<IFolderChart> ChartsOnShow => _panels.Select(panel => panel.Chart).Prepend(_charts[(int)_kind]);
 
         void ShowFound()
         {
@@ -149,12 +150,14 @@ namespace Spacetide.UI.Views
             // (while the next answer is still being counted the last one stays, rather than all of it flashing up between two keys)
             if (searching && _results.Any && found == null) return;
             if (searching) UpdateFullInfo();
-            var lit = found?.Lit ?? (searching && _results.Answered ? NoneLit : null);   // (nothing found: nothing stands out)
-            if (_lit != lit)
+            var lit = found?.Lit ?? (searching && _results.Answered ? NoneLit : null);   // (nothing found: nothing is drawn)
+            if (_drawn.Found != lit || !_drawn.Fits(_results.Tree))
             {
-                _lit = lit;
-                foreach (var map in Maps) map.Light(_lit, refresh: map.HasData, found?.InFolders);
-                if (found != null) found.InFolders = null;   // (large; a map lets it go after some seconds)
+                _drawn.LetGo();
+                _drawn = lit == null ? ChartFiles.All : new ChartFiles(_results.Tree, lit, found?.InFolders);
+                _drawnKinds = found?.Kinds;
+                if (found != null) found.InFolders = null;   // (large: the charts let it go after some seconds)
+                if (S.Tree != null) RedrawCharts();
             }
             if (searching) ShowFigures(found);
             PlaceFigures();

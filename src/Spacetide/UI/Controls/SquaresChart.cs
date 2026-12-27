@@ -38,7 +38,7 @@ namespace Spacetide.UI.Controls
             _tags.Clear();
             _unit = "";
             double w = size.Width, h = size.Height - HeadH;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             if (total <= 0 || h < 30) return;
             // about 1,500 squares, each large enough to point at
@@ -62,6 +62,7 @@ namespace Spacetide.UI.Controls
             Array.Clear(_cellAt, 0, n);   // 0: no square there (the first cell is the strip above the sheet)
 
             var top = Share(Root, n, out long rest, out int restCount);
+            var entries = EntriesOf(Root);
             int at = 0;
             for (int k = 0; k < top.Count; k++)
             {
@@ -74,8 +75,9 @@ namespace Spacetide.UI.Controls
                     at += count;
                     continue;
                 }
-                uint color = Visuals.NodeColor(Tree, node, Mode, k, 0, now, Palette);
-                long bytes = Tree.MetricOf(node);
+                int branch = entries.Place(k);
+                uint color = ColorOf(node, branch, 0, now);
+                long bytes = BytesOf(node);
                 int start = at;
                 long innerRest = 0;
                 int innerCount = 0;
@@ -92,9 +94,9 @@ namespace Spacetide.UI.Controls
                         // in folder colouring a folder keeps its hue and its parts step lighter and back, so each
                         // is told from its neighbour; in the other colourings every part has its own colour
                         uint shade = part.Node < 0 ? Visuals.Shade(Visuals.Desaturate(color, 0.4), -0.45)
-                            : Mode == ColorMode.Folder ? Visuals.Shade(color, 0.09 * (j % 5)) : Visuals.NodeColor(Tree, part.Node, Mode, k, 1, now, Palette);
+                            : Mode == ColorMode.Folder ? Visuals.Shade(color, 0.09 * (j % 5)) : ColorOf(part.Node, branch, 1, now);
                         if (part.Node < 0) Fill(sub, part.Squares, -1, end, shade, innerRest, innerCount);
-                        else Fill(sub, part.Squares, part.Node, end, shade, Tree.MetricOf(part.Node), 0);
+                        else Fill(sub, part.Squares, part.Node, end, shade, BytesOf(part.Node), 0);
                         sub += part.Squares;
                         j++;
                     }
@@ -120,12 +122,13 @@ namespace Spacetide.UI.Controls
         List<Part> Share(int dir, int squares, out long rest, out int restCount)
         {
             var parts = new List<Part>();
-            long total = Tree.MetricOf(dir), used = 0;
-            int s = Tree.ChildStart[dir], c = Tree.ChildCount[dir], k = 0;
+            long total = BytesOf(dir), used = 0;
+            var entries = EntriesOf(dir);
+            int c = entries.Count, k = 0;
             for (; k < c && total > 0; k++)
             {
-                int ch = Tree.ChildList[s + k];
-                long m = Tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = BytesOf(ch);
                 double exact = (double)squares * m / total;
                 if (m <= 0 || exact < 0.5) break;
                 parts.Add(new Part { Node = ch, Exact = exact });

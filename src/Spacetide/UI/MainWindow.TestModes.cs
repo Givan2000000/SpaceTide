@@ -3525,6 +3525,7 @@ namespace Spacetide.UI
                 if (view == "delete" && Arg("--action") == "delete-check") await Cli.DeleteFilesPageCheck.Run(this, output);
                 if (view == "log" && Arg("--action") == "log-check") await CheckLogs(output);
                 if (view == "explore" && Arg("--action") == "pins-check") await CheckPins(output);
+                if (view == "explore" && Arg("--action") == "found-charts-check") await CheckFoundCharts(output);
                 if (view == "explore" && Arg("--action") == "undo-check") await CheckUndoNote(output);
                 if (view == "explore" && Arg("--action") == "files-check") await CheckFilesInOut(output);
                 if (view == "explore" && Arg("--action") == "keys-check") await CheckKeys(output);

@@ -61,7 +61,8 @@ namespace Spacetide.UI.Controls
         /// </summary>
         const int SliceMs = 6;
         int _generation;                     // the layout's number: what is left of an earlier one is let go
-        int _first, _count, _next;           // where the folder's items start, how many, and the next to try
+        ChartEntries _entries;
+        int _count, _next;                   // how many there are, and the next to try
         int _steps, _placed, _blocker;
         long _most, _now;
         double _big;
@@ -83,12 +84,13 @@ namespace Spacetide.UI.Controls
             _generation++;
             _next = _count = 0;
             double w = size.Width, h = size.Height;
-            long total = Tree.MetricOf(Root);
+            long total = Whole;
             AddHead(w, total);
             var area = new Rect(2, HeadH, w - 4, h - HeadH - 2);
             if (total <= 0 || area.Width < 40 || area.Height < 40) return;
-            int s = Tree.ChildStart[Root], c = Tree.ChildCount[Root];
-            long most = c > 0 ? Tree.MetricOf(Tree.ChildList[s]) : 0;
+            var entries = EntriesOf(Root);
+            int c = entries.Count;
+            long most = c > 0 ? BytesOf(entries[0]) : 0;
             if (most <= 0) return;
             _big = Math.Max(20, Math.Min(76, Math.Sqrt(area.Width * area.Height) / 8.5)) * (Detail == 0 ? 0.75 : Detail == 2 ? 1.25 : 1);
             double wide = Math.Max(0.7, Math.Min(2.4, area.Width / area.Height));
@@ -101,7 +103,7 @@ namespace Spacetide.UI.Controls
                 _stepY[_steps] = my + SpiralY[_steps];
             }
             _area = area;
-            _first = s;
+            _entries = entries;
             _count = c;
             _most = most;
             _now = now;
@@ -117,9 +119,9 @@ namespace Spacetide.UI.Controls
             var shares = new double[letters.Length];
             for (int k = 0; k < letters.Length; k++)
             {
-                int ch = Tree.ChildList[s + k];
+                int ch = entries[k];
                 letters[k] = NameOf(ch).Length;
-                shares[k] = Math.Sqrt(Tree.MetricOf(ch) / (double)most);
+                shares[k] = Math.Sqrt(BytesOf(ch) / (double)most);
             }
             Start(usual * Fitting(usual, area.Size, letters, shares));
             Place();
@@ -170,15 +172,15 @@ namespace Spacetide.UI.Controls
                     break;
                 }
                 int k = _next;
-                int ch = Tree.ChildList[_first + k];
-                long m = Tree.MetricOf(ch);
+                int ch = _entries[k];
+                long m = BytesOf(ch);
                 if (m <= 0)
                 {
                     _next = _count;
                     break;
                 }
                 double font = Smallest + (_big - Smallest) * Math.Sqrt(m / (double)_most);
-                uint color = Visuals.NodeColor(Tree, ch, Mode, k, 0, _now, Palette);
+                uint color = ColorOf(ch, _entries.Place(k), 0, _now);
                 if (Theme.IsLight) color = Visuals.Shade(color, -0.3);   // a pale hue would be lost on the white card
                 var name = Line(NameOf(ch), font, BrushFor(color), area.Width * 0.9, semibold: true);
                 var bytes = ShowNames && font >= 14 ? Text(Said(m), Math.Max(10, Math.Min(15, font * 0.42)), InkSoft) : null;

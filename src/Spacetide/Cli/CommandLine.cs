@@ -87,10 +87,10 @@ namespace Spacetide.Cli
                             "using a temporary test file",
                     Run = (args, report) => DriveReport.Speed(report, args.Target(""), args.Int("--mb", 1024), args.Int("--seconds", 2))
                 },
-                // the installer runs it as it finishes (installer\Updates.iss): the buyer's key, kept beside the app
+                // the installer runs it as it finishes (installer\Updates.iss): a copy with a key gets its install number
                 ["--take-key"] = new Command
                 {
-                    Usage = "<installer>   keep the key the website put in this installer beside the app",
+                    Usage = "<installer>   give this copy its install number, and keep the key inside an installer from before 27 December 2026",
                     Run = (args, report) => UpdateDownload.Take(args.Target(""), UpdateDownload.Folder, report),
                     Hidden = true
                 },

@@ -70,12 +70,28 @@ namespace Spacetide.UI.Controls
         {
             _plan = null;
             _tints = null;
-            if (_lit == null || _sole || _tree == null || _rects.Count == 0) return;
+            if (_lit == null || _sole || _files.Found != null || _tree == null || _rects.Count == 0) return;
             if (_litFolders?.Holds(_tree, _lit) != true) _litFolders = new FileTree.LitFolders(_tree, _lit);
             _tints = (_plan = new LitPlan(this)).Tint(_lit, _litFolders, CancellationToken.None);
         }
 
         // ---- what is lit alone
+
+        ChartFiles _files = ChartFiles.All;
+
+        /// <summary>What is drawn of the folder on Explore: during a search what was found, alone, and nothing where nothing was.</summary>
+        public ChartFiles Files
+        {
+            get => _files;
+            set
+            {
+                if (_files == value) return;
+                _files = value;
+                LitOnly = value.Found != null;
+                Light(value.Found, refresh: false);
+                _legendRoot = -1;
+            }
+        }
 
         bool _litOnly, _sole;           // asked for; the tiles as they lie are so
         FileTree.LitFolders _alone;     // while they are laid out, and not within a folder that is lit itself
@@ -91,12 +107,14 @@ namespace Spacetide.UI.Controls
             }
         }
 
-        // (with nothing of it in the folder on show, that is shown as it is)
+        // (with nothing of it in the folder on show, that is shown as it is: a list beside the map has chosen something elsewhere)
         void TakeLitOnly()
         {
             if (_lit == null || IsLit(_root, _root)) return;
-            if (_litFolders?.Holds(_tree, _lit) != true) _litFolders = new FileTree.LitFolders(_tree, _lit);
-            if (_litFolders.Bytes(_root) <= 0) return;
+            bool found = _files.Found != null;
+            if (found) _litFolders = _files.Folders(_tree);
+            else if (_litFolders?.Holds(_tree, _lit) != true) _litFolders = new FileTree.LitFolders(_tree, _lit);
+            if (_litFolders.Bytes(_root) <= 0 && !found) return;
             _alone = _litFolders;
             _sole = true;
         }

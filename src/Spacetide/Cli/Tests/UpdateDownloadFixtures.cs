@@ -14,7 +14,7 @@ using Spacetide.UI;
 namespace Spacetide.Cli
 {
     /// <summary>
-    /// Download and install: the buyer's key the website stamps into an installer and <c>--take-key</c> keeps, the
+    /// Download and install: the buyer's key, in the installer's name (kept by Setup) or inside an earlier one (kept by <c>--take-key</c>), the
     /// download against a small server on this PC (no internet), and the checks before an installer may start.  Never
     /// starts an installer.
     /// </summary>
@@ -106,6 +106,18 @@ namespace Spacetide.Cli
             check(UpdateDownload.ValidInstall(number) && UpdateDownload.ReadInstall(app) == number && !File.Exists(installFile + ".new") &&
                   UpdateDownload.ValidInstall(UpdateDownload.ReadInstall(other)) && UpdateDownload.ReadInstall(other) != number,
                 "a copy with a key gets an install number of its own, 32 hexadecimal digits at random, and an update keeps it");
+            // the key from the installer's name, which Setup has written by then (installer\Updates.iss)
+            const string shortKey = "license1.ABCDEFGH23456789";
+            string kept = UpdateDownload.ReadInstall(other), fresh = Path.Combine(folder, "fresh app");
+            Directory.CreateDirectory(fresh);
+            foreach (string place in new[] { other, fresh })
+            {
+                File.WriteAllText(Path.Combine(place, UpdateDownload.KeyFile), shortKey + "\r\n");
+                UpdateDownload.Take(Path.Combine(folder, "none.exe"), place, report);
+            }
+            check(UpdateDownload.Valid(shortKey) && UpdateDownload.ReadKey(other) == shortKey && UpdateDownload.ReadInstall(other) == kept &&
+                  UpdateDownload.ReadKey(fresh) == shortKey && UpdateDownload.ValidInstall(UpdateDownload.ReadInstall(fresh)),
+                "the shorter key from an installer's name works the same: a new copy gets its number, one with a longer key before keeps its own");
             File.WriteAllText(installFile, "not a number\r\n");
             string junkNumber = UpdateDownload.ReadInstall(app);
             File.WriteAllText(installFile, number.ToUpperInvariant());

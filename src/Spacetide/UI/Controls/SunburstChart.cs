@@ -62,6 +62,9 @@ namespace Spacetide.UI.Controls
         public ColorMode Mode { get; set; } = ColorMode.Folder;
         public bool ShowNames { get; set; } = true;
         public Func<long, string> Amount { get; set; }
+        public ChartFiles Files { get; set; } = ChartFiles.All;
+        long _whole;    // the shown folder is so large on the chart
+        int _many;      // ...and has so many files
         Color Surface => Theme.SurfaceColor;   // the card the chart sits on, in the current theme
 
         public event Action<int> NodeClicked;          // folder or file node; -2 = centre (go up)
@@ -133,6 +136,12 @@ namespace Spacetide.UI.Controls
             InvalidateVisual();
         }
 
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            if (e.Property == IsVisibleProperty && IsVisible && _dirty) InvalidateVisual();   // (its own, or that of the pane it is in)
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
             // Transparent background so the whole area receives mouse input.
@@ -149,6 +158,7 @@ namespace Spacetide.UI.Controls
         {
             if (!IsVisible) return false;
             if (!_dirty) return true;
+            if (!Files.Fits(_tree)) return false;
             _dirty = false;
             _undrawn = true;
             _hover = -1;   // a number in the segments as they were: the next move of the mouse finds the one there now
@@ -173,7 +183,10 @@ namespace Spacetide.UI.Controls
             // In a small comparison pane leave room for a complete size and the way back up.
             _r0 = PieOpening.HasValue ? radius * PieOpening.Value : Math.Max(radius * 0.30, Math.Min(28, radius * 0.46));
             _ringCount = 0;
-            if (_tree == null || _root < 0 || _tree.MetricOf(_root) <= 0) return;
+            bool any = _tree != null && _root >= 0;
+            _whole = any ? Files.Bytes(_tree, _root) : 0;
+            _many = any ? Files.Files(_tree, _root) : 0;
+            if (_whole <= 0) return;
             long now = DateTime.UtcNow.ToFileTimeUtc();
             LayoutNode(_root, 0, 0, 360, -1, now, Grouping);
             for (int depth = Math.Min(MaxDepth, RingWeight.Length) - 1; depth >= 0; depth--)
@@ -206,7 +219,7 @@ namespace Spacetide.UI.Controls
                 if (tree.IsDir(node)) return NeutralItemColor;
                 branch = node;
             }
-            return Visuals.NodeColor(tree, node, Mode, branch, depth, now, Palette);
+            return Files.Color(tree, node, Mode, branch, depth, now, Palette);
         }
 
         void LayoutNode(int node, int depth, double a0, double a1, int branch, long now, SunburstGrouping grouping)
@@ -215,19 +228,19 @@ namespace Spacetide.UI.Controls
             bool foldersOnly = grouping == SunburstGrouping.Folders;
             bool groupFiles = foldersOnly && depth == 0;
             if (foldersOnly && !groupFiles && _tree.Dirs[node] == 0) return;
-            long total = _tree.MetricOf(node);
+            long total = Files.Bytes(_tree, node);
             if (total <= 0) return;
             double span = a1 - a0;
             // Minimum visible sweep grows with depth so outer rings stay readable rather than noisy.
             double minSweep = depth == 0 ? 0.5 : depth == 1 ? 0.9 : depth == 2 ? 1.4 : 2.0;
             double a = a0;
-            int s = _tree.ChildStart[node], c = _tree.ChildCount[node];
+            var entries = Files.In(_tree, node);
             long fileBytes = 0;
-            int k = 0;
+            int c = entries.Count, k = 0;
             for (; k < c; k++)
             {
-                int ch = _tree.ChildList[s + k];
-                long m = _tree.MetricOf(ch);
+                int ch = entries[k];
+                long m = Files.Bytes(_tree, ch);
                 if (m <= 0) break;
                 double sweep = span * m / total;
                 if (sweep < minSweep) break;
@@ -237,7 +250,7 @@ namespace Spacetide.UI.Controls
                     if (groupFiles) fileBytes += m;
                     continue;
                 }
-                int br = depth == 0 ? k : branch;
+                int br = depth == 0 ? entries.Place(k) : branch;
                 AddSlice(new Seg
                 {
                     Node = ch,
@@ -261,15 +274,14 @@ namespace Spacetide.UI.Controls
                     count = 0;
                     for (int j = k; j < c; j++)
                     {
-                        int ch = _tree.ChildList[s + j];
-                        long bytes = _tree.MetricOf(ch);
+                        int ch = entries[j];
+                        long bytes = Files.Bytes(_tree, ch);
                         if (bytes <= 0) break;
                         if (_tree.IsDir(ch)) { rest += bytes; count++; }
                         else if (groupFiles) fileBytes += bytes;
                     }
                 }
-                else
-                    for (int j = k; j < c; j++) rest += _tree.MetricOf(_tree.ChildList[s + j]);
+                else rest = Files.Rest(_tree, entries, k);
                 if (rest > 0)
                 {
                     double end = Math.Min(a1, a + span * rest / total);
@@ -389,7 +401,7 @@ namespace Spacetide.UI.Controls
                 if (_segs.Count == 0)
                 {
                     if (_tree != null)
-                        DrawCentered(dc, Visuals.Nothing(_tree, _root), 14, Visuals.FileBrush, _cy);
+                        DrawCentered(dc, Files.Nothing(_tree, _root), 14, Visuals.FileBrush, _cy);
                     return;
                 }
                 var sep = new Pen(new SolidColorBrush(Surface), 1.2);
@@ -502,7 +514,7 @@ namespace Spacetide.UI.Controls
                 }
                 // Hovered segment + its ancestors' arcs.
                 int info = _root;
-                long infoBytes = _tree.MetricOf(_root);
+                long infoBytes = _whole;
                 string infoName = _root == _tree.Root ? Spacetide.UI.Views.ExploreView.ShortName(_tree.RootPath) : _tree.GetName(_root);
                 string infoExtra = "";
                 if (_hover >= 0)
@@ -530,15 +542,15 @@ namespace Spacetide.UI.Controls
                             _ => string.Format(Words.Get("{0} smaller items"), s.Count.ToString("N0")),
                         };
                     }
-                    long parentBytes = _tree.MetricOf(_root);
-                    infoExtra = parentBytes > 0 ? string.Format(Words.Get("{0} of this folder"), Format.Percent(infoBytes / (double)parentBytes)) : "";
+                    infoExtra = _whole > 0 ? Files.Share(infoBytes / (double)_whole) : "";
                 }
                 else
                 {
-                    infoExtra = Views.ToolList.Count(_tree.Files[_root], "file", "files");
+                    infoExtra = Views.ToolList.Count(_many, "file", "files");
                 }
 
-                if (_r0 * _tilt >= 24) DrawCentre(dc, infoName, infoBytes, infoExtra, ppd);
+                bool nothingFound = Files.Found != null && _segs.Count == 0;   // (that is written there)
+                if (_r0 * _tilt >= 24 && !nothingFound) DrawCentre(dc, infoName, infoBytes, infoExtra, ppd);
 
                 // The name of what is under the mouse, right at the mouse: slivers too thin for a name of their own
                 // are named this way, and nobody has to look away to the centre to read it.
@@ -647,6 +659,7 @@ namespace Spacetide.UI.Controls
         /// <summary>Shows the chart as if the mouse were over a node, or over the centre for -2 (screenshots and tests).</summary>
         public bool ShowHover(int node, bool fromList = false)
         {
+            if (_dirty && fromList) return false;
             _listSays = fromList;
             if (node == -1 && _hover == -1) return false;
             if (node < 0)
@@ -724,6 +737,11 @@ namespace Spacetide.UI.Controls
                 if (s.Node >= 0 && s.Depth < _ringCount) tell(s.Node, new Rect(s.A0 * 10, -1000 * (s.Depth + 1), (s.A1 - s.A0) * 10, 1000));
         }
 
+#if TESTS
+        public (long Whole, List<(int Node, int Parent, int Depth, long Bytes)> Shapes) DrawnForTest() =>
+            (_whole, _segs.ConvertAll(s => (s.Node, s.Parent, s.Depth, s.Bytes)));
+#endif
+
         public Point Pointed => _mouse;
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -742,7 +760,7 @@ namespace Spacetide.UI.Controls
         protected override void OnMouseLeave(MouseEventArgs e)
         {
             base.OnMouseLeave(e);
-            if (_hover == -1) return;
+            if (_hover == -1 || _dirty) return;
             _hover = -1;
             DrawOverlay();
         }
