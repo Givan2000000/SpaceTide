@@ -65,7 +65,7 @@ Windows bilgisayarınızdaki sürücüler için hızlı ve güzel bir uygulama. 
 
 **12 kopyalama testinin 10'unda en hızlısı**: Windows, Robocopy, TeraCopy ve FastCopy'ye karşı. Üstelik 20.000 dosyayı 0,43 s'de yeniden adlandırır.
 
-Tek bir bilgisayardaki medyan süreler: Windows 11, Ryzen 9 9950X3D, Samsung 990 PRO ve Crucial T705 SSD'ler. Kopyalamada süre, her dosya sürücüye yazılana kadar işler. Windows, Dosya Gezgini'nin kendi kopyalamasıdır, penceresi olmadan çalıştırıldı; Robocopy de dört ayardan en hızlısıyla çalıştı. Sizin sürücüleriniz ve dosyalarınızla süreler farklı olur.
+Tek bir bilgisayardaki medyan süreler: Windows 11, Ryzen 9 9950X3D, Samsung 990 PRO ve Crucial T705 SSD'ler. Tarama, SpaceTide Free 1.4.0 ile ölçüldü. Kopyalamada süre, her dosya sürücüye yazılana kadar işler. Windows, Dosya Gezgini'nin kendi kopyalamasıdır, penceresi olmadan çalıştırıldı; Robocopy de dört ayardan en hızlısıyla çalıştı. Sizin sürücüleriniz ve dosyalarınızla süreler farklı olur.
 
 [Kazanamadıklarımız dahil tüm kopyalama sonuçları](../copy-benchmarks.md) &nbsp;·&nbsp; [Tüm tarama sonuçları](../benchmarks.md) &nbsp;·&nbsp; [Web sitesindeki grafikler](https://www.spacetide.app/tr/benchmarks)
 
@@ -225,7 +225,7 @@ Kendi bilgisayarlarınızdan istediğiniz kadarında kullanın; size göre deği
 ## Dosyalarınıza özen gösterir
 
 - **Taramalarınız bilgisayarınızda kalır.** Hesap yok, reklam yok. Uygulama, daha yeni bir sürüm çıkıp çıkmadığını spacetide.app'e sorar; bunu kapatabilirsiniz. [Sorarken ne gönderir](https://www.spacetide.app/tr/privacy)
-- **Olmadan önce görürsünüz.** Her silme, yeniden adlandırma ve temizleme neye dokunacağını gösterir; silinen dosyalar da siz aksini söylemedikçe Geri Dönüşüm Kutusu'na gider.
+- **Olmadan önce görürsünüz.** Her silme, yeniden adlandırma ve temizleme neye dokunacağını gösterir; silinen dosyalar da siz aksini söylemedikçe Geri Dönüşüm Kutusu'na gider. Temizleme sayfası, onayladığınız öğeleri kalıcı olarak siler.
 - **Asıl dosya en son gider.** Başka bir sürücüye taşırken, eskisi kaldırılmadan önce her yeni dosya geri okunur.
 - **Fikrinizi mi değiştirdiniz?** Yeniden adlandırmaları ve taşımaları işlem günlüğünden geri alabilirsiniz.
 - **İmzalı indirmeler.** Zitah LLC her sürümü imzalar ve her indirmenin SHA-256 değeri gösterilir.

@@ -65,7 +65,7 @@ Um app rápido e bonito para os discos do seu PC com Windows. Ele mostra o que e
 
 **O mais rápido em 10 de 12 testes de cópia** contra Windows, Robocopy, TeraCopy e FastCopy. E ainda renomeia 20.000 arquivos em 0,43 s.
 
-Tempos medianos em um único PC: Windows 11, Ryzen 9 9950X3D, SSDs Samsung 990 PRO e Crucial T705. O tempo da cópia só termina quando todos os arquivos estão no disco. Windows é a cópia do próprio Explorador de Arquivos, sem a janela dele, e o Robocopy rodou com a mais rápida de quatro configurações. Com os seus discos e arquivos, os tempos serão outros.
+Tempos medianos em um único PC: Windows 11, Ryzen 9 9950X3D, SSDs Samsung 990 PRO e Crucial T705. A análise foi medida com o SpaceTide Free 1.4.0. O tempo da cópia só termina quando todos os arquivos estão no disco. Windows é a cópia do próprio Explorador de Arquivos, sem a janela dele, e o Robocopy rodou com a mais rápida de quatro configurações. Com os seus discos e arquivos, os tempos serão outros.
 
 [Todos os resultados de cópia, inclusive aqueles em que não vencemos](../copy-benchmarks.md) &nbsp;·&nbsp; [Todos os resultados de análise](../benchmarks.md) &nbsp;·&nbsp; [Gráficos no site](https://www.spacetide.app/pt/benchmarks)
 
@@ -225,7 +225,7 @@ Use em todos os PCs que você tiver e, se não for a sua praia, você tem 30 dia
 ## Cuidadoso com seus arquivos
 
 - **Suas análises ficam no seu PC.** Sem conta e sem anúncios. O app pergunta ao spacetide.app se saiu uma versão mais nova, e dá para desativar isso. [O que ele envia nessa hora](https://www.spacetide.app/pt/privacy)
-- **Você vê antes de acontecer.** Toda exclusão, renomeação e limpeza mostra no que vai mexer, e os arquivos excluídos vão para a Lixeira, a menos que você diga o contrário.
+- **Você vê antes de acontecer.** Toda exclusão, renomeação e limpeza mostra no que vai mexer, e os arquivos excluídos vão para a Lixeira, a menos que você diga o contrário. “Limpeza” remove de vez os itens que você aprovar.
 - **O original sai por último.** Ao mover para outro disco, cada arquivo novo é lido de volta antes de o antigo ser removido.
 - **Mudou de ideia?** Renomeações e movimentações podem ser desfeitas no registro de ações.
 - **Downloads assinados.** A Zitah LLC assina cada versão, e cada download mostra seu SHA-256.

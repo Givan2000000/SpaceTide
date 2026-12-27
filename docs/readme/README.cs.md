@@ -65,7 +65,7 @@ Rychlá a krásná aplikace pro disky ve vašem počítači s Windows. Ukáže, 
 
 **Nejrychlejší v 10 z 12 testů kopírování** proti Windows, Robocopy, TeraCopy a FastCopy. A 20 000 souborů přejmenuje za 0,43 s.
 
-Mediány časů na jednom počítači: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO a Crucial T705. Čas kopírování běží, dokud není každý soubor na disku. Windows znamená vlastní kopírování Průzkumníka souborů bez jeho okna a Robocopy běžel s nejrychlejším ze čtyř nastavení. S vašimi disky a soubory budou časy jiné.
+Mediány časů na jednom počítači: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO a Crucial T705. Skenování bylo změřeno se SpaceTide Free 1.4.0. Čas kopírování běží, dokud není každý soubor na disku. Windows znamená vlastní kopírování Průzkumníka souborů bez jeho okna a Robocopy běžel s nejrychlejším ze čtyř nastavení. S vašimi disky a soubory budou časy jiné.
 
 [Všechny výsledky kopírování, i ty, kde jsme nevyhráli](../copy-benchmarks.md) &nbsp;·&nbsp; [Všechny výsledky skenování](../benchmarks.md) &nbsp;·&nbsp; [Grafy na webu](https://www.spacetide.app/cs/benchmarks)
 
@@ -225,7 +225,7 @@ Používejte ho na tolika vlastních počítačích, na kolika chcete, a když v
 ## Opatrně s vašimi soubory
 
 - **Vaše skeny zůstávají ve vašem počítači.** Žádný účet a žádné reklamy. Aplikace se ptá spacetide.app, jestli nevyšla novější verze, a můžete to vypnout. [Co při tom odesílá](https://www.spacetide.app/cs/privacy)
-- **Vidíte to dřív, než se to stane.** Každé odstranění, přejmenování i čištění ukáže, čeho se dotkne, a smazané soubory jdou do Koše, pokud neurčíte jinak.
+- **Vidíte to dřív, než se to stane.** Každé odstranění, přejmenování i čištění ukáže, čeho se dotkne, a smazané soubory jdou do Koše, pokud neurčíte jinak. „Čištění“ trvale odstraní položky, které schválíte.
 - **Originál jde pryč až jako poslední.** Při přesunu na jiný disk se každý nový soubor znovu přečte a teprve pak se odstraní ten starý.
 - **Rozmysleli jste si to?** Přejmenování a přesuny můžete vrátit zpět v protokolu akcí.
 - **Podepsané soubory ke stažení.** Zitah LLC podepisuje každé vydání a u každého souboru ke stažení je uveden jeho SHA-256.

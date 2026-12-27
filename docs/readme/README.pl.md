@@ -65,7 +65,7 @@ Szybka i piękna aplikacja do dysków w twoim komputerze z Windows. Pokazuje, co
 
 **Najszybszy w 10 z 12 testów kopiowania** w starciu z Windows, Robocopy, TeraCopy i FastCopy. Do tego zmienia nazwy 20 000 plików w 0,43 s.
 
-Mediany czasów na jednym komputerze: Windows 11, Ryzen 9 9950X3D, dyski SSD Samsung 990 PRO i Crucial T705. Czas kopiowania liczymy do chwili, gdy każdy plik jest już na dysku. Windows oznacza tu własne kopiowanie Eksploratora plików bez jego okna, a Robocopy działał z najszybszym z czterech ustawień. Na twoich dyskach i z twoimi plikami czasy będą inne.
+Mediany czasów na jednym komputerze: Windows 11, Ryzen 9 9950X3D, dyski SSD Samsung 990 PRO i Crucial T705. Skanowanie zmierzono w SpaceTide Free 1.4.0. Czas kopiowania liczymy do chwili, gdy każdy plik jest już na dysku. Windows oznacza tu własne kopiowanie Eksploratora plików bez jego okna, a Robocopy działał z najszybszym z czterech ustawień. Na twoich dyskach i z twoimi plikami czasy będą inne.
 
 [Wszystkie wyniki kopiowania, także te, w których nie wygraliśmy](../copy-benchmarks.md) &nbsp;·&nbsp; [Wszystkie wyniki skanowania](../benchmarks.md) &nbsp;·&nbsp; [Wykresy na stronie internetowej](https://www.spacetide.app/pl/benchmarks)
 
@@ -225,7 +225,7 @@ Używaj aplikacji na tylu własnych komputerach, na ilu chcesz, a jeśli ci nie 
 ## Ostrożnie z twoimi plikami
 
 - **Twoje skany zostają na twoim komputerze.** Bez konta i bez reklam. Aplikacja pyta spacetide.app, czy jest nowsza wersja, i możesz to wyłączyć. [Co wtedy wysyła](https://www.spacetide.app/pl/privacy)
-- **Widzisz wszystko, zanim się stanie.** Każde usuwanie, zmiana nazw i czyszczenie pokazuje, czego dotknie, a usunięte pliki trafiają do Kosza, chyba że zdecydujesz inaczej.
+- **Widzisz wszystko, zanim się stanie.** Każde usuwanie, zmiana nazw i czyszczenie pokazuje, czego dotknie, a usunięte pliki trafiają do Kosza, chyba że zdecydujesz inaczej. „Czyszczenie” trwale usuwa to, co zatwierdzisz.
 - **Oryginał znika na końcu.** Przy przenoszeniu na inny dysk każdy nowy plik jest odczytywany ponownie, zanim stary zostanie usunięty.
 - **Zmieniasz zdanie?** Zmiany nazw i przeniesienia możesz cofnąć w dzienniku akcji.
 - **Podpisane pliki do pobrania.** Zitah LLC podpisuje każde wydanie, a każdy plik do pobrania pokazuje swój SHA-256.

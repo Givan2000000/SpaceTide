@@ -65,7 +65,7 @@ Un'app bella e veloce per i dischi del tuo PC Windows. Ti mostra cosa li riempie
 
 **Il più veloce in 10 test di copia su 12** contro Windows, Robocopy, TeraCopy e FastCopy. E rinomina 20.000 file in 0,43 s.
 
-Tempi mediani su un solo PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO e Crucial T705. Il tempo di copia corre finché tutti i file non sono sul disco. Windows è la copia fatta da Esplora file, senza la sua finestra, e Robocopy ha girato con la più veloce di quattro impostazioni. Con i tuoi dischi e i tuoi file i tempi saranno diversi.
+Tempi mediani su un solo PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO e Crucial T705. La scansione è stata misurata con SpaceTide Free 1.4.0. Il tempo di copia corre finché tutti i file non sono sul disco. Windows è la copia fatta da Esplora file, senza la sua finestra, e Robocopy ha girato con la più veloce di quattro impostazioni. Con i tuoi dischi e i tuoi file i tempi saranno diversi.
 
 [Tutti i risultati di copia, anche quelli in cui non abbiamo vinto](../copy-benchmarks.md) &nbsp;·&nbsp; [Tutti i risultati di scansione](../benchmarks.md) &nbsp;·&nbsp; [Grafici sul sito web](https://www.spacetide.app/it/benchmarks)
 
@@ -225,7 +225,7 @@ Usala su tutti i tuoi PC e, se non fa per te, hai 30 giorni per riavere i soldi.
 ## Ci tiene ai tuoi file
 
 - **Le tue scansioni restano sul tuo PC.** Niente account e niente pubblicità. L'app chiede a spacetide.app se è uscita una versione più recente, e questo puoi disattivarlo. [Cosa invia quando lo fa](https://www.spacetide.app/it/privacy)
-- **Lo vedi prima che succeda.** Ogni eliminazione, rinomina e pulizia mostra cosa toccherà, e i file eliminati vanno nel Cestino, a meno che tu non dica altrimenti.
+- **Lo vedi prima che succeda.** Ogni eliminazione, rinomina e pulizia mostra cosa toccherà, e i file eliminati vanno nel Cestino, a meno che tu non dica altrimenti. «Pulizia» rimuove per sempre gli elementi che approvi.
 - **L'originale va via per ultimo.** Quando sposti su un altro disco, ogni nuovo file viene riletto prima che quello vecchio venga rimosso.
 - **Hai cambiato idea?** Rinomine e spostamenti si possono annullare dal registro attività.
 - **Download firmati.** Zitah LLC firma ogni versione, e ogni download mostra il suo SHA-256.

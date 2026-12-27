@@ -65,7 +65,7 @@ Eine schnelle, schöne App für die Laufwerke in deinem Windows-PC. Sie zeigt di
 
 **Am schnellsten in 10 von 12 Kopiertests** gegen Windows, Robocopy, TeraCopy und FastCopy. Und 20.000 Dateien benennt es in 0,43 s um.
 
-Medianzeiten auf einem PC: Windows 11, Ryzen 9 9950X3D und die SSDs Samsung 990 PRO und Crucial T705. Beim Kopieren läuft die Uhr, bis jede Datei auf dem Laufwerk ist. Windows heißt hier: so, wie der Datei-Explorer selbst kopiert, nur ohne sein Fenster. Robocopy lief mit der schnellsten von vier Einstellungen. Mit deinen Laufwerken und Dateien kommen andere Zeiten heraus.
+Medianzeiten auf einem PC: Windows 11, Ryzen 9 9950X3D und die SSDs Samsung 990 PRO und Crucial T705. Der Scan wurde mit SpaceTide Free 1.4.0 gemessen. Beim Kopieren läuft die Uhr, bis jede Datei auf dem Laufwerk ist. Windows heißt hier: so, wie der Datei-Explorer selbst kopiert, nur ohne sein Fenster. Robocopy lief mit der schnellsten von vier Einstellungen. Mit deinen Laufwerken und Dateien kommen andere Zeiten heraus.
 
 [Alle Kopierergebnisse, auch die, bei denen wir nicht gewonnen haben](../copy-benchmarks.md) &nbsp;·&nbsp; [Alle Scanergebnisse](../benchmarks.md) &nbsp;·&nbsp; [Diagramme auf der Website](https://www.spacetide.app/de/benchmarks)
 
@@ -225,7 +225,7 @@ Nutze SpaceTide auf so vielen eigenen PCs, wie du willst, und hol dir innerhalb 
 ## Vorsichtig mit deinen Dateien
 
 - **Deine Scans bleiben auf deinem PC.** Kein Konto und keine Werbung. Die App fragt bei spacetide.app nach, ob es eine neuere Version gibt, und das kannst du abschalten. [Was sie dabei sendet](https://www.spacetide.app/de/privacy)
-- **Du siehst es, bevor es passiert.** Jedes Löschen, Umbenennen und Bereinigen zeigt, was es anfassen wird, und gelöschte Dateien landen im Papierkorb, außer du willst es anders.
+- **Du siehst es, bevor es passiert.** Jedes Löschen, Umbenennen und Bereinigen zeigt, was es anfassen wird, und gelöschte Dateien landen im Papierkorb, außer du willst es anders. „Bereinigen“ entfernt die Elemente, denen Sie zustimmen, endgültig.
 - **Das Original geht zuletzt.** Beim Verschieben auf ein anderes Laufwerk wird jede neue Datei zurückgelesen, bevor die alte entfernt wird.
 - **Doch anders überlegt?** Umbenennen und Verschieben kannst du im Aktionsprotokoll rückgängig machen.
 - **Signierte Downloads.** Zitah LLC signiert jede Version, und jeder Download zeigt seinen SHA-256.

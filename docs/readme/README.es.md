@@ -65,7 +65,7 @@ Una app rápida y bonita para los discos de tu PC con Windows. Te enseña qué l
 
 **El más rápido en 10 de 12 pruebas de copia** frente a Windows, Robocopy, TeraCopy y FastCopy. Además, renombra 20.000 archivos en 0,43 s.
 
-Medianas de tiempo en un solo PC: Windows 11, Ryzen 9 9950X3D y los SSD Samsung 990 PRO y Crucial T705. El tiempo de copia corre hasta que todos los archivos están en el disco. Windows es la copia propia del Explorador de archivos sin su ventana, y Robocopy se ejecutó con el más rápido de cuatro ajustes. Con tus discos y tus archivos saldrán otros tiempos.
+Medianas de tiempo en un solo PC: Windows 11, Ryzen 9 9950X3D y los SSD Samsung 990 PRO y Crucial T705. El análisis se midió con SpaceTide Free 1.4.0. El tiempo de copia corre hasta que todos los archivos están en el disco. Windows es la copia propia del Explorador de archivos sin su ventana, y Robocopy se ejecutó con el más rápido de cuatro ajustes. Con tus discos y tus archivos saldrán otros tiempos.
 
 [Todos los resultados de copia, también donde no ganamos](../copy-benchmarks.md) &nbsp;·&nbsp; [Todos los resultados de escaneo](../benchmarks.md) &nbsp;·&nbsp; [Gráficos en el sitio web](https://www.spacetide.app/es/benchmarks)
 
@@ -225,7 +225,7 @@ Todo en una sola descarga de 6,4 MB.
 ## Cuidadoso con tus archivos
 
 - **Tus escaneos se quedan en tu PC.** Sin cuenta y sin anuncios. La app pregunta a spacetide.app si ha salido una versión más nueva, y eso lo puedes desactivar. [Qué envía cuando lo hace](https://www.spacetide.app/es/privacy)
-- **Lo ves antes de que pase.** Cada eliminación, cambio de nombre y limpieza muestra lo que va a tocar, y los archivos eliminados van a la Papelera de reciclaje, salvo que digas otra cosa.
+- **Lo ves antes de que pase.** Cada eliminación, cambio de nombre y limpieza muestra lo que va a tocar, y los archivos eliminados van a la Papelera de reciclaje, salvo que digas otra cosa. «Limpieza» borra para siempre los elementos que apruebes.
 - **El original se va el último.** Al mover a otro disco, cada archivo nuevo se vuelve a leer antes de quitar el antiguo.
 - **¿Has cambiado de idea?** Los cambios de nombre y los movimientos se pueden deshacer desde el registro de acciones.
 - **Descargas firmadas.** Zitah LLC firma cada versión, y cada descarga muestra su SHA-256.

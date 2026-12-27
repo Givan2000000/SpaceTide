@@ -65,7 +65,7 @@ Une application belle et rapide pour les disques de votre PC Windows. Elle montr
 
 **Le plus rapide dans 10 tests de copie sur 12** face à Windows, Robocopy, TeraCopy et FastCopy. Il renomme aussi 20 000 fichiers en 0,43 s.
 
-Temps médians sur un seul PC : Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO et Crucial T705. Pour les copies, le chrono tourne jusqu’à ce que chaque fichier soit sur le disque. Windows désigne la copie de l’Explorateur de fichiers lui-même, sans sa fenêtre, et Robocopy a tourné avec le plus rapide de quatre réglages. Vos disques et vos fichiers donneront d’autres temps.
+Temps médians sur un seul PC : Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO et Crucial T705. L’analyse a été chronométrée avec SpaceTide Free 1.4.0. Pour les copies, le chrono tourne jusqu’à ce que chaque fichier soit sur le disque. Windows désigne la copie de l’Explorateur de fichiers lui-même, sans sa fenêtre, et Robocopy a tourné avec le plus rapide de quatre réglages. Vos disques et vos fichiers donneront d’autres temps.
 
 [Tous les résultats de copie, même ceux où nous n’avons pas gagné](../copy-benchmarks.md) &nbsp;·&nbsp; [Tous les résultats d’analyse](../benchmarks.md) &nbsp;·&nbsp; [Les graphiques sur le site web](https://www.spacetide.app/fr/benchmarks)
 
@@ -225,7 +225,7 @@ Utilisez SpaceTide sur autant de vos propres PC que vous voulez, et faites-vous 
 ## Prudent avec vos fichiers
 
 - **Vos analyses restent sur votre PC.** Pas de compte et pas de pub. L’application demande à spacetide.app s’il existe une version plus récente, et vous pouvez désactiver cette vérification. [Ce qu’elle envoie à ce moment-là](https://www.spacetide.app/fr/privacy)
-- **Vous le voyez avant que ça arrive.** Chaque suppression, renommage ou nettoyage montre ce qui sera touché, et les fichiers supprimés vont à la Corbeille, sauf si vous en décidez autrement.
+- **Vous le voyez avant que ça arrive.** Chaque suppression, renommage ou nettoyage montre ce qui sera touché, et les fichiers supprimés vont à la Corbeille, sauf si vous en décidez autrement. « Nettoyage » supprime définitivement les éléments que vous approuvez.
 - **L’original part en dernier.** Lors d’un déplacement vers un autre disque, chaque nouveau fichier est relu avant que l’ancien soit supprimé.
 - **Vous avez changé d’avis ?** Les renommages et les déplacements s’annulent depuis le journal des actions.
 - **Téléchargements signés.** Zitah LLC signe chaque version, et chaque téléchargement affiche son SHA-256.

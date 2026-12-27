@@ -65,7 +65,7 @@ Aplikasi yang pantas dan cantik untuk pemacu dalam PC Windows anda. Ia menunjukk
 
 **Terpantas dalam 10 daripada 12 ujian salinan** berbanding Windows, Robocopy, TeraCopy dan FastCopy. SpaceTide juga menamakan semula 20,000 fail dalam 0.43 s.
 
-Masa median pada satu PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO dan Crucial T705. Masa menyalin dikira sehingga setiap fail sudah berada pada pemacu. Windows di sini ialah salinan Penjelajah Fail sendiri tanpa tetingkapnya, dan Robocopy dijalankan dengan yang terpantas daripada empat tetapan. Dengan pemacu dan fail anda, masanya akan berbeza.
+Masa median pada satu PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO dan Crucial T705. Imbasan diukur dengan SpaceTide Free 1.4.0. Masa menyalin dikira sehingga setiap fail sudah berada pada pemacu. Windows di sini ialah salinan Penjelajah Fail sendiri tanpa tetingkapnya, dan Robocopy dijalankan dengan yang terpantas daripada empat tetapan. Dengan pemacu dan fail anda, masanya akan berbeza.
 
 [Semua hasil salinan, termasuk yang kami tidak menang](../copy-benchmarks.md) &nbsp;·&nbsp; [Semua hasil imbasan](../benchmarks.md) &nbsp;·&nbsp; [Carta di laman web](https://www.spacetide.app/ms/benchmarks)
 
@@ -225,7 +225,7 @@ Gunakannya pada seberapa banyak PC anda sendiri yang anda mahu, dan minta semula
 ## Fail anda dijaga dengan cermat
 
 - **Hasil imbasan kekal pada PC anda.** Tiada akaun dan tiada iklan. Aplikasi bertanya kepada spacetide.app sama ada versi yang lebih baharu sudah keluar, dan semakan ini boleh anda matikan. [Apa yang dihantar ketika itu](https://www.spacetide.app/ms/privacy)
-- **Anda melihatnya sebelum ia berlaku.** Setiap pemadaman, penamaan semula dan pembersihan menunjukkan apa yang akan disentuhnya, dan fail yang dipadam masuk ke Tong Kitar Semula kecuali anda memilih sebaliknya.
+- **Anda melihatnya sebelum ia berlaku.** Setiap pemadaman, penamaan semula dan pembersihan menunjukkan apa yang akan disentuhnya, dan fail yang dipadam masuk ke Tong Kitar Semula kecuali anda memilih sebaliknya. Halaman Pembersihan membuang secara kekal item yang anda luluskan.
 - **Fail asal dibuang paling akhir.** Apabila memindahkan ke pemacu lain, setiap fail baharu dibaca semula sebelum yang lama dibuang.
 - **Berubah fikiran?** Penamaan semula dan pemindahan boleh dibuat asal daripada log tindakan.
 - **Muat turun bertandatangan.** Zitah LLC menandatangani setiap keluaran, dan setiap muat turun memaparkan SHA-256 masing-masing.

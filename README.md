@@ -64,9 +64,9 @@ millisecond, clears the junk, and copies, renames and recovers files too.
 
 **Fastest in 10 of 12 copy tests** against Windows, Robocopy, TeraCopy and FastCopy. It also renames 20,000 files in 0.43 s.
 
-Median times on one PC: Windows 11, Ryzen 9 9950X3D, Samsung 990 PRO and Crucial T705 SSDs. Copies count until every file is on
-the drive. Windows is File Explorer's own copy without its window, and Robocopy ran with the fastest of four settings.
-Your drives and files will give other times.
+Median times on one PC: Windows 11, Ryzen 9 9950X3D, Samsung 990 PRO and Crucial T705 SSDs. The scan was timed with
+SpaceTide Free 1.4.0. Copies count until every file is on the drive. Windows is File Explorer's own copy without its
+window, and Robocopy ran with the fastest of four settings. Your drives and files will give other times.
 
 [All copy results, also the ones we did not win](docs/copy-benchmarks.md) &nbsp;·&nbsp; [All scan results](docs/benchmarks.md) &nbsp;·&nbsp; [Charts on the website](https://www.spacetide.app/benchmarks)
 
@@ -239,7 +239,7 @@ source is public, so you can also [build the full app yourself](#build) for free
 
 - **Your scans stay on your PC.** No account and no ads. The app asks spacetide.app whether a newer version is out, and you can turn that check off. [What it sends when it does](https://www.spacetide.app/privacy)
 - **You see it before it happens.** Every delete, rename and cleanup shows what it will touch, and deleted files go to the
-  Recycle Bin unless you say otherwise.
+  Recycle Bin unless you say otherwise. Cleanup permanently removes the items you approve.
 - **An original goes last.** Moving to another drive reads each new file back before the old one is removed.
 - **Changed your mind?** Renames and moves can be undone from the action log.
 - **Signed downloads.** Zitah LLC signs every release, and each download shows its SHA-256.

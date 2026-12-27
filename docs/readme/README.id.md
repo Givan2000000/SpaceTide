@@ -65,7 +65,7 @@ Aplikasi yang cepat dan cantik untuk drive di PC Windows Anda. SpaceTide menunju
 
 **Tercepat di 10 dari 12 uji penyalinan** melawan Windows, Robocopy, TeraCopy, dan FastCopy. SpaceTide juga mengganti nama 20.000 file dalam 0,43 s.
 
-Waktu median di satu PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO dan Crucial T705. Waktu penyalinan dihitung sampai setiap file benar-benar ada di drive. Windows di sini adalah penyalinan bawaan File Explorer tanpa jendelanya, dan Robocopy dijalankan dengan yang tercepat dari empat pengaturan. Dengan drive dan file Anda, waktunya akan berbeda.
+Waktu median di satu PC: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO dan Crucial T705. Pemindaian diukur dengan SpaceTide Free 1.4.0. Waktu penyalinan dihitung sampai setiap file benar-benar ada di drive. Windows di sini adalah penyalinan bawaan File Explorer tanpa jendelanya, dan Robocopy dijalankan dengan yang tercepat dari empat pengaturan. Dengan drive dan file Anda, waktunya akan berbeda.
 
 [Semua hasil penyalinan, termasuk yang tidak kami menangkan](../copy-benchmarks.md) &nbsp;·&nbsp; [Semua hasil pemindaian](../benchmarks.md) &nbsp;·&nbsp; [Grafik di situs web](https://www.spacetide.app/id/benchmarks)
 
@@ -225,7 +225,7 @@ Pakai di PC Anda sendiri, sebanyak yang Anda mau, dan minta uang Anda kembali da
 ## File Anda dijaga baik-baik
 
 - **Hasil pemindaian tetap di PC Anda.** Tanpa akun dan tanpa iklan. Aplikasi menanyakan ke spacetide.app apakah sudah ada versi yang lebih baru, dan pengecekan ini bisa Anda matikan. [Apa yang dikirim saat itu](https://www.spacetide.app/id/privacy)
-- **Anda melihatnya sebelum terjadi.** Setiap penghapusan, penggantian nama, dan pembersihan menunjukkan apa saja yang akan disentuh, dan file yang dihapus masuk ke Keranjang Sampah kecuali Anda menentukan lain.
+- **Anda melihatnya sebelum terjadi.** Setiap penghapusan, penggantian nama, dan pembersihan menunjukkan apa saja yang akan disentuh, dan file yang dihapus masuk ke Keranjang Sampah kecuali Anda menentukan lain. Halaman Pembersihan menghapus secara permanen item yang Anda setujui.
 - **File asli dihapus paling akhir.** Saat memindahkan ke drive lain, setiap file baru dibaca ulang sebelum yang lama dihapus.
 - **Berubah pikiran?** Penggantian nama dan pemindahan bisa dibatalkan dari log tindakan.
 - **Unduhan bertanda tangan.** Zitah LLC menandatangani setiap rilis, dan setiap unduhan menampilkan SHA-256-nya.

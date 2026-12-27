@@ -65,7 +65,7 @@
 
 **Nhanh nhất ở 10 trên 12 bài thử sao chép** khi so với Windows, Robocopy, TeraCopy và FastCopy. Đổi tên 20.000 tệp cũng chỉ mất 0,43 s.
 
-Đây là thời gian trung vị trên một máy tính: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO và Crucial T705. Thời gian sao chép tính đến khi mọi tệp đã nằm trên ổ đĩa. Windows là thao tác sao chép của chính File Explorer, chạy không có cửa sổ, còn Robocopy chạy với thiết lập nhanh nhất trong bốn thiết lập. Ổ đĩa và tệp của bạn sẽ cho thời gian khác.
+Đây là thời gian trung vị trên một máy tính: Windows 11, Ryzen 9 9950X3D, SSD Samsung 990 PRO và Crucial T705. Thời gian quét được đo bằng SpaceTide Free 1.4.0. Thời gian sao chép tính đến khi mọi tệp đã nằm trên ổ đĩa. Windows là thao tác sao chép của chính File Explorer, chạy không có cửa sổ, còn Robocopy chạy với thiết lập nhanh nhất trong bốn thiết lập. Ổ đĩa và tệp của bạn sẽ cho thời gian khác.
 
 [Toàn bộ kết quả sao chép, kể cả những bài chúng tôi không thắng](../copy-benchmarks.md) &nbsp;·&nbsp; [Toàn bộ kết quả quét](../benchmarks.md) &nbsp;·&nbsp; [Biểu đồ trên trang web](https://www.spacetide.app/vi/benchmarks)
 
@@ -225,7 +225,7 @@ Dùng trên bao nhiêu máy tính của riêng bạn cũng được, và đượ
 ## Tệp của bạn được xử lý cẩn thận
 
 - **Bản quét ở lại trên máy của bạn.** Không tài khoản, không quảng cáo. Ứng dụng có hỏi spacetide.app xem đã có phiên bản mới hơn chưa, và bạn có thể tắt việc đó. [Nó gửi gì khi hỏi](https://www.spacetide.app/vi/privacy)
-- **Bạn thấy trước khi nó xảy ra.** Mọi thao tác xóa, đổi tên và dọn dẹp đều cho thấy nó sẽ đụng tới những gì, và tệp bị xóa sẽ vào Thùng rác, trừ khi bạn chọn khác.
+- **Bạn thấy trước khi nó xảy ra.** Mọi thao tác xóa, đổi tên và dọn dẹp đều cho thấy nó sẽ đụng tới những gì, và tệp bị xóa sẽ vào Thùng rác, trừ khi bạn chọn khác. Trang Dọn dẹp xóa vĩnh viễn những mục bạn đồng ý.
 - **Bản gốc bị xóa sau cùng.** Khi chuyển sang ổ đĩa khác, mỗi tệp mới đều được đọc lại xong thì tệp cũ mới bị xóa.
 - **Đổi ý rồi?** Các lần đổi tên và di chuyển đều hoàn tác được từ bản ghi hành động.
 - **Bản tải về có chữ ký.** Zitah LLC ký mọi bản phát hành, và mỗi bản tải về đều hiển thị mã SHA-256 của nó.

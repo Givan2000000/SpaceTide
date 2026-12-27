@@ -65,7 +65,7 @@ Een snelle, mooie app voor de schijven in je Windows-pc. Hij laat zien wat al di
 
 **De snelste in 10 van de 12 kopieertests** tegen Windows, Robocopy, TeraCopy en FastCopy. En 20.000 bestanden hernoemen doet het in 0,43 s.
 
-Mediane tijden op één pc: Windows 11, Ryzen 9 9950X3D en de SSD's Samsung 990 PRO en Crucial T705. Bij het kopiëren loopt de klok tot elk bestand op de schijf staat. Windows is hoe Verkenner zelf kopieert, maar dan zonder het venster, en Robocopy draaide met de snelste van vier instellingen. Met jouw schijven en bestanden krijg je andere tijden.
+Mediane tijden op één pc: Windows 11, Ryzen 9 9950X3D en de SSD's Samsung 990 PRO en Crucial T705. De scan is gemeten met SpaceTide Free 1.4.0. Bij het kopiëren loopt de klok tot elk bestand op de schijf staat. Windows is hoe Verkenner zelf kopieert, maar dan zonder het venster, en Robocopy draaide met de snelste van vier instellingen. Met jouw schijven en bestanden krijg je andere tijden.
 
 [Alle kopieerresultaten, ook waar we niet wonnen](../copy-benchmarks.md) &nbsp;·&nbsp; [Alle scanresultaten](../benchmarks.md) &nbsp;·&nbsp; [Grafieken op de website](https://www.spacetide.app/nl/benchmarks)
 
@@ -225,7 +225,7 @@ Gebruik SpaceTide op zoveel eigen pc's als je wilt, en krijg binnen 30 dagen je 
 ## Zuinig op je bestanden
 
 - **Je scans blijven op je pc.** Geen account en geen advertenties. De app vraagt aan spacetide.app of er een nieuwere versie is, en dat kun je uitzetten. [Wat hij dan verstuurt](https://www.spacetide.app/nl/privacy)
-- **Je ziet het voordat het gebeurt.** Bij alles wat je verwijdert, hernoemt of opschoont, zie je eerst wat er geraakt wordt, en verwijderde bestanden gaan naar de Prullenbak, tenzij jij het anders wilt.
+- **Je ziet het voordat het gebeurt.** Bij alles wat je verwijdert, hernoemt of opschoont, zie je eerst wat er geraakt wordt, en verwijderde bestanden gaan naar de Prullenbak, tenzij jij het anders wilt. Opschonen verwijdert de items die je goedkeurt definitief.
 - **Het origineel gaat als laatste.** Bij verplaatsen naar een andere schijf wordt elk nieuw bestand teruggelezen voordat het oude wordt verwijderd.
 - **Toch van gedachten veranderd?** Hernoemen en verplaatsen kun je ongedaan maken vanuit het actielogboek.
 - **Ondertekende downloads.** Zitah LLC ondertekent elke release, en bij elke download staat de SHA-256.

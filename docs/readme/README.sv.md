@@ -65,7 +65,7 @@ En snabb och snygg app för diskarna i din Windows-dator. Den visar vad som fyll
 
 **Snabbast i 10 av 12 kopieringstester** mot Windows, Robocopy, TeraCopy och FastCopy. Den byter också namn på 20 000 filer på 0,43 s.
 
-Mediantider på en dator: Windows 11, Ryzen 9 9950X3D och SSD-diskarna Samsung 990 PRO och Crucial T705. Vid kopiering går klockan tills varje fil finns på disken. Windows är Utforskarens egen kopiering, fast utan dess fönster, och Robocopy kördes med den snabbaste av fyra inställningar. Dina diskar och filer ger andra tider.
+Mediantider på en dator: Windows 11, Ryzen 9 9950X3D och SSD-diskarna Samsung 990 PRO och Crucial T705. Skanningen mättes med SpaceTide Free 1.4.0. Vid kopiering går klockan tills varje fil finns på disken. Windows är Utforskarens egen kopiering, fast utan dess fönster, och Robocopy kördes med den snabbaste av fyra inställningar. Dina diskar och filer ger andra tider.
 
 [Alla kopieringsresultat, även där vi inte vann](../copy-benchmarks.md) &nbsp;·&nbsp; [Alla skanningsresultat](../benchmarks.md) &nbsp;·&nbsp; [Diagram på webbplatsen](https://www.spacetide.app/sv/benchmarks)
 
@@ -225,7 +225,7 @@ Använd SpaceTide på så många egna datorer du vill, och få pengarna tillbaka
 ## Rädd om dina filer
 
 - **Dina skanningar stannar på din dator.** Inget konto och ingen reklam. Appen frågar spacetide.app om det finns en nyare version, och det kan du stänga av. [Vad den skickar då](https://www.spacetide.app/sv/privacy)
-- **Du ser det innan det händer.** Varje borttagning, namnbyte och rensning visar vad som berörs, och borttagna filer hamnar i Papperskorgen om du inte vill något annat.
+- **Du ser det innan det händer.** Varje borttagning, namnbyte och rensning visar vad som berörs, och borttagna filer hamnar i Papperskorgen om du inte vill något annat. Rensning tar permanent bort de objekt du godkänner.
 - **Originalet ryker sist.** Vid flytt till en annan disk läses varje ny fil tillbaka innan den gamla tas bort.
 - **Ändrat dig?** Namnbyten och flyttar kan ångras från åtgärdsloggen.
 - **Signerade nedladdningar.** Zitah LLC signerar varje version, och varje nedladdning visar sin SHA-256.
