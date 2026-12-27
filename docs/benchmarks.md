@@ -2,8 +2,7 @@
 
 ## Desktop scan times
 
-Times run from launch until the results are in the app's window, including startup and prompts.
-Measured on 15 December 2026 on one Windows 11 Pro PC with a Ryzen 9 9950X3D.
+Median times from launch until the results are in the app's window. Lower is faster.
 
 | Median time and peak working set | 3.3 TB drive (admin) | 250,000 files (standard user) |
 | --- | ---: | ---: |
@@ -12,21 +11,11 @@ Measured on 15 December 2026 on one Windows 11 Pro PC with a Ryzen 9 9950X3D.
 | WinDirStat 2.9.3 | 7.29 s (2,062.8 MiB) | 0.56 s (124.2 MiB) |
 | TreeSize Free 4.8.1 | 23.72 s (428.9 MiB) | 1.81 s (133.4 MiB) |
 
-The drive test used administrator rights on a live NTFS system volume with about five million files
-on a Crucial T705. The folder test used ordinary permissions on a Samsung 990 PRO with 5,100
-subfolders and 250,000 generated 4 KiB files. The measurements above are medians of four drive
-runs and eight folder runs per app, with a warm filesystem cache.
 Small differences, especially on the folder, can turn around on another run or PC.
-
-SpaceTide Free’s own drive timer reported a median 1.20 s. WizTree’s reported 4.61 s.
-Built-in timers may start and stop at different points. Drive capacity describes the volume.
-The apps read filesystem metadata.
 
 ### Process memory
 
-These are medians in MiB. Windows tracked each app's peak from launch until five seconds after
-we detected results. The other two columns show memory at that five-second mark. Each metric
-has its own median.
+Medians in MiB: the peak during the scan, and what was still held five seconds after the results.
 
 | App | Test | Peak working set | Working set at +5 s | Peak private commit | Private commit at +5 s |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -42,36 +31,29 @@ has its own median.
 The working set counts resident pages, including shared libraries and mapped files. Private
 commit counts memory Windows has agreed to back for the process. The measures overlap.
 SpaceTide maps large index and treemap buffers to temporary files and releases cold pages.
-Windows may still cache them. On a direct launch, rendering acceleration and some background
-preparation can start on first input. These results describe an untouched scan. Browsing
-the tree or using file tools can increase memory use.
+Windows may still cache them. Browsing the tree or using file tools can increase memory use.
 
 SpaceTide had the lowest median peak private commit in both tests. The gap to TreeSize Free on the
 folder was just 0.4 MiB, smaller than the variation between runs. Five seconds after the folder's results,
 WinDirStat held the least private commit at 72.7 MiB. SpaceTide held 82.2 MiB.
 
-[All 48 runs (CSV)](https://www.spacetide.app/scan-times-1.4.0.csv) | [Test method](https://www.spacetide.app/scan-method-1.4.0.txt)
+[All 48 runs (CSV)](https://www.spacetide.app/scan-times-1.4.0.csv)
 
 ## Scan and export
 
 SpaceTide 1.5.0 preview took **151.5 ms** and WizTree 4.34 took **411.3 ms** at the median
-to scan a folder and export 50,000 paths and logical sizes to CSV. Both commands
-ran without elevation on a warm filesystem cache. Elapsed time includes process
-startup, scanning, CSV writing and exit.
+to scan a folder and export 50,000 paths and logical sizes to CSV, from start to exit.
 
 | Windows app | Eight runs in milliseconds | Median |
 | --- | --- | ---: |
 | SpaceTide 1.5.0 preview | 146.058, 151.627, 147.389, 151.664, 154.373, 151.833, 149.098, 151.472 | **151.5 ms** |
 | WizTree 4.34 | 409.262, 403.853, 403.910, 413.994, 429.423, 410.492, 413.381, 412.053 | **411.3 ms** |
 
-The exported paths and logical sizes matched the generated set in every run.
-The 100 folders each held 500 files of 100 bytes, for a total of 5,000,000 bytes.
-The two CSV formats include different fields. The comparison excludes allocated
-sizes. File mix, permissions and cache state can change the result.
+Both lists were complete in every run. The two CSV formats include different fields.
 
 ## Desktop engine
 
-The 1.5.0 developer build used generated data. These times exclude starting the app.
+SpaceTide 1.5.0 developer build, without starting the app.
 
 | Workload | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
@@ -81,11 +63,6 @@ The 1.5.0 developer build used generated data. These times exclude starting the 
 | List, plan and rename 20,000 files (s) | 0.426 | 0.427 | 0.437 | **0.427** |
 | Copy and verify 10,000 files of 16 KiB (s) | 0.52 | 0.44 | 0.47 | **0.47** |
 
-Each NTFS result is the median of three unbuffered reads of a generated index.
-All nine scans matched the in-memory reference entry for entry. Each search
-result is the best of five attempts to find “report final” in memory, with 1,764
-matches. All renamed files across 20 folders passed the undo and content checks.
-
 ## Browsing a saved scan
 
 Opening Explore, Search and Largest files from a saved scan of 3 million entries peaked at
@@ -93,13 +70,17 @@ Opening Explore, Search and Largest files from a saved scan of 3 million entries
 peak was 216.2 MiB in three runs. A fresh scan and large file operations can use more. Measured with
 SpaceTide 1.2.0.
 
-## Test conditions
+## What was used
 
-The export and engine results above are from 19 December 2026, the search from 25 December 2026, on
-Windows 11 Pro x64 build 26300, Ryzen 9 9950X3D, 16 cores and 32 logical processors,
-a 4 TB Samsung 990 PRO NVMe SSD with NTFS, and standard permissions.
-The export used the unsigned SpaceTide 1.5.0 x64 preview. The signed desktop scan
-comparison at the top of the page is from an earlier release.
+- Windows 11 Pro x64, AMD Ryzen 9 9950X3D, 16 cores and 32 logical processors. For the scans and the export,
+  the folder lists were already in Windows' cache.
+- Desktop scans, 15 December 2026: the 3.3 TB drive is a Crucial T705 with about five million files, scanned
+  as administrator. The folder is on a Samsung 990 PRO and holds 250,000 files of 4 KiB in 5,100 subfolders,
+  scanned as a standard user. All drives are NTFS.
+- Scan and export, 19 December 2026: 50,000 files of 100 bytes in 100 folders on a 4 TB Samsung 990 PRO,
+  standard user, SpaceTide 1.5.0 preview.
+- Desktop engine: 19 December 2026, the search 25 December 2026, on the same Samsung 990 PRO. Generated data.
+
 Copies and moves beside File Explorer, Robocopy, FastCopy and TeraCopy have [a page of their own](copy-benchmarks.md).
 
 [Benchmark source](../src/Spacetide/Cli/Diagnostics/CopyBench.cs)
