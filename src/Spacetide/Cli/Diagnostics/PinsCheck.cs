@@ -25,6 +25,19 @@ namespace Spacetide.UI
             if (count > 1) Settings.Current.Pinned[count - 1] = @"Q:\Holiday pictures\2026";
         }
 
+        // The row is the first in sight, or the list is at its end.
+        static bool AtTop(ListBox list, int node, out string where)
+        {
+            var row = list.Items.Cast<TreeRow>().FirstOrDefault(r => r.Node == node);
+            var made = row == null ? null : list.ItemContainerGenerator.ContainerFromItem(row) as FrameworkElement;
+            var scroll = GridColumns.ScrollOf(list);
+            var room = made == null ? null : V.Above<ScrollContentPresenter>(made);
+            double top = room == null ? double.NaN : made.TranslatePoint(new Point(), room).Y;
+            bool end = scroll.VerticalOffset >= scroll.ScrollableHeight - 0.5;
+            where = $"{top:0.#} below the top, scrolled to {scroll.VerticalOffset:0.#} of {scroll.ScrollableHeight:0.#}";
+            return Math.Abs(top) <= 1 || end && top > 0 && top < room.ActualHeight;
+        }
+
         /// <summary>--view explore --action pins-check: pinning, the list over the folders, its keys, its order, Undo, and what the settings keep.</summary>
         async Task CheckPins(string output)
         {
@@ -68,6 +81,14 @@ namespace Spacetide.UI
                 await Idle();
                 int shown = ExploreScope.I.Selected >= 0 ? ExploreScope.I.Selected : ExploreScope.I.Folder;
                 Check(CurrentPage == "explore" && shown >= 0 && string.Equals(tree.GetPath(shown), folders[1], StringComparison.OrdinalIgnoreCase), "a pin inside the open scan is shown there: " + (shown < 0 ? "nothing" : tree.GetPath(shown)));
+                foreach (int place in new[] { 1, 4, 2, 5 }.Where(place => place < folders.Length))
+                {
+                    int node = Enumerable.Range(0, tree.Count).First(n => tree.IsAlive(n) && tree.GetPath(n) == folders[place]);
+                    if (place % 2 == 1) Pins.Open(this, folders[place]);
+                    else Actions.ShowInExplore(node);
+                    await Idle();
+                    Check(AtTop(explore.TreeList, node, out string where), "a jump to a folder puts it at the top of the list: " + where);
+                }
 
                 Pins.Toggle(this, folders[2]);
                 await Idle();

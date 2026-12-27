@@ -181,13 +181,13 @@ namespace Spacetide.UI
             long files = dir ? t.Files[id] : 1;
             long total = parent < 0 ? 0 : measure == TreeMeasure.Files ? t.Files[parent] : details?.Bytes(parent) ?? t.MetricOf(parent);
             double frac = parent < 0 ? 1 : total == 0 ? 0 : (measure == TreeMeasure.Files ? files : m) / (double)total;
-            SizeText = waiting ? Format.Unknown : measure == TreeMeasure.Files ? Format.Count(files) :
-                measure == TreeMeasure.Percentage ? Format.Percent(frac) : Format.Bytes(m);
             PercentText = waiting ? Format.Unknown : parent >= 0 ? Format.Percent(frac, 2) : "";
             Fraction = Math.Max(0, Math.Min(1, frac));
             int root = scope >= 0 ? scope : t.Root;
             long scopeTotal = measure == TreeMeasure.Files ? t.Files[root] : details?.Bytes(root) ?? t.MetricOf(root);
             TotalFraction = id == root ? 1 : scopeTotal > 0 ? Math.Min(1, (measure == TreeMeasure.Files ? files : m) / (double)scopeTotal) : 0;
+            SizeText = waiting ? Format.Unknown : measure == TreeMeasure.Files ? Format.Count(files) :
+                measure == TreeMeasure.Percentage ? Format.Percent(frac) : measure == TreeMeasure.Share ? Format.Percent(TotalFraction) : Format.Bytes(m);
             FilesText = dir ? t.Files[id].ToString("N0") : "";
             ModifiedText = Settings.Current.LastChange(t.Modified[id]);
             RecentText = t.Recent[id] > 0 ? Format.Bytes(t.Recent[id]) : "";
@@ -255,7 +255,8 @@ namespace Spacetide.UI
             Fraction = entry.Bytes / (double)details.Bytes(entry.Parent);
             TotalFraction = entry.Bytes / (double)details.Bytes(scope);
             PercentText = Format.Percent(Fraction, 2);
-            SizeText = Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Format.Percent(Fraction) : Format.Bytes(entry.Bytes);
+            SizeText = Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Format.Percent(Fraction) :
+                Settings.Current.ExploreMeasure == TreeMeasure.Share ? Format.Percent(TotalFraction) : Format.Bytes(entry.Bytes);
             Tip = free ? Words.Get("Space available on this drive at scan time.") :
                 Words.Get("Space Windows uses outside your files, such as restore points.");
         }
@@ -301,6 +302,8 @@ namespace Spacetide.UI
         TreeDetails _details;
         internal bool HasDetails => _details != null;
         internal TreeDetails SortDetails { get; private set; }
+        /// <summary>What the shares of this location are of, as its row says it.</summary>
+        internal long Whole(FileTree t, int root) => (t == _t ? _details : null)?.Bytes(root) ?? t.MetricOf(root);
         int _version;
         internal int Root { get; private set; } = -1;
         readonly Dictionary<int, TreeRow> _locationRows = new Dictionary<int, TreeRow>();

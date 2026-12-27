@@ -19,6 +19,8 @@ namespace Spacetide.UI
     internal sealed partial class ExplorerPaste : IDisposable
     {
         internal const string Switch = "--explorer-paste-keys", Direct = "--default";
+        /// <summary>How File Explorer starts the listener for a paste that finds none (Launcher\Explorer.cpp, Wake).</summary>
+        internal const string Wake = "--wake-explorer-paste";
         const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "SpaceTidePaste";
         internal const int Quit = 0x8009;
         internal const int StopForUpgrade = 0x8010;
@@ -379,7 +381,8 @@ namespace Spacetide.UI
         internal static bool Listens(string[] args, int first = 0)
         {
             int count = args.Length - first;
-            return count > 0 && args[first] == Switch && (count == 1 || count == 2 && args[first + 1] == Direct);
+            return count == 1 && args[first] == Wake ||
+                count > 0 && args[first] == Switch && (count == 1 || count == 2 && args[first + 1] == Direct);
         }
 
         const int Pending = 0x800A, Finished = 0x800E, Ended = 0x800F;

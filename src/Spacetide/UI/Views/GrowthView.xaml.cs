@@ -376,7 +376,7 @@ namespace Spacetide.UI.Views
             if (place >= 0)
             {
                 list.SelectedIndex = place;
-                list.ScrollIntoView(list.SelectedItem);
+                V.ToTop(list, place, stay: true);
                 return;
             }
             list.UnselectAll();

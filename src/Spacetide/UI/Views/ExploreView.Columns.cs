@@ -107,6 +107,7 @@ namespace Spacetide.UI.Views
         {
             TreeMeasure.Files => "files",
             TreeMeasure.Percentage => "ofFolder",
+            TreeMeasure.Share => "totalPercent",
             _ => S.Tree?.Metric == SizeMetric.Logical ? "logical" : "disk",
         };
 

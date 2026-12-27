@@ -32,7 +32,7 @@ namespace Spacetide.UI.Views
         {
             if (row == null || !List.Items.Contains(row)) return;
             List.SelectedItem = row;
-            List.ScrollIntoView(row);
+            V.ToTop(List, List.SelectedIndex, stay: true);
         }
 
         /// <summary>The app a file or folder of the map belongs to.</summary>

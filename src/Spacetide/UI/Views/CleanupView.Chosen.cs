@@ -36,7 +36,7 @@ namespace Spacetide.UI.Views
             var list = row.Group == CleanRow.Tools && !ToolsInList ? Tools : Items;
             if (list == Items && _headings[row.Group].Folded) Fold(_headings[row.Group], false);
             list.SelectedItem = row;
-            list.ScrollIntoView(row);
+            V.ToTop(list, list.SelectedIndex, stay: true);
         }
 
         void CloseChosen_Click(object sender, RoutedEventArgs e) => Unchoose();

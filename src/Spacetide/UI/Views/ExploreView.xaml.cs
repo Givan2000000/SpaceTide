@@ -79,7 +79,7 @@ namespace Spacetide.UI.Views
                 .Add(BarColumn, "bar", min: 88)
                 .Add(SizeColumn, "size", max: 240, texts: () => DriveList ? new[] {
                     Settings.Current.ExploreMeasure == TreeMeasure.Files ? Format.Count(int.MaxValue) :
-                    Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Format.Percent(1) : Format.Bytes(long.MaxValue) }
+                    Settings.Current.ExploreMeasure is TreeMeasure.Percentage or TreeMeasure.Share ? Format.Percent(1) : Format.Bytes(long.MaxValue) }
                     : _rows.Rows.Select(r => r.SizeText), semiBold: true)
                 .Add(PercentColumn, "totalPercent")
                 .Add(ParentShareColumn, "ofFolder", min: 70)
@@ -158,7 +158,8 @@ namespace Spacetide.UI.Views
             }
             _columns.FitAhead(FolderPane.ActualWidth, FolderPane.ActualHeight);
             TreeList.Visibility = Visibility.Visible;
-            if (TreeList.SelectedItem != null) TreeList.ScrollIntoView(TreeList.SelectedItem);
+            V.ToTop(TreeList, TreeList.SelectedIndex, stay: !_jump);
+            _jump = false;
         }
 
         /// <summary>Simple view uses the compact chart header with the display options in its menu.</summary>
@@ -352,12 +353,13 @@ namespace Spacetide.UI.Views
             var t = S.Tree;
             BarColumn.Header = ScanningLocations && ShareBars.BehindRows ? Words.Get("Status") : Settings.Current.ExploreMeasure == TreeMeasure.Files ? Words.Get("File proportion") : Words.Get("Size proportion");
             SizeColumn.Header = Settings.Current.ExploreMeasure == TreeMeasure.Files ? Words.Get("File count") :
-                Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Words.Get("% of parent") :
+                Settings.Current.ExploreMeasure == TreeMeasure.Percentage ? Words.Get("% of folder") :
+                Settings.Current.ExploreMeasure == TreeMeasure.Share ? Words.Get("% of location") :
                 t != null && t.Metric == SizeMetric.Logical ? Words.Get("Size") : Words.Get("On disk");
             RecentColumn.Header = t == null ? Words.Get("Recent writes") : string.Format(Words.Get("Changed in {0} days"), t.RecentDays);
             _columns?.Least(NameColumn, ScanningLocations ? 118 : 150);   // ("C:\\" needs less than a folder's name, and how its scan goes stands beside it)
             ApplyColumns();   // the measure may now show what another column did, and the order goes by
-            if (_sort != null && TwinOfMeasure(_sort.Key == "parentShare" ? "ofFolder" : _sort.Key)) _sort.Set("size", _sort.Descending);
+            if (_sort != null && TwinOfMeasure(_sort.Key == "parentShare" ? "ofFolder" : _sort.Key == "totalShare" ? "totalPercent" : _sort.Key)) _sort.Set("size", _sort.Descending);
             _sort?.UpdateHeaders();
         }
 
@@ -443,7 +445,28 @@ namespace Spacetide.UI.Views
                 map.Scanning = t.LiveSession != null;
                 map.Light(_lit, refresh: false);
             }
+            chart.Amount = Amount;
             chart.SetData(t, folder);
+        }
+
+        void RedrawCharts()
+        {
+            if (_kind != ChartKind.Treemap && Treemap.HasData) Treemap.SetData(null, -1);   // (it is filled again when it is chosen)
+            foreach (var chart in _panels.Select(panel => panel.Chart).Prepend(_charts[(int)_kind]))
+            {
+                chart.Amount = Amount;
+                chart.Refresh();
+            }
+            BuildLegend();
+        }
+
+        Func<long, string> Amount => Settings.Current.ExploreMeasure == TreeMeasure.Share ? ShareOf : null;
+
+        /// <summary>A size as its share of the location, the same as in the list.</summary>
+        string ShareOf(long bytes)
+        {
+            long whole = _rows.Whole(S.Tree, S.ExploreRoot);
+            return whole <= 0 ? Format.Bytes(bytes) : Format.Percent(Math.Min(1, bytes / (double)whole));
         }
 
         /// <summary>The row under the mouse, outlined on every chart on show.</summary>
@@ -550,6 +573,14 @@ namespace Spacetide.UI.Views
         }
 
         bool _listQueued, _listFolderChanged;
+        bool _jump;   // someone asked to be taken to what is chosen, and the list has not gone there yet
+
+        /// <summary>Takes the list to the folder or file chosen: it comes to the top of the list, a folder with what is in it below.</summary>
+        internal void GoToChosen()
+        {
+            _jump = true;
+            SyncList(folderChanged: true);
+        }
 
         /// <summary>
         /// The folder list follows the chart once the chart is drawn and the input read: revealing a row deep in a long
@@ -576,7 +607,8 @@ namespace Spacetide.UI.Views
             int sel = _kind == ChartKind.Treemap || t.IsAncestorOrSelf(f, selected) ? selected : f;
             var expanded = folderChanged && f != S.ExploreRoot ? ExpandCurrentFolder() : null;
             if (sel >= 0 && (folderChanged || !(TreeList.SelectedItem is TreeRow shown && shown.Node == sel)))
-                RevealAndSelect(sel, sel == f ? expanded : null);
+                RevealAndSelect(sel, sel == f ? expanded : null, jump: true);
+            if (TreeList.IsVisible) _jump = false;
             if (folderChanged && _openWhenReady != null)
             {
                 int pending = t.FindByPath(_openWhenReady);
@@ -622,11 +654,8 @@ namespace Spacetide.UI.Views
             }
             _columns.ContentChanged();
             Pinned.Refresh();
-            if (_kind != ChartKind.Treemap && Treemap.HasData) Treemap.SetData(null, -1);
-            _charts[(int)_kind].Refresh();
-            foreach (var panel in _panels) panel.Chart.Refresh();
+            RedrawCharts();
             BuildCrumbs();
-            BuildLegend();
             FollowSearch();
             UpdateFullInfo();
         }
@@ -644,14 +673,16 @@ namespace Spacetide.UI.Views
             return true;
         }
 
-        void RevealAndSelect(int node, TreeRow row = null)
+        /// <param name="jump">The list goes there from elsewhere, not from row to row.</param>
+        void RevealAndSelect(int node, TreeRow row = null, bool jump = false)
         {
             if (S.Tree == null || node < 0) return;
             row ??= _rows.Reveal(node);
             if (row == null) return;
             _suppress = true;
             TreeList.SelectedItem = row;
-            if (node != _heldChoice) TreeList.ScrollIntoView(row);
+            if (jump && (_jump || node != _heldChoice)) V.ToTop(TreeList, TreeList.SelectedIndex, stay: !_jump);
+            else if (node != _heldChoice) TreeList.ScrollIntoView(row);
             _suppress = false;
             if (TreeList.IsKeyboardFocusWithin) (Owner as MainWindow)?.KeysToRow(TreeList);
         }
@@ -1135,7 +1166,7 @@ namespace Spacetide.UI.Views
             if (_suppress || !_ready || S.Tree == null) return;
             var settings = Settings.Current;
             settings.ExploreMeasure = MetricFiles.IsChecked == true ? TreeMeasure.Files :
-                MetricPercent.IsChecked == true ? TreeMeasure.Percentage : TreeMeasure.Bytes;
+                MetricPercent.IsChecked == true ? TreeMeasure.Percentage : MetricShare.IsChecked == true ? TreeMeasure.Share : TreeMeasure.Bytes;
             bool logical = settings.ExploreMeasure == TreeMeasure.Bytes ? MetricSize.IsChecked == true : S.Tree.Metric == SizeMetric.Logical;
             settings.LogicalSize = logical;
             ResetTreeSort();
@@ -1145,6 +1176,7 @@ namespace Spacetide.UI.Views
             if (metricChanged) S.Tree.SortChildren(metric);
             S.NotifyDataChanged();
             if (!metricChanged) RebuildTree();
+            if (Amount != null) RedrawCharts();   // (the list knows only now what the shares are of)
         }
 
         readonly List<(uint Color, string Name, string Size, int Node, double Width)> _legendEntries =
@@ -1214,7 +1246,7 @@ namespace Spacetide.UI.Views
                     if (grouping == SunburstGrouping.Folders && !t.IsDir(node) || grouping == SunburstGrouping.Files && t.IsDir(node)) continue;
                     uint colour = _kind == ChartKind.Treemap ? Treemap.BranchColour(k) : _charts[(int)_kind] is SunburstChart rings
                         ? rings.ItemColor(t, node, k, 0, 0) : Visuals.NodeColor(t, node, ColorMode.Folder, k, 0, 0, palette);
-                    AddChip(colour, t.GetName(node), Format.Bytes(bytes), node);
+                    AddChip(colour, t.GetName(node), Amount?.Invoke(bytes) ?? Format.Bytes(bytes), node);
                 }
                 if (Legend.Children.Count == 0 && Visuals.IsEmpty(t, S.Folder))   // (else the chart says that there is nothing to show)
                     Legend.Children.Add(new TextBlock { Text = Words.Get("This folder is empty."), Style = (Style)FindResource("Caption") });
@@ -1448,7 +1480,9 @@ namespace Spacetide.UI.Views
                 if (row.CanOpen) ToggleFolder(row);
                 else if (row.ShortcutTarget >= 0)
                 {
-                    RevealAndSelect(row.ShortcutTarget);
+                    _jump = true;
+                    RevealAndSelect(row.ShortcutTarget, jump: true);
+                    _jump = false;
                     S.Select(row.ShortcutTarget);
                 }
                 return;

@@ -96,7 +96,7 @@ namespace Spacetide.Cli
                 },
                 ["--report-install"] = new Command
                 {
-                    Usage = "count this licensed installation when requested in setup",
+                    Usage = "count this licensed installation, as setup does when it has finished",
                     Run = (args, report) => UpdateDownload.ReportInstall(),
                     Hidden = true
                 },

@@ -25,7 +25,7 @@ namespace Spacetide.UI
 
     /// <summary>The pictures the Explore page can show of a folder.  New ones go at the end: the settings keep the
     /// choice by name, and the page keeps its charts in this order.</summary>
-    public enum TreeMeasure { Bytes, Files, Percentage }
+    public enum TreeMeasure { Bytes, Files, Percentage, Share }
 
     internal enum ChartPosition { Right, Bottom, Left, Top }
 
@@ -549,7 +549,7 @@ namespace Spacetide.UI
                     s.TreeUnaccounted = Bool(map, "TreeUnaccounted", false);
                     s.TreeHardLinks = Bool(map, "TreeHardLinks", false);
                     s.ResolvePermissionAccounts = Bool(map, "ResolvePermissionAccounts", true);
-                    s.ExploreMeasure = (TreeMeasure)Math.Max(0, Math.Min(2, Int(map, "ExploreMeasure", 0)));
+                    s.ExploreMeasure = (TreeMeasure)Math.Max(0, Math.Min(3, Int(map, "ExploreMeasure", 0)));
                     if (map.TryGetValue("SunburstColorGrouping", out var grouping) &&
                         Enum.TryParse(grouping, out SunburstGrouping parsedGrouping) && Enum.IsDefined(typeof(SunburstGrouping), parsedGrouping))
                         s.SunburstColorGrouping = parsedGrouping;

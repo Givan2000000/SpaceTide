@@ -115,7 +115,9 @@ namespace Spacetide.UI
         internal void ShowInFolders()
         {
             ShowView("explore");
-            GetView<ExploreView>("explore").ShowFolders();
+            var explore = GetView<ExploreView>("explore");
+            explore.ShowFolders();
+            explore.GoToChosen();
         }
     }
 }

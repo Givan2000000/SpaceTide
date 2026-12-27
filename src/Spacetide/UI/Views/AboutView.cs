@@ -64,6 +64,7 @@ namespace Spacetide.UI.Views
             var t = AppState.I.Tree;
             _pc.Children.Clear();
             _pc.RowDefinitions.Clear();
+            if (UpdateDownload.Owner(App.DataDir, UpdateDownload.Folder) is string owner) Fact("Licensed to", owner);
             Fact("System", string.Format(Words.Get("{0} ({1}), {2} logical CPUs"), OsVersion.FriendlyName, Words.Get(Environment.Is64BitProcess ? "64-bit" : "32-bit"), Environment.ProcessorCount));
             Fact("Access", Words.Get(MainWindow.FastScanOn ? "Running as administrator (Fast scan on)"
                  : Elevation.IsAdministrator ? "Running as administrator (Fast scan off)"

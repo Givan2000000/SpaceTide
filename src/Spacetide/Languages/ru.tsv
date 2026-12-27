@@ -1,6 +1,5 @@
 % of folder	% папки
 % of location	% местоположения
-% of parent	% от родителя
 (1 deny rule)	(1 запрещающее правило)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? начинает группу неизвестного шаблону вида. Для самого знака ? после скобки напишите (\?.
 (On the drive itself: {0}.)	(На самом диске: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Сколько файлов �
 How many tasks run at the same time	Сколько задач выполняется одновременно
 How much is kept…	Сколько хранить…
 How much of its folder each item takes up, in the list only	Какую долю своей папки занимает каждый элемент, только в списке
+How much of this location each item takes up, in the list and the charts	Какую долю этого расположения занимает каждый элемент, в списке и на диаграммах
 How much of the history the chart shows	Какую часть истории показывает диаграмма
 How much room they take up on the drive	Сколько места они занимают на диске
 How scanning works	Как работает сканирование
@@ -1977,6 +1977,7 @@ Level {0}	Уровень {0}
 Level {0} (the top row)	Уровень {0} (верхний ряд)
 Level {0} and deeper	Уровень {0} и глубже
 Levels	Уровни
+Licensed to	Лицензия для
 Life left	Остаток ресурса
 Light	Светлая
 Light from straight above	Свет прямо сверху
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Пауза. Чтение
 Paused. {0}	Пауза. {0}
 Pausing file checks…	Приостановка проверки файлов…
 Pausing…	Приостановка…
-Percentage	Процентная доля
 Percentage of the drive's rated write life used. It can still work past 100%.	Доля использованного номинального ресурса записи диска. Диск может работать и после 100%.
 Performance	Производительность
 Permanent deletion cannot be undone.	Безвозвратное удаление нельзя отменить.

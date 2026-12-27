@@ -162,7 +162,7 @@ namespace Spacetide.UI.Controls
                         x, box.Y + 3, 13, file ? ink : Visuals.FolderBrush);
                     x += 17;
                 }
-                string caption = Caption(cell) + "  (" + Format.Percent(Share(cell), 1) + ")";
+                string caption = Caption(cell) + "  (" + ((cell.Parent < 0 ? null : Amount?.Invoke(cell.Bytes)) ?? Format.Percent(Share(cell), 1)) + ")";
                 dc.Write(Line(caption, 12, ink,
                     box.Right - x - 2, cell.Depth == 0), new Point(x, box.Y + 1));
             }

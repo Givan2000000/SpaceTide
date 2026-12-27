@@ -1,6 +1,5 @@
 % of folder	ফোল্ডারের%
 % of location	অবস্থানের%
-% of parent	প্যারেন্টের%
 (1 deny rule)	(1টি প্রত্যাখ্যান নিয়ম)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? এমন এক ধরনের গ্রুপ শুরু করে যা প্যাটার্ন চেনে না। বন্ধনীর পরে ? চিহ্নটি নিজেই চাইলে লিখুন (\?।
 (On the drive itself: {0}.)	(ড্রাইভে: {0}।)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	প্রতিটি ফো�
 How many tasks run at the same time	একই সময়ে কতগুলো কাজ চলে
 How much is kept…	কতটা রাখা হবে…
 How much of its folder each item takes up, in the list only	প্রতিটি আইটেম তার ফোল্ডারের কতটা নেয়, শুধু তালিকায়
+How much of this location each item takes up, in the list and the charts	এই অবস্থানের কতটা জায়গা প্রতিটি আইটেম নেয়, তালিকা ও চার্টে
 How much of the history the chart shows	চার্টে কতটা ইতিহাস দেখাবে
 How much room they take up on the drive	ড্রাইভে সেগুলো কতটা জায়গা নেয়
 How scanning works	স্ক্যানিং কিভাবে কাজ করে
@@ -1977,6 +1977,7 @@ Level {0}	স্তর {0}
 Level {0} (the top row)	স্তর {0} (উপরের সারি)
 Level {0} and deeper	স্তর {0} ও এর নিচে
 Levels	স্তর
+Licensed to	যার নামে লাইসেন্স
 Life left	বাকি আয়ু
 Light	হালকা
 Light from straight above	সরাসরি উপর থেকে আলো
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	বিরতি। আ�
 Paused. {0}	বিরতি। {0}
 Pausing file checks…	ফাইল পরীক্ষায় বিরতি দেওয়া হচ্ছে…
 Pausing…	বিরতি দেওয়া হচ্ছে…
-Percentage	শতাংশ
 Percentage of the drive's rated write life used. It can still work past 100%.	ড্রাইভের নির্ধারিত লেখার আয়ুর যত শতাংশ ব্যবহৃত হয়েছে। 100% পেরিয়েও এটি কাজ করতে পারে।
 Performance	কর্মক্ষমতা
 Permanent deletion cannot be undone.	স্থায়ীভাবে মুছে ফেলা পূর্বাবস্থায় ফেরানো যায় না।

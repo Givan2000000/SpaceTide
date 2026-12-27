@@ -24,7 +24,7 @@ namespace Spacetide.UI.Views
 
         /// <param name="search">Makes one of the last searches again.</param>
         /// <param name="choose">Writes a filter into the box.</param>
-        internal SearchStart(Action<string> search, Action<SearchView.Offer> choose, Action sort)
+        internal SearchStart(Action<string> search, Action<SearchView.Offer> choose, Action sort, Action close)
         {
             _search = search;
             HorizontalAlignment = HorizontalAlignment.Left;
@@ -79,10 +79,13 @@ namespace Spacetide.UI.Views
             _body.Margin = new Thickness(16, 12, 10, 2);
             _body.Children.Add(_last);
             _body.Children.Add(filters);
+            // (its cross in line with the first heading, and with the end of the button below)
+            var cross = new Button { Style = V.StyleOf("CloseButton"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 7, 0) };
+            cross.Click += (s, e) => close();
             DockPanel.SetDock(foot, Dock.Bottom);
             Child = new DockPanel
             {
-                Children = { foot, new ScrollViewer { Content = _body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } },
+                Children = { foot, new ScrollViewer { Content = new Grid { Children = { _body, cross } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } },
             };
             ShowRecent();
         }
@@ -131,6 +134,7 @@ namespace Spacetide.UI.Views
             if (_help.DesiredSize.Width + _tools.DesiredSize.Width + 34 > Width) _help.Visibility = Visibility.Collapsed;
             DockPanel.SetDock(_last, narrow ? Dock.Top : Dock.Left);
             _last.Width = narrow ? double.NaN : 224;
+            _last.Margin = new Thickness(0, 0, narrow ? 34 : 24, 0);   // (clear of the cross)
         }
 
         internal void GoIn() => MoveFocus(new TraversalRequest(FocusNavigationDirection.First));

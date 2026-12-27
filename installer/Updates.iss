@@ -1,8 +1,3 @@
-#if AppName == "SpaceTide"
-[Tasks]
-Name: "countinstall"; Description: "{cm:CountInstall}"; GroupDescription: "{cm:CountGroup}"
-#endif
-
 [Run]
 ; SpaceTide's own updates (src\Spacetide\Core\UpdateDownload.cs), #included at the very end of Spacetide.iss: one line
 ; to carry into another version of that script.
@@ -13,8 +8,9 @@ Name: "countinstall"; Description: "{cm:CountInstall}"; GroupDescription: "{cm:C
 ; keeps and Download and install sends with the key. SpaceTide Free has no key and needs none.
 #if AppName == "SpaceTide"
 Filename: "{app}\SpaceTide.exe"; Parameters: "--take-key ""{srcexe}"""; Flags: runhidden
-; A separate process does this once without holding up Setup or the first launch. Silent updates never opt anyone in.
-Filename: "{app}\SpaceTide.exe"; Parameters: "--report-install --no-elevate"; Flags: runhidden nowait runasoriginaluser skipifsilent; Tasks: countinstall
+; Counts the installation and asks whom the license is for: a process of its own, so that neither Setup nor the first
+; launch waits for it. Without a connection SpaceTide works the same.
+Filename: "{app}\SpaceTide.exe"; Parameters: "--report-install --no-elevate"; Flags: runhidden nowait runasoriginaluser
 #endif
 ; An update the app fetched itself is started with /SILENT /RELAUNCH=1: setup shows only its progress, and starts the
 ; app again when it is done, as the user who started it (not as administrator).

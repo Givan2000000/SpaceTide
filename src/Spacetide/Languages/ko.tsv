@@ -1,6 +1,5 @@
 % of folder	폴더의 %
 % of location	위치의 %
-% of parent	상위 폴더의 %
 (1 deny rule)	(거부 규칙 1개)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(?는 패턴이 인식하지 못하는 종류의 그룹을 시작합니다. 괄호 뒤의 ? 문자 자체를 쓰려면 (\?로 쓰십시오.
 (On the drive itself: {0}.)	(드라이브 자체: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	각 폴더의 파일 수, 목
 How many tasks run at the same time	동시에 실행되는 작업 수
 How much is kept…	보관할 양…
 How much of its folder each item takes up, in the list only	각 항목이 폴더에서 차지하는 비율, 목록에만 적용
+How much of this location each item takes up, in the list and the charts	각 항목이 이 위치에서 차지하는 비율, 목록과 차트에 표시
 How much of the history the chart shows	차트에 표시할 기록 범위
 How much room they take up on the drive	드라이브에서 차지하는 공간
 How scanning works	스캔 작동 방식
@@ -1977,6 +1977,7 @@ Level {0}	{0}단계
 Level {0} (the top row)	{0}단계 (맨 위 행)
 Level {0} and deeper	{0}단계 이상
 Levels	레벨
+Licensed to	라이선스 소유자
 Life left	남은 수명
 Light	밝게
 Light from straight above	바로 위에서 비추는 빛
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	일시 정지됨. 스캔
 Paused. {0}	일시 정지됨. {0}
 Pausing file checks…	파일 확인 일시 정지 중…
 Pausing…	일시 정지 중…
-Percentage	백분율
 Percentage of the drive's rated write life used. It can still work past 100%.	드라이브 정격 쓰기 수명 중 사용한 비율입니다. 100%를 넘어서도 작동할 수 있습니다.
 Performance	성능
 Permanent deletion cannot be undone.	영구 삭제는 취소할 수 없습니다.

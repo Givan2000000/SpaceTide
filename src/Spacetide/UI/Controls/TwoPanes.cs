@@ -33,6 +33,7 @@ namespace Spacetide.UI.Controls
             ColumnDefinitions.Add(new ColumnDefinition());
             SetColumn(_divider, 1);
             SetColumn(_side, 2);
+            _side.SetResourceReference(Border.BorderBrushProperty, "SectionLine");
             AutomationProperties.SetName(_divider, Words.Get("Resize panes horizontally"));
             Children.Add(_list);
             Children.Add(_divider);
@@ -234,8 +235,11 @@ namespace Spacetide.UI.Controls
             bool start = OverStart || SideFirst && list == 2;
             SetColumn(_list, list);
             SetColumn(_side, over ? list : 2 - list);
-            _side.HorizontalAlignment = !over ? HorizontalAlignment.Stretch : start ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            _side.Width = over ? Math.Min(_share * 1000, _room) : double.NaN;
+            // (no strip of the first beside it that is too narrow to be of use: it then lies over all of it)
+            bool strip = over && _room - _share * 1000 >= LeastSide;
+            _side.HorizontalAlignment = !strip ? HorizontalAlignment.Stretch : start ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            _side.Width = strip ? _share * 1000 + Pane.Line : double.NaN;
+            _side.BorderThickness = !strip ? default : start ? new Thickness(0, 0, Pane.Line, 0) : new Thickness(Pane.Line, 0, 0, 0);   // (the line the divider draws between them)
             SetZIndex(_side, over ? 1 : 0);
             var side = ColumnDefinitions[2 - list];
             bool edge = !_open && !Aside && _fits && _useful && SideName != null;

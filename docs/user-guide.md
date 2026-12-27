@@ -56,8 +56,8 @@ or **Esc** ends it, and **Reset layout** puts everything back.
 - [Reads the health and speed of your drives](#drive-health) and shows [what changed over time](#changes-over-time).
 
 SpaceTide has no accounts or ads. Your scans stay on this PC. Checking for a newer version sends no license or
-installation number. The full app sends both when downloading an update. Setup also lets you decide whether to
-count the installation by sending the license key, version and a random installation number.
+installation number. The full app sends both when it is installed, together with its version, and when it downloads an
+update. The website answers with the email address of your purchase, which **About** shows.
 [What the app sends](how-it-works.md#checking-for-a-newer-version)
 
 ## Scan drives and folders
@@ -174,7 +174,8 @@ path under the title to see the folders above it.
 
 The menus over the list include these controls.
 
-- **Measure** switches between **Size**, **Size on disk**, **File count** and **Percentage**.
+- **Measure** switches between **Size**, **Size on disk**, **File count**, **% of location** and **% of folder**.
+  **% of location** also shows percentages instead of sizes on the charts.
 - **Expand** opens all folders down to a level, or collapses them.
 - **Filters** hides small files, files by last change, hidden and system items, empty folders and more. **Name…** opens
   the rest in **Settings → Explore**, where you can leave out folders and files by name, such as `node_modules` or

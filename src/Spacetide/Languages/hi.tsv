@@ -1,6 +1,5 @@
 % of folder	फ़ोल्डर का%
 % of location	स्थान का%
-% of parent	पैरेंट का%
 (1 deny rule)	(1 अस्वीकार नियम)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? एक ऐसे समूह की शुरुआत करता है जिसे पैटर्न नहीं पहचानता। कोष्ठक के बाद स्वयं ? के लिए (\? लिखें।
 (On the drive itself: {0}.)	(ड्राइव पर ही: {0}।)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	हर फ़ोल्डर 
 How many tasks run at the same time	एक ही समय में कितने काम चलते हैं
 How much is kept…	कितना रखा जाए…
 How much of its folder each item takes up, in the list only	हर आइटम अपने फ़ोल्डर का कितना हिस्सा लेता है, केवल सूची में
+How much of this location each item takes up, in the list and the charts	इस स्थान का कितना हिस्सा हर आइटम लेता है, सूची और चार्ट में
 How much of the history the chart shows	चार्ट कितना इतिहास दिखाए
 How much room they take up on the drive	वे ड्राइव पर कितनी जगह लेती हैं
 How scanning works	स्कैनिंग कैसे काम करता है
@@ -1977,6 +1977,7 @@ Level {0}	स्तर {0}
 Level {0} (the top row)	स्तर {0} (सबसे ऊपर की पंक्ति)
 Level {0} and deeper	स्तर {0} और गहरे
 Levels	स्तर
+Licensed to	लाइसेंस धारक
 Life left	बची आयु
 Light	हल्का
 Light from straight above	ठीक ऊपर से रोशनी
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	ठहरा। जब �
 Paused. {0}	ठहरा। {0}
 Pausing file checks…	फ़ाइल जाँच रोकी जा रही है…
 Pausing…	रोका जा रहा है…
-Percentage	प्रतिशत
 Percentage of the drive's rated write life used. It can still work past 100%.	ड्राइव के मूल्यांकित लिखने के जीवन का प्रतिशत उपयोग किया गया. यह अभी भी 100% से आगे काम कर सकता है.
 Performance	प्रदर्शन
 Permanent deletion cannot be undone.	स्थायी रूप से हटाने के बाद इसे वापस नहीं लाया जा सकता।

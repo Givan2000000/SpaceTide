@@ -113,7 +113,7 @@ namespace Spacetide.UI.Controls
                 dc.Write(nameFt, new Point(c.Box.X + 6, ty));
                 if (two)
                 {
-                    var sizeFt = Line(Format.Bytes(c.Bytes), 12, ink, c.Box.Width - 12);
+                    var sizeFt = Line(Said(c.Bytes), 12, ink, c.Box.Width - 12);
                     dc.Write(sizeFt, new Point(c.Box.X + 6, ty + nameFt.Height - 1));
                 }
                 budget--;
@@ -127,7 +127,7 @@ namespace Spacetide.UI.Controls
             double cx = c.Box.X + c.Box.Width / 2, cy = c.Box.Y + c.Box.Height / 2;
             double top = canGoUp ? 28 : 8;
             if (canGoUp) DrawIcon(dc, "IcArrowUp", cx - 7, 8, 14, UpBrush);
-            var ft = Line(NameOf(Root) + "   " + Format.Bytes(c.Bytes), 12, Ink, Math.Max(20, c.Box.Height - top - 12));
+            var ft = Line(NameOf(Root) + "   " + Said(c.Bytes), 12, Ink, Math.Max(20, c.Box.Height - top - 12));
             double mid = top + (c.Box.Height - top) / 2;
             dc.PushTransform(new RotateTransform(-90, cx, mid));
             dc.Write(ft, new Point(cx - ft.Width / 2, mid - ft.Height / 2));

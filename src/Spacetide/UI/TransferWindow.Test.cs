@@ -601,8 +601,10 @@ namespace Spacetide.UI
                     Check(ExplorerPaste.Listens(new[] { ExplorerPaste.Switch }) && ExplorerPaste.Listens(new[] { ExplorerPaste.Switch, ExplorerPaste.Direct }) &&
                         ExplorerPaste.Listens(new[] { exe, ExplorerPaste.Switch }, 1) && !ExplorerPaste.Listens(new[] { exe }, 1) &&
                         !ExplorerPaste.Listens(new[] { ExplorerPaste.Switch, "--scan" }) && !ExplorerPaste.Listens(new[] { ExplorerPaste.Switch, ExplorerPaste.Direct, "x" }) &&
-                        !ExplorerPaste.Listens(new[] { ExplorerPaste.Direct }) && !ExplorerPaste.Listens(Array.Empty<string>()),
-                        "Both sign-in commands, and only they, start the listener before WPF");
+                        !ExplorerPaste.Listens(new[] { ExplorerPaste.Direct }) && !ExplorerPaste.Listens(Array.Empty<string>()) &&
+                        ExplorerPaste.Listens(new[] { ExplorerPaste.Wake }) && ExplorerPaste.Listens(new[] { exe, ExplorerPaste.Wake }, 1) &&
+                        !ExplorerPaste.Listens(new[] { ExplorerPaste.Wake, ExplorerPaste.Direct }),
+                        "Both sign-in commands and a paste's own start, and only they, start the listener before WPF and never the window");
                     Check(ExplorerPaste.Write(test, PasteMode.Ask) && ExplorerPaste.Inspect(test) == PasteMode.Ask &&
                         ExplorerPaste.Write(test, PasteMode.System) && ExplorerPaste.Inspect(test) == PasteMode.System &&
                         test.GetValue("SpaceTidePaste") == null && (string)test.GetValue("OtherCopyTool") == "another paste handler",

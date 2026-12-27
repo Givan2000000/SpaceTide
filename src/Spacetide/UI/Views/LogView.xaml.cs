@@ -430,7 +430,7 @@ namespace Spacetide.UI.Views
         void Choose(int place)
         {
             List.SelectedIndex = place;
-            List.ScrollIntoView(_rows[place]);
+            V.ToTop(List, place, stay: true);
         }
 
         LogRow DayRow(List<LogEntry> entries, int place)

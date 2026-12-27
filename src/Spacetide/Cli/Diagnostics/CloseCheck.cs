@@ -93,6 +93,12 @@ namespace Spacetide.UI
             ToggleSearchGuide();
             await Task.Delay(500);
             foreach (var cross in Crosses().Where(b => b.IsVisible && Ancestry(b).Any(p => p is GuidePane)).ToList()) await Try("the guide to the search", cross, click: true);
+            OpenStart();
+            await Idle();
+            var start = _start == null ? null : Descendants<Button>(_start).SingleOrDefault(b => b.IsVisible && b.Style == V.StyleOf("CloseButton"));
+            start?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle();
+            Check(start != null && !_start.IsVisible, "the cross of what a search can start with closes it");
             foreach (var cross in Crosses().Where(b => b.IsVisible && b.IsDescendantOf(page.ChartCard)).ToList()) await Try("one chart", cross, click: true);
             report.Add($"{shown} crosses pointed at");
             report.Add(shown > 12 && !report.Any(line => line.StartsWith("FAIL")) ? "CLOSE PASSED" : "CLOSE FAILED");

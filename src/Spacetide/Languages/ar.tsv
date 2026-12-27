@@ -1,6 +1,5 @@
 % of folder	النسبة المئوية من المجلد
 % of location	النسبة المئوية للموقع
-% of parent	النسبة المئوية من المجلد الأصل
 (1 deny rule)	(قاعدة رفض واحدة)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? يبدأ نوعًا من المجموعات لا يعرفه النمط. لكتابة ? بعد القوس نفسه، اكتب (\?.
 (On the drive itself: {0}.)	(على محرك الأقراص نفسه: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	عدد الملفات في ك
 How many tasks run at the same time	كم مهمة تعمل في الوقت نفسه
 How much is kept…	مقدار ما يُحتفظ به…
 How much of its folder each item takes up, in the list only	حصة كل عنصر من مجلده، في القائمة فقط
+How much of this location each item takes up, in the list and the charts	مقدار ما يشغله كل عنصر من هذا الموقع، في القائمة والمخططات
 How much of the history the chart shows	مقدار السجل الذي يعرضه الرسم
 How much room they take up on the drive	المساحة التي تشغلها على محرك الأقراص
 How scanning works	كيف يعمل المسح
@@ -1977,6 +1977,7 @@ Level {0}	المستوى {0}
 Level {0} (the top row)	المستوى {0} (الصف العلوي)
 Level {0} and deeper	المستوى {0} وما بعده
 Levels	المستويات
+Licensed to	مرخص لـ
 Life left	العمر المتبقي
 Light	فاتح
 Light from straight above	ضوء من الأعلى مباشرة
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	متوقف مؤقتًا.
 Paused. {0}	متوقف مؤقتًا. {0}
 Pausing file checks…	جارٍ إيقاف فحص الملفات مؤقتًا…
 Pausing…	جارٍ الإيقاف المؤقت…
-Percentage	النسبة المئوية
 Percentage of the drive's rated write life used. It can still work past 100%.	النسبة المئوية المستخدمة من عمر الكتابة المقدر لمحرك الأقراص. يمكنه مواصلة العمل بعد تجاوز 100%.
 Performance	الأداء
 Permanent deletion cannot be undone.	لا يمكن التراجع عن الحذف النهائي.

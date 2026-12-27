@@ -358,7 +358,7 @@ namespace Spacetide.UI.Views
                     int place = tree != null ? nodes.IndexOf(tree.FindByPath(path)) : disk != null ? disk.Find(path) : items.FindIndex(item => PlaceFinder.SamePath(item.Path, path));
                     if (place < 0) return;
                     Files.PickOne(place);
-                    Whole.ShowRow(place);
+                    V.ToTop(Files, place);
                 }
             }
             catch (OperationCanceledException) { }

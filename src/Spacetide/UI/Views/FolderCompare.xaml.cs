@@ -277,7 +277,7 @@ namespace Spacetide.UI.Views
             int at = Array.IndexOf(_order, line);
             if (at < 0) return;
             List.SelectedIndex = at;
-            List.ScrollIntoView(List.SelectedItem);
+            V.ToTop(List, at, stay: true);
         }
 
         IEnumerable<string> PickedPaths()

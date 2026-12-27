@@ -51,6 +51,7 @@ namespace Spacetide.UI.Controls
                 int place = (int)(((long)from + i) % rows.Count);
                 string name = (rows is ILazyRows lazy ? lazy.Peek(place) : rows[place])?.ToString();
                 if (name == null || !name.StartsWith(start, StringComparison.CurrentCultureIgnoreCase)) continue;
+                V.ToTop(list, place, stay: true);
                 V.GoTo(list, place);
                 break;
             }

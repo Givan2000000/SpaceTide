@@ -1,4 +1,37 @@
-# Changelog
+# Version history
+
+The major changes and fixes in every version of SpaceTide, newest first. Installed copies of 1.5.0 and later find new
+versions by themselves. For older ones, [download the latest version](https://www.spacetide.app/get). It installs over
+yours and keeps your settings and scan history.
+
+| Version | Released | In short |
+| --- | --- | --- |
+| [1.5.1](#151) | 26 December 2026 | Fixes for paste in File Explorer, lists that go straight to the item you choose, and sizes as percentages |
+| [1.5.0](#150) | 26 December 2026 | A new interface, copy and paste in File Explorer, and a look at what can be recovered |
+| [1.4.0](#140) | 15 December 2026 | Scheduled scans for each drive, and an interactive 3D pie |
+| [1.3.3](#133) | 15 December 2026 | Faster scans with much less memory |
+| [1.3.2](#132) | 15 December 2026 | Folders and drives open straight in Explore |
+| [1.3.1](#131) | 15 December 2026 | The folder tree above a treemap, and a layout that is remembered |
+| [1.3.0](#130) | 14 December 2026 | 24 languages, and NTFS compression |
+| [1.2.0](#120) | 14 December 2026 | Copy / Move with every copy checked, and up to four charts side by side |
+| [1.1.0](#110) | 5 December 2026 | Rename, Recover, Drive health and search |
+| [1.0.0](#100) | 2 December 2026 | The first version |
+
+## 1.5.1
+
+### Fixed
+
+- Pasting in File Explorer while the SpaceTide helper was closed could open the whole app. Only the paste window opens now, and the helper stays for the next paste.
+- A pinned folder, **Show in Explore** and every other jump to a file or folder put it at the top of the list. It could end up at the bottom, with its contents out of sight.
+- In a small window the **Search guide** covers the whole chart until you close it. It left a strip of the chart that was cut off.
+- The percentages on the drives of **Overview** stand in the middle of their tiles.
+
+### Changed
+
+- **Measure → % of location** in **Explore** shows percentages instead of sizes, in the list and on the charts. Point at an item on a chart to see its size.
+- **About** shows the email address your copy is licensed to. Installed copies of the full app get it from the website when they are installed or updated.
+- The full app counts each installation with its license key, version and a random installation number. Setup no longer asks. [What the app sends](docs/how-it-works.md#checking-for-a-newer-version)
+- What drops down under the empty search box has a cross to close it.
 
 ## 1.5.0
 

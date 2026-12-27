@@ -14,8 +14,8 @@ namespace Spacetide.Core
     /// SpaceTide asks www.spacetide.app for it with the key the website stamped into the buyer's installer (the
     /// installer hands it to <c>SpaceTide.exe --take-key</c>, which keeps it beside the app as SpaceTide.key).  The
     /// website checks the key with the shop and answers with the newest installer, its version and its SHA-256.  SpaceTide
-    /// Free needs no key: it fetches its own installer from free.spacetide.app.  Setup can separately count this
-    /// installation if requested.  No download starts before the person chooses Download and install.  The installer
+    /// Free needs no key: it fetches its own installer from free.spacetide.app.  Setup also counts
+    /// each installation of the full app and is told whom it is licensed to (<see cref="ReportInstall"/>).  No download starts before the person chooses Download and install.  The installer
     /// must pass every check before it starts: its SHA-256 (when the
     /// website gives one), Zitah LLC's signature, the edition's own product name (so SpaceTide Free can only ever install
     /// SpaceTide Free, and the full app only the full app) and a version newer than the one running.
@@ -264,26 +264,78 @@ namespace Spacetide.Core
             }
         }
 
-        /// <summary>Setup calls this separately as the original user, only when the installation count is selected.
+        /// <summary>Setup calls this separately as the original user, once for each installation and update.
         /// No scan, fingerprint, regular check-in or dependency on reaching the shop to finish installing.</summary>
         internal static bool ReportInstall()
         {
             if (!string.Equals(Branding.AppName, "SpaceTide", StringComparison.Ordinal) ||
                 !Installed(Folder) || !UpdateCheck.SignedProgram()) return false;
-            return Register(InstallAddress, Folder, typeof(UpdateDownload).Assembly.GetName().Version) == Outcome.Done;
+            if (Register(InstallAddress, Folder, typeof(UpdateDownload).Assembly.GetName().Version, out string owner) != Outcome.Done) return false;
+            KeepOwner(AppData.Dir, ReadKey(Folder), owner);
+            return true;
         }
 
-        internal static Outcome Register(string address, string folder, Version version)
+        /// <param name="owner">The email address the license was bought with, as the website knows it, or null.</param>
+        internal static Outcome Register(string address, string folder, Version version, out string owner)
         {
-            string key = ReadKey(folder), number = ReadInstall(folder);
+            string to = owner = null, key = ReadKey(folder), number = ReadInstall(folder);
             if (key == null || number == null || version == null || !Installed(folder)) return Outcome.Refused;
             string release = UpdateCheck.Normal(version).ToString(version.Revision > 0 ? 4 : 3);
-            Outcome Send() => Get(address, key, null, null, null, out _, out _, 4000, number, release);
+            Outcome Send() => Get(address, key, null, null, null, out _, out _, out to, 4000, number, release);
             var result = Send();
-            if (result != Outcome.Failed) return result;
-            // A lost acknowledgement is safe to retry. The shop counts the same number only once.
-            System.Threading.Thread.Sleep(2000);
-            return Send();
+            if (result == Outcome.Failed)
+            {
+                // A lost acknowledgement is safe to retry. The shop counts the same number only once.
+                System.Threading.Thread.Sleep(2000);
+                result = Send();
+            }
+            owner = to;
+            return result;
+        }
+
+        /// <summary>Whom this copy is licensed to, for the About page: kept in the user's own data, with the start of the
+        /// key's SHA-256, so that it is never shown for another key.</summary>
+        const string OwnerFile = "licensed-to.txt";
+
+        static string Mark(string key)
+        {
+            using var sha = SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(key)), 0, 8);
+        }
+
+        internal static void KeepOwner(string data, string key, string owner)
+        {
+            if (key == null || !ValidOwner(owner)) return;
+            try
+            {
+                if (AppData.IsHeld(data)) return;
+                Directory.CreateDirectory(data);
+                File.WriteAllText(Path.Combine(data, OwnerFile), Mark(key) + "\r\n" + owner + "\r\n");
+            }
+            catch { }   // only the About page goes without it
+        }
+
+        /// <summary>The email address the key in <paramref name="folder"/> was bought with, or null while that is not known.</summary>
+        internal static string Owner(string data, string folder)
+        {
+            try
+            {
+                string key = ReadKey(folder);
+                var file = new FileInfo(Path.Combine(data, OwnerFile));
+                if (key == null || !file.Exists || file.Length > 2048) return null;
+                var lines = File.ReadAllLines(file.FullName);
+                return lines.Length == 2 && lines[0] == Mark(key) && ValidOwner(lines[1]) ? lines[1] : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>An address to show: one @, and nothing that would not be seen or would turn the text around.</summary>
+        static bool ValidOwner(string text)
+        {
+            if (text == null || text.Length > 254 || text.IndexOf('@') < 1 || text.IndexOf('@') != text.LastIndexOf('@') || text[text.Length - 1] == '@') return false;
+            foreach (char c in text)
+                if (char.IsWhiteSpace(c) || char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) return false;
+            return true;
         }
 
         // ------------------------------------------------------------------ the download
@@ -300,14 +352,14 @@ namespace Spacetide.Core
         internal static Outcome Fetch(string address, string key, string file, Action<long, long> progress, Func<bool> cancelled,
                                       out string version, out string sha256, int timeoutMs = 30000, string install = null)
         {
-            var outcome = Get(address, key, file, progress, cancelled, out version, out sha256, timeoutMs, install);
+            var outcome = Get(address, key, file, progress, cancelled, out version, out sha256, out _, timeoutMs, install);
             return outcome == Outcome.Failed && cancelled?.Invoke() == true ? Outcome.Cancelled : outcome;
         }
 
         static Outcome Get(string address, string key, string file, Action<long, long> progress, Func<bool> cancelled,
-                           out string version, out string sha256, int timeoutMs, string install, string registration = null)
+                           out string version, out string sha256, out string owner, int timeoutMs, string install, string registration = null)
         {
-            version = sha256 = null;
+            version = sha256 = owner = null;
             if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) return Outcome.Failed;
             if (key != null && !Valid(key)) return Outcome.Failed;
             bool secure = key == null ? UpdateCheck.OurPage(address) : address == (registration == null ? Address : InstallAddress);
@@ -363,7 +415,12 @@ namespace Spacetide.Core
                 if (!UpdateCheck.WinHttp.WinHttpQueryHeaders(request, UpdateCheck.WinHttp.StatusCode | UpdateCheck.WinHttp.AsNumber, IntPtr.Zero, ref status, ref size, IntPtr.Zero))
                     return Outcome.Failed;
                 if (status == 403 || status == 404) return Outcome.Refused;
-                if (registration != null) return status == 204 ? Outcome.Done : Outcome.Failed;
+                if (registration != null)
+                {
+                    if (status != 204) return Outcome.Failed;
+                    if (Header(request, "X-SpaceTide-Licensed-To") is string to) owner = Uri.UnescapeDataString(to);
+                    return Outcome.Done;
+                }
                 if (status != 200) return Outcome.Failed;
                 uint whole = 0;
                 size = 4;
@@ -406,7 +463,7 @@ namespace Spacetide.Core
 
         static string Header(IntPtr request, string name)
         {
-            var text = new StringBuilder(256);
+            var text = new StringBuilder(1024);
             uint length = (uint)(text.Capacity * 2);
             return UpdateCheck.WinHttp.WinHttpQueryHeaderText(request, UpdateCheck.WinHttp.Custom, name, text, ref length, IntPtr.Zero)
                 ? text.ToString().Trim() : null;

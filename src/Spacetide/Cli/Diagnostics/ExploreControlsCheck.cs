@@ -819,6 +819,20 @@ namespace Spacetide.UI
                 Check(Rows().Count(r => r.IsDetail) == 5 && Row(primary)?.Icon == ItemSymbol.HardLink &&
                     Row(alias)?.Icon == ItemSymbol.SharedName && Row(drive).SizeText == Format.Bytes(100 * gb),
                     "Expand all keeps both names and their markers without adding the bytes twice.");
+                page.MetricShare.IsChecked = true;
+                await page.ChangeDepth(int.MaxValue);
+                Check(Row(media).SizeText == "42%" && page.ChartForTest.Amount(42 * gb) == "42%" && Detail("Free space")?.SizeText == "40%",
+                    "With the free space in the list, shares are of the whole drive, in the list and on the chart.");
+                var usual = Settings.Current.Chart;
+                page.ShowChart(ChartKind.Treemap);
+                page.ShowChart(ChartKind.Sunburst);
+                Pick(page.FiltersButton, "Show in the list", "Free space");
+                await page.ChangeDepth(int.MaxValue);
+                Check(!page.Treemap.HasData, "A map that is not on show is drawn anew after what the shares are of has changed.");
+                Pick(page.FiltersButton, "Show in the list", "Free space");
+                page.ShowChart(usual);
+                page.MetricDisk.IsChecked = true;
+                await page.ChangeDepth(int.MaxValue);
                 var hidden = new bool[scan.Count];
                 hidden[video] = true;
                 var rows = new TreeRowList();
@@ -1087,7 +1101,13 @@ namespace Spacetide.UI
             Check(Row(folder).SizeText == "2" && Row(file).SizeText == "1" && Row(root).SizeText == "3", "File counts include files throughout the subtree.");
             page.MetricPercent.IsChecked = true;
             Check(Row(root).SizeText == "100%" && Row(folder).SizeText == "25%" && Row(nested).SizeText == "100%", "Percentage is relative to each row's parent.");
+            page.MetricShare.IsChecked = true;
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var charted = page.ChartForTest.Amount;
+            Check(Row(root).SizeText == "100%" && Row(folder).SizeText == "25%" && Row(nested).SizeText == "25%" && $"{page.SizeColumn.Header}".StartsWith("% of location") &&
+                charted?.Invoke(2048) == "25%" && charted(8192) == "100%", "A share of the location is the same at every depth, in the list and on the chart.");
             page.MetricDisk.IsChecked = true;
+            Check(page.ChartForTest.Amount == null && Row(folder).SizeText == Format.Bytes(2048), "Sizes come back in the list and on the chart.");
             Pick(ViewMenu, "Units", "Size unit", "KB");
             Pick(ViewMenu, "Units", "Decimal places", "3");
             bool Listed(string label)

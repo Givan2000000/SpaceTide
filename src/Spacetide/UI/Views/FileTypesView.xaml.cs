@@ -459,7 +459,7 @@ namespace Spacetide.UI.Views
             }
             _chosen = sum;
             ShowRows();
-            if (List.SelectedItem != null) List.ScrollIntoView(List.SelectedItem);
+            V.ToTop(List, List.SelectedIndex, stay: true);
             LightMap();
         }
 

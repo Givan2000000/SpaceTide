@@ -18,7 +18,8 @@ namespace Spacetide.Cli
     /// With --before, an earlier build is started in turn with this one, on the same PC at the same time. With --ask,
     /// each start then asks Ask each time's question that many times, about a file of its own, on a desktop of the
     /// bench's own that is never shown: how long until the question is drawn, and the memory after each. With --warm,
-    /// the question is prepared first, as files copied prepare it: how long that takes, and the memory after it.
+    /// the question is prepared first, as files copied prepare it: how long that takes, and the memory after it.  With
+    /// --wake, it is started as a paste starts it.  A listener that opened a window beside its question fails either way.
     /// </summary>
     static class ListenerBench
     {
@@ -37,7 +38,7 @@ namespace Spacetide.Cli
             internal bool Wpf, Direct3D;
         }
 
-        internal static bool Run(StringBuilder sb, string exe, string before, int repeat, int settle, int ask, bool warm)
+        internal static bool Run(StringBuilder sb, string exe, string before, int repeat, int settle, int ask, bool warm, bool wake)
         {
             exe = Path.GetFullPath(exe ?? ThisCopy());
             var builds = new List<(string Name, string Path)>();
@@ -76,7 +77,7 @@ namespace Spacetide.Cli
                             try
                             {
                                 if (desktop != IntPtr.Zero && !SetThreadDesktop(desktop)) throw new System.ComponentModel.Win32Exception();
-                                sample = Start(build.Name, build.Path, settle, ask, warm, desktopName, out problem);
+                                sample = Start(build.Name, build.Path, settle, ask, warm, wake, desktopName, out problem);
                             }
                             catch (Exception ex) { problem = ex.GetBaseException().Message; }
                         });
@@ -130,7 +131,7 @@ namespace Spacetide.Cli
             return self.MainModule.FileName;
         }
 
-        static Sample Start(string name, string exe, int settle, int ask, bool warm, string desktop, out string problem)
+        static Sample Start(string name, string exe, int settle, int ask, bool warm, bool wake, string desktop, out string problem)
         {
             problem = null;
             string folder = Path.Combine(Path.GetTempPath(), "SpaceTide-listener-probe-" + Guid.NewGuid().ToString("N"));
@@ -142,7 +143,7 @@ namespace Spacetide.Cli
                 // The listener takes this process's environment, with the probe variable naming its folder.
                 Environment.SetEnvironmentVariable(ExplorerPaste.ProbeVariable, folder);
                 var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Desktop = desktop };
-                var line = new StringBuilder("\"" + exe + "\" " + ExplorerPaste.Switch);
+                var line = new StringBuilder("\"" + exe + "\" " + (wake ? ExplorerPaste.Wake : ExplorerPaste.Switch));
                 string title = ExplorerPaste.WindowTitle(exe, true);
                 var watch = Stopwatch.StartNew();
                 if (!CreateProcessW(exe, line, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref startup, out var started))

@@ -137,30 +137,42 @@ namespace Spacetide.Cli
                 string register = server.Address + "/api/install";
                 var release = new Version(1, 5, 0, 0);
                 server.Answer = () => new DownloadServer.Reply { Status = 204 };
-                check(UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Refused &&
-                      UpdateDownload.Register(register, other, release) == UpdateDownload.Outcome.Refused && server.Requests == 0,
+                check(UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Refused &&
+                      UpdateDownload.Register(register, other, release, out _) == UpdateDownload.Outcome.Refused && server.Requests == 0,
                     "no registration from a copy without a key or from a portable folder");
                 File.WriteAllText(keyFile, Key);
                 File.Delete(installFile);
-                check(UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Refused && server.Requests == 0,
+                check(UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Refused && server.Requests == 0,
                     "no registration without the installation number");
                 File.WriteAllText(installFile, number);
-                check(UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Done && server.Requests == 1 &&
+                check(UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Done && server.Requests == 1 &&
                       server.LastRequest.StartsWith("POST /api/install HTTP/1.1") && !server.LastRequest.Contains(Key) &&
                       !server.LastRequest.Contains(number) && server.LastBody == Key + "\n" + number + "\n1.5.0" && !File.Exists(into),
                     "setup sends only the key, number and version in the body, with no download");
-                int attempts = 0;
+                server.Answer = () => new DownloadServer.Reply { Status = 204, Headers = "X-SpaceTide-Licensed-To: j%C3%B6rg%2Bpc%40example.com\r\n" };
+                string data = Path.Combine(folder, "data");
+                var told = UpdateDownload.Register(register, app, release, out string owner);
+                UpdateDownload.KeepOwner(data, Key, owner);
+                bool shown = told == UpdateDownload.Outcome.Done && owner == "j\u00f6rg+pc@example.com" && UpdateDownload.Owner(data, app) == owner;
+                UpdateDownload.KeepOwner(data, Key, "two words@example.com");
+                UpdateDownload.KeepOwner(data, Key, "a@example.com\u202e");
+                shown &= UpdateDownload.Owner(data, app) == owner && UpdateDownload.Owner(data, folder) == null;
+                File.WriteAllText(keyFile, Key + "x");
+                shown &= UpdateDownload.Owner(data, app) == null;
+                File.WriteAllText(keyFile, Key);
+                check(shown, "the address the website answers with is kept for this key alone, and only an address");
+                int attempts = 0, asked = server.Requests;
                 server.Answer = () => new DownloadServer.Reply { Status = ++attempts == 1 ? 503 : 204 };
-                check(UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Done && attempts == 2 &&
+                check(UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Done && attempts == 2 &&
                       server.LastBody == Key + "\n" + number + "\n1.5.0", "one retry after a temporary failure keeps the same install number");
                 server.Answer = () => new DownloadServer.Reply { Status = 403 };
-                check(UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Refused && server.Requests == 4,
+                check(UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Refused && server.Requests == asked + 3,
                     "a refused license is never retried");
                 using (var elsewhere = new DownloadServer())
                 {
                     server.Answer = () => new DownloadServer.Reply { Status = 307, Headers = "Location: " + elsewhere.Address + "/api/install\r\n" };
                     check(UpdateDownload.Fetch(server.Address + "/api/update", Key, into, null, null, out _, out _, 3000) == UpdateDownload.Outcome.Failed &&
-                          UpdateDownload.Register(register, app, release) == UpdateDownload.Outcome.Failed &&
+                          UpdateDownload.Register(register, app, release, out _) == UpdateDownload.Outcome.Failed &&
                           elsewhere.Requests == 0 && !File.Exists(into), "a redirect can never forward either licensed request");
                 }
                 File.Delete(keyFile);

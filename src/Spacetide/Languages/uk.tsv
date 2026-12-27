@@ -1,6 +1,5 @@
 % of folder	% теки
 % of location	% адреси
-% of parent	% батьківської теки
 (1 deny rule)	(1 правило заборони)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? починає тип групи, якого шаблон не знає. Щоб вказати сам знак ? після дужки, напишіть (\?.
 (On the drive itself: {0}.)	(На самому диску: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Скільки файлів �
 How many tasks run at the same time	Скільки завдань виконується одночасно
 How much is kept…	Скільки зберігати…
 How much of its folder each item takes up, in the list only	Яку частку своєї папки займає кожен елемент, лише у списку
+How much of this location each item takes up, in the list and the charts	Яку частку цього розташування займає кожен елемент, у списку й на діаграмах
 How much of the history the chart shows	Яку частину історії показує діаграма
 How much room they take up on the drive	Скільки місця вони займають на диску
 How scanning works	Як працює сканування
@@ -1977,6 +1977,7 @@ Level {0}	Рівень {0}
 Level {0} (the top row)	Рівень {0} (верхній рядок)
 Level {0} and deeper	Рівень {0} і глибше
 Levels	Рівні
+Licensed to	Ліцензія для
 Life left	Залишок ресурсу
 Light	Світлий
 Light from straight above	Світло прямо згори
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Призупинено. 
 Paused. {0}	Призупинено. {0}
 Pausing file checks…	Призупинення перевірки файлів…
 Pausing…	Призупинення…
-Percentage	Відсоток
 Percentage of the drive's rated write life used. It can still work past 100%.	Відсоток використаного ресурсу запису диска. Він все ще може працювати після 100%.
 Performance	Продуктивність
 Permanent deletion cannot be undone.	Остаточне видалення неможливо скасувати.

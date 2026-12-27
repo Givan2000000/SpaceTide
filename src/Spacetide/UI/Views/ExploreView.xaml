@@ -152,7 +152,8 @@
                     <RadioButton x:Name="MetricSize" GroupName="metric" Checked="Metric_Checked" Content="{ui:Tr 'Size'}" ToolTip="{ui:Tr 'How big the files are'}" />
                     <RadioButton x:Name="MetricDisk" GroupName="metric" IsChecked="True" Checked="Metric_Checked" Content="{ui:Tr 'Size on disk'}" ToolTip="{ui:Tr 'How much room they take up on the drive'}" />
                     <RadioButton x:Name="MetricFiles" GroupName="metric" Checked="Metric_Checked" Content="{ui:Tr 'File count'}" ToolTip="{ui:Tr 'How many files each folder holds, in the list only'}" />
-                    <RadioButton x:Name="MetricPercent" GroupName="metric" Checked="Metric_Checked" Content="{ui:Tr 'Percentage'}" ToolTip="{ui:Tr 'How much of its folder each item takes up, in the list only'}" />
+                    <RadioButton x:Name="MetricShare" GroupName="metric" Checked="Metric_Checked" Content="{ui:Tr '% of location'}" ToolTip="{ui:Tr 'How much of this location each item takes up, in the list and the charts'}" />
+                    <RadioButton x:Name="MetricPercent" GroupName="metric" Checked="Metric_Checked" Content="{ui:Tr '% of folder'}" ToolTip="{ui:Tr 'How much of its folder each item takes up, in the list only'}" />
                 </c:Picker>
             </StackPanel>
             <c:PathTrail x:Name="WideLocation" Grid.Column="1" />

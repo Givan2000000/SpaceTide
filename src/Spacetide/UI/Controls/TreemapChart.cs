@@ -113,6 +113,9 @@ namespace Spacetide.UI.Controls
             get => _showNames;
             set { if (value != _showNames) { _showNames = value; Refresh(); } }
         }
+        public Func<long, string> Amount { get; set; }
+        // (free space and what the scan does not see are no part of the location's files)
+        string Said(Rc rc) => (rc.Node <= FreeSpace ? null : Amount?.Invoke(SizeOf(rc))) ?? Format.Bytes(SizeOf(rc));
         uint Background => Theme.GroundArgb;   // what the chart sits on, in the current theme
 
         // A folder has its name over it from this size on, and shows the names of the folders in it from OpenArea on.
@@ -737,7 +740,7 @@ namespace Spacetide.UI.Controls
                             continue;
                         }
                         if (_headings || rc.W < 92 || rc.H < 56) continue;
-                        var ft = Text(FolderTitle(rc) + "  " + Format.Bytes(SizeOf(rc)), 12, Theme.TipText);
+                        var ft = Text(FolderTitle(rc) + "  " + Said(rc), 12, Theme.TipText);
                         ft.MaxTextWidth = Math.Min(260, rc.W - 14);
                         ft.MaxLineCount = 1;
                         ft.Trimming = TextTrimming.CharacterEllipsis;
@@ -759,7 +762,7 @@ namespace Spacetide.UI.Controls
                         if (rc.W < 74 || rc.H < 24) continue;
                         var ink = Theme.LettersOn(rc.LabelBackground);
                         Write(dc, _tree.GetName(rc.Node), 12, ink, rc.X + 7, rc.Y + 4, rc.W - 13, bold: true);
-                        if (rc.H >= 42) Write(dc, Format.Bytes(_tree.MetricOf(rc.Node)), 12, ink, rc.X + 7, rc.Y + 20, rc.W - 13);
+                        if (rc.H >= 42) Write(dc, Said(rc), 12, ink, rc.X + 7, rc.Y + 20, rc.W - 13);
                         budget--;
                         continue;
                     }
@@ -776,7 +779,7 @@ namespace Spacetide.UI.Controls
                             nt.MaxTextWidth = rc.W - 10;
                             nt.MaxLineCount = 1;
                             nt.Trimming = TextTrimming.CharacterEllipsis;
-                            var bt = Text(Format.Bytes(rc.Bytes), 12, ink);
+                            var bt = Text(Said(rc), 12, ink);
                             double by = rc.Y + (rc.H - nt.Height - bt.Height) / 2;
                             dc.Write(nt, new Point(rc.X + (rc.W - nt.Width) / 2, by));
                             dc.Write(bt, new Point(rc.X + (rc.W - bt.Width) / 2, by + nt.Height));
@@ -801,7 +804,7 @@ namespace Spacetide.UI.Controls
                         ft.MaxTextWidth = rc.W - 10;
                         ft.MaxLineCount = 1;
                         ft.Trimming = TextTrimming.CharacterEllipsis;
-                        var st = Text(Format.Bytes(_tree.MetricOf(rc.Node)), 12, ink);
+                        var st = Text(Said(rc), 12, ink);
                         st.MaxTextWidth = rc.W - 10;
                         st.MaxLineCount = 1;
                         double ty = rc.Y + (rc.H - ft.Height - st.Height) / 2;
@@ -833,7 +836,7 @@ namespace Spacetide.UI.Controls
             // (what fits is found by the letters' widths: to lay a text out is by far the most of the work, and each is once, as it is drawn)
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var strong = LetterWidths.Of(Reading.Strong, font, dip);
-            string bytes = Format.Bytes(SizeOf(rc));
+            string bytes = Said(rc);
             double beside = room - LetterWidths.Of(Reading.Plain, font, dip)[bytes] - font * 0.6;
             string title = Fitting(Chain(rc), beside, words => strong[words]);
             // (a name of its own is cut last: a smaller one is tried before)

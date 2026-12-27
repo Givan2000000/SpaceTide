@@ -1,6 +1,5 @@
 % of folder	% از پوشه
 % of location	% از مکان
-% of parent	% از والد
 (1 deny rule)	(1 قانون منع)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? نوعی گروه را شروع می‌کند که الگو آن را نمی‌شناسد. برای خود ? پس از یک پرانتز، (\? بنویسید.
 (On the drive itself: {0}.)	(روی خود درایو: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	هر پوشه چند فایل
 How many tasks run at the same time	چند کار هم‌زمان اجرا می‌شود
 How much is kept…	چه مقدار نگه داشته شود…
 How much of its folder each item takes up, in the list only	هر مورد چه سهمی از پوشه‌اش دارد، فقط در فهرست
+How much of this location each item takes up, in the list and the charts	هر مورد چه مقدار از این مکان را می‌گیرد، در فهرست و نمودارها
 How much of the history the chart shows	چه مقدار از تاریخچه در نمودار باشد
 How much room they take up on the drive	چقدر از فضای درایو را می‌گیرند
 How scanning works	پویش چگونه کار می‌کند
@@ -1977,6 +1977,7 @@ Level {0}	سطح {0}
 Level {0} (the top row)	سطح {0} (ردیف بالا)
 Level {0} and deeper	سطح {0} و پایین‌تر
 Levels	سطح‌ها
+Licensed to	دارندهٔ مجوز
 Life left	عمر باقی‌مانده
 Light	روشن
 Light from straight above	نور مستقیم از بالا
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	مکث شد. تا وقت
 Paused. {0}	مکث شد. {0}
 Pausing file checks…	در حال مکث بررسی فایل‌ها…
 Pausing…	در حال مکث…
-Percentage	درصد
 Percentage of the drive's rated write life used. It can still work past 100%.	درصد مصرف‌شده از عمر نوشتن اسمی درایو. پس از 100% هم ممکن است کار کند.
 Performance	کارایی
 Permanent deletion cannot be undone.	حذف دائمی قابل بازگشت نیست.

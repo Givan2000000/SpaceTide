@@ -145,20 +145,26 @@ namespace Spacetide.UI
                 {
                     CloseStart();
                     SortFolder(GetView<ExploreView>("explore").FolderPath);
-                });
+                }, Leave);
                 _start.LostKeyboardFocus += Start_LostFocus;
                 _start.PreviewKeyDown += (s, e) =>
                 {
                     if (e.Key != Key.Escape) return;
-                    CloseStart();
-                    SearchField.Focus();
+                    Leave();
                     e.Handled = true;
                 };
+                _start.Loaded += (s, e) => PlaceStart();   // (its words have their full width only now)
                 PageRoom.Children.Add(_start);
                 RecentSearches.Changed += _start.ShowRecent;
             }
             _start.Visibility = Visibility.Visible;
             PlaceStart();
+
+            void Leave()
+            {
+                SearchField.Focus();   // (first: coming to the box is what opens it)
+                CloseStart();
+            }
         }
 
         /// <summary>The panel follows the box.</summary>

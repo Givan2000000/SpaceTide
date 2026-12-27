@@ -1,6 +1,5 @@
 % of folder	% složky
 % of location	% umístění
-% of parent	% nadřazené
 (1 deny rule)	(1 pravidlo odepření)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? zahajuje druh skupiny, který vzor nezná. Pro samotný znak ? za závorkou napište (\?.
 (On the drive itself: {0}.)	(Na samotném disku: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Kolik souborů obsahuje každ
 How many tasks run at the same time	Kolik úloh běží současně
 How much is kept…	Kolik se uchovává…
 How much of its folder each item takes up, in the list only	Jakou část své složky každá položka zabírá, jen v seznamu
+How much of this location each item takes up, in the list and the charts	Jakou část tohoto umístění každá položka zabírá, v seznamu i v grafech
 How much of the history the chart shows	Kolik historie graf ukazuje
 How much room they take up on the drive	Kolik místa zabírají na disku
 How scanning works	Jak skenování funguje
@@ -1977,6 +1977,7 @@ Level {0}	Úroveň {0}
 Level {0} (the top row)	Úroveň {0} (horní řádek)
 Level {0} and deeper	Úroveň {0} a hlubší
 Levels	Úrovně
+Licensed to	Licence pro
 Life left	Zbývající životnost
 Light	Světlý
 Light from straight above	Světlo přímo shora
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Pozastaveno. Nic další
 Paused. {0}	Pozastaveno. {0}
 Pausing file checks…	Pozastavování kontroly souborů…
 Pausing…	Pozastavování…
-Percentage	Procento
 Percentage of the drive's rated write life used. It can still work past 100%.	Procento využité jmenovité životnosti zápisu disku. Disk může fungovat i po překročení 100 %.
 Performance	Výkon
 Permanent deletion cannot be undone.	Trvalé odstranění nelze vrátit zpět.

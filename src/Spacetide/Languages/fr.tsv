@@ -1,6 +1,5 @@
 % of folder	% du dossier
 % of location	% de l’emplacement
-% of parent	% du parent
 (1 deny rule)	(1 règle de refus)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? commence un type de groupe que le motif ne connaît pas. Pour un ? après une parenthèse, écrivez (\?.
 (On the drive itself: {0}.)	(Sur le lecteur lui-même : {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Le nombre de fichiers de chaq
 How many tasks run at the same time	Combien de tâches s’exécutent en même temps
 How much is kept…	Durée de conservation…
 How much of its folder each item takes up, in the list only	La part de son dossier que prend chaque élément, dans la liste seulement
+How much of this location each item takes up, in the list and the charts	Quelle part de cet emplacement chaque élément occupe, dans la liste et les graphiques
 How much of the history the chart shows	Part de l’historique montrée par le graphique
 How much room they take up on the drive	La place qu’ils prennent sur le lecteur
 How scanning works	Fonctionnement de l’analyse
@@ -1977,6 +1977,7 @@ Level {0}	Niveau {0}
 Level {0} (the top row)	Niveau {0} (rangée du haut)
 Level {0} and deeper	Niveau {0} et plus profond
 Levels	Niveaux
+Licensed to	Licence accordée à
 Life left	Durée de vie restante
 Light	Clair
 Light from straight above	Lumière venant d’en haut, à la verticale
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	En pause. Plus rien n’
 Paused. {0}	En pause. {0}
 Pausing file checks…	Mise en pause de la vérification des fichiers…
 Pausing…	Mise en pause…
-Percentage	Pourcentage
 Percentage of the drive's rated write life used. It can still work past 100%.	Pourcentage de la durée d’écriture nominale du lecteur utilisé. Il peut encore fonctionner au-delà de 100%.
 Performance	Performances
 Permanent deletion cannot be undone.	La suppression définitive est irréversible.

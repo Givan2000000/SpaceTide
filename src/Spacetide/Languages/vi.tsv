@@ -1,6 +1,5 @@
 % of folder	% của thư mục
 % of location	% của vị trí
-% of parent	% của thư mục mẹ
 (1 deny rule)	(1 quy tắc từ chối)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? mở đầu một loại nhóm mà mẫu không biết. Để dùng chính dấu ? sau dấu ngoặc, hãy viết (\?.
 (On the drive itself: {0}.)	(Trên chính ổ đĩa: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Mỗi thư mục có bao nhi�
 How many tasks run at the same time	Bao nhiêu tác vụ chạy cùng một lúc
 How much is kept…	Giữ bao nhiêu…
 How much of its folder each item takes up, in the list only	Mỗi mục chiếm bao nhiêu phần thư mục của nó, chỉ trong danh sách
+How much of this location each item takes up, in the list and the charts	Mỗi mục chiếm bao nhiêu trong vị trí này, trong danh sách và biểu đồ
 How much of the history the chart shows	Biểu đồ hiện bao nhiêu lịch sử
 How much room they take up on the drive	Chúng chiếm bao nhiêu chỗ trên ổ đĩa
 How scanning works	Cách quét hoạt động
@@ -1977,6 +1977,7 @@ Level {0}	Cấp {0}
 Level {0} (the top row)	Cấp {0} (hàng trên cùng)
 Level {0} and deeper	Cấp {0} trở xuống
 Levels	Cấp
+Licensed to	Cấp phép cho
 Life left	Tuổi thọ còn lại
 Light	Sáng
 Light from straight above	Ánh sáng từ ngay phía trên
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Đã tạm dừng. Khôn
 Paused. {0}	Đã tạm dừng. {0}
 Pausing file checks…	Đang tạm dừng kiểm tra tập tin…
 Pausing…	Đang tạm dừng…
-Percentage	Phần trăm
 Percentage of the drive's rated write life used. It can still work past 100%.	Tỷ lệ phần trăm tuổi thọ ghi được sử dụng của ổ đĩa. Nó vẫn có thể hoạt động sau 100%.
 Performance	Hiệu suất
 Permanent deletion cannot be undone.	Không thể hoàn tác việc xóa vĩnh viễn.

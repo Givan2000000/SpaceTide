@@ -61,6 +61,7 @@ namespace Spacetide.UI.Controls
         public int MaxDepth { get; set; } = 5;
         public ColorMode Mode { get; set; } = ColorMode.Folder;
         public bool ShowNames { get; set; } = true;
+        public Func<long, string> Amount { get; set; }
         Color Surface => Theme.SurfaceColor;   // the card the chart sits on, in the current theme
 
         public event Action<int> NodeClicked;          // folder or file node; -2 = centre (go up)
@@ -443,7 +444,7 @@ namespace Spacetide.UI.Controls
                         double h = twoLines ? lineHeight : lineHeight / 2;
                         double max = 2 * Math.Sqrt(Math.Max(0, safe * safe - h * h / (_tilt * _tilt)));
                         if (max < 26) continue;
-                        var percent = Reading.Drawn(Format.Percent(sweep / (2 * Math.PI)), face, 12, Theme.LettersOn(s.Color), ppd);
+                        var percent = Reading.Drawn(Amount?.Invoke(s.Bytes) ?? Format.Percent(sweep / (2 * Math.PI)), face, 12, Theme.LettersOn(s.Color), ppd);
                         if (!twoLines && ft.Width > max) ft = percent;
                         if (ft.Width > max && max < 52) continue;
                         ft.MaxTextWidth = max;
@@ -582,7 +583,7 @@ namespace Spacetide.UI.Controls
             nameFt.TextAlignment = TextAlignment.Center;
             // the size is shown whole: on a small disc its font shrinks instead of the figure being cut ("446...")
             var bold = Reading.Strong;
-            string sizeText = Format.Bytes(infoBytes);
+            string sizeText = Amount?.Invoke(infoBytes) ?? Format.Bytes(infoBytes);
             double sizeFont = Math.Max(13, Math.Min(26, _r0 * _tilt * 0.26));
             double sizeWidth = Reading.Drawn(sizeText, bold, sizeFont, Theme.Text, ppd).Width;
             if (sizeWidth > maxW - 2) sizeFont = Math.Max(9, sizeFont * (maxW - 2) / sizeWidth);

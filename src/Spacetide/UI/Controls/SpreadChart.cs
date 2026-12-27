@@ -436,7 +436,7 @@ namespace Spacetide.UI.Controls
                 // the amount above the column, where it is told in full; the name under it, cut if it must be
                 if (d.Bytes > 0)
                 {
-                    var amount = Text(Format.Bytes(d.Bytes), 11, InkSoft);
+                    var amount = Text(Said(d.Bytes), 11, InkSoft);
                     if (amount.Width <= d.W - 2) dc.Write(amount, new Point(mid - amount.Width / 2, _plotBottom - plotH * d.Bytes / tallest - amount.Height - 2));
                 }
                 var ft = Line(brief && col.Short != null ? col.Short : col.Label, 12, d.Bytes > 0 ? Ink : Theme.Muted, d.W - 2);

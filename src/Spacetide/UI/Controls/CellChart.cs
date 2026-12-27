@@ -18,6 +18,8 @@ namespace Spacetide.UI.Controls
         /// <summary>Names drawn on the chart; off, it shows colours and sizes only (the label at the cursor still
         /// names what is under it).  The bars chart, a ranked list, always shows them.</summary>
         bool ShowNames { get; set; }
+        /// <summary>How the sizes written on the chart are said, when not in bytes.  The label at the mouse has them in bytes always.</summary>
+        Func<long, string> Amount { get; set; }
         void SetData(FileTree tree, int root);
         void Refresh();
         void SetHighlight(int node);
@@ -95,6 +97,8 @@ namespace Spacetide.UI.Controls
         internal int Detail = 1;
         public ColorMode Mode { get; set; } = ColorMode.Folder;
         public bool ShowNames { get; set; } = true;
+        public Func<long, string> Amount { get; set; }
+        protected string Said(long bytes) => Amount?.Invoke(bytes) ?? Format.Bytes(bytes);
 
         public event Action<int> NodeClicked;
         public event Action<int, Point> NodeContextMenu;
@@ -434,7 +438,7 @@ namespace Spacetide.UI.Controls
         {
             bool canGoUp = AppState.I.CanGoUpFrom(Tree, Root);
             DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
-            var size = Text(Format.Bytes(Tree.MetricOf(Root)), 13, InkSoft);
+            var size = Text(Said(Tree.MetricOf(Root)), 13, InkSoft);
             var title = Line(NameOf(Root), 13, Ink, Math.Max(30, width - 22 - size.Width - 12), semibold: true);
             dc.Write(title, new Point(22, 3));
             dc.Write(size, new Point(22 + title.Width + 9, 3));

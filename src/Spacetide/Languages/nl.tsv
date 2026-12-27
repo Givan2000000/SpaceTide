@@ -1,6 +1,5 @@
 % of folder	% van map
 % of location	% van de locatie
-% of parent	% van bovenliggende map
 (1 deny rule)	(1 weigerregel)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? begint een soort groep die het patroon niet kent. Voor een ? na een haakje zelf schrijft u (\?.
 (On the drive itself: {0}.)	(Op de schijf zelf: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Hoeveel bestanden elke map be
 How many tasks run at the same time	Hoeveel taken tegelijk lopen
 How much is kept…	Hoeveel wordt bewaard…
 How much of its folder each item takes up, in the list only	Welk deel van zijn map elk item inneemt, alleen in de lijst
+How much of this location each item takes up, in the list and the charts	Hoeveel van deze locatie elk item inneemt, in de lijst en de grafieken
 How much of the history the chart shows	Hoeveel geschiedenis de grafiek toont
 How much room they take up on the drive	Hoeveel ruimte ze op de schijf innemen
 How scanning works	Hoe scannen werkt
@@ -1977,6 +1977,7 @@ Level {0}	Niveau {0}
 Level {0} (the top row)	Niveau {0} (de bovenste rij)
 Level {0} and deeper	Niveau {0} en dieper
 Levels	Niveaus
+Licensed to	Licentie voor
 Life left	Resterende levensduur
 Light	Licht
 Light from straight above	Licht recht van boven
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Gepauzeerd. Er wordt nie
 Paused. {0}	Gepauzeerd. {0}
 Pausing file checks…	Bestandscontroles pauzeren…
 Pausing…	Pauzeren…
-Percentage	Percentage
 Percentage of the drive's rated write life used. It can still work past 100%.	Percentage van de geschatte schrijfduur van de schijf gebruikt. Het kan nog steeds werken na 100%.
 Performance	Prestaties
 Permanent deletion cannot be undone.	Definitieve verwijdering kan niet ongedaan worden gemaakt.

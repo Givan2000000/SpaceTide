@@ -1,6 +1,5 @@
 % of folder	占文件夹百分比
 % of location	占位置百分比
-% of parent	占父文件夹百分比
 (1 deny rule)	(1 条拒绝规则)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? 开始了一种模式无法识别的组。若要在括号后使用 ? 字符本身，请写成 (\?。
 (On the drive itself: {0}.)	(在驱动器上：{0}。)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	每个文件夹包含多少�
 How many tasks run at the same time	同一时间运行多少个任务
 How much is kept…	保留多少…
 How much of its folder each item takes up, in the list only	每一项占其文件夹的比例，仅用于列表
+How much of this location each item takes up, in the list and the charts	每个项目占此位置的多少，显示在列表和图表中
 How much of the history the chart shows	图表显示多长的历史
 How much room they take up on the drive	它们在驱动器上占用多少空间
 How scanning works	扫描如何工作
@@ -1977,6 +1977,7 @@ Level {0}	第 {0} 层
 Level {0} (the top row)	第 {0} 层 (顶行)
 Level {0} and deeper	第 {0} 层及更深
 Levels	级别
+Licensed to	授权给
 Life left	剩余寿命
 Light	浅色
 Light from straight above	光线从正上方照射
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	已暂停。在您继续
 Paused. {0}	已暂停。{0}
 Pausing file checks…	正在暂停文件检查…
 Pausing…	正在暂停…
-Percentage	百分比
 Percentage of the drive's rated write life used. It can still work past 100%.	已使用的驱动器额定写入寿命百分比。超过 100% 后仍可能继续工作。
 Performance	性能
 Permanent deletion cannot be undone.	永久删除后无法撤销。

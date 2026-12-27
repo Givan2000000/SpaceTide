@@ -181,7 +181,7 @@ namespace Spacetide.UI.Controls
                 uint color = Visuals.NodeColor(Tree, ch, Mode, k, 0, _now, Palette);
                 if (Theme.IsLight) color = Visuals.Shade(color, -0.3);   // a pale hue would be lost on the white card
                 var name = Line(NameOf(ch), font, BrushFor(color), area.Width * 0.9, semibold: true);
-                var bytes = ShowNames && font >= 14 ? Text(Format.Bytes(m), Math.Max(10, Math.Min(15, font * 0.42)), InkSoft) : null;
+                var bytes = ShowNames && font >= 14 ? Text(Said(m), Math.Max(10, Math.Min(15, font * 0.42)), InkSoft) : null;
                 double bw = Math.Max(name.Width, bytes?.Width ?? 0) + 12, bh = name.Height + (bytes != null ? bytes.Height - 2 : 0) + 4;
                 if (all && name.Width > area.Width * 0.85) return;
                 if (bw >= _fullWidth && bh >= _fullHeight) continue;

@@ -1,6 +1,5 @@
 % of folder	Dizinin %'si
 % of location	Konumun %'si
-% of parent	Üst dizinin %'si
 (1 deny rule)	(1 reddetme kuralı)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? desenin tanımadığı bir grup türünü başlatıyor. Parantezden sonra ? karakterinin kendisi için (\? yazın.
 (On the drive itself: {0}.)	(Sürücünün kendisinde: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Her klasörde kaç dosya oldu
 How many tasks run at the same time	Aynı anda kaç görev çalışır
 How much is kept…	Ne kadarı saklanıyor…
 How much of its folder each item takes up, in the list only	Her öğenin klasörünün ne kadarını kapladığı, yalnızca listede
+How much of this location each item takes up, in the list and the charts	Her öğenin bu konumun ne kadarını kapladığı, listede ve grafiklerde
 How much of the history the chart shows	Grafik geçmişin ne kadarını göstersin
 How much room they take up on the drive	Sürücüde ne kadar yer kapladıkları
 How scanning works	Taramanın Nasıl Çalıştığı
@@ -1977,6 +1977,7 @@ Level {0}	Düzey {0}
 Level {0} (the top row)	Düzey {0} (en üst satır)
 Level {0} and deeper	Düzey {0} ve daha derin
 Levels	Seviyeler
+Licensed to	Lisans sahibi
 Life left	Kalan ömür
 Light	Açık
 Light from straight above	Işık tam yukarıdan
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Duraklatıldı. Taramay�
 Paused. {0}	Duraklatıldı. {0}
 Pausing file checks…	Dosya denetimleri duraklatılıyor…
 Pausing…	Duraklatılıyor…
-Percentage	Yüzde
 Percentage of the drive's rated write life used. It can still work past 100%.	Sürücünün belirtilen yazma ömrünün kullanılan yüzdesi. %100'ü geçtikten sonra da çalışabilir.
 Performance	Performans
 Permanent deletion cannot be undone.	Kalıcı silme işlemi geri alınamaz.

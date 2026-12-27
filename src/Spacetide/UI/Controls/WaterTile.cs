@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -8,8 +9,8 @@ namespace Spacetide.UI.Controls
 {
     /// <summary>
     /// A drive in the tile view: its name, a tank filled as far as the drive is used with the figures beside it, and what can
-    /// be done with it.  The tank grows with the room there is; the share stands in the water or, above it, in the air: the level
-    /// never runs through it.  A place that is not a drive has its sign where the tank would be.
+    /// be done with it.  The tank grows with the room there is, and the share stands in its middle.  A place that is not a drive has
+    /// its sign where the tank would be.
     /// </summary>
     public sealed class WaterTile : Panel
     {
@@ -71,9 +72,12 @@ namespace Spacetide.UI.Controls
     }
 
     /// <summary>The same water level, lettering and hover motion on drive tiles and beside the list.</summary>
-    internal sealed class WaterGauge : Decorator
+    internal sealed class WaterGauge : Panel
     {
         readonly FrameworkElement _share;
+        // Where the water runs through the share, its letters are in the ink of the air above the wave and in that of the water below it.
+        readonly Sunk _sunk;
+        readonly Border _above, _below;
         readonly double _used, _phase;
         readonly TranslateTransform _drift = new TranslateTransform();
         readonly Brush _water, _wave;
@@ -81,7 +85,7 @@ namespace Spacetide.UI.Controls
 
         internal WaterGauge(char letter, double used, FrameworkElement share)
         {
-            Child = _share = share;
+            _share = share;
             // Space successive letters around the wave by the golden angle, independent of card order.
             _phase = letter * 0.382 % 1;
             _used = Math.Min(1, used);
@@ -89,23 +93,58 @@ namespace Spacetide.UI.Controls
             {
                 Brush ink;
                 (_water, _wave, _crest, ink) = Theme.DriveWater(_used);
-                if (_used >= 0.5) share.SetValue(TextBlock.ForegroundProperty, ink);
+                if (_used >= 0.65) share.SetValue(TextBlock.ForegroundProperty, ink);
+                else if (_used > 0.35 && share is TextBlock text)
+                {
+                    _sunk = new Sunk
+                    {
+                        Text = text.Text, FontWeight = text.FontWeight, Foreground = ink,
+                        HorizontalAlignment = text.HorizontalAlignment, VerticalAlignment = text.VerticalAlignment
+                    };
+                    Children.Add(_above = new Border { Child = share });
+                    Children.Add(_below = new Border { Child = _sunk, IsHitTestVisible = false });
+                    return;
+                }
             }
+            Children.Add(share);
+        }
+
+        // (the share is read out once)
+        sealed class Sunk : TextBlock
+        {
+            protected override AutomationPeer OnCreateAutomationPeer() => null;
         }
 
         protected override Size MeasureOverride(Size room)
         {
             double side = Math.Min(room.Width, room.Height);
             if (_used < 0) _share.Width = _share.Height = Math.Round(side * 0.4);
-            else _share.SetValue(TextBlock.FontSizeProperty, Math.Round(side * 0.14 + 5.5));
-            _share.Measure(new Size(side, side));
+            else
+            {
+                double size = Math.Round(side * 0.14 + 5.5);
+                // The middle of the figures, not that of their line, is the middle of the tank.
+                var font = TextBlock.GetFontFamily(_share);
+                double low = size * (font.Baseline - font.LineSpacing / 2 -
+                    new Typeface(font, FontStyles.Normal, TextBlock.GetFontWeight(_share), FontStretches.Normal).CapsHeight / 2);
+                foreach (var text in new[] { _share, _sunk })
+                {
+                    text?.SetValue(TextBlock.FontSizeProperty, size);
+                    text?.SetValue(MarginProperty, new Thickness(0, 0, 0, Math.Max(0, Math.Round(2 * low))));
+                }
+            }
+            foreach (UIElement part in Children) part.Measure(new Size(side, side));
             return new Size(side, side);
         }
 
         protected override Size ArrangeOverride(Size size)
         {
-            double level = size.Height * (1 - Math.Max(0, _used));
-            _share.Arrange(_used < 0.5 ? new Rect(0, 0, size.Width, level) : new Rect(0, level, size.Width, size.Height - level));
+            foreach (UIElement part in Children) part.Arrange(new Rect(size));
+            if (_sunk != null)
+            {
+                _above.Clip = Wave(size, Swell(size), 0);
+                _below.Clip = Wave(size, Swell(size), size.Height);
+                _above.Clip.Transform = _below.Clip.Transform = _drift;   // (they sway with the water)
+            }
             return size;
         }
 
@@ -131,23 +170,27 @@ namespace Spacetide.UI.Controls
             if (_used > 0)
             {
                 dc.PushClip(new RectangleGeometry(tank, corner, corner));
-                double level = ActualHeight * (1 - _used), swell = Math.Min(ActualWidth * 0.03, Math.Min(level, ActualHeight - level));
+                double swell = Swell(RenderSize);
                 dc.PushTransform(_drift);
-                dc.DrawGeometry(_wave, null, Wave(level, -swell));
-                dc.DrawGeometry(_water, _crest, Wave(level, swell));
+                dc.DrawGeometry(_wave, null, Wave(RenderSize, -swell, ActualHeight));
+                dc.DrawGeometry(_water, _crest, Wave(RenderSize, swell, ActualHeight));
                 dc.Pop();
                 dc.Pop();
             }
             dc.DrawRoundedRectangle(null, new Pen(Theme.Live("BorderBrush"), 1), tank, corner, corner);
         }
 
-        /// <summary>Draw two periods so the tank always shows one full wave, even as it slides.</summary>
-        Geometry Wave(double level, double swell)
+        double Swell(Size tank) => Math.Min(tank.Width * 0.03, tank.Height * Math.Min(_used, 1 - _used));
+
+        /// <summary>What lies between the wave and the bottom of the tank, or its top. Draw two periods so the tank always shows
+        /// one full wave, even as it slides.</summary>
+        Geometry Wave(Size tank, double swell, double end)
         {
+            double level = tank.Height * (1 - _used);
             var wave = new StreamGeometry();
             using (var line = wave.Open())
             {
-                double start = -_phase * ActualWidth, half = ActualWidth / 2;
+                double start = -_phase * tank.Width, half = tank.Width / 2;
                 line.BeginFigure(new Point(start, level), true, false);
                 for (int i = 0; i < 4; i++)
                 {
@@ -155,8 +198,8 @@ namespace Spacetide.UI.Controls
                     line.BezierTo(new Point(x + half * 0.36, level - 2 * swell), new Point(x + half * 0.64, level - 2 * swell), new Point(x + half, level), true, true);
                     swell = -swell;
                 }
-                line.LineTo(new Point(start + 2 * ActualWidth, ActualHeight), false, false);
-                line.LineTo(new Point(start, ActualHeight), false, false);
+                line.LineTo(new Point(start + 2 * tank.Width, end), false, false);
+                line.LineTo(new Point(start, end), false, false);
             }
             return wave;
         }

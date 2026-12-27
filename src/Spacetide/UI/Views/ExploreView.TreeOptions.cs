@@ -26,7 +26,7 @@ namespace Spacetide.UI.Views
         void SyncMeasure()
         {
             var mode = Settings.Current.ExploreMeasure;
-            (mode == TreeMeasure.Files ? MetricFiles : mode == TreeMeasure.Percentage ? MetricPercent :
+            (mode == TreeMeasure.Files ? MetricFiles : mode == TreeMeasure.Percentage ? MetricPercent : mode == TreeMeasure.Share ? MetricShare :
                 S.Tree?.Metric == SizeMetric.Logical ? MetricSize : MetricDisk).IsChecked = true;
             _rows.Order = SortOrder(_sort?.Key ?? "size", _sort?.Descending ?? true);
         }
@@ -81,6 +81,7 @@ namespace Spacetide.UI.Views
             {
                 if (!await _rows.SetDepth(levels, n => DepthButton.ToolTip = string.Format(Words.Get("{0} entries listed. Click to cancel."), n.ToString("N0")),
                     () => TreeList.SelectedItem = null, restoreLive)) return;
+                if (Amount != null) RedrawCharts();   // (the list knows only now what the shares are of)
                 SelectVisibleAncestor(clearHiddenSelection: levels.HasValue && !restoreLive && _kind == ChartKind.Treemap);
                 _columns.ContentChanged();
                 if (levels.HasValue && !restoreLive && TreeList.Items.Count > 0) TreeList.ScrollIntoView(TreeList.SelectedItem ?? TreeList.Items[0]);
@@ -151,6 +152,7 @@ namespace Spacetide.UI.Views
             s.TreeHardLinks = links ?? s.TreeHardLinks;
             s.Save();
             RebuildTree();
+            if (Amount != null) RedrawCharts();   // (of the whole drive now, or of its files alone)
         }
     }
 }

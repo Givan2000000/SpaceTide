@@ -28,7 +28,7 @@ Open PowerShell in the folder that contains `Spacetide.sln`. Choose the command 
 
 You can combine `-Tests -Package`. Packaging replaces older SpaceTide packages in `dist\`, including the extracted portable folder. Run packaged builds in a fresh checkout if that folder contains scans or settings you want to keep.
 
-For a local unsigned preview, run `.\scripts\check-release.ps1 -Directory .\dist -Version 1.5.0 -AllowUnsignedPreview`.
+For a local unsigned preview, run `.\scripts\check-release.ps1 -Directory .\dist -Version 1.5.1 -AllowUnsignedPreview`.
 A public release requires signed, timestamped executables, DLLs and installer. Run the checker without the preview switch for that release.
 
 For the [signed x64 package](docs/RELEASING.md#code-signing-policy), sign and timestamp

@@ -236,7 +236,7 @@ namespace Spacetide.UI.Views
                 int copy = _groups[_order[set]].Files.FindIndex(f => f.Node == node);
                 if (copy < 0) continue;
                 Results.PickOne(_starts[set] + 1 + copy);
-                Results.ScrollIntoView(Results.SelectedItem);
+                V.ToTop(Results, Results.SelectedIndex, stay: true);
                 return;
             }
         }

@@ -1,6 +1,5 @@
 % of folder	% daripada folder
 % of location	% daripada lokasi
-% of parent	% daripada induk
 (1 deny rule)	(1 peraturan nafi)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? memulakan jenis kumpulan yang tidak dikenali oleh corak ini. Untuk tanda ? selepas kurungan itu sendiri, tulis (\?.
 (On the drive itself: {0}.)	(Pada pemacu itu sendiri: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Berapa banyak fail dalam seti
 How many tasks run at the same time	Berapa banyak tugas berjalan pada masa yang sama
 How much is kept…	Berapa banyak disimpan…
 How much of its folder each item takes up, in the list only	Berapa bahagian foldernya yang diambil setiap item, dalam senarai sahaja
+How much of this location each item takes up, in the list and the charts	Berapa banyak lokasi ini digunakan oleh setiap item, dalam senarai dan carta
 How much of the history the chart shows	Berapa banyak sejarah ditunjukkan carta
 How much room they take up on the drive	Berapa banyak ruang yang diambil pada pemacu
 How scanning works	Bagaimana imbasan berfungsi
@@ -1977,6 +1977,7 @@ Level {0}	Aras {0}
 Level {0} (the top row)	Aras {0} (baris teratas)
 Level {0} and deeper	Aras {0} dan lebih dalam
 Levels	Aras
+Licensed to	Dilesenkan kepada
 Life left	Baki hayat
 Light	Cerah
 Light from straight above	Cahaya tegak dari atas
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Dijeda. Tiada apa lagi d
 Paused. {0}	Dijeda. {0}
 Pausing file checks…	Menjeda semakan fail…
 Pausing…	Menjeda…
-Percentage	Peratus
 Percentage of the drive's rated write life used. It can still work past 100%.	Peratusan hayat tulis terkadar pemacu yang telah digunakan. Ia masih boleh berfungsi melebihi 100%.
 Performance	Prestasi
 Permanent deletion cannot be undone.	Pemadaman kekal tidak boleh dibuat asal.

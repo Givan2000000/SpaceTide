@@ -10,7 +10,7 @@ namespace Spacetide
         [STAThread]
         static void Main(string[] args)
         {
-            if (UI.ExplorerPaste.Listens(args)) Environment.ExitCode = UI.ExplorerPaste.Listen();
+            if (UI.ExplorerPaste.Listens(args)) Environment.ExitCode = UI.ExplorerPaste.Listen(fromShell: args[0] == UI.ExplorerPaste.Wake);
             else Desktop();
         }
 

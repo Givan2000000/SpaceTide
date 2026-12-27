@@ -2,8 +2,6 @@
 ; A new text is added in all of them.  %1 is filled in; & marks the letter that chooses it.
 
 [CustomMessages]
-en.CountGroup=License
-en.CountInstall=Send my license key, version and a random ID to count this installation
 en.PasteTitle=Faster copy and paste in File Explorer
 en.PasteAsk=Would you like SpaceTide to copy and move the files you paste?
 en.PasteSmall=10,000 small files: 12 times faster
@@ -25,8 +23,6 @@ en.ThereRemove=&Uninstall
 en.NoUninstaller=Setup could not start the uninstaller.
 en.PastePoint=.
 
-de.CountGroup=Lizenz
-de.CountInstall=Lizenzschlüssel, Version und Zufalls-ID senden, um diese Installation zu zählen
 de.PasteTitle=Schneller kopieren und einfügen im Datei-Explorer
 de.PasteAsk=Soll SpaceTide die Dateien kopieren und verschieben, die Sie einfügen?
 de.PasteSmall=10.000 kleine Dateien: 12-mal so schnell
@@ -48,8 +44,6 @@ de.ThereRemove=&Deinstallieren
 de.NoUninstaller=Das Deinstallationsprogramm konnte nicht gestartet werden.
 de.PastePoint=,
 
-es.CountGroup=Licencia
-es.CountInstall=Enviar mi clave de licencia, la versión y un ID aleatorio para contar esta instalación
 es.PasteTitle=Copiar y pegar más rápido en el Explorador de archivos
 es.PasteAsk=¿Desea que SpaceTide copie y mueva los archivos que pega?
 es.PasteSmall=10.000 archivos pequeños: 12 veces más rápido
@@ -71,8 +65,6 @@ es.ThereRemove=&Desinstalar
 es.NoUninstaller=No se pudo iniciar el desinstalador.
 es.PastePoint=,
 
-fr.CountGroup=Licence
-fr.CountInstall=Envoyer ma clé de licence, la version et un identifiant aléatoire pour compter cette installation
 fr.PasteTitle=Copier-coller plus rapide dans l’Explorateur de fichiers
 fr.PasteAsk=Voulez-vous que SpaceTide copie et déplace les fichiers que vous collez ?
 fr.PasteSmall=10 000 petits fichiers : 12 fois plus rapide
@@ -94,8 +86,6 @@ fr.ThereRemove=&Désinstaller
 fr.NoUninstaller=Impossible de démarrer le programme de désinstallation.
 fr.PastePoint=,
 
-it.CountGroup=Licenza
-it.CountInstall=Invia la chiave di licenza, la versione e un ID casuale per contare questa installazione
 it.PasteTitle=Copia e incolla più veloce in Esplora file
 it.PasteAsk=Vuoi che SpaceTide copi e sposti i file che incolli?
 it.PasteSmall=10.000 file piccoli: 12 volte più veloce
@@ -117,8 +107,6 @@ it.ThereRemove=&Disinstalla
 it.NoUninstaller=Impossibile avviare il programma di disinstallazione.
 it.PastePoint=,
 
-pt.CountGroup=Licença
-pt.CountInstall=Enviar a chave de licença, a versão e um ID aleatório para contar esta instalação
 pt.PasteTitle=Copiar e colar mais rápido no Explorador de Arquivos
 pt.PasteAsk=Quer que o SpaceTide copie e mova os arquivos que você cola?
 pt.PasteSmall=10.000 arquivos pequenos: 12 vezes mais rápido
@@ -140,8 +128,6 @@ pt.ThereRemove=&Desinstalar
 pt.NoUninstaller=Não foi possível iniciar o desinstalador.
 pt.PastePoint=,
 
-nl.CountGroup=Licentie
-nl.CountInstall=Stuur mijn licentiesleutel, versie en een willekeurige ID om deze installatie te tellen
 nl.PasteTitle=Sneller kopiëren en plakken in Verkenner
 nl.PasteAsk=Wilt u dat SpaceTide de bestanden kopieert en verplaatst die u plakt?
 nl.PasteSmall=10.000 kleine bestanden: 12 keer zo snel
@@ -163,8 +149,6 @@ nl.ThereRemove=&Verwijderen
 nl.NoUninstaller=Het verwijderprogramma kon niet worden gestart.
 nl.PastePoint=,
 
-pl.CountGroup=Licencja
-pl.CountInstall=Wyślij klucz licencji, wersję i losowy identyfikator, aby zliczyć tę instalację
 pl.PasteTitle=Szybsze kopiowanie i wklejanie w Eksploratorze plików
 pl.PasteAsk=Czy SpaceTide ma kopiować i przenosić pliki, które wklejasz?
 pl.PasteSmall=10 000 małych plików: 12 razy szybciej
@@ -186,8 +170,6 @@ pl.ThereRemove=&Odinstaluj
 pl.NoUninstaller=Nie można uruchomić programu odinstalowującego.
 pl.PastePoint=,
 
-cs.CountGroup=Licence
-cs.CountInstall=Odeslat licenční klíč, verzi a náhodné ID pro započtení této instalace
 cs.PasteTitle=Rychlejší kopírování a vkládání v Průzkumníkovi souborů
 cs.PasteAsk=Má SpaceTide kopírovat a přesouvat soubory, které vložíte?
 cs.PasteSmall=10 000 malých souborů: 12krát rychleji
@@ -209,8 +191,6 @@ cs.ThereRemove=&Odinstalovat
 cs.NoUninstaller=Odinstalační program se nepodařilo spustit.
 cs.PastePoint=,
 
-sv.CountGroup=Licens
-sv.CountInstall=Skicka licensnyckel, version och ett slumpmässigt ID för att räkna installationen
 sv.PasteTitle=Snabbare kopiering och inklistring i Utforskaren
 sv.PasteAsk=Vill du att SpaceTide kopierar och flyttar filerna du klistrar in?
 sv.PasteSmall=10 000 små filer: 12 gånger snabbare
@@ -232,8 +212,6 @@ sv.ThereRemove=&Avinstallera
 sv.NoUninstaller=Avinstallationsprogrammet kunde inte startas.
 sv.PastePoint=,
 
-ru.CountGroup=Лицензия
-ru.CountInstall=Отправить ключ лицензии, версию и случайный идентификатор для учёта этой установки
 ru.PasteTitle=Быстрое копирование и вставка в Проводнике
 ru.PasteAsk=Доверить SpaceTide копирование и перемещение вставляемых файлов?
 ru.PasteSmall=10 000 мелких файлов: в 12 раз быстрее
@@ -255,8 +233,6 @@ ru.ThereRemove=&Удалить
 ru.NoUninstaller=Не удалось запустить программу удаления.
 ru.PastePoint=,
 
-uk.CountGroup=Ліцензія
-uk.CountInstall=Надіслати ключ ліцензії, версію та випадковий ідентифікатор для обліку цього встановлення
 uk.PasteTitle=Швидше копіювання та вставлення у Файловому провіднику
 uk.PasteAsk=Довірити SpaceTide копіювання та переміщення файлів, які ви вставляєте?
 uk.PasteSmall=10 000 малих файлів: у 12 разів швидше
@@ -278,8 +254,6 @@ uk.ThereRemove=&Видалити
 uk.NoUninstaller=Не вдалося запустити програму видалення.
 uk.PastePoint=,
 
-tr.CountGroup=Lisans
-tr.CountInstall=Bu kurulumu saymak için lisans anahtarımı, sürümü ve rastgele bir kimliği gönder
 tr.PasteTitle=Dosya Gezgini'nde daha hızlı kopyala ve yapıştır
 tr.PasteAsk=Yapıştırdığınız dosyaları SpaceTide kopyalayıp taşısın mı?
 tr.PasteSmall=10.000 küçük dosya: 12 kat daha hızlı
@@ -301,8 +275,6 @@ tr.ThereRemove=&Kaldır
 tr.NoUninstaller=Kaldırma programı başlatılamadı.
 tr.PastePoint=,
 
-ar.CountGroup=الترخيص
-ar.CountInstall=إرسال مفتاح الترخيص والإصدار ومعرّف عشوائي لاحتساب هذا التثبيت
 ar.PasteTitle=نسخ ولصق أسرع في مستكشف الملفات
 ar.PasteAsk=هل تريد أن ينسخ SpaceTide الملفات التي تلصقها وينقلها؟
 ar.PasteSmall=10,000 ملف صغير: أسرع 12 مرة
@@ -324,8 +296,6 @@ ar.ThereRemove=إلغاء التثبيت
 ar.NoUninstaller=تعذّر بدء برنامج إلغاء التثبيت.
 ar.PastePoint=.
 
-fa.CountGroup=مجوز
-fa.CountInstall=برای شمارش این نصب، کلید مجوز، نسخه و یک شناسهٔ تصادفی ارسال شود
 fa.PasteTitle=کپی و جای‌گذاری سریع‌تر در کاوشگر فایل
 fa.PasteAsk=آیا SpaceTide فایل‌هایی را که جای‌گذاری می‌کنید کپی و منتقل کند؟
 fa.PasteSmall=10,000 فایل کوچک: 12 برابر سریع‌تر
@@ -347,8 +317,6 @@ fa.ThereRemove=حذف نصب
 fa.NoUninstaller=برنامۀ حذف نصب شروع نشد.
 fa.PastePoint=.
 
-ur.CountGroup=لائسنس
-ur.CountInstall=اس تنصیب کو شمار کرنے کے لیے لائسنس کی کلید، ورژن اور ایک بے ترتیب شناختی نمبر بھیجیں
 ur.PasteTitle=فائل ایکسپلورر میں تیز تر کاپی اور پیسٹ
 ur.PasteAsk=کیا آپ چاہتے ہیں کہ SpaceTide آپ کی پیسٹ کی گئی فائلیں کاپی اور منتقل کرے؟
 ur.PasteSmall=10,000 چھوٹی فائلیں: 12 گنا تیز
@@ -370,8 +338,6 @@ ur.ThereRemove=ان انسٹال کریں
 ur.NoUninstaller=ان انسٹالر شروع نہیں ہو سکا۔
 ur.PastePoint=.
 
-hi.CountGroup=लाइसेंस
-hi.CountInstall=इस इंस्टॉलेशन की गिनती के लिए मेरी लाइसेंस कुंजी, संस्करण और एक रैंडम आईडी भेजें
 hi.PasteTitle=फ़ाइल एक्सप्लोरर में तेज़ कॉपी और पेस्ट
 hi.PasteAsk=क्या आप चाहते हैं कि SpaceTide आपकी पेस्ट की गई फ़ाइलें कॉपी करे और ले जाए?
 hi.PasteSmall=10,000 छोटी फ़ाइलें: 12 गुना तेज़
@@ -393,8 +359,6 @@ hi.ThereRemove=अनइंस्टॉल करें
 hi.NoUninstaller=अनइंस्टॉलर शुरू नहीं हो सका।
 hi.PastePoint=.
 
-bn.CountGroup=লাইসেন্স
-bn.CountInstall=এই ইনস্টলেশনটি গণনা করতে আমার লাইসেন্স কী, সংস্করণ এবং একটি র‍্যান্ডম আইডি পাঠান
 bn.PasteTitle=ফাইল এক্সপ্লোরারে আরও দ্রুত কপি ও পেস্ট
 bn.PasteAsk=আপনি যে ফাইল পেস্ট করেন সেগুলো কি SpaceTide কপি ও স্থানান্তর করবে?
 bn.PasteSmall=10,000টি ছোট ফাইল: 12 গুণ দ্রুত
@@ -416,8 +380,6 @@ bn.ThereRemove=আনইনস্টল করুন
 bn.NoUninstaller=আনইনস্টলার চালু করা যায়নি।
 bn.PastePoint=.
 
-th.CountGroup=สิทธิ์การใช้งาน
-th.CountInstall=ส่งคีย์สิทธิ์การใช้งาน เวอร์ชัน และรหัสที่สุ่มขึ้นเพื่อนับการติดตั้งนี้
 th.PasteTitle=คัดลอกและวางเร็วขึ้นใน File Explorer
 th.PasteAsk=ต้องการให้ SpaceTide คัดลอกและย้ายไฟล์ที่คุณวางหรือไม่
 th.PasteSmall=ไฟล์ขนาดเล็ก 10,000 ไฟล์: เร็วขึ้น 12 เท่า
@@ -439,8 +401,6 @@ th.ThereRemove=ถอนการติดตั้ง
 th.NoUninstaller=เริ่มโปรแกรมถอนการติดตั้งไม่ได้
 th.PastePoint=.
 
-vi.CountGroup=Giấy phép
-vi.CountInstall=Gửi khóa giấy phép, phiên bản và mã ID ngẫu nhiên để tính lượt cài đặt này
 vi.PasteTitle=Sao chép và dán nhanh hơn trong File Explorer
 vi.PasteAsk=Bạn có muốn SpaceTide sao chép và di chuyển các tệp bạn dán không?
 vi.PasteSmall=10.000 tệp nhỏ: nhanh gấp 12 lần
@@ -462,8 +422,6 @@ vi.ThereRemove=&Gỡ cài đặt
 vi.NoUninstaller=Không thể khởi động trình gỡ cài đặt.
 vi.PastePoint=,
 
-id.CountGroup=Lisensi
-id.CountInstall=Kirim kunci lisensi, versi, dan ID acak untuk menghitung penginstalan ini
 id.PasteTitle=Salin dan tempel lebih cepat di File Explorer
 id.PasteAsk=Apakah Anda ingin SpaceTide menyalin dan memindahkan file yang Anda tempel?
 id.PasteSmall=10.000 file kecil: 12 kali lebih cepat
@@ -485,8 +443,6 @@ id.ThereRemove=&Hapus instalan
 id.NoUninstaller=Program penghapus instalan tidak dapat dijalankan.
 id.PastePoint=,
 
-ms.CountGroup=Lesen
-ms.CountInstall=Hantar kunci lesen, versi dan ID rawak untuk mengira pemasangan ini
 ms.PasteTitle=Salin dan tampal lebih pantas dalam Penjelajah Fail
 ms.PasteAsk=Adakah anda mahu SpaceTide menyalin dan memindahkan fail yang anda tampal?
 ms.PasteSmall=10,000 fail kecil: 12 kali lebih pantas
@@ -508,8 +464,6 @@ ms.ThereRemove=&Nyahpasang
 ms.NoUninstaller=Penyahpasang tidak dapat dimulakan.
 ms.PastePoint=.
 
-ja.CountGroup=ライセンス
-ja.CountInstall=インストール数の集計のためにライセンスキー、バージョン、ランダムな ID を送信する
 ja.PasteTitle=エクスプローラーでのコピーと貼り付けを高速化
 ja.PasteAsk=貼り付けたファイルのコピーと移動を SpaceTide に任せますか？
 ja.PasteSmall=小さなファイル 10,000 個: 12 倍高速
@@ -531,8 +485,6 @@ ja.ThereRemove=アンインストール(&U)
 ja.NoUninstaller=アンインストーラーを起動できませんでした。
 ja.PastePoint=.
 
-ko.CountGroup=라이선스
-ko.CountInstall=이 설치를 집계하도록 라이선스 키, 버전 및 임의 ID 보내기
 ko.PasteTitle=파일 탐색기에서 더 빠른 복사 및 붙여넣기
 ko.PasteAsk=붙여넣는 파일을 SpaceTide가 복사하고 이동하게 할까요?
 ko.PasteSmall=작은 파일 10,000개: 12배 빠름
@@ -554,8 +506,6 @@ ko.ThereRemove=제거(&U)
 ko.NoUninstaller=제거 프로그램을 시작할 수 없습니다.
 ko.PastePoint=.
 
-zh.CountGroup=许可证
-zh.CountInstall=发送许可证密钥、版本和随机 ID，以统计本次安装
 zh.PasteTitle=在文件资源管理器中更快地复制和粘贴
 zh.PasteAsk=是否让 SpaceTide 复制和移动您粘贴的文件？
 zh.PasteSmall=10,000 个小文件：快 12 倍

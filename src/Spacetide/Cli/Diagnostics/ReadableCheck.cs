@@ -76,8 +76,13 @@ namespace Spacetide.UI
                 {
                     var toRoot = part.TransformToAncestor(RootGrid);
                     var shown = new Rect(0, 0, width, height);
+                    var shapes = new List<(Geometry Shape, GeneralTransform Into)>();   // (letters cut along a wave are looked at only on their side of it)
                     for (DependencyObject at = part; at is Visual visual && at != RootGrid; at = VisualTreeHelper.GetParent(at))
-                        if (VisualTreeHelper.GetClip(visual) is Geometry clip) shown.Intersect(visual.TransformToAncestor(RootGrid).TransformBounds(clip.Bounds));
+                        if (VisualTreeHelper.GetClip(visual) is Geometry clip)
+                        {
+                            shown.Intersect(visual.TransformToAncestor(RootGrid).TransformBounds(clip.Bounds));
+                            if (clip is not RectangleGeometry) shapes.Add((clip, RootGrid.TransformToDescendant(visual)));
+                        }
                     // what stands under the open panel of the search box or a note, or dimmed behind an open sheet, is not on show
                     if (open != null && !part.IsDescendantOf(open) && toRoot.TransformBounds(new Rect(part.RenderSize)).IntersectsWith(covered)) continue;
                     if (!noted.IsEmpty && !part.IsDescendantOf(ToastHost) && toRoot.TransformBounds(new Rect(part.RenderSize)).IntersectsWith(noted)) continue;
@@ -112,11 +117,13 @@ namespace Spacetide.UI
                             for (int column = 0; column < 12; column++)
                             {
                                 int x = Math.Min(width - 1, (int)(seen.Left + (column + 0.5) * seen.Width / 12)), y = Math.Min(height - 1, (int)(seen.Top + row * seen.Height / 6));
+                                if (shapes.Any(s => !s.Shape.FillContains(s.Into.Transform(new Point(x + 0.5, y + 0.5))))) continue;
                                 uint behind = pixels[y * width + x] >> 24 < 128 ? window : pixels[y * width + x];
                                 if (mark != null) behind = Laid(mark.Color, mark.Color.A / 255.0 * mark.Opacity, behind);
                                 uint ink = Laid(solid.Color, strength, behind);
                                 held.Add((Theme.Contrast(ink, behind), ink, behind));
                             }
+                        if (held.Count == 0) return;
                         held.Sort((a, b) => a.Item1.CompareTo(b.Item1));
                         var (contrast, inkSeen, under1) = held[held.Count / 8];   // an eighth of the word may lie on the end of a bar
                         measured++;

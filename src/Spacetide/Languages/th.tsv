@@ -1,6 +1,5 @@
 % of folder	% ของโฟลเดอร์
 % of location	% ของตำแหน่ง
-% of parent	% ของโฟลเดอร์แม่
 (1 deny rule)	(กฎปฏิเสธ 1 ข้อ)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? เริ่มกลุ่มชนิดที่รูปแบบไม่รู้จัก หากต้องการ ? หลังวงเล็บจริงๆ ให้เขียน (\?
 (On the drive itself: {0}.)	(บนไดรฟ์เอง: {0})
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	แต่ละโฟลเ�
 How many tasks run at the same time	จำนวนงานที่ทำในเวลาเดียวกัน
 How much is kept…	เก็บไว้มากแค่ไหน…
 How much of its folder each item takes up, in the list only	แต่ละรายการใช้สัดส่วนเท่าใดของโฟลเดอร์ เฉพาะในรายการ
+How much of this location each item takes up, in the list and the charts	แต่ละรายการใช้พื้นที่เท่าใดของตำแหน่งนี้ ในรายการและแผนภูมิ
 How much of the history the chart shows	ช่วงประวัติที่แผนภูมิแสดง
 How much room they take up on the drive	ใช้พื้นที่บนไดรฟ์เท่าใด
 How scanning works	การสแกนทำงานอย่างไร
@@ -1977,6 +1977,7 @@ Level {0}	ระดับ {0}
 Level {0} (the top row)	ระดับ {0} (แถวบนสุด)
 Level {0} and deeper	ระดับ {0} และลึกกว่า
 Levels	ระดับ
+Licensed to	ผู้ได้รับสิทธิ์ใช้งาน
 Life left	อายุที่เหลือ
 Light	สว่าง
 Light from straight above	แสงจากด้านบนตรงๆ
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	หยุดชั่ว
 Paused. {0}	หยุดชั่วคราว {0}
 Pausing file checks…	กำลังหยุดการตรวจสอบไฟล์ชั่วคราว…
 Pausing…	กำลังหยุดชั่วคราว…
-Percentage	เปอร์เซ็นต์
 Percentage of the drive's rated write life used. It can still work past 100%.	เปอร์เซ็นต์ของอายุการเขียนตามพิกัดของไดรฟ์ที่ใช้ไปแล้ว ไดรฟ์ยังทำงานได้แม้เกิน 100%
 Performance	ประสิทธิภาพ
 Permanent deletion cannot be undone.	เมื่อลบถาวรแล้วจะเลิกทำไม่ได้

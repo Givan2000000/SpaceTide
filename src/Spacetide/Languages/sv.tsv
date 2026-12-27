@@ -1,6 +1,5 @@
 % of folder	% av mapp
 % of location	% av plats
-% of parent	% av överordnad
 (1 deny rule)	(1 nekaregel)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? inleder en sorts grupp som mönstret inte känner till. För ett ? efter en parentes skriver du (\?.
 (On the drive itself: {0}.)	(På själva enheten: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Hur många filer varje mapp i
 How many tasks run at the same time	Hur många uppgifter som körs samtidigt
 How much is kept…	Hur mycket som sparas…
 How much of its folder each item takes up, in the list only	Hur stor del av sin mapp varje objekt tar, bara i listan
+How much of this location each item takes up, in the list and the charts	Hur stor del av den här platsen varje objekt tar upp, i listan och diagrammen
 How much of the history the chart shows	Hur mycket historik diagrammet visar
 How much room they take up on the drive	Hur mycket plats de tar på enheten
 How scanning works	Så här fungerar skanning
@@ -1977,6 +1977,7 @@ Level {0}	Nivå {0}
 Level {0} (the top row)	Nivå {0} (översta raden)
 Level {0} and deeper	Nivå {0} och djupare
 Levels	Nivåer
+Licensed to	Licensierad till
 Life left	Återstående livslängd
 Light	Ljus
 Light from straight above	Ljus rakt ovanifrån
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Pausad. Inget mer läses
 Paused. {0}	Pausad. {0}
 Pausing file checks…	Pausar filkontroller…
 Pausing…	Pausar…
-Percentage	Procentandel
 Percentage of the drive's rated write life used. It can still work past 100%.	Andel av enhetens nominella skrivlivslängd som har förbrukats. Den kan fortfarande fungera efter 100 %.
 Performance	Prestanda
 Permanent deletion cannot be undone.	Permanent borttagning går inte att ångra.

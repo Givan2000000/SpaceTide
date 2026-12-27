@@ -706,7 +706,7 @@ namespace Spacetide.UI.Views
             _picking = true;
             Tree.SelectedIndex = shown;
             _picking = false;
-            Whole.ShowRow(shown);
+            V.ToTop(Tree, shown);
         }
 
         async Task OpenDown(Spot spot, List<string> ways)

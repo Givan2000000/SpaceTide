@@ -292,7 +292,7 @@ namespace Spacetide.UI.Controls
                 double textH = nameFt.Height + (two ? 15 : 0), ty = cy - textH / 2;
                 dc.Write(nameFt, new Point(cx - nameFt.Width / 2, ty));
                 if (!two) continue;
-                var sizeFt = Line(Format.Bytes(c.Bytes), 12, ink, 2 * r - 12);
+                var sizeFt = Line(Said(c.Bytes), 12, ink, 2 * r - 12);
                 dc.Write(sizeFt, new Point(cx - sizeFt.Width / 2, ty + nameFt.Height - 1));
             }
         }

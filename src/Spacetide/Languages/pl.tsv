@@ -1,6 +1,5 @@
 % of folder	% folderu
 % of location	% lokalizacji
-% of parent	% folderu nadrzędnego
 (1 deny rule)	(1 reguła odmowy)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? rozpoczyna rodzaj grupy, którego wzorzec nie zna. Aby wpisać sam znak ? po nawiasie, napisz (\?.
 (On the drive itself: {0}.)	(Na samym dysku: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Ile plików zawiera każdy fo
 How many tasks run at the same time	Ile zadań działa jednocześnie
 How much is kept…	Ile się przechowuje…
 How much of its folder each item takes up, in the list only	Jaką część swojego folderu zajmuje każdy element, tylko na liście
+How much of this location each item takes up, in the list and the charts	Jaką część tej lokalizacji zajmuje każdy element, na liście i na wykresach
 How much of the history the chart shows	Ile historii pokazuje wykres
 How much room they take up on the drive	Ile miejsca zajmują na dysku
 How scanning works	Jak działa skanowanie
@@ -1977,6 +1977,7 @@ Level {0}	Poziom {0}
 Level {0} (the top row)	Poziom {0} (górny wiersz)
 Level {0} and deeper	Poziom {0} i głębiej
 Levels	Poziomy
+Licensed to	Licencja dla
 Life left	Pozostała żywotność
 Light	Jasny
 Light from straight above	Światło prosto z góry
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Wstrzymano. Nic więcej 
 Paused. {0}	Wstrzymano. {0}
 Pausing file checks…	Wstrzymywanie sprawdzania plików…
 Pausing…	Wstrzymywanie…
-Percentage	Procent
 Percentage of the drive's rated write life used. It can still work past 100%.	Procent wykorzystanej znamionowej trwałości zapisu dysku. Dysk może działać dalej po przekroczeniu 100%.
 Performance	Wydajność
 Permanent deletion cannot be undone.	Trwałego usunięcia nie można cofnąć.

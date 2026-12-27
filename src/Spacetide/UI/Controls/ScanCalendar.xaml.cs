@@ -155,8 +155,7 @@ namespace Spacetide.UI.Controls
             var list = _byDay[day].Where(CanPick).ToList();
             if (list.Count == 1) { Picked?.Invoke(list[0]); return; }
             ShowMonths(center: false);
-            Saved.ScrollIntoView(Saved.Items[_scans.Count - 1 - _byDay[day][0]]);
-            Saved.ScrollIntoView(Saved.Items[_scans.Count - 1 - _byDay[day].Last()]);
+            V.ToTop(Saved, _scans.Count - 1 - _byDay[day].Last());
         }
 
         void Pick(object row)

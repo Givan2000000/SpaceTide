@@ -1,6 +1,5 @@
 % of folder	% dari folder
 % of location	% dari lokasi
-% of parent	% dari induk
 (1 deny rule)	(1 aturan tolak)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? memulai jenis grup yang tidak dikenal pola ini. Untuk tanda ? setelah kurung itu sendiri, tulis (\?.
 (On the drive itself: {0}.)	(Di drive itu sendiri: {0}.)
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	Berapa banyak file di setiap 
 How many tasks run at the same time	Berapa banyak tugas berjalan bersamaan
 How much is kept…	Berapa banyak yang disimpan…
 How much of its folder each item takes up, in the list only	Seberapa besar bagian tiap item dari foldernya, hanya dalam daftar
+How much of this location each item takes up, in the list and the charts	Seberapa banyak bagian lokasi ini yang dipakai setiap item, di daftar dan bagan
 How much of the history the chart shows	Seberapa banyak riwayat yang ditampilkan grafik
 How much room they take up on the drive	Seberapa banyak ruang yang dipakai di drive
 How scanning works	Cara kerja pemindaian
@@ -1977,6 +1977,7 @@ Level {0}	Tingkat {0}
 Level {0} (the top row)	Tingkat {0} (baris teratas)
 Level {0} and deeper	Tingkat {0} dan lebih dalam
 Levels	Tingkat
+Licensed to	Dilisensikan kepada
 Life left	Sisa umur
 Light	Terang
 Light from straight above	Cahaya tepat dari atas
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	Dijeda. Tidak ada lagi y
 Paused. {0}	Dijeda. {0}
 Pausing file checks…	Menjeda pemeriksaan berkas…
 Pausing…	Menjeda…
-Percentage	Persentase
 Percentage of the drive's rated write life used. It can still work past 100%.	Persentase dari umur tulis nominal drive yang digunakan. Ini masih bisa bekerja melewati 100%.
 Performance	Kinerja
 Permanent deletion cannot be undone.	Penghapusan permanen tidak dapat dibatalkan.

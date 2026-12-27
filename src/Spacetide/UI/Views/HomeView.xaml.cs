@@ -461,7 +461,7 @@ namespace Spacetide.UI.Views
             Refresh();
             if (First.Visibility == Visibility.Visible) return;
             Places.UpdateLayout();   // (a box that was just made has no place yet)
-            (Places.SelectedItem as ListBoxItem)?.BringIntoView();
+            V.ToTop(Places, Places.SelectedIndex, stay: true);
         }
 
         /// <summary>Selecting a card only changes the map. Opening its results changes the shared scan.</summary>

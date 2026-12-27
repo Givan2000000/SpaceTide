@@ -138,6 +138,9 @@ namespace Spacetide.UI
                     double gap = fromRight ? now.X - guide.Right : guide.X - now.Right;
                     bool over = _guideRoom.Over;
                     Same("the guide", $"{guide.Y:0.#}, its button says {((ContentControl)button).Content}");
+                    var side = (Controls.Pane)_guideRoom.Children[2];
+                    double uncovered = _guideRoom.ActualWidth - side.ActualWidth, edge = side.BorderThickness.Left + side.BorderThickness.Right;
+                    if (over) Note(uncovered < 1 ? edge == 0 : uncovered >= _guideRoom.LeastSide - Controls.Pane.Line - 1 && edge == Controls.Pane.Line, $"{width:0} {page}: over the page, the guide covers all of it, or leaves a part wide enough to use with a line between ({uncovered:0.#} left)");
                     if (!over) Same("the guide's width", $"{guide.Width:0.#}");
                     Note(Pressed() && (over ? !guide.IntersectsWith(now) : gap >= 0 && gap <= 12), $"{width:0} {page}: the guide opens beside what it explains ({Say(guide)}, that {Say(now)})");
                     if (search) Note(Math.Abs(was.X - now.X) < 1 && (_guideRoom == PageArea || Math.Abs(was.Width - now.Width) < 1), $"{width:0} {page}: the list and its box stay where they are");

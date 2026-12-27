@@ -179,9 +179,9 @@ namespace Spacetide.UI.Controls
                 var nameFt = Line(name, s.H < 16 ? 11 : 12, s.Node >= 0 ? Ink : InkSoft, s.LabelW, semibold: s.Node >= 0 && s.H >= 16);
                 double ty = s.Y + (s.H - nameFt.Height - (two ? 15 : 0)) / 2;
                 dc.Write(nameFt, new Point(tx, ty));
-                if (two) dc.Write(Line(Format.Bytes(s.Bytes), 12, InkSoft, s.LabelW), new Point(tx, ty + nameFt.Height - 1));
+                if (two) dc.Write(Line(Said(s.Bytes), 12, InkSoft, s.LabelW), new Point(tx, ty + nameFt.Height - 1));
                 else if (s.LabelW - nameFt.Width > 56)
-                    dc.Write(Text(Format.Bytes(s.Bytes), 11, InkSoft), new Point(tx + nameFt.Width + 7, ty + (nameFt.Height - 14) / 2 + 0.5));
+                    dc.Write(Text(Said(s.Bytes), 11, InkSoft), new Point(tx + nameFt.Width + 7, ty + (nameFt.Height - 14) / 2 + 0.5));
                 budget--;
             }
         }

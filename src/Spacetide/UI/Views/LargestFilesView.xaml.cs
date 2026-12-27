@@ -128,7 +128,7 @@ namespace Spacetide.UI.Views
             ListSelection.Attach(List, main, () => _tree, PickedNodes);
             KindFilter.Fill(Categories, Kind_Changed);
             Map.Closed += () => Panes.SideOpen = false;
-            Map.Picked += node => Choose(new[] { node });
+            Map.Picked += node => { if (Choose(new[] { node })) V.ToTop(List, List.SelectedIndex, stay: true); };
             Map.MenuOf = node => ItemMenu.For(_main, Map.Tree, new[] { node }, keys: false);
             Panes.SideChanged += ShowMap;
             MoveMatchActions();
@@ -499,15 +499,16 @@ namespace Spacetide.UI.Views
         bool CurrentPage => _tree != null && _tree == AppState.I.Tree && _tree.Version == _version;
 
         /// <summary>Chooses these files where they are listed.</summary>
-        void Choose(IList<int> nodes)
+        bool Choose(IList<int> nodes)
         {
             var wanted = new HashSet<int>(nodes);
             var places = new List<int>();
             for (int i = 0; i < _rows.Count && places.Count < wanted.Count; i++)
                 if (wanted.Contains(_files[i])) places.Add(i);
-            if (places.Count == 0) return;
+            if (places.Count == 0) return false;
             List.SelectedIndex = places[0];
             List.Pick(places);
+            return true;
         }
 
         /// <summary>The files chosen, in the order of the list (a numbered rename follows it), not the order clicked.</summary>

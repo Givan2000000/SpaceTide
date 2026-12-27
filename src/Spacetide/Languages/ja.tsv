@@ -1,6 +1,5 @@
 % of folder	フォルダの %
 % of location	場所の %
-% of parent	親の %
 (1 deny rule)	(拒否ルール 1 件)
 (? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\?.	(? は、パターンが認識しない種類のグループを開始しています。かっこの後に ? の文字そのものを置くには、(\? と書いてください。
 (On the drive itself: {0}.)	(ドライブ上: {0})
@@ -1668,6 +1667,7 @@ How many files each folder holds, in the list only	各フォルダーのファ�
 How many tasks run at the same time	同時に実行するタスクの数
 How much is kept…	保存する量…
 How much of its folder each item takes up, in the list only	各項目がフォルダー内で占める割合（リストのみ）
+How much of this location each item takes up, in the list and the charts	各項目がこの場所のどれだけを占めるか（一覧とグラフ）
 How much of the history the chart shows	チャートに表示する履歴の範囲
 How much room they take up on the drive	ドライブ上で使っている容量
 How scanning works	スキャンの仕組み
@@ -1977,6 +1977,7 @@ Level {0}	レベル {0}
 Level {0} (the top row)	レベル {0} (最上段)
 Level {0} and deeper	レベル {0} 以降
 Levels	レベル
+Licensed to	ライセンス所有者
 Life left	残り寿命
 Light	ライト
 Light from straight above	真上からの光
@@ -2645,7 +2646,6 @@ Paused. Nothing more is read until you resume the scan.	一時停止中です。
 Paused. {0}	一時停止中。{0}
 Pausing file checks…	ファイルのチェックを一時停止しています…
 Pausing…	一時停止しています…
-Percentage	パーセント
 Percentage of the drive's rated write life used. It can still work past 100%.	使用されているドライブの定格書き込み寿命の割合。100% を超えても動作します。
 Performance	パフォーマンス
 Permanent deletion cannot be undone.	永久に削除すると元に戻せません。

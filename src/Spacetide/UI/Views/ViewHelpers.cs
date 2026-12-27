@@ -73,6 +73,38 @@ namespace Spacetide.UI.Views
             (list.ItemContainerGenerator.ContainerFromIndex(place) as UIElement)?.Focus();
         }
 
+        /// <summary>Takes a list to one of its rows: it comes to the top, as far as enough rows follow, so what it holds is in sight.</summary>
+        /// <param name="stay">It was chosen beside the list, such as on its map: the list stays where it is while the row is in sight.</param>
+        internal static void ToTop(ListBox list, int place, bool stay = false)
+        {
+            if (place < 0 || place >= list.Items.Count) return;
+            if (list.IsVisible) list.UpdateLayout();
+            var scroll = list.IsVisible ? GridColumns.ScrollOf(list) : null;
+            bool seen = false;
+            if (scroll == null || stay && Place() != null && seen)
+            {
+                list.ScrollIntoView(list.Items[place]);
+                return;
+            }
+            scroll.ScrollToVerticalOffset(place * Controls.LazyRows.RowIn(scroll, list.Items.Count));
+            list.UpdateLayout();
+            if (Place() == null)   // (rows of several heights)
+            {
+                list.ScrollIntoView(list.Items[place]);
+                list.UpdateLayout();
+            }
+            if (Place() is double off && Math.Abs(off) > 0.5) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + off);
+
+            // how far below the top of the list it is; null while the list has not made it
+            double? Place()
+            {
+                if (list.ItemContainerGenerator.ContainerFromIndex(place) is not FrameworkElement { IsVisible: true } row || Above<ScrollContentPresenter>(row) is not { } room) return null;
+                double top = row.TranslatePoint(new Point(), room).Y;
+                seen = top > -row.ActualHeight && top < room.ActualHeight;
+                return top;
+            }
+        }
+
         static readonly object NoTip = new object();
         static readonly DependencyProperty UsualTipProperty = DependencyProperty.RegisterAttached("UsualTip", typeof(object), typeof(V));
 

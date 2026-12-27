@@ -341,7 +341,7 @@ set `SPACETIDE_DATA` to a separate folder first. The [contributor guide](CONTRIB
 - [User guide](docs/user-guide.md): every page of the app, with examples
 - [How SpaceTide works](docs/how-it-works.md): Fast scan, the change journal, copy verification, recovery and drive health
 - [Benchmarks](docs/benchmarks.md) and [copy benchmarks](docs/copy-benchmarks.md): results and what was used
-- [Changelog](CHANGELOG.md): what changed in each release
+- [Version history](CHANGELOG.md): the major changes and fixes in every release
 - [Contributing](CONTRIBUTING.md): the source map, building, testing and screenshots
 - [Security and privacy reports](SECURITY.md): how to report a problem privately
 

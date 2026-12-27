@@ -510,7 +510,7 @@ namespace Spacetide.UI.Controls
             }
             if (chosen < 0) return false;
             Files.PickOne(chosen);
-            Files.ScrollIntoView(_rows[chosen]);
+            V.ToTop(Files, chosen, stay: true);
             return true;
         }
 

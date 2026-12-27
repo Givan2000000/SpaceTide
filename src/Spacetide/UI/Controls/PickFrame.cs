@@ -142,13 +142,6 @@ namespace Spacetide.UI.Controls
             }
         }
 
-        /// <summary>Goes to a row, with a few of its neighbors in view.</summary>
-        internal void ShowRow(int place)
-        {
-            _list.ScrollIntoView(_list.Items[Math.Min(_list.Items.Count - 1, place + 5)]);
-            _list.ScrollIntoView(_list.Items[Math.Max(0, place - 5)]);
-        }
-
         internal void FocusRow()
         {
             _list.UpdateLayout();

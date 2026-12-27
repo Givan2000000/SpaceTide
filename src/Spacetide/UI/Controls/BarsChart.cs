@@ -112,12 +112,12 @@ namespace Spacetide.UI.Controls
         {
             long total = Tree.MetricOf(Root);
             // Narrow panes need the item names more than a separate percentage column. Hover still gives both.
-            double percentWidth = _w >= 190 ? 46 : 2;
+            double percentWidth = _w >= 190 && Amount == null ? 46 : 2;
             const double textLeft = Side + 22;
             // header: the shown folder and its size; it leads up, like the centre of the sunburst
             bool canGoUp = AppState.I.CanGoUpFrom(Tree, Root);
             DrawIcon(dc, canGoUp ? "IcArrowUp" : "IcFolder", Side + 2, 5, 14, canGoUp ? UpBrush : Visuals.FolderBrush);
-            var whole = Text(Format.Bytes(total), 13, Ink, semibold: true);
+            var whole = Text(Said(total), 13, Ink, semibold: true);
             double sizeLeft = Side + _w - percentWidth - whole.Width;
             var title = Line(NameOf(Root), 13, Ink, sizeLeft - textLeft - 8, semibold: true);
             dc.Write(title, new Point(textLeft, 3));
@@ -129,7 +129,7 @@ namespace Spacetide.UI.Controls
                 bool dir = r.Node >= 0 && Tree.IsDir(r.Node);
                 if (r.Node >= 0) DrawIcon(dc, dir ? "IcFolder" : "IcFile", Side + 2, r.Y + 3, 13, dir ? Visuals.FolderBrush : Visuals.FileBrush);
                 string name = r.Node >= 0 ? NameOf(r.Node) : string.Format(Words.Get("{0} smaller items"), r.Count.ToString("N0"));
-                var sizeFt = Text(Format.Bytes(r.Bytes), 12.5, Ink, semibold: true);
+                var sizeFt = Text(Said(r.Bytes), 12.5, Ink, semibold: true);
                 sizeLeft = Side + _w - percentWidth - sizeFt.Width;
                 double left = r.Node >= 0 ? textLeft : Side + 2;
                 var nameFt = Line(name, 12.5, r.Node >= 0 ? Ink : InkSoft, sizeLeft - left - 8);
