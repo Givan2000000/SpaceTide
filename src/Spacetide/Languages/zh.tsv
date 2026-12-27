@@ -320,6 +320,7 @@ Also take what is inside at every depth.	同时包含各层级中的所有内容
 Also turned off: {0}	同时会关闭：{0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	前六次覆写交替写入零和一，第七次写入随机数据。
 Alternating (7 passes)	交替(7 次覆写)
+Always shown, as the default sorting for Explore. You can change it in Settings.	这是“探索”的默认排序，因此始终显示。您可以在设置中更改。
 Always shown. Choose what the tree measures with the button above it.	总是显示。 使用树上方的按钮选择树测量的内容。
 Always start as administrator	始终以管理员身份启动
 Always use SpaceTide	始终使用 SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	正在解压…
 Deep green with the light of young leaves	深绿中透着新叶的光
 Deep tide	深潮
 Default	默认值
+Default sorting for Explore	“探索”的默认排序
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	按 Del 只会从此列表中移除行。按 Ctrl+V 可添加已复制的文件和文件夹。
 Delete	删除
@@ -1649,6 +1651,7 @@ History of {0} deleted	已删除 {0} 的历史记录
 History on this PC	此电脑上的历史记录
 Hold the work where it is. It goes on when you resume it.	暂停在当前位置。继续后接着进行。
 Home	Home
+How each drive or folder is sorted when you open it.	打开每个驱动器或文件夹时的排序方式。
 How SpaceTide looks, on every page	SpaceTide 在所有页面上的外观
 How big the files are	文件本身有多大
 How dates, times and numbers look.	日期、时间和数字的显示方式。
@@ -2061,6 +2064,7 @@ Made up	虚构
 Made {0}, by what the file itself says.	根据文件自身的信息，创建于 {0}。
 Main button of the page	页面的主按钮
 Main folder	主文件夹
+Maintain sorting in Explore	保持“探索”中的排序
 Make a copy beside it, named {0}.	在旁边创建一个名为 {0} 的副本。
 Make a numbered copy of each, beside it.	在每个项目旁边创建一个带编号的副本。
 Make room on this drive	为此驱动器腾出空间
@@ -3401,6 +3405,7 @@ Show legend	显示图例
 Show more legend entries	显示更多图例条目
 Show only	仅显示
 Show only the main tools: Overview, Explore and Rename	仅显示主要工具：概览、探索和重命名
+Show only this drive	仅显示此驱动器
 Show only this folder	仅显示此文件夹
 Show or hide its extensions	显示或隐藏其扩展名
 Show or hide progress for each location	显示或隐藏每个位置的进度
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	下次构建时，构建
 Your choice	你的选择
 Your next scan of this drive can be much faster. See how.	下次扫描此驱动器可以快得多。看看怎么做。
 Your scans, history, ignore list and own colors stay.	您的扫描、历史记录、忽略列表和自定义颜色都会保留。
+Your sorting stays when you open another drive or folder.	打开其他驱动器或文件夹时，保留您选择的排序。
 You’re up to date.	你使用的是最新版本。
 ZIP files directly inside Downloads	直接位于 Downloads 中的 ZIP 文件
 Zoom	缩放

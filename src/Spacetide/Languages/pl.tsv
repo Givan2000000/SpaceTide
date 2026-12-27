@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Weź także zawartość na każdym pozi
 Also turned off: {0}	Zostanie też wyłączone: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Zapisuje na przemian zera i jedynki przez sześć przebiegów, a w siódmym losowe dane.
 Alternating (7 passes)	Naprzemiennie (7 przebiegów)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Zawsze widoczne, bo to domyślne sortowanie w widoku Przeglądaj. Możesz to zmienić w ustawieniach.
 Always shown. Choose what the tree measures with the button above it.	Zawsze wyświetlane. Wybierz, co drzewo mierzy za pomocą przycisku nad nim.
 Always start as administrator	Zawsze uruchamiaj jako administrator
 Always use SpaceTide	Zawsze używaj SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Trwa dekompresja…
 Deep green with the light of young leaves	Głęboka zieleń ze światłem młodych liści
 Deep tide	Głęboki przypływ
 Default	Domyślnie
+Default sorting for Explore	Domyślne sortowanie w widoku Przeglądaj
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del usuwa wiersze tylko z tej listy. Ctrl+V dodaje skopiowane pliki i foldery.
 Delete	Usuń
@@ -1649,6 +1651,7 @@ History of {0} deleted	Usunięto historię {0}
 History on this PC	Historia na tym komputerze
 Hold the work where it is. It goes on when you resume it.	Wstrzymaj pracę w tym miejscu. Ruszy dalej po wznowieniu.
 Home	Home
+How each drive or folder is sorted when you open it.	Kolejność, w jakiej otwiera się każdy dysk lub folder.
 How SpaceTide looks, on every page	Wygląd SpaceTide na każdej stronie
 How big the files are	Jak duże są pliki
 How dates, times and numbers look.	Jak wyglądają daty, godziny i liczby.
@@ -2061,6 +2064,7 @@ Made up	Zmyślony
 Made {0}, by what the file itself says.	Utworzono {0}, według samego pliku.
 Main button of the page	Główny przycisk strony
 Main folder	Folder główny
+Maintain sorting in Explore	Zachowaj sortowanie w widoku Przeglądaj
 Make a copy beside it, named {0}.	Utwórz obok kopię o nazwie {0}.
 Make a numbered copy of each, beside it.	Utwórz obok numerowaną kopię każdego elementu.
 Make room on this drive	Zwolnij miejsce na tym dysku
@@ -3401,6 +3405,7 @@ Show legend	Pokaż legendę
 Show more legend entries	Pokaż więcej wpisów legendy
 Show only	Pokaż tylko
 Show only the main tools: Overview, Explore and Rename	Pokaż tylko główne narzędzia: Przegląd, Przeglądaj i Zmień nazwę
+Show only this drive	Pokaż tylko ten dysk
 Show only this folder	Pokaż tylko ten folder
 Show or hide its extensions	Pokaż lub ukryj rozszerzenia
 Show or hide progress for each location	Pokaż lub ukryj postęp dla każdej lokalizacji
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Narzędzia kompilacji ut
 Your choice	Twój wybór
 Your next scan of this drive can be much faster. See how.	Następne skanowanie tego dysku może być dużo szybsze. Zobacz jak.
 Your scans, history, ignore list and own colors stay.	Twoje skany, historia, wykluczenia i własne kolory zostają.
+Your sorting stays when you open another drive or folder.	Twoje sortowanie pozostaje po otwarciu innego dysku lub folderu.
 You’re up to date.	Masz najnowszą wersję.
 ZIP files directly inside Downloads	Pliki ZIP bezpośrednio w Downloads
 Zoom	Powiększenie

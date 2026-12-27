@@ -32,7 +32,7 @@ namespace Spacetide.Cli
                 {
                     DisplayLanguage = "es", Theme = ThemeMode.Light, ThemeChosen = true, Chart = ChartKind.Sunburst,
                     Simple = true, DecimalPlaces = 2, DecimalUnits = true, FileDates = FileDateStyle.Time,
-                    PasteTheme = TransferTheme.Dark, PasteBar = TransferBar.Chomper, ExploreSort = "changed",
+                    PasteTheme = TransferTheme.Dark, PasteBar = TransferBar.Chomper, ExploreSort = "changed", ExploreDefaultSort = "files", ExploreKeepSort = true,
                     AlwaysAdmin = true, StartInTray = true, FollowChanges = true, ScheduleAllDrives = true, WinLeft = 123,
                     CopyThreads = 32, PasteReplaceOlder = true, VerifyMoves = false, SkipMoveFlush = true, KeepMoveUndo = false,
                     KeepHistory = false, HistoryKeepDays = 7, RememberSearches = false, LastScan = @"X:\not-portable",
@@ -108,7 +108,7 @@ namespace Spacetide.Cli
                 check(here.DisplayLanguage == "" && !here.Simple && saved.DisplayLanguage == "es" && saved.Simple &&
                     saved.Theme == ThemeMode.Light && saved.Chart == ChartKind.Sunburst && saved.DecimalPlaces == 2 &&
                     saved.DecimalUnits && saved.FileDates == FileDateStyle.Time && saved.PasteTheme == TransferTheme.Dark &&
-                    saved.PasteBar == TransferBar.Chomper && saved.ExploreSort == "changed" && saved.ExploreChartVisible &&
+                    saved.PasteBar == TransferBar.Chomper && saved.ExploreSort == "changed" && saved.ExploreDefaultSort == "files" && saved.ExploreKeepSort && saved.ExploreChartVisible &&
                     saved.ChartDisplays[0]?[(int)ChartKind.Sunburst].Labels == false && saved.DividerWidths["explore"] == 16 &&
                     saved.ColumnWidths["files.columns"] == "name:100,size:101" && saved.ColumnWidths["types.list"] == "extensions:100" &&
                     saved.ColumnWidths["panes"] == source.ColumnWidths["panes"] &&

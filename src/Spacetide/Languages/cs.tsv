@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Vzít také obsah ve všech úrovních.
 Also turned off: {0}	Vypne se také: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Střídá nuly a jedničky v šesti průchodech, v sedmém pak zapíše náhodná data.
 Alternating (7 passes)	Střídání (7 průchodů)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Vždy zobrazeno, protože jde o výchozí řazení v zobrazení Procházet. Změnit to můžete v nastavení.
 Always shown. Choose what the tree measures with the button above it.	Vždy zobrazeno. Zvolte, co strom měří pomocí tlačítka nad ním.
 Always start as administrator	Vždy spouštět jako správce
 Always use SpaceTide	Vždy použít SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Dekomprimování…
 Deep green with the light of young leaves	Sytě zelená se světlem mladých listů
 Deep tide	Hluboký příliv
 Default	Výchozí
+Default sorting for Explore	Výchozí řazení v zobrazení Procházet
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del odstraní řádky pouze z tohoto seznamu. Ctrl+V přidá zkopírované soubory a složky.
 Delete	Odstranit
@@ -1649,6 +1651,7 @@ History of {0} deleted	Historie {0} odstraněna
 History on this PC	Historie na tomto počítači
 Hold the work where it is. It goes on when you resume it.	Pozdržet práci, kde je. Po obnovení pokračuje.
 Home	Home
+How each drive or folder is sorted when you open it.	Jak je každý disk nebo složka seřazena po otevření.
 How SpaceTide looks, on every page	Vzhled SpaceTide na všech stránkách
 How big the files are	Jak velké jsou soubory
 How dates, times and numbers look.	Jak vypadají data, časy a čísla.
@@ -2061,6 +2064,7 @@ Made up	Smyšlený
 Made {0}, by what the file itself says.	Vytvořeno {0}, podle údajů samotného souboru.
 Main button of the page	Hlavní tlačítko stránky
 Main folder	Hlavní složka
+Maintain sorting in Explore	Zachovat řazení v zobrazení Procházet
 Make a copy beside it, named {0}.	Vytvořit vedle kopii s názvem {0}.
 Make a numbered copy of each, beside it.	Vytvořit vedle číslovanou kopii každé položky.
 Make room on this drive	Uvolněte místo na této jednotce
@@ -3401,6 +3405,7 @@ Show legend	Zobrazit legendu
 Show more legend entries	Zobrazit další položky legendy
 Show only	Zobrazit jen
 Show only the main tools: Overview, Explore and Rename	Zobrazit jen hlavní nástroje: Přehled, Procházet a Přejmenovat
+Show only this drive	Zobrazit jen tento disk
 Show only this folder	Zobrazit jen tuto složku
 Show or hide its extensions	Zobrazit nebo skrýt přípony
 Show or hide progress for each location	Zobrazení nebo skrytí průběhu pro každé umístění
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Nástroje pro sestavení
 Your choice	Vaše volba
 Your next scan of this drive can be much faster. See how.	Další skenování tohoto disku může být mnohem rychlejší. Podívejte se jak.
 Your scans, history, ignore list and own colors stay.	Vaše skeny, historie, seznam ignorovaných a vlastní barvy zůstanou.
+Your sorting stays when you open another drive or folder.	Vaše řazení zůstane i po otevření jiného disku nebo složky.
 You’re up to date.	Máte nejnovější verzi.
 ZIP files directly inside Downloads	Soubory ZIP přímo ve složce Stažené soubory
 Zoom	Zoom

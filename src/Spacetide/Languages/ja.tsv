@@ -320,6 +320,7 @@ Also take what is inside at every depth.	すべての階層の中身も含めま
 Also turned off: {0}	次もオフになります: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	6 回にわたって 0 と 1 を交互に書き込み、7 回目にランダムなデータを書き込みます。
 Alternating (7 passes)	交互 (7 回)
+Always shown, as the default sorting for Explore. You can change it in Settings.	「探索」の既定の並べ替えなので、常に表示されます。設定で変更できます。
 Always shown. Choose what the tree measures with the button above it.	常に表示されます。ツリーに表示する値は、上のボタンで選択します。
 Always start as administrator	常に管理者として起動
 Always use SpaceTide	常に SpaceTide を使用
@@ -986,6 +987,7 @@ Decompressing…	圧縮解除中…
 Deep green with the light of young leaves	若葉の光を添えた深いグリーン
 Deep tide	ディープタイド
 Default	デフォルト
+Default sorting for Explore	「探索」の既定の並べ替え
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del はこの一覧から行を取り除くだけです。Ctrl+V でコピーしたファイルとフォルダを追加します。
 Delete	削除
@@ -1649,6 +1651,7 @@ History of {0} deleted	{0} の履歴を削除しました
 History on this PC	この PC の履歴
 Hold the work where it is. It goes on when you resume it.	処理を今の位置で保留します。再開すると続きから進みます。
 Home	Home
+How each drive or folder is sorted when you open it.	ドライブやフォルダを開いたときの並び順です。
 How SpaceTide looks, on every page	すべてのページでの SpaceTide の見た目
 How big the files are	ファイルそのものの大きさ
 How dates, times and numbers look.	日付、時刻、数字の表示方法です。
@@ -2061,6 +2064,7 @@ Made up	架空
 Made {0}, by what the file itself says.	ファイル自体の情報によると作成日は {0} です。
 Main button of the page	ページの主なボタン
 Main folder	メインフォルダ
+Maintain sorting in Explore	「探索」の並べ替えを維持
 Make a copy beside it, named {0}.	横に {0} という名前のコピーを作成します。
 Make a numbered copy of each, beside it.	それぞれの横に番号付きのコピーを作成します。
 Make room on this drive	このドライブの空き容量を増やしてください
@@ -3401,6 +3405,7 @@ Show legend	凡例を表示
 Show more legend entries	凡例の項目をさらに表示
 Show only	次のものだけ表示
 Show only the main tools: Overview, Explore and Rename	主なツールのみ表示: 概要、探索、名前の変更
+Show only this drive	このドライブだけを表示
 Show only this folder	このフォルダだけを表示
 Show or hide its extensions	拡張子を表示 / 非表示
 Show or hide progress for each location	各場所の進捗を表示または非表示
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	次にビルドすると
 Your choice	自分の選択
 Your next scan of this drive can be much faster. See how.	このドライブの次のスキャンはもっと速くできます。方法を見る。
 Your scans, history, ignore list and own colors stay.	スキャン、履歴、除外リスト、自分で作った色はそのまま残ります。
+Your sorting stays when you open another drive or folder.	別のドライブやフォルダを開いても、選んだ並び順がそのまま残ります。
 You’re up to date.	最新バージョンを使用しています。
 ZIP files directly inside Downloads	Downloads 直下の ZIP ファイル
 Zoom	ズーム

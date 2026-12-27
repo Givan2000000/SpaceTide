@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Ook alles erin op elk niveau meenemen.
 Also turned off: {0}	Wordt ook uitgezet: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Schrijf zes keer afwisselend nullen en enen, en schrijf dan op de zevende keer willekeurige gegevens.
 Alternating (7 passes)	Afwisselend (7 doorgangen)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Altijd zichtbaar, omdat Verkennen hier standaard op sorteert. U kunt dit wijzigen in Instellingen.
 Always shown. Choose what the tree measures with the button above it.	Altijd weergegeven. Kies met de knop erboven wat de mappenstructuur meet.
 Always start as administrator	Altijd als beheerder starten
 Always use SpaceTide	Altijd SpaceTide gebruiken
@@ -986,6 +987,7 @@ Decompressing…	Aan het decomprimeren…
 Deep green with the light of young leaves	Diepgroen met het licht van jonge blaadjes
 Deep tide	Diep getij
 Default	Standaard
+Default sorting for Explore	Standaardsortering voor Verkennen
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del verwijdert rijen alleen uit deze lijst. Ctrl+V voegt gekopieerde bestanden en mappen toe.
 Delete	Verwijderen
@@ -1649,6 +1651,7 @@ History of {0} deleted	Geschiedenis van {0} verwijderd
 History on this PC	Geschiedenis op deze pc
 Hold the work where it is. It goes on when you resume it.	Het werk hier pauzeren. Na Hervatten gaat het verder.
 Home	Home
+How each drive or folder is sorted when you open it.	Hoe elke schijf of map is gesorteerd wanneer u deze opent.
 How SpaceTide looks, on every page	Hoe SpaceTide er op elke pagina uitziet
 How big the files are	Hoe groot de bestanden zijn
 How dates, times and numbers look.	Hoe datums, tijden en getallen eruitzien.
@@ -2061,6 +2064,7 @@ Made up	Verzonnen
 Made {0}, by what the file itself says.	Gemaakt {0}, volgens het bestand zelf.
 Main button of the page	Hoofdknop van de pagina
 Main folder	Hoofdmap
+Maintain sorting in Explore	Sortering in Verkennen behouden
 Make a copy beside it, named {0}.	Maak ernaast een kopie met de naam {0}.
 Make a numbered copy of each, beside it.	Maak van elk een genummerde kopie ernaast.
 Make room on this drive	Maak ruimte op dit station
@@ -3401,6 +3405,7 @@ Show legend	Legenda tonen
 Show more legend entries	Toon meer legenda-items
 Show only	Alleen tonen
 Show only the main tools: Overview, Explore and Rename	Alleen de belangrijkste hulpmiddelen tonen: Overzicht, Verkennen en Naam wijzigen
+Show only this drive	Alleen deze schijf tonen
 Show only this folder	Alleen deze map tonen
 Show or hide its extensions	Extensies tonen of verbergen
 Show or hide progress for each location	De voortgang voor elke locatie weergeven of verbergen
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Uw buildtools maken die 
 Your choice	Uw keuze
 Your next scan of this drive can be much faster. See how.	Uw volgende scan van deze schijf kan veel sneller. Bekijk hoe.
 Your scans, history, ignore list and own colors stay.	Uw scans, geschiedenis, uitsluitingen en eigen kleuren blijven.
+Your sorting stays when you open another drive or folder.	Uw sortering blijft wanneer u een andere schijf of map opent.
 You’re up to date.	Je hebt de nieuwste versie.
 ZIP files directly inside Downloads	ZIP-bestanden direct in Downloads
 Zoom	Zoom

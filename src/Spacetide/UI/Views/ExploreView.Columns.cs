@@ -88,6 +88,8 @@ namespace Spacetide.UI.Views
                 if (Array.IndexOf(ColumnKeys, key) >= 0 && !keys.Contains(key)) keys.Add(key);
             if (!keys.Contains("name")) keys.Insert(0, "name");
             if (!keys.Contains("size")) InsertInPlace(keys, "size");
+            string sort = Settings.Current.ExploreDefaultSort;
+            if (!keys.Contains(sort)) InsertInPlace(keys, sort);
             return keys;
         }
 
@@ -132,7 +134,7 @@ namespace Spacetide.UI.Views
                 if (!TwinOfMeasure(key) && (key != "app" || hasApps)) want.Add(_columnByKey[Array.IndexOf(ColumnKeys, key)]);
             // the usual columns make room for the names in a narrow list; those the user chose stay, and the list scrolls sideways
             var yields = string.IsNullOrEmpty(Settings.Current.ExploreColumns)
-                ? FirstToGo.Select(key => _columnByKey[Array.IndexOf(ColumnKeys, key)]) : Enumerable.Empty<GridViewColumn>();
+                ? FirstToGo.Where(key => key != Settings.Current.ExploreDefaultSort).Select(key => _columnByKey[Array.IndexOf(ColumnKeys, key)]) : Enumerable.Empty<GridViewColumn>();
             _columns.Show(want, yields, refit);
         }
 
@@ -157,7 +159,7 @@ namespace Spacetide.UI.Views
 
         internal void ToggleColumn(string key)
         {
-            if (key == "name" || key == "size") return;
+            if (key == "name" || key == "size" || key == Settings.Current.ExploreDefaultSort) return;
             var keys = ChosenColumns();
             if (!keys.Remove(key)) InsertInPlace(keys, key);
             else if (_sort.IsSortedBy(_columnByKey[Array.IndexOf(ColumnKeys, key)]))
@@ -193,6 +195,12 @@ namespace Spacetide.UI.Views
                     item.IsEnabled = false;
                     item.Header = string.Format(Words.Get("{0} (what the tree measures)"), ColumnTitle(key));
                     item.ToolTip = Words.Get("Always shown. Choose what the tree measures with the button above it.");
+                    ToolTipService.SetShowOnDisabled(item, true);
+                }
+                else if (key == Settings.Current.ExploreDefaultSort)
+                {
+                    item.IsEnabled = false;
+                    item.ToolTip = Words.Get("Always shown, as the default sorting for Explore. You can change it in Settings.");
                     ToolTipService.SetShowOnDisabled(item, true);
                 }
                 else

@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Lấy cả nội dung bên trong ở m�
 Also turned off: {0}	Cũng sẽ tắt: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Ghi xen kẽ số 0 và số 1 trong sáu lượt, rồi ghi dữ liệu ngẫu nhiên ở lượt thứ bảy.
 Alternating (7 passes)	Xen kẽ (7 lượt)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Luôn hiển thị vì đây là cách sắp xếp mặc định trong Duyệt. Bạn có thể thay đổi trong Cài đặt.
 Always shown. Choose what the tree measures with the button above it.	Luôn hiển thị. Chọn đại lượng mà cây đo bằng nút phía trên nó.
 Always start as administrator	Luôn khởi động với quyền quản trị
 Always use SpaceTide	Luôn dùng SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Đang giải nén…
 Deep green with the light of young leaves	Xanh lá đậm với ánh sáng của lá non
 Deep tide	Thủy triều sâu
 Default	Mặc định
+Default sorting for Explore	Cách sắp xếp mặc định trong Duyệt
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del chỉ gỡ bỏ các hàng từ danh sách này. Ctrl+V thêm các tập tin và thư mục đã sao chép.
 Delete	Xóa
@@ -1649,6 +1651,7 @@ History of {0} deleted	Đã xóa lịch sử của {0}
 History on this PC	Lịch sử trên máy tính này
 Hold the work where it is. It goes on when you resume it.	Tạm giữ công việc. Nó chạy tiếp khi bạn cho tiếp tục.
 Home	Home
+How each drive or folder is sorted when you open it.	Thứ tự của mỗi ổ đĩa hoặc thư mục khi bạn mở.
 How SpaceTide looks, on every page	Giao diện SpaceTide trên mọi trang
 How big the files are	Các tệp lớn đến mức nào
 How dates, times and numbers look.	Cách hiển thị ngày, giờ và số.
@@ -2061,6 +2064,7 @@ Made up	Hư cấu
 Made {0}, by what the file itself says.	Được tạo {0}, theo thông tin trong chính tập tin.
 Main button of the page	Nút chính của trang
 Main folder	Thư mục chính
+Maintain sorting in Explore	Giữ cách sắp xếp trong Duyệt
 Make a copy beside it, named {0}.	Tạo một bản sao bên cạnh, tên là {0}.
 Make a numbered copy of each, beside it.	Tạo một bản sao được đánh số của từng mục, ngay bên cạnh.
 Make room on this drive	Giải phóng dung lượng trên ổ này
@@ -3401,6 +3405,7 @@ Show legend	Hiện chú giải
 Show more legend entries	Hiện nhiều mục chú giải hơn
 Show only	Chỉ hiển thị
 Show only the main tools: Overview, Explore and Rename	Chỉ hiện công cụ chính: Tổng quan, Duyệt và Đổi tên
+Show only this drive	Chỉ hiện ổ đĩa này
 Show only this folder	Chỉ hiện thư mục này
 Show or hide its extensions	Hiện hoặc ẩn các phần mở rộng
 Show or hide progress for each location	Hiện hoặc ẩn tiến độ cho mỗi vị trí
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Công cụ xây dựng s
 Your choice	Bạn chọn
 Your next scan of this drive can be much faster. See how.	Lần quét tới của ổ đĩa này có thể nhanh hơn nhiều. Xem cách làm.
 Your scans, history, ignore list and own colors stay.	Các bản quét, lịch sử, danh sách bỏ qua và màu của bạn vẫn còn.
+Your sorting stays when you open another drive or folder.	Cách sắp xếp của bạn được giữ khi bạn mở ổ đĩa hoặc thư mục khác.
 You’re up to date.	Bạn đang dùng phiên bản mới nhất.
 ZIP files directly inside Downloads	Tệp ZIP nằm trực tiếp trong Downloads
 Zoom	Thu phóng

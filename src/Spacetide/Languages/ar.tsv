@@ -320,6 +320,7 @@ Also take what is inside at every depth.	خذ أيضًا ما بداخله في 
 Also turned off: {0}	سيتم أيضًا إيقاف: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	بدّل بين الأصفار والآحاد لست مرات، ثم اكتب بيانات عشوائية في السابعة.
 Alternating (7 passes)	التناوب (7 مرات)
+Always shown, as the default sorting for Explore. You can change it in Settings.	يظهر دائمًا لأنه الفرز الافتراضي في «استكشاف». يمكنك تغييره في الإعدادات.
 Always shown. Choose what the tree measures with the button above it.	يظهر دائمًا. اختر ما تقيسه الشجرة بالزر الموجود فوقها.
 Always start as administrator	البدء دائمًا كمسؤول
 Always use SpaceTide	استخدام SpaceTide دائمًا
@@ -986,6 +987,7 @@ Decompressing…	جارٍ إلغاء الضغط…
 Deep green with the light of young leaves	أخضر عميق بضوء الأوراق الفتية
 Deep tide	المد العميق
 Default	الافتراضية
+Default sorting for Explore	الفرز الافتراضي في «استكشاف»
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	يزيل Del الصفوف من هذه القائمة فقط. يضيف Ctrl+V الملفات والمجلدات المنسوخة.
 Delete	حذف
@@ -1649,6 +1651,7 @@ History of {0} deleted	تم حذف سجل {0}
 History on this PC	السجل على هذا الحاسوب
 Hold the work where it is. It goes on when you resume it.	علّق العمل مكانه. يتابع عند استئنافه.
 Home	Home
+How each drive or folder is sorted when you open it.	ترتيب كل محرك أقراص أو مجلد عند فتحه.
 How SpaceTide looks, on every page	مظهر SpaceTide في كل الصفحات
 How big the files are	حجم الملفات
 How dates, times and numbers look.	شكل التواريخ والأوقات والأرقام.
@@ -2061,6 +2064,7 @@ Made up	مختلقة
 Made {0}, by what the file itself says.	أُنشئ في {0}، حسب ما يقوله الملف نفسه.
 Main button of the page	الزر الرئيسي في الصفحة
 Main folder	مجلد رئيسي
+Maintain sorting in Explore	الاحتفاظ بالفرز في «استكشاف»
 Make a copy beside it, named {0}.	إنشاء نسخة بجانبه باسم {0}.
 Make a numbered copy of each, beside it.	إنشاء نسخة مرقّمة من كل بند بجانبه.
 Make room on this drive	أفسح مساحة على هذا القرص
@@ -3401,6 +3405,7 @@ Show legend	أظهر الشرح
 Show more legend entries	أظهر المزيد من مدخلات الشرح
 Show only	إظهار فقط
 Show only the main tools: Overview, Explore and Rename	إظهار الأدوات الرئيسية فقط: نظرة عامة واستكشاف وإعادة تسمية
+Show only this drive	إظهار محرك الأقراص هذا فقط
 Show only this folder	إظهار هذا المجلد فقط
 Show or hide its extensions	إظهار أو إخفاء امتداداته
 Show or hide progress for each location	إظهار أو إخفاء التقدم المحرز بالنسبة لكل موقع
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	تعيد أدوات ال
 Your choice	اختيارك
 Your next scan of this drive can be much faster. See how.	يمكن أن يكون مسحك التالي لمحرك الأقراص هذا أسرع بكثير. اعرف كيف.
 Your scans, history, ignore list and own colors stay.	تبقى عمليات المسح والسجل وقائمة التجاهل وألوانك الخاصة كما هي.
+Your sorting stays when you open another drive or folder.	يبقى الفرز الذي اخترته عند فتح محرك أقراص أو مجلد آخر.
 You’re up to date.	لديك أحدث إصدار.
 ZIP files directly inside Downloads	ملفات ZIP الموجودة مباشرة في Downloads
 Zoom	تكبير/تصغير

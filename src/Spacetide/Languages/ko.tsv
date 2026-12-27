@@ -320,6 +320,7 @@ Also take what is inside at every depth.	모든 깊이의 안쪽 내용까지 �
 Also turned off: {0}	함께 꺼지는 항목: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	6회 동안 0과 1을 번갈아 쓴 다음 7회째에 임의 데이터를 씁니다.
 Alternating (7 passes)	교대 (7회)
+Always shown, as the default sorting for Explore. You can change it in Settings.	탐색의 기본 정렬이므로 항상 표시됩니다. 설정에서 변경할 수 있습니다.
 Always shown. Choose what the tree measures with the button above it.	항상 표시됩니다. 트리 위의 버튼으로 트리가 측정하는 것을 선택합니다.
 Always start as administrator	항상 관리자로 시작
 Always use SpaceTide	항상 SpaceTide 사용
@@ -986,6 +987,7 @@ Decompressing…	압축 해제 중…
 Deep green with the light of young leaves	어린잎의 빛이 감도는 짙은 녹색
 Deep tide	딥 타이드
 Default	기본값
+Default sorting for Explore	탐색의 기본 정렬
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del 키는 이 목록에서 행만을 제거합니다. Ctrl+V 키는 복사한 파일과 폴더를 추가합니다.
 Delete	삭제
@@ -1649,6 +1651,7 @@ History of {0} deleted	{0}의 기록을 삭제했습니다
 History on this PC	이 PC의 기록
 Hold the work where it is. It goes on when you resume it.	작업을 그 자리에서 보류합니다. 다시 시작하면 이어서 진행합니다.
 Home	Home
+How each drive or folder is sorted when you open it.	드라이브나 폴더를 열 때의 정렬 순서입니다.
 How SpaceTide looks, on every page	모든 페이지에서 SpaceTide의 모습
 How big the files are	파일 자체의 크기
 How dates, times and numbers look.	날짜, 시간, 숫자를 표시하는 방식입니다.
@@ -2061,6 +2064,7 @@ Made up	가상
 Made {0}, by what the file itself says.	파일 자체 정보에 따르면 {0}에 만들어졌습니다.
 Main button of the page	페이지의 기본 단추
 Main folder	주 폴더
+Maintain sorting in Explore	탐색의 정렬 유지
 Make a copy beside it, named {0}.	옆에 {0}(이)라는 이름의 사본을 만듭니다.
 Make a numbered copy of each, beside it.	각 항목 옆에 번호가 붙은 사본을 만듭니다.
 Make room on this drive	이 드라이브의 공간을 확보하세요
@@ -3401,6 +3405,7 @@ Show legend	범례 보이기
 Show more legend entries	범례 항목 더 보기
 Show only	다음만 표시
 Show only the main tools: Overview, Explore and Rename	주요 도구만 표시: 개요, 탐색, 이름 바꾸기
+Show only this drive	이 드라이브만 표시
 Show only this folder	이 폴더만 표시
 Show or hide its extensions	확장자 보기 또는 숨기기
 Show or hide progress for each location	각 위치의 진행 상황 보기 또는 가리기
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	다음에 빌드할 때 
 Your choice	직접 선택
 Your next scan of this drive can be much faster. See how.	이 드라이브의 다음 스캔은 훨씬 빨라질 수 있습니다. 방법을 확인하세요.
 Your scans, history, ignore list and own colors stay.	스캔, 기록, 제외 목록, 직접 만든 색은 그대로 남습니다.
+Your sorting stays when you open another drive or folder.	다른 드라이브나 폴더를 열어도 선택한 정렬이 유지됩니다.
 You’re up to date.	최신 버전을 사용 중입니다.
 ZIP files directly inside Downloads	다운로드 폴더 바로 아래의 ZIP 파일
 Zoom	확대/축소

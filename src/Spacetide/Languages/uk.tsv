@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Також брати вміст на �
 Also turned off: {0}	Також буде вимкнено: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Записувати нулі й одиниці по черзі протягом шести проходів, а на сьомому записати випадкові дані.
 Alternating (7 passes)	Поперемінно (7 проходів)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Показується завжди: це типове сортування в «Перегляді». Його можна змінити в налаштуваннях.
 Always shown. Choose what the tree measures with the button above it.	Завжди показано. Виберіть, що вимірює дерево, за допомогою кнопки над ним.
 Always start as administrator	Завжди запускати від імені адміністратора
 Always use SpaceTide	Завжди використовувати SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Розпакування…
 Deep green with the light of young leaves	Глибокий зелений зі світлом молодого листя
 Deep tide	Глибокий приплив
 Default	Типовий
+Default sorting for Explore	Типове сортування в «Перегляді»
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del вилучає рядки лише з цього списку. Ctrl+V додає скопійовані файли і теки.
 Delete	Видалити
@@ -1649,6 +1651,7 @@ History of {0} deleted	Журнал {0} видалено
 History on this PC	Журнал на цьому комп’ютері
 Hold the work where it is. It goes on when you resume it.	Призупинити роботу. Вона триватиме після продовження.
 Home	Home
+How each drive or folder is sorted when you open it.	Як відсортовано кожен диск або теку під час відкриття.
 How SpaceTide looks, on every page	Вигляд SpaceTide на всіх сторінках
 How big the files are	Наскільки великі файли
 How dates, times and numbers look.	Який вигляд мають дати, час і числа.
@@ -2061,6 +2064,7 @@ Made up	Вигаданий
 Made {0}, by what the file itself says.	Створено {0}, за даними самого файлу.
 Main button of the page	Головна кнопка сторінки
 Main folder	Головна тека
+Maintain sorting in Explore	Зберігати сортування в «Перегляді»
 Make a copy beside it, named {0}.	Створити поруч копію з назвою {0}.
 Make a numbered copy of each, beside it.	Створити поруч пронумеровану копію кожного.
 Make room on this drive	Звільніть місце на цьому диску
@@ -3401,6 +3405,7 @@ Show legend	Показати легенду
 Show more legend entries	Показати більше записів легенд
 Show only	Показувати лише
 Show only the main tools: Overview, Explore and Rename	Показувати лише основні інструменти: «Огляд», «Перегляд» і «Перейменувати»
+Show only this drive	Показати лише цей диск
 Show only this folder	Показати лише цю теку
 Show or hide its extensions	Показати чи сховати розширення
 Show or hide progress for each location	Показати або сховати поступ для кожної адреси
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Інструменти �
 Your choice	Ваш вибір
 Your next scan of this drive can be much faster. See how.	Наступне сканування цього диска може бути набагато швидшим. Дізнайтеся як.
 Your scans, history, ignore list and own colors stay.	Ваші сканування, історія, винятки та власні кольори залишаться.
+Your sorting stays when you open another drive or folder.	Ваше сортування зберігається, коли ви відкриваєте інший диск або теку.
 You’re up to date.	У вас найновіша версія.
 ZIP files directly inside Downloads	Файли ZIP безпосередньо в Downloads
 Zoom	Масштаб

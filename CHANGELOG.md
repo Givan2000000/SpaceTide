@@ -6,6 +6,7 @@ yours and keeps your settings and scan history.
 
 | Version | Released | In short |
 | --- | --- | --- |
+| [1.5.2](#152) | 26 December 2026 | Choose how Explore sorts each drive and folder you open |
 | [1.5.1](#151) | 26 December 2026 | Fixes for paste in File Explorer, lists that go straight to the item you choose, and sizes as percentages |
 | [1.5.0](#150) | 26 December 2026 | A new interface, copy and paste in File Explorer, and a look at what can be recovered |
 | [1.4.0](#140) | 15 December 2026 | Scheduled scans for each drive, and an interactive 3D pie |
@@ -16,6 +17,23 @@ yours and keeps your settings and scan history.
 | [1.2.0](#120) | 14 December 2026 | Copy / Move with every copy checked, and up to four charts side by side |
 | [1.1.0](#110) | 5 December 2026 | Rename, Recover, Drive health and search |
 | [1.0.0](#100) | 2 December 2026 | The first version |
+
+## 1.5.2
+
+### New
+
+- **Settings → Explore → Default sorting for Explore**: open every drive and folder sorted by **Size**, **Name**, **Files** or **Last change**. The column you choose is always shown.
+- **Maintain sorting in Explore** keeps the sorting you chose when you open another drive or folder, and the next time you start SpaceTide.
+
+### Changed
+
+- **Show only this folder**, **Up**, **Back** and every other change of location in **Explore** start with your default sorting. The last sorting you had chosen used to stay.
+- The menu says **Show only this drive** for a drive.
+- Pinned folders have no size bar behind them.
+
+### Fixed
+
+- In a narrow window, **Drive health** shows the words **Read** and **Write** over the speeds in full.
 
 ## 1.5.1
 

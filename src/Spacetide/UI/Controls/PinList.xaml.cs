@@ -118,7 +118,7 @@ namespace Spacetide.UI.Controls
                 menu = new ContextMenu();
                 var m = new PageMenu(menu.Items);
                 Own(m);
-                m.Add(Words.Get("Show only this folder"), () => Pins.Open(Main, pin.Path, only: true), "IcFolderOpen");
+                m.Add(Views.ItemMenu.ShowOnly(pin.Path), () => Pins.Open(Main, pin.Path, only: true), "IcFolderOpen");
                 m.Add(Words.Get("Open in File Explorer"), () => Actions.ShowInExplorer(pin.Path), "IcOpenExternal");
                 PathCopy.Add(menu, this, () => new[] { pin.Path }, shortcuts: false, canIgnore: false);
                 Pins.AddTo(m, Main, pin.Path);

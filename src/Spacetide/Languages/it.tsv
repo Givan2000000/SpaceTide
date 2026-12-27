@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Prendi anche ciò che c'è all'interno 
 Also turned off: {0}	Verrà disattivato anche: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Alterna zeri e uni per sei passaggi, poi scrivi dati casuali sul settimo.
 Alternating (7 passes)	Alternanza (7 passaggi)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Sempre visibile, perché è l’ordinamento predefinito in Esplora. Puoi cambiarlo nelle impostazioni.
 Always shown. Choose what the tree measures with the button above it.	Sempre visibile. Scegli cosa misura l'albero con il pulsante sopra di esso.
 Always start as administrator	Avvia sempre come amministratore
 Always use SpaceTide	Usa sempre SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Decompressione in corso…
 Deep green with the light of young leaves	Verde intenso con la luce delle foglie giovani
 Deep tide	Marea profonda
 Default	Predefinito
+Default sorting for Explore	Ordinamento predefinito in Esplora
 Del	Canc
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Canc rimuove le righe solo da questo elenco. Ctrl+V aggiunge i file e le cartelle copiati.
 Delete	Elimina
@@ -1649,6 +1651,7 @@ History of {0} deleted	Cronologia di {0} eliminata
 History on this PC	Cronologia su questo PC
 Hold the work where it is. It goes on when you resume it.	Mette in pausa il lavoro. Continua quando lo riprendi.
 Home	Home
+How each drive or folder is sorted when you open it.	Come viene ordinata ogni unità o cartella quando la apri.
 How SpaceTide looks, on every page	L’aspetto di SpaceTide in ogni pagina
 How big the files are	Quanto sono grandi i file
 How dates, times and numbers look.	Come appaiono date, ore e numeri.
@@ -2061,6 +2064,7 @@ Made up	Inventato
 Made {0}, by what the file itself says.	Creato il {0}, secondo il file stesso.
 Main button of the page	Pulsante principale della pagina
 Main folder	Cartella principale
+Maintain sorting in Explore	Mantieni l’ordinamento in Esplora
 Make a copy beside it, named {0}.	Crea una copia accanto, chiamata {0}.
 Make a numbered copy of each, beside it.	Crea una copia numerata di ciascuno, accanto.
 Make room on this drive	Fai spazio su questa unità
@@ -3401,6 +3405,7 @@ Show legend	Mostra la legenda
 Show more legend entries	Mostra più voci di legenda
 Show only	Mostra solo
 Show only the main tools: Overview, Explore and Rename	Mostra solo gli strumenti principali: Panoramica, Esplora e Rinomina
+Show only this drive	Mostra solo questa unità
 Show only this folder	Mostra solo questa cartella
 Show or hide its extensions	Mostra o nascondi le estensioni
 Show or hide progress for each location	Mostra o nascondi lo stato di avanzamento per ogni posizione
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	I tuoi strumenti di comp
 Your choice	La tua scelta
 Your next scan of this drive can be much faster. See how.	La prossima scansione di questa unità può essere molto più veloce. Scopri come.
 Your scans, history, ignore list and own colors stay.	Le tue scansioni, la cronologia, le esclusioni e i tuoi colori restano.
+Your sorting stays when you open another drive or folder.	Il tuo ordinamento resta quando apri un’altra unità o cartella.
 You’re up to date.	Hai già l’ultima versione.
 ZIP files directly inside Downloads	File ZIP direttamente in Download
 Zoom	Zoom

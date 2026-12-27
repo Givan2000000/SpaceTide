@@ -320,6 +320,7 @@ Also take what is inside at every depth.	हर गहराई तक अंद
 Also turned off: {0}	यह भी बंद होगा: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	छह पास तक बारी-बारी से शून्य और एक लिखें, फिर सातवें पास में यादृच्छिक डेटा लिखें।
 Alternating (7 passes)	बारी-बारी से (7 पास)
+Always shown, as the default sorting for Explore. You can change it in Settings.	हमेशा दिखता है, क्योंकि यह एक्सप्लोर का डिफ़ॉल्ट क्रम है। आप इसे सेटिंग्स में बदल सकते हैं।
 Always shown. Choose what the tree measures with the button above it.	हमेशा दिखाया जाता है. इसके ऊपर के बटन से चुनें कि ट्री क्या मापता है.
 Always start as administrator	हमेशा व्यवस्थापक के रूप में शुरू करें
 Always use SpaceTide	हमेशा SpaceTide इस्तेमाल करें
@@ -986,6 +987,7 @@ Decompressing…	असंपीड़ित कर रहा है…
 Deep green with the light of young leaves	गहरा हरा, नई पत्तियों की रोशनी के साथ
 Deep tide	गहरा ज्वार
 Default	डिफ़ॉल्ट
+Default sorting for Explore	एक्सप्लोर का डिफ़ॉल्ट क्रम
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del से पंक्तियाँ केवल इस सूची से हटती हैं। Ctrl+V से कॉपी की गई फ़ाइलें और फ़ोल्डर जुड़ते हैं।
 Delete	हटाएँ
@@ -1649,6 +1651,7 @@ History of {0} deleted	{0} का इतिहास हटाया गया
 History on this PC	इस पीसी पर इतिहास
 Hold the work where it is. It goes on when you resume it.	काम वहीं रोके रखें। जारी रखने पर आगे बढ़ेगा।
 Home	Home
+How each drive or folder is sorted when you open it.	हर ड्राइव या फ़ोल्डर खुलने पर किस क्रम में दिखता है।
 How SpaceTide looks, on every page	हर पेज पर SpaceTide कैसा दिखे
 How big the files are	फ़ाइलें कितनी बड़ी हैं
 How dates, times and numbers look.	तारीख़, समय और संख्याएँ कैसी दिखें।
@@ -2061,6 +2064,7 @@ Made up	काल्पनिक
 Made {0}, by what the file itself says.	{0} को बनी, जैसा फ़ाइल ख़ुद बताती है।
 Main button of the page	पृष्ठ का मुख्य बटन
 Main folder	मुख्य फ़ोल्डर
+Maintain sorting in Explore	एक्सप्लोर में क्रम बनाए रखें
 Make a copy beside it, named {0}.	बगल में {0} नाम की कॉपी बनाएँ।
 Make a numbered copy of each, beside it.	हर एक की क्रमांकित कॉपी उसके बगल में बनाएँ।
 Make room on this drive	इस ड्राइव पर जगह बनाएँ
@@ -3401,6 +3405,7 @@ Show legend	लेजेण्ड दिखाएँ
 Show more legend entries	अधिक लेजेण्ड प्रविष्टि दिखाएँ
 Show only	केवल दिखाएँ
 Show only the main tools: Overview, Explore and Rename	केवल मुख्य टूल दिखाएँ: अवलोकन, एक्सप्लोर और नाम बदलें
+Show only this drive	केवल यह ड्राइव दिखाएँ
 Show only this folder	केवल यह फ़ोल्डर दिखाएँ
 Show or hide its extensions	इसके एक्सटेंशन दिखाएँ या छिपाएँ
 Show or hide progress for each location	प्रत्येक स्थान के लिए प्रगति दिखाएँ या छुपाएँ
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	अगली बार �
 Your choice	आपकी पसंद
 Your next scan of this drive can be much faster. See how.	इस ड्राइव का अगला स्कैन काफ़ी तेज़ हो सकता है। देखें कैसे।
 Your scans, history, ignore list and own colors stay.	आपके स्कैन, इतिहास, अपवर्जन सूची और अपने रंग बने रहते हैं।
+Your sorting stays when you open another drive or folder.	दूसरी ड्राइव या फ़ोल्डर खोलने पर आपका क्रम बना रहता है।
 You’re up to date.	आपके पास नवीनतम संस्करण है।
 ZIP files directly inside Downloads	सीधे Downloads में मौजूद ZIP फ़ाइलें
 Zoom	ज़ूम

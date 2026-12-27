@@ -320,7 +320,17 @@ namespace Spacetide.UI
         /// Puts a folder's children in the order the user chose by clicking a column header (sorting the array in
         /// place); null keeps the scan's own order, largest first.  Each folder is sorted once, when it is opened.
         /// </summary>
-        public Action<FileTree, int[]> Order;
+        public Action<FileTree, int[]> Order
+        {
+            get => _order;
+            set
+            {
+                if (_order == value) return;
+                _order = value;
+                _sorted.Clear();   // (put in another order)
+            }
+        }
+        Action<FileTree, int[]> _order;
         readonly Dictionary<int, (int SourceCount, int[] Children)> _sorted = new Dictionary<int, (int, int[])>();
 
         /// <summary>The scan's own order (null), or the sorted or filtered copy for this folder.</summary>

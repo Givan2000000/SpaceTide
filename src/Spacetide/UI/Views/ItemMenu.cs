@@ -17,6 +17,9 @@ namespace Spacetide.UI.Views
     /// </summary>
     internal static class ItemMenu
     {
+        /// <summary>The words for making a folder or a drive the location.</summary>
+        internal static string ShowOnly(string path) => ScanSet.IsDriveRoot(path) ? Words.Get("Show only this drive") : Words.Get("Show only this folder");
+
         /// <param name="own">The page's own entries, which come first; without them, the way to the item in Explore.</param>
         /// <param name="keys">The keys of the list the menu belongs to work: they are named.</param>
         internal static ContextMenu For(MainWindow main, FileTree t, IList<int> nodes, Action<PageMenu> own = null, bool keys = true, Action<FileTree> activate = null)
@@ -43,7 +46,7 @@ namespace Spacetide.UI.Views
             if (own != null) own(m);
             else if (one) m.Add(Words.Get("Show in Explore"), Now(() => Actions.ShowInExplore(node)), "IcTreemap");
             if (dir && (real || several))
-                m.Add(Words.Get("Show only this folder"), Now(() => main.ShowOnlyFolder(node)), "IcFolderOpen");
+                m.Add(ShowOnly(path), Now(() => main.ShowOnlyFolder(node)), "IcFolderOpen");
             if (one && real) AddOpening(m, main, path, dir);
             else if (real) m.Add(Words.Get("Open in File Explorer"), Now(() => Actions.ShowInExplorer(nodes.Select(t.GetPath).ToList())), "IcOpenExternal");
             m.Line();

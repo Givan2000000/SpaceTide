@@ -11,7 +11,6 @@
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
                         <Grid Background="Transparent">
-                            <c:RowBar Share="{Binding Row.BarShare}" Within="{Binding Row.BarWithin}" Ink="{Binding Row.BarInk}" />
                             <Border x:Name="Veil" Padding="{DynamicResource RowPadding}">
                                 <DockPanel Margin="2,0,8,0" Opacity="{Binding Strength}">
                                     <Path DockPanel.Dock="Left" Data="{StaticResource IcPin}" Style="{StaticResource Icon}" Width="12" Height="12" Margin="5,3" />

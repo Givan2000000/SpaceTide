@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Также брать содержим�
 Also turned off: {0}	Также будет отключено: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Шесть проходов поочередно записывают нули и единицы, седьмой - случайные данные.
 Alternating (7 passes)	Поочередно (7 проходов)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Показывается всегда: это сортировка по умолчанию в «Обзоре файлов». Её можно изменить в настройках.
 Always shown. Choose what the tree measures with the button above it.	Всегда показывается. Выберите, что измеряет дерево с помощью кнопки над ним.
 Always start as administrator	Всегда запускать от имени администратора
 Always use SpaceTide	Всегда использовать SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Распаковка…
 Deep green with the light of young leaves	Густой зелёный со светом молодой листвы
 Deep tide	Глубокий прилив
 Default	По умолчанию
+Default sorting for Explore	Сортировка по умолчанию в «Обзоре файлов»
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del удаляет строки только из этого списка. Ctrl+V добавляет скопированные файлы и папки.
 Delete	Удалить
@@ -1649,6 +1651,7 @@ History of {0} deleted	История {0} удалена
 History on this PC	История на этом ПК
 Hold the work where it is. It goes on when you resume it.	Приостановить работу. Она продолжится после возобновления.
 Home	Home
+How each drive or folder is sorted when you open it.	Как отсортирован каждый диск или папка при открытии.
 How SpaceTide looks, on every page	Вид SpaceTide на всех страницах
 How big the files are	Насколько велики файлы
 How dates, times and numbers look.	Как выглядят даты, время и числа.
@@ -2061,6 +2064,7 @@ Made up	Вымышленный
 Made {0}, by what the file itself says.	Создан {0} (по данным самого файла).
 Main button of the page	Главная кнопка страницы
 Main folder	Основная папка
+Maintain sorting in Explore	Сохранять сортировку в «Обзоре файлов»
 Make a copy beside it, named {0}.	Сделать рядом копию с именем {0}.
 Make a numbered copy of each, beside it.	Сделать рядом пронумерованную копию каждого.
 Make room on this drive	Освободите место на этом диске
@@ -3401,6 +3405,7 @@ Show legend	Показать легенду
 Show more legend entries	Показать больше записей легенды
 Show only	Показывать только
 Show only the main tools: Overview, Explore and Rename	Показывать только основные инструменты: «Обзор», «Обзор файлов» и «Переименовать»
+Show only this drive	Показать только этот диск
 Show only this folder	Показать только эту папку
 Show or hide its extensions	Показать или скрыть расширения
 Show or hide progress for each location	Показать или скрыть прогресс для каждого местоположения
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Инструменты �
 Your choice	Ваш выбор
 Your next scan of this drive can be much faster. See how.	Следующее сканирование этого диска может пройти намного быстрее. Узнайте как.
 Your scans, history, ignore list and own colors stay.	Ваши сканирования, история, исключения и свои цвета останутся.
+Your sorting stays when you open another drive or folder.	Ваша сортировка сохраняется при открытии другого диска или папки.
 You’re up to date.	У вас последняя версия.
 ZIP files directly inside Downloads	Файлы ZIP непосредственно в папке «Загрузки»
 Zoom	Масштаб

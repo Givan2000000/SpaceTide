@@ -306,7 +306,7 @@ namespace Spacetide.UI
                     view + " zooms its map without changing the list, location or Explore zoom.");
                 var menu = map.MenuOf(d);
                 Check(AppState.I.ExploreRoot == root, view + " keeps the same location when opening the chart menu.");
-                Pick(menu, "Show only this folder");
+                Pick(menu, "Show only this drive");
                 await WaitForPage(() => map.RootForTest == d && ShowAll.IsVisible);
                 Check(_current == view && location.Target == @"D:\" && AppState.I.ExploreRoot == d && UpBtn.IsEnabled &&
                     map.ZoomFolderForTest == d && map.RootForTest == d && page.TreeList.Items.Cast<TreeRow>().First() is { Node: var top, IsExpanded: true } && top == d,
@@ -419,13 +419,13 @@ namespace Spacetide.UI
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             Check(page.MenuOf(root).Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Show only this folder") && i.IsEnabled),
                 "The combined root offers the same location command as a drive.");
-            page.MenuOf(g).Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Show only this folder")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            page.MenuOf(g).Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Show only this drive")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             inG = page.TreeList.Items.Cast<TreeRow>().ToList();
             Check(AppState.I.ExploreRoot == g && inG[0].Node == g && inG[0].IsExpanded &&
                 inG.All(r => tree.IsAncestorOrSelf(g, r.Node)) && UpBtn.IsEnabled && page.Locations.Target == @"G:\" && !page.ChartPath.IsVisible &&
                 Find<Button>(ScopeTrail, button => button.IsVisible && Find<TextBlock>(button, t => t.Text == @"G:\") != null) != null,
-                @"Show only this folder sets the path and expanded tree root to G:\.");
+                @"Show only this drive sets the path and expanded tree root to G:\.");
             ExploreScope.I.GoUp();
             ExploreScope.I.Navigate(nested);
             Check(AppState.I.ExploreRoot == g && AppState.I.Folder == g && !ExploreScope.I.CanGoUp,

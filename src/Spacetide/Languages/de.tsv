@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Auch den Inhalt auf allen Ebenen übern
 Also turned off: {0}	Ebenfalls ausgeschaltet wird: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Schreibt sechs Durchgänge lang abwechselnd Nullen und Einsen und im siebten Durchgang zufällige Daten.
 Alternating (7 passes)	Abwechselnd (7 Durchgänge)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Immer angezeigt, da „Erkunden“ standardmäßig danach sortiert. Sie können das in den Einstellungen ändern.
 Always shown. Choose what the tree measures with the button above it.	Immer angezeigt. Wählen Sie mit dem Button darüber aus, was der Baum misst.
 Always start as administrator	Immer als Administrator starten
 Always use SpaceTide	Immer SpaceTide verwenden
@@ -986,6 +987,7 @@ Decompressing…	Wird dekomprimiert…
 Deep green with the light of young leaves	Tiefes Grün mit dem Licht junger Blätter
 Deep tide	Tiefe Flut
 Default	Standard
+Default sorting for Explore	Standardsortierung für „Erkunden“
 Del	Entf
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Entf entfernt Zeilen nur aus dieser Liste. Strg+V fügt kopierte Dateien und Ordner hinzu.
 Delete	Löschen
@@ -1649,6 +1651,7 @@ History of {0} deleted	Verlauf von {0} gelöscht
 History on this PC	Verlauf auf diesem PC
 Hold the work where it is. It goes on when you resume it.	Die Arbeit hier anhalten. Beim Fortsetzen geht sie weiter.
 Home	Pos1
+How each drive or folder is sorted when you open it.	So ist jedes Laufwerk und jeder Ordner beim Öffnen sortiert.
 How SpaceTide looks, on every page	So sieht SpaceTide auf jeder Seite aus
 How big the files are	Wie groß die Dateien sind
 How dates, times and numbers look.	So sehen Datum, Uhrzeit und Zahlen aus.
@@ -2061,6 +2064,7 @@ Made up	Erfunden
 Made {0}, by what the file itself says.	Erstellt {0}, laut Angabe der Datei selbst.
 Main button of the page	Hauptschaltfläche der Seite
 Main folder	Hauptordner
+Maintain sorting in Explore	Sortierung in „Erkunden“ beibehalten
 Make a copy beside it, named {0}.	Daneben eine Kopie namens {0} erstellen.
 Make a numbered copy of each, beside it.	Von jedem eine nummerierte Kopie daneben erstellen.
 Make room on this drive	Platz auf diesem Laufwerk schaffen
@@ -3401,6 +3405,7 @@ Show legend	Legende anzeigen
 Show more legend entries	Mehr Legendeneinträge anzeigen
 Show only	Nur anzeigen
 Show only the main tools: Overview, Explore and Rename	Nur die wichtigsten Werkzeuge zeigen: Übersicht, Erkunden und Umbenennen
+Show only this drive	Nur dieses Laufwerk anzeigen
 Show only this folder	Nur diesen Ordner anzeigen
 Show or hide its extensions	Erweiterungen ein- oder ausblenden
 Show or hide progress for each location	Fortschritt für jeden Speicherort ein- oder ausblenden
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Ihre Build-Werkzeuge erz
 Your choice	Ihre Wahl
 Your next scan of this drive can be much faster. See how.	Ihr nächster Scan dieses Laufwerks kann viel schneller sein. So geht das.
 Your scans, history, ignore list and own colors stay.	Ihre Scans, der Verlauf, die Ausschlüsse und Ihre eigenen Farben bleiben.
+Your sorting stays when you open another drive or folder.	Ihre Sortierung bleibt, wenn Sie ein anderes Laufwerk oder einen anderen Ordner öffnen.
 You’re up to date.	Sie haben die neueste Version.
 ZIP files directly inside Downloads	ZIP-Dateien direkt in Downloads
 Zoom	Zoom

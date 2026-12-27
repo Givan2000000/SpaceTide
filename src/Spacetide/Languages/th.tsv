@@ -320,6 +320,7 @@ Also take what is inside at every depth.	รวมสิ่งที่อยู
 Also turned off: {0}	จะปิดสิ่งนี้ด้วย: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	เขียนศูนย์และหนึ่งสลับกันหกครั้ง แล้วเขียนข้อมูลสุ่มในครั้งที่เจ็ด.
 Alternating (7 passes)	สลับ (7 ครั้ง)
+Always shown, as the default sorting for Explore. You can change it in Settings.	แสดงเสมอ เพราะเป็นการเรียงลำดับเริ่มต้นของสำรวจ คุณเปลี่ยนได้ในการตั้งค่า
 Always shown. Choose what the tree measures with the button above it.	แสดงอยู่เสมอ ใช้ปุ่มด้านบนเพื่อเลือกว่าแผนผังจะวัดอะไร
 Always start as administrator	เริ่มเป็นผู้ดูแลระบบเสมอ
 Always use SpaceTide	ใช้ SpaceTide เสมอ
@@ -986,6 +987,7 @@ Decompressing…	กำลังคลายการบีบอัด…
 Deep green with the light of young leaves	เขียวเข้มกับแสงของใบไม้อ่อน
 Deep tide	กระแสน้ำลึก
 Default	ค่าปริยาย
+Default sorting for Explore	การเรียงลำดับเริ่มต้นของสำรวจ
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	ปุ่ม Del จะนำแถวออกจากรายการนี้เท่านั้น ปุ่ม Ctrl+V จะเพิ่มแฟ้มและโฟลเดอร์ที่คัดลอกไว้
 Delete	ลบ
@@ -1649,6 +1651,7 @@ History of {0} deleted	ลบประวัติของ {0} แล้ว
 History on this PC	ประวัติการใช้งานบนคอมพิวเตอร์นี้
 Hold the work where it is. It goes on when you resume it.	พักงานไว้ตรงนี้ จะทำต่อเมื่อคุณดำเนินการต่อ
 Home	Home
+How each drive or folder is sorted when you open it.	ลำดับของแต่ละไดรฟ์หรือโฟลเดอร์เมื่อคุณเปิด
 How SpaceTide looks, on every page	หน้าตาของ SpaceTide ในทุกหน้า
 How big the files are	ไฟล์มีขนาดใหญ่แค่ไหน
 How dates, times and numbers look.	รูปแบบของวันที่ เวลา และตัวเลข
@@ -2061,6 +2064,7 @@ Made up	คิดขึ้นเอง
 Made {0}, by what the file itself says.	สร้างเมื่อ {0} ตามที่ระบุในตัวไฟล์เอง
 Main button of the page	ปุ่มหลักของหน้า
 Main folder	โฟลเดอร์หลัก
+Maintain sorting in Explore	คงการเรียงลำดับในสำรวจ
 Make a copy beside it, named {0}.	สร้างสำเนาไว้ข้างๆ ชื่อ {0}
 Make a numbered copy of each, beside it.	สร้างสำเนาที่มีหมายเลขของแต่ละรายการไว้ข้างๆ
 Make room on this drive	เพิ่มพื้นที่ว่างบนไดรฟ์นี้
@@ -3401,6 +3405,7 @@ Show legend	แสดงคำอธิบาย
 Show more legend entries	แสดงรายการคำอธิบายเพิ่มเติม
 Show only	แสดงเฉพาะ
 Show only the main tools: Overview, Explore and Rename	แสดงเฉพาะเครื่องมือหลัก: ภาพรวม สำรวจ และเปลี่ยนชื่อ
+Show only this drive	แสดงเฉพาะไดรฟ์นี้
 Show only this folder	แสดงเฉพาะโฟลเดอร์นี้
 Show or hide its extensions	แสดงหรือซ่อนส่วนขยาย
 Show or hide progress for each location	แสดงหรือซ่อนความคืบหน้าของแต่ละตำแหน่ง
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	เครื่องม
 Your choice	ตัวเลือกของคุณ
 Your next scan of this drive can be much faster. See how.	การสแกนไดรฟ์นี้ครั้งหน้าเร็วขึ้นได้มาก ดูวิธีทำ
 Your scans, history, ignore list and own colors stay.	การสแกน ประวัติ รายการยกเว้น และสีของคุณจะยังอยู่
+Your sorting stays when you open another drive or folder.	การเรียงลำดับของคุณจะคงอยู่เมื่อเปิดไดรฟ์หรือโฟลเดอร์อื่น
 You’re up to date.	คุณใช้เวอร์ชันล่าสุดอยู่
 ZIP files directly inside Downloads	ไฟล์ ZIP ที่อยู่ใน Downloads โดยตรง
 Zoom	การขยาย

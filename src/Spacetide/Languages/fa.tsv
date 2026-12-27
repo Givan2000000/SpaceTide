@@ -320,6 +320,7 @@ Also take what is inside at every depth.	محتوای داخل را در همۀ 
 Also turned off: {0}	این‌ها هم خاموش می‌شوند: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	صفرها و یک‌ها را برای شش گذر متناوب کنید، سپس داده‌های تصادفی را در هفتمین گذر بنویسید.
 Alternating (7 passes)	متناوب (7 بار)
+Always shown, as the default sorting for Explore. You can change it in Settings.	همیشه نمایش داده می‌شود، چون مرتب‌سازی پیش‌فرض «کاوش» است. می‌توانید آن را در تنظیمات تغییر دهید.
 Always shown. Choose what the tree measures with the button above it.	همیشه نمایش داده می‌شود. با دکمۀ بالای آن، آنچه را که درخت اندازه‌گیری می‌کند، انتخاب کنید.
 Always start as administrator	همیشه به عنوان مدیر راه‌اندازی شود
 Always use SpaceTide	همیشه از SpaceTide استفاده شود
@@ -986,6 +987,7 @@ Decompressing…	در حال بازکردن فشرده‌سازی…
 Deep green with the light of young leaves	سبز تیره با نور برگ‌های جوان
 Deep tide	موج ژرف
 Default	پیش‌فرض
+Default sorting for Explore	مرتب‌سازی پیش‌فرض در «کاوش»
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del فقط سطرهای این فهرست را حذف می‌کند. Ctrl+V پرونده‌ها و پوشه‌های رونوشت‌شده را اضافه می‌کند.
 Delete	حذف
@@ -1649,6 +1651,7 @@ History of {0} deleted	تاریخچۀ {0} حذف شد
 History on this PC	تاریخچه در این رایانه
 Hold the work where it is. It goes on when you resume it.	کار همین جا نگه داشته شود. با ادامه دادن پیش می‌رود.
 Home	Home
+How each drive or folder is sorted when you open it.	ترتیب هر درایو یا پوشه هنگام باز کردن آن.
 How SpaceTide looks, on every page	ظاهر SpaceTide در همهٔ صفحه‌ها
 How big the files are	فایل‌ها چقدر بزرگ هستند
 How dates, times and numbers look.	ظاهر تاریخ‌ها، ساعت‌ها و عددها.
@@ -2061,6 +2064,7 @@ Made up	ساختگی
 Made {0}, by what the file itself says.	ساخته‌شده در {0}، طبق آنچه خود فایل می‌گوید.
 Main button of the page	دکمهٔ اصلی صفحه
 Main folder	پوشۀ اصلی
+Maintain sorting in Explore	حفظ مرتب‌سازی در «کاوش»
 Make a copy beside it, named {0}.	یک رونوشت در کنارش با نام {0} بساز.
 Make a numbered copy of each, beside it.	از هر مورد یک رونوشت شماره‌دار در کنارش بساز.
 Make room on this drive	روی این درایو جا باز کنید
@@ -3401,6 +3405,7 @@ Show legend	نمایش شرح
 Show more legend entries	نمایش مدخل‌های شرح بیشتر
 Show only	فقط نمایش
 Show only the main tools: Overview, Explore and Rename	فقط ابزارهای اصلی: نمای کلی، کاوش و تغییر نام
+Show only this drive	نمایش فقط این درایو
 Show only this folder	نمایش فقط این پوشه
 Show or hide its extensions	نمایش یا پنهان کردن پسوندها
 Show or hide progress for each location	نمایش یا مخفی کردن پیشرفت برای هر مکان
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	ابزارهای ساخ�
 Your choice	انتخاب شما
 Your next scan of this drive can be much faster. See how.	پویش بعدی این درایو می‌تواند خیلی سریع‌تر باشد. ببینید چطور.
 Your scans, history, ignore list and own colors stay.	پویش‌ها، تاریخچه، فهرست استثناها و رنگ‌های خودتان می‌مانند.
+Your sorting stays when you open another drive or folder.	مرتب‌سازی شما هنگام باز کردن درایو یا پوشه‌ای دیگر حفظ می‌شود.
 You’re up to date.	آخرین نسخه را دارید.
 ZIP files directly inside Downloads	فایل‌های ZIP مستقیماً در Downloads
 Zoom	بزرگنمایی

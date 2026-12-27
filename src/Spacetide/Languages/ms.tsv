@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Ambil juga kandungannya pada setiap ara
 Also turned off: {0}	Turut dimatikan: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Selang-selikan sifar dan satu selama enam pusingan, kemudian tulis data rawak pada pusingan ketujuh.
 Alternating (7 passes)	Berselang-seli (7 pusingan)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Sentiasa ditunjukkan kerana ini isihan lalai untuk Teroka. Anda boleh mengubahnya dalam Tetapan.
 Always shown. Choose what the tree measures with the button above it.	Sentiasa dipaparkan. Pilih apa yang pepohon ukur dengan butang di atasnya.
 Always start as administrator	Sentiasa mula sebagai pentadbir
 Always use SpaceTide	Sentiasa guna SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Menyahmampat…
 Deep green with the light of young leaves	Hijau tua dengan cahaya daun muda
 Deep tide	Pasang dalam
 Default	Lalai
+Default sorting for Explore	Isihan lalai untuk Teroka
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del hanya membuang baris dari senarai ini. Ctrl+V menambah fail dan folder yang disalin.
 Delete	Padam
@@ -1649,6 +1651,7 @@ History of {0} deleted	Sejarah {0} dipadam
 History on this PC	Sejarah pada PC ini
 Hold the work where it is. It goes on when you resume it.	Tahan kerja di situ. Ia diteruskan apabila anda sambung.
 Home	Home
+How each drive or folder is sorted when you open it.	Cara setiap pemacu atau folder diisih apabila anda membukanya.
 How SpaceTide looks, on every page	Rupa SpaceTide pada setiap halaman
 How big the files are	Sebesar mana fail itu
 How dates, times and numbers look.	Rupa tarikh, masa dan nombor.
@@ -2061,6 +2064,7 @@ Made up	Rekaan
 Made {0}, by what the file itself says.	Dibuat {0}, menurut fail itu sendiri.
 Main button of the page	Butang utama halaman
 Main folder	Folder utama
+Maintain sorting in Explore	Kekalkan isihan dalam Teroka
 Make a copy beside it, named {0}.	Buat salinan di sebelahnya, bernama {0}.
 Make a numbered copy of each, beside it.	Buat salinan bernombor bagi setiap satu, di sebelahnya.
 Make room on this drive	Kosongkan ruang pada pemacu ini
@@ -3401,6 +3405,7 @@ Show legend	Papar legenda
 Show more legend entries	Papar lebih banyak entri legenda
 Show only	Tunjukkan hanya
 Show only the main tools: Overview, Explore and Rename	Tunjukkan alat utama sahaja: Ringkasan, Teroka dan Namakan semula
+Show only this drive	Tunjukkan pemacu ini sahaja
 Show only this folder	Tunjukkan folder ini sahaja
 Show or hide its extensions	Tunjukkan atau sembunyikan sambungannya
 Show or hide progress for each location	Papar atau sembunyikan kemajuan bagi setiap lokasi
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Alat binaan anda membuat
 Your choice	Pilihan anda
 Your next scan of this drive can be much faster. See how.	Imbasan seterusnya bagi pemacu ini boleh jadi jauh lebih pantas. Lihat caranya.
 Your scans, history, ignore list and own colors stay.	Imbasan, sejarah, senarai pengecualian dan warna anda sendiri kekal.
+Your sorting stays when you open another drive or folder.	Isihan anda kekal apabila anda membuka pemacu atau folder lain.
 You’re up to date.	Anda menggunakan versi terkini.
 ZIP files directly inside Downloads	Fail ZIP terus dalam Muat Turun
 Zoom	Zum

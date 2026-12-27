@@ -78,6 +78,14 @@ namespace Spacetide.UI.Views
             ShowFilterState();
 
             page.Children.Add(Section("Folder list",
+                Row("Default sorting for Explore", "How each drive or folder is sorted when you open it.",
+                    Choice("default-sorting", S.ExploreDefaultSort, v =>
+                    {
+                        S.ExploreDefaultSort = v;
+                        _main.GetView<ExploreView>("explore").DefaultSortChanged();
+                    }, (Words.Get("Size"), "size"), (Words.Get("Name"), "name"), (Words.Get("Files"), "files"), (Words.Get("Last change"), "changed"))),
+                Row("Maintain sorting in Explore", "Your sorting stays when you open another drive or folder.",
+                    Toggle(S.ExploreKeepSort, v => S.ExploreKeepSort = v)),
                 Row("Compare bars with", "What a full bar stands for.",
                     Choice("bar-comparison", S.CompareBars, v =>
                     {

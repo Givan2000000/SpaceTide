@@ -41,6 +41,11 @@ namespace Spacetide.UI
         internal FolderColoring FolderColors;
         internal string ExploreSort = "size";
         internal bool ExploreDescending = true;
+        /// <summary>The column every location opens sorted by, one of <see cref="DefaultSorts"/>: that column is always in the list.</summary>
+        internal string ExploreDefaultSort = "size";
+        internal static readonly string[] DefaultSorts = { "size", "name", "files", "changed" };
+        /// <summary>The order last chosen goes along to the next location, and to the next start.</summary>
+        internal bool ExploreKeepSort;
         internal BarComparison CompareBars = BarComparison.Location;
         internal int BoldFolderPercent;
 
@@ -96,6 +101,8 @@ namespace Spacetide.UI
             ExploreTreeVisible = Bool(map, "ExploreTreeVisible", true);
             ExploreSort = Get("ExploreSort") ?? "size";
             ExploreDescending = Bool(map, "ExploreDescending", true);
+            ExploreDefaultSort = Array.Find(DefaultSorts, key => key == Get("ExploreDefaultSort")) ?? "size";
+            ExploreKeepSort = Bool(map, "ExploreKeepSort", false);
             CompareBars = Choice(map, "BarComparison", BarComparison.Location);
             int percent = Int(map, "BoldFolderPercent", 0);
             BoldFolderPercent = percent is 5 or 10 or 25 or 50 ? percent : 0;
@@ -134,6 +141,8 @@ namespace Spacetide.UI
             if (!ExploreTreeVisible) w("ExploreTreeVisible", false);
             if (ExploreSort != "size") w("ExploreSort", ExploreSort);
             if (!ExploreDescending) w("ExploreDescending", false);
+            if (ExploreDefaultSort != "size") w("ExploreDefaultSort", ExploreDefaultSort);
+            if (ExploreKeepSort) w("ExploreKeepSort", true);
             if (CompareBars != BarComparison.Location) w("BarComparison", CompareBars);
             if (BoldFolderPercent != 0) w("BoldFolderPercent", BoldFolderPercent);
             if (!ExploreChartVisible) w("ExploreChartVisible", false);

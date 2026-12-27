@@ -370,7 +370,7 @@ namespace Spacetide.UI
                 Has("layout", "Classic layout", "Page names", "Simple view", "Divider size", "Memory use", "Notes above lists") &&
                     Lacks("layout", "Width of the page list", "Light or dark", "Save and reopen scans", "Units") &&
                 Has("motion", "Movement", "Animations", "Moving charts", "Task animation", "Progress bars") && Lacks("motion", "Zoom") &&
-                Has("explore", "Folder list", "Filters", "Hide empty folders", "Hidden folders", "Compare bars with", "Bold large folders",
+                Has("explore", "Folder list", "Default sorting for Explore", "Maintain sorting in Explore", "Filters", "Hide empty folders", "Hidden folders", "Compare bars with", "Bold large folders",
                     "Drive details", "Show free space", "Show unaccounted space", "Show hard links") && Lacks("explore", "Chart") &&
                 Has("charts", "Explore charts", "Customize a chart", "Chart shortcuts", "Chart to customize") &&
                 Lacks("charts", "Chart", "Chart position", "Chart labels", "Chart colors", "Hidden folders") &&

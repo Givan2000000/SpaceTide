@@ -370,7 +370,8 @@ namespace Spacetide.UI
                     await places.Until(() => (places.Tree.SelectedItem as Places.Spot)?.Path == middle);
                     var scroll = GridColumns.ScrollOf(places.Tree);
                     double y = places.Tree.ItemContainerGenerator.ContainerFromItem(places.Tree.SelectedItem) is ListViewItem row ? row.TranslatePoint(new Point(), scroll).Y : -1;
-                    check(scroll.VerticalOffset > 0 && y > 30 && y < scroll.ActualHeight - 60, $"A pasted folder is shown with some of its neighbors ({y:0} of {scroll.ActualHeight:0}).");
+                    double top = Find<ScrollContentPresenter>(scroll, part => part.Content is ItemsPresenter)?.TranslatePoint(new Point(), scroll).Y ?? -1;
+                    check(scroll.VerticalOffset > 0 && top > 0 && Math.Abs(y - top) < 1.5, $"A pasted folder comes to the top of the list ({y:0.#}, the first row is at {top:0.#}).");
                     var heading = Find<GridViewColumnHeader>(places.Tree, header => header.Column?.Header is string said && said.StartsWith("Name"));
                     heading.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, heading));
                     await places.Until(() => scroll.VerticalOffset == 0);

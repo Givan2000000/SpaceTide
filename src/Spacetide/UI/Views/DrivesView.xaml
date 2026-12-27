@@ -194,10 +194,15 @@
                                                 <TextBlock x:Name="ReadHead" Grid.Column="1" Text="{ui:Tr 'Read'}" VerticalAlignment="Center" />
                                                 <TextBlock x:Name="WriteHead" Grid.Column="4" Text="{ui:Tr 'Write'}" VerticalAlignment="Center" />
                                                 <Button x:Name="SpeedBtn" Grid.ColumnSpan="6" HorizontalAlignment="Right" Style="{StaticResource Chip}" Padding="8,1,8,3"
-                                                        Click="Speed_Click" ToolTipService.ShowOnDisabled="True" />
+                                                        Click="Speed_Click" ToolTipService.ShowOnDisabled="True" SizeChanged="SpeedHead_SizeChanged" />
                                             </Grid>
                                         </Border>
                                         <StackPanel DockPanel.Dock="Top" Margin="14,5,12,7">
+                                            <!-- over the figures where the title and the button leave them no room -->
+                                            <Grid x:Name="SpeedWays" Visibility="Collapsed" Margin="0,0,0,2">
+                                                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{ui:Tr 'Read'}" />
+                                                <TextBlock Grid.Column="4" Grid.ColumnSpan="2" Text="{ui:Tr 'Write'}" />
+                                            </Grid>
                                             <Grid x:Name="SpeedRows" />
                                             <TextBlock x:Name="SpeedNote" Style="{StaticResource Quietly}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
                                         </StackPanel>

@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Her derinlikteki içeriği de al.
 Also turned off: {0}	Şunlar da kapatılır: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Altı geçişte dönüşümlü olarak sıfır ve bir yazar, yedinci geçişte rastgele veri yazar.
 Alternating (7 passes)	Dönüşümlü (7 geçiş)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Göz at varsayılan olarak buna göre sıraladığı için her zaman gösterilir. Bunu Ayarlar’da değiştirebilirsiniz.
 Always shown. Choose what the tree measures with the button above it.	Her zaman gösterilir. Üzerindeki düğmeyle ağacın neyi ölçtüğünü seçin.
 Always start as administrator	Her zaman yönetici olarak başlat
 Always use SpaceTide	Her zaman SpaceTide kullan
@@ -986,6 +987,7 @@ Decompressing…	Sıkıştırma açılıyor…
 Deep green with the light of young leaves	Taze yaprakların ışığıyla koyu yeşil
 Deep tide	Derin gelgit
 Default	Varsayılan
+Default sorting for Explore	Göz at için varsayılan sıralama
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del yalnızca bu listedeki satırları kaldırır. Ctrl+V kopyalanan dosya ve dizinleri ekler.
 Delete	Sil
@@ -1649,6 +1651,7 @@ History of {0} deleted	{0} geçmişi silindi
 History on this PC	Bu bilgisayardaki geçmiş
 Hold the work where it is. It goes on when you resume it.	İşi olduğu yerde beklet. Sürdürünce devam eder.
 Home	Home
+How each drive or folder is sorted when you open it.	Her sürücü veya dizin açıldığında nasıl sıralanır.
 How SpaceTide looks, on every page	SpaceTide’ın her sayfadaki görünümü
 How big the files are	Dosyaların ne kadar büyük olduğu
 How dates, times and numbers look.	Tarihlerin, saatlerin ve sayıların görünümü.
@@ -2061,6 +2064,7 @@ Made up	Uydurma
 Made {0}, by what the file itself says.	Dosyanın kendi bilgisine göre {0} tarihinde oluşturuldu.
 Main button of the page	Sayfanın ana düğmesi
 Main folder	Ana dizin
+Maintain sorting in Explore	Göz at içinde sıralamayı koru
 Make a copy beside it, named {0}.	Yanına {0} adlı bir kopya oluştur.
 Make a numbered copy of each, beside it.	Her birinin yanına numaralı bir kopya oluştur.
 Make room on this drive	Bu sürücüde yer açın
@@ -3401,6 +3405,7 @@ Show legend	Göstergeyi göster
 Show more legend entries	Daha fazla gösterge girdisi göster
 Show only	Yalnızca göster
 Show only the main tools: Overview, Explore and Rename	Yalnızca ana araçları göster: Genel bakış, Göz at ve Yeniden adlandır
+Show only this drive	Yalnızca bu sürücüyü göster
 Show only this folder	Yalnızca bu dizini göster
 Show or hide its extensions	Uzantılarını göster veya gizle
 Show or hide progress for each location	Her konum için ilerlemeyi göster veya gizle
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Derleme araçlarınız b
 Your choice	Sizin seçiminiz
 Your next scan of this drive can be much faster. See how.	Bu sürücünün bir sonraki taraması çok daha hızlı olabilir. Nasıl yapılacağını görün.
 Your scans, history, ignore list and own colors stay.	Taramalarınız, geçmişiniz, hariç tutulanlar ve kendi renkleriniz kalır.
+Your sorting stays when you open another drive or folder.	Başka bir sürücü veya dizin açtığınızda sıralamanız korunur.
 You’re up to date.	En son sürümü kullanıyorsunuz.
 ZIP files directly inside Downloads	Doğrudan İndirilenler içindeki ZIP dosyaları
 Zoom	Yakınlaştırma

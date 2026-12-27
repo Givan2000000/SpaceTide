@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Ambil juga isinya di setiap tingkat.
 Also turned off: {0}	Juga dimatikan: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Selang-seling nol dan satu selama enam putaran, lalu tulis data acak pada putaran ketujuh.
 Alternating (7 passes)	Selang-seling (7 putaran)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Selalu ditampilkan karena merupakan urutan default untuk Jelajahi. Anda dapat mengubahnya di Pengaturan.
 Always shown. Choose what the tree measures with the button above it.	Selalu ditampilkan. Pilih apa yang diukur pohon dengan tombol di atasnya.
 Always start as administrator	Selalu mulai sebagai administrator
 Always use SpaceTide	Selalu gunakan SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Dekompresi…
 Deep green with the light of young leaves	Hijau tua dengan cahaya daun muda
 Deep tide	Pasang dalam
 Default	Default
+Default sorting for Explore	Urutan default untuk Jelajahi
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del hanya menghapus baris dari daftar ini. Ctrl+V menambahkan berkas dan folder yang disalin.
 Delete	Hapus
@@ -1649,6 +1651,7 @@ History of {0} deleted	Riwayat {0} dihapus
 History on this PC	Riwayat pada PC ini
 Hold the work where it is. It goes on when you resume it.	Tahan pekerjaan di tempatnya. Berlanjut saat Anda melanjutkannya.
 Home	Home
+How each drive or folder is sorted when you open it.	Urutan setiap drive atau folder saat Anda membukanya.
 How SpaceTide looks, on every page	Tampilan SpaceTide di semua halaman
 How big the files are	Seberapa besar filenya
 How dates, times and numbers look.	Tampilan tanggal, waktu, dan angka.
@@ -2061,6 +2064,7 @@ Made up	Rekaan
 Made {0}, by what the file itself says.	Dibuat {0}, menurut berkas itu sendiri.
 Main button of the page	Tombol utama halaman
 Main folder	Folder utama
+Maintain sorting in Explore	Pertahankan urutan di Jelajahi
 Make a copy beside it, named {0}.	Buat salinan di sebelahnya, bernama {0}.
 Make a numbered copy of each, beside it.	Buat salinan bernomor dari masing-masing, di sebelahnya.
 Make room on this drive	Kosongkan ruang di drive ini
@@ -3401,6 +3405,7 @@ Show legend	Tampilkan legenda
 Show more legend entries	Tampilkan lebih banyak entri legenda
 Show only	Hanya tampilkan
 Show only the main tools: Overview, Explore and Rename	Tampilkan alat utama saja: Ringkasan, Jelajahi, dan Ganti nama
+Show only this drive	Tampilkan drive ini saja
 Show only this folder	Tampilkan folder ini saja
 Show or hide its extensions	Tampilkan atau sembunyikan ekstensinya
 Show or hide progress for each location	Tampilkan atau sembunyikan progres untuk setiap lokasi
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Alat build Anda membuatn
 Your choice	Pilihan Anda
 Your next scan of this drive can be much faster. See how.	Pemindaian berikutnya di drive ini bisa jauh lebih cepat. Lihat caranya.
 Your scans, history, ignore list and own colors stay.	Pemindaian, riwayat, daftar pengecualian, dan warna Anda tetap ada.
+Your sorting stays when you open another drive or folder.	Urutan Anda tetap sama saat membuka drive atau folder lain.
 You’re up to date.	Anda menggunakan versi terbaru.
 ZIP files directly inside Downloads	File ZIP langsung di dalam Unduhan
 Zoom	Zoom

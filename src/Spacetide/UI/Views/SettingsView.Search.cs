@@ -93,6 +93,8 @@ namespace Spacetide.UI.Views
             ["Size unit"] = "bytes kb mb gb tb pb format",
             ["Decimal places"] = "digits precision rounding decimals format",
             ["Last change"] = "file date time format timestamp modified seconds age absolute relative",
+            ["Default sorting for Explore"] = "sort order column name size files date ascending descending",
+            ["Maintain sorting in Explore"] = "sort order column keep remember reset",
             ["Compare bars with"] = "percentage percent relative absolute parent folder total location windirstat share",
             ["Bold large folders"] = "highlight threshold emphasis treesize percentage emphasize share",
             ["Bar color"] = "size proportion bars color tree gradient levels windirstat kind type age folder level",

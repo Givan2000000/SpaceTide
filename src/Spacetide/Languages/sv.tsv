@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Ta även med allt innehåll på alla ni
 Also turned off: {0}	Stängs också av: {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Växla nollor och ettor i sex pass, skriv sedan slumpmässiga data på den sjunde.
 Alternating (7 passes)	Alternerande (7 pass)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Visas alltid, eftersom det är standardsorteringen i Utforska. Du kan ändra det i inställningarna.
 Always shown. Choose what the tree measures with the button above it.	Visas alltid. Välj vad trädet mäter med knappen ovanför.
 Always start as administrator	Starta alltid som administratör
 Always use SpaceTide	Använd alltid SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Dekomprimerar…
 Deep green with the light of young leaves	Djupgrönt med ljuset från unga löv
 Deep tide	Djupt tidvatten
 Default	Standard
+Default sorting for Explore	Standardsortering i Utforska
 Del	Del
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Del tar bara bort rader från listan. Ctrl+V lägger till kopierade filer och mappar.
 Delete	Ta bort
@@ -1649,6 +1651,7 @@ History of {0} deleted	Historiken för {0} har tagits bort
 History on this PC	Historik på denna dator
 Hold the work where it is. It goes on when you resume it.	Håll kvar arbetet här. Det fortsätter när du återupptar det.
 Home	Home
+How each drive or folder is sorted when you open it.	Så sorteras varje enhet eller mapp när du öppnar den.
 How SpaceTide looks, on every page	Hur SpaceTide ser ut på alla sidor
 How big the files are	Hur stora filerna är
 How dates, times and numbers look.	Hur datum, tider och siffror ser ut.
@@ -2061,6 +2064,7 @@ Made up	Påhittad
 Made {0}, by what the file itself says.	Skapad {0}, enligt filen själv.
 Main button of the page	Sidans huvudknapp
 Main folder	Huvudmapp
+Maintain sorting in Explore	Behåll sorteringen i Utforska
 Make a copy beside it, named {0}.	Gör en kopia bredvid med namnet {0}.
 Make a numbered copy of each, beside it.	Gör en numrerad kopia av var och en bredvid.
 Make room on this drive	Frigör utrymme på den här enheten
@@ -3401,6 +3405,7 @@ Show legend	Visa förklaring
 Show more legend entries	Visa fler förklaringsposter
 Show only	Visa endast
 Show only the main tools: Overview, Explore and Rename	Visa bara huvudverktygen: Översikt, Utforska och Byt namn
+Show only this drive	Visa bara den här enheten
 Show only this folder	Visa bara den här mappen
 Show or hide its extensions	Visa eller dölj filtilläggen
 Show or hide progress for each location	Visa eller dölj förloppet för varje plats
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Byggverktygen skapar den
 Your choice	Ditt val
 Your next scan of this drive can be much faster. See how.	Nästa skanning av den här enheten kan gå mycket snabbare. Se hur.
 Your scans, history, ignore list and own colors stay.	Dina skanningar, historik, undantag och egna färger blir kvar.
+Your sorting stays when you open another drive or folder.	Din sortering finns kvar när du öppnar en annan enhet eller mapp.
 You’re up to date.	Du har den senaste versionen.
 ZIP files directly inside Downloads	ZIP-filer direkt i Hämtade filer
 Zoom	Zooma

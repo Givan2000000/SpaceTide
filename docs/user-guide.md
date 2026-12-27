@@ -127,9 +127,10 @@ All lists work the same way.
   it searches [every file in the scan](#find-any-file-instantly).
 - **Filters** narrow the list by size, date, kind and more. Each filter in use stands over the list. Click its **×** to
   take it off, or **Show all** to clear them.
-- **Columns** chooses the columns and the order. Click a column's name to sort by it, and click again to turn the order
-  around. Drag the name to move the column, and drag its right edge to resize it. Double-click the edge for the
-  automatic width. **Reset columns** brings the usual ones back.
+- **Columns** chooses the columns and the order. Click a column's name to sort by it, and click again to turn the
+  order around. [In Explore](#ways-to-look-at-a-folder), each location opens with your default sorting. Drag the name
+  to move the column, and drag its right edge to resize it. Double-click the edge for the automatic width. **Reset
+  columns** brings the usual ones back.
 - **Options** holds what else the page can do. In a narrow window it also takes in the menus that have no room.
 - **The figures beside a list** sum it up, and the map shows where the items are. Turn them off with **Options → Large
   numbers and a map beside the list**.
@@ -149,7 +150,7 @@ programs.
 
 **Pinned folders.** Right-click a folder or drive and choose **Pin folder** or **Pin drive**, or press **Ctrl+D**.
 Click a pin above the folder list to expand it in Explore. **Ctrl+1** to **Ctrl+9** open the first nine. Right-click a
-pin to unpin it, change its order or choose **Show only this folder**.
+pin to unpin it, change its order or choose **Show only this folder** or **Show only this drive**.
 If you hide them, **Options → Pinned folders** in Explore shows them again.
 
 **Ignore list.** Right-click items and choose **Add to ignore list** to leave them out of every page. A button in the
@@ -169,8 +170,13 @@ and switching between these pages keeps that location.
 
 **The folder list.** Click a folder to open it, and again to close it. Zooming in a chart opens folders in the list
 and shows the chart path below. Zooming out stops at the location you chose. To make a drive or folder the new
-top row, right-click it in the list, a chart or your pins and choose **Show only this folder**. Use **Up** or the
-path under the title to see the folders above it.
+top row, right-click it in the list, a chart or your pins and choose **Show only this folder** or **Show only this
+drive**. Use **Up** or the path under the title to see the folders above it.
+
+**Sorting.** Each drive or folder you open starts with the largest items first. **Settings → Explore → Default sorting
+for Explore** starts with **Size**, **Name**, **Files** or **Last change** instead, and that column is then always
+shown. Turn on **Maintain sorting in Explore** to keep the sorting you chose while you go from place to place, and the
+next time you start SpaceTide.
 
 The menus over the list include these controls.
 

@@ -108,7 +108,7 @@ namespace Spacetide.UI.Views
                 .Column(RecentColumn, "recent", descendingFirst: true);
             SetUpColumns();
             var settings = Settings.Current;
-            if (_sort.HasKey(settings.ExploreSort)) _sort.Set(settings.ExploreSort, settings.ExploreDescending);
+            if (settings.ExploreKeepSort && _sort.HasKey(settings.ExploreSort)) _sort.Set(settings.ExploreSort, settings.ExploreDescending);
             else ResetTreeSort();
             foreach (var chart in _charts) Listen(chart);
             RowOnChart.Follow(TreeList, row => row is TreeRow { ScanStatus: null } item ? item.Node : -1, PointAt);
@@ -322,6 +322,7 @@ namespace Spacetide.UI.Views
             if (_rows.Tree?.Target != t?.Target) _chartChose = false;
             int beside = Beside(t);
             var place = HoldPlace(t, beside);
+            OpenInOrder();
             _treeVersion = t?.Version ?? -1;
             _treeMetric = t?.Metric ?? SizeMetric.OnDisk;
             SyncMeasure();
@@ -665,7 +666,11 @@ namespace Spacetide.UI.Views
         {
             if (_rows.Root == S.ExploreRoot) return false;
             _suppress = true;
-            try { _rows.Reroot(S.ExploreRoot); }
+            try
+            {
+                OpenInOrder();
+                _rows.Reroot(S.ExploreRoot);
+            }
             finally { _suppress = false; }
             UpdateColumnHeaders();
             _columns.ContentChanged();
@@ -1155,10 +1160,40 @@ namespace Spacetide.UI.Views
         void ResetTreeSort()
         {
             var settings = Settings.Current;
-            settings.ExploreSort = "size";
-            settings.ExploreDescending = true;
-            _sort.Set("size", true);
-            _rows.Order = SortOrder("size", true);
+            var (key, descending) = DefaultOrder;
+            settings.ExploreSort = key;
+            settings.ExploreDescending = descending;
+            _sort.Set(key, descending);
+            _rows.Order = SortOrder(key, descending);
+        }
+
+        /// <summary>The largest and the newest come first, names start with A.</summary>
+        static (string Key, bool Descending) DefaultOrder
+        {
+            get
+            {
+                string key = Settings.Current.ExploreDefaultSort;
+                return (TwinOfMeasure(key) ? "size" : key, key != "name");
+            }
+        }
+
+        string _orderedFor;   // the location the list was last put in order for
+
+        /// <summary>Another location opens in the usual order, unless the one chosen goes along.  The same one read again keeps it.</summary>
+        void OpenInOrder()
+        {
+            string location = AppState.I.BrowseTarget;
+            if (location == null || location == _orderedFor) return;
+            bool first = _orderedFor == null;
+            _orderedFor = location;
+            if (!first && !Settings.Current.ExploreKeepSort && (_sort.Key, _sort.Descending) != DefaultOrder) ResetTreeSort();
+        }
+
+        internal void DefaultSortChanged()
+        {
+            ApplyColumns();   // (its column may have been hidden)
+            ResetTreeSort();
+            if (S.Tree != null) RebuildTree();
         }
 
         void Metric_Checked(object sender, RoutedEventArgs e)

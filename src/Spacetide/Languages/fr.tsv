@@ -320,6 +320,7 @@ Also take what is inside at every depth.	Prendre aussi le contenu à toutes les 
 Also turned off: {0}	Sera aussi désactivé : {0}
 Alternate zeros and ones for six passes, then write random data on the seventh.	Alternez les zéros et les uns pendant six passes, puis écrivez des données aléatoires sur la septième.
 Alternating (7 passes)	Alternance (7 passes)
+Always shown, as the default sorting for Explore. You can change it in Settings.	Toujours affiché : c’est le tri par défaut dans Explorer. Vous pouvez le changer dans les paramètres.
 Always shown. Choose what the tree measures with the button above it.	Toujours affiché. Choisissez ce que l’arbre mesure avec le bouton au-dessus.
 Always start as administrator	Toujours démarrer en administrateur
 Always use SpaceTide	Toujours utiliser SpaceTide
@@ -986,6 +987,7 @@ Decompressing…	Décompression…
 Deep green with the light of young leaves	Vert profond et lumière de jeunes feuilles
 Deep tide	Marée profonde
 Default	Par défaut
+Default sorting for Explore	Tri par défaut dans Explorer
 Del	Suppr
 Del removes rows from this list only. Ctrl+V adds copied files and folders.	Suppr retire les lignes de cette liste uniquement. Ctrl+V ajoute les fichiers et dossiers copiés.
 Delete	Supprimer
@@ -1649,6 +1651,7 @@ History of {0} deleted	Historique de {0} supprimé
 History on this PC	Historique sur ce PC
 Hold the work where it is. It goes on when you resume it.	Met le travail en pause. Il continue quand vous le reprenez.
 Home	Début
+How each drive or folder is sorted when you open it.	L’ordre de chaque lecteur ou dossier quand vous l’ouvrez.
 How SpaceTide looks, on every page	L’apparence de SpaceTide sur toutes les pages
 How big the files are	La taille des fichiers
 How dates, times and numbers look.	L’aspect des dates, des heures et des nombres.
@@ -2061,6 +2064,7 @@ Made up	Inventé
 Made {0}, by what the file itself says.	Créé le {0}, d’après le fichier lui-même.
 Main button of the page	Bouton principal de la page
 Main folder	Dossier principal
+Maintain sorting in Explore	Conserver le tri dans Explorer
 Make a copy beside it, named {0}.	Créer une copie à côté, nommée {0}.
 Make a numbered copy of each, beside it.	Créer une copie numérotée de chacun, à côté.
 Make room on this drive	Libérez de la place sur ce lecteur
@@ -3401,6 +3405,7 @@ Show legend	Afficher la légende
 Show more legend entries	Afficher plus de légendes
 Show only	Afficher uniquement
 Show only the main tools: Overview, Explore and Rename	Afficher seulement les outils principaux : Vue d’ensemble, Explorer et Renommer
+Show only this drive	Afficher uniquement ce lecteur
 Show only this folder	Afficher uniquement ce dossier
 Show or hide its extensions	Afficher ou masquer ses extensions
 Show or hide progress for each location	Afficher ou masquer la progression pour chaque emplacement
@@ -4551,6 +4556,7 @@ Your build tools make it again the next time you build.	Vos outils de compilatio
 Your choice	Votre choix
 Your next scan of this drive can be much faster. See how.	Votre prochaine analyse de ce lecteur peut être bien plus rapide. Voir comment.
 Your scans, history, ignore list and own colors stay.	Vos analyses, l’historique, les exclusions et vos couleurs sont conservés.
+Your sorting stays when you open another drive or folder.	Votre tri reste le même quand vous ouvrez un autre lecteur ou dossier.
 You’re up to date.	Vous avez la dernière version.
 ZIP files directly inside Downloads	Fichiers ZIP directement dans Téléchargements
 Zoom	Zoom

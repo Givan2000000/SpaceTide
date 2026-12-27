@@ -184,8 +184,8 @@ namespace Spacetide.UI.Views
             SpeedWhen.Text = testing ? string.Format(Words.Get("testing {0}: now"), _testLetter)
                 : r == null ? Words.Get("not tested yet") : string.Format(Words.Get("tested {0} on {1}:"), Format.Day(r.When), r.Letter);
             SpeedWhen.ToolTip = testing || r == null ? null : string.Format(Words.Get("Tested {0} on {1}:"), Format.Moment(r.When), r.Letter);
-            ReadHead.Visibility = WriteHead.Visibility = SpeedRows.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
-            Grid.SetColumnSpan(SpeedTitle, r == null ? 5 : 1);
+            SpeedRows.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
+            PlaceSpeedHeads();
             SpeedBtn.Content = Words.Get(tests.Count > 0 ? "Test again…" : "Test speed…");
             SpeedBtn.IsEnabled = CanTest(d);
             SpeedBtn.ToolTip = WhyNoTest(d);
@@ -254,13 +254,24 @@ namespace Spacetide.UI.Views
         // the head and the rows under it have the same columns: what, bar and speed for reading, bar and speed for writing
         void SpeedHead_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            double width = SpeedHead.ActualWidth, label = Math.Max(170, Math.Floor(width * 0.33)), speed = 88, between = width < 700 ? 16 : 50;
-            foreach (var grid in new[] { SpeedHead, SpeedRows })
+            double width = SpeedHead.ActualWidth, label = Math.Max(170, Math.Floor(width * 0.36)), speed = 88, between = width < 700 ? 16 : 50;
+            foreach (var grid in new[] { SpeedHead, SpeedWays, SpeedRows })
             {
                 if (grid.ColumnDefinitions.Count == 0) for (int i = 0; i < 6; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
                 double[] fixedWidths = { label, 0, speed, between, 0, speed };
                 for (int i = 0; i < 6; i++) grid.ColumnDefinitions[i].Width = fixedWidths[i] > 0 ? new GridLength(fixedWidths[i]) : new GridLength(1, GridUnitType.Star);
             }
+            PlaceSpeedHeads();
+        }
+
+        // Read and Write stand in the title's line, or right over the figures where that line has no room for them
+        void PlaceSpeedHeads()
+        {
+            bool tested = SpeedRows.Visibility == Visibility.Visible, beside = tested && SpeedHead.ActualWidth >= 560;
+            ReadHead.Visibility = WriteHead.Visibility = beside ? Visibility.Visible : Visibility.Collapsed;
+            SpeedWays.Visibility = tested && !beside ? Visibility.Visible : Visibility.Collapsed;
+            Grid.SetColumnSpan(SpeedTitle, beside ? 1 : 6);
+            SpeedTitle.Margin = new Thickness(0, 0, beside ? 8 : SpeedBtn.ActualWidth + 8, 0);
         }
 
 #if TESTS   // the developer copy only: the page's own speed test, run for a check

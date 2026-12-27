@@ -254,6 +254,7 @@ namespace Spacetide.UI
             check(s.ExploreColumns == "" && Has(page.FoldersColumn) && Has(page.TypeColumn) && Has(page.LogicalColumn) && Has(page.ParentShareColumn) &&
                 cols.IndexOf(page.FilesColumn) > cols.IndexOf(page.SizeColumn) && ColumnFit.Load("explore").Count == 0,
                 "Reset columns brings back the usual columns, in their order, at their own widths.");
+            await CheckDefaultSort(page, big, tool, check, Settle, Item);
             s.ExploreChartPosition = place;
             s.RowBars = bars;
             page.ApplyPaneLayout();
@@ -262,6 +263,109 @@ namespace Spacetide.UI
             measureChoice.IsChecked = true;
             Width = width;
             await Settle();
+        }
+
+        /// <summary>Another location opens in the default order; the order chosen stays where it was chosen, or everywhere once it is maintained.
+        /// The column of the default order cannot be hidden.</summary>
+        async Task CheckDefaultSort(ExploreView page, int big, int tool, Action<bool, string> check, Func<Task> settle, Func<string, MenuItem> item)
+        {
+            var s = Settings.Current;
+            var state = AppState.I;
+            var list = page.TreeList;
+            int root = state.Tree.Root;
+            string before = s.ExploreDefaultSort;
+            bool kept = s.ExploreKeepSort;
+            async Task Click(GridViewColumn column)
+            {
+                Find<GridViewColumnHeader>(list, h => h.Column == column).RaiseEvent(new RoutedEventArgs(GridViewColumnHeader.ClickEvent));
+                await settle();
+            }
+            async Task Open(int node)
+            {
+                state.Open(node);
+                await settle();
+            }
+            string Shown() => string.Join(",", list.Items.Cast<TreeRow>().Where(r => r.Depth == 1).Select(r => r.Name));
+            string Arrow() => string.Join(",", ((GridView)list.View).Columns.Select(c => c.Header as string).Where(h => h != HeaderSort.Title(h)));
+            void Default(string key)
+            {
+                s.ExploreDefaultSort = key;
+                page.DefaultSortChanged();
+            }
+            try
+            {
+                s.ExploreKeepSort = false;
+                Default("size");
+                await Open(root);
+                string bySize = Shown();
+                await Click(page.NameColumn);
+                string byName = Shown();
+                state.SetTree(state.Tree);
+                await settle();
+                check(byName != bySize && byName.StartsWith("Big,Cloud,notes.txt") && Shown() == byName && s.ExploreSort == "name", "The order chosen stays while the same location is read again: " + byName);
+                await Open(tool);
+                check(s.ExploreSort == "size" && s.ExploreDescending && Arrow() == "On disk" + HeaderSort.Down && Shown().StartsWith("tool.exe,"), "Showing only one folder starts in the default order: " + Shown() + "; " + Arrow());
+                await Click(page.NameColumn);
+                await Open(root);
+                check(Shown() == bySize && s.ExploreSort == "size", "So does the way back: " + Shown());
+
+                s.ExploreKeepSort = true;
+                await Click(page.NameColumn);
+                await Open(tool);
+                check(s.ExploreSort == "name" && !s.ExploreDescending && Shown() == "Data,tool.exe", "With Maintain sorting the order chosen goes along: " + Shown());
+                await Open(root);
+                check(Shown() == byName, "And back again: " + Shown());
+
+                s.ExploreKeepSort = false;
+                page.ToggleColumn("changed");
+                await settle();
+                bool hidden = !((GridView)list.View).Columns.Contains(page.ChangedColumn);
+                Default("changed");
+                await settle();
+                page.ToggleColumn("changed");
+                await settle();
+                check(hidden && ((GridView)list.View).Columns.Contains(page.ChangedColumn) && item("Last change") is { IsEnabled: false, IsChecked: true, ToolTip: string why } && why.Length > 0 &&
+                    Arrow() == "Last change" + HeaderSort.Down, "The default order brings its hidden column back, and it cannot be hidden: " + Arrow());
+                Width = 780;
+                page.ResetColumns();
+                await settle();
+                check(((GridView)list.View).Columns.Contains(page.ChangedColumn), "Nor does it make room in a narrow window.");
+                Width = 2300;
+                Default("name");
+                await Open(big);
+                await Open(root);
+                check(Shown() == byName && s.ExploreSort == "name" && !s.ExploreDescending, "Sorted by name from the start: " + Shown());
+                await Click(page.NameColumn);
+                string chosen = Shown();
+                await Open(big);
+                await Open(root);
+                check(chosen != byName && chosen.StartsWith("Tool,") && Shown() == byName && Arrow() == "Name" + HeaderSort.Up, "The order chosen over a default of names goes too: " + Shown() + "; " + Arrow());
+                var rows = new TreeRowList { Order = page.SortOrder("name", true) };
+                string Inside() => string.Join(",", rows.Rows.Where(r => r.Depth == 2).Select(r => r.Name));
+                rows.Reset(state.Tree);
+                rows.Expand(rows.Find(tool));
+                string opened = Inside();
+                rows.Toggle(rows.Find(tool));
+                rows.Order = page.SortOrder("name", false);
+                rows.Reroot(big);
+                rows.Reroot(root);
+                rows.Expand(rows.Find(tool));
+                check(opened == "tool.exe,Data" && Inside() == "Data,tool.exe", "A folder opened in the order before follows the new one: " + opened + " then " + Inside());
+                Default("files");
+                await settle();
+                page.MetricFiles.IsChecked = true;
+                await settle();
+                check(Arrow() == "File count" + HeaderSort.Down, "Where the list counts files already, the default order goes by that column: " + Arrow());
+                page.MetricDisk.IsChecked = true;
+                await settle();
+            }
+            finally
+            {
+                s.ExploreKeepSort = kept;
+                Default(before);
+                page.ResetColumns();
+                await Open(root);
+            }
         }
     }
 }

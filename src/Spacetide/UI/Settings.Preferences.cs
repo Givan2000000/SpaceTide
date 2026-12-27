@@ -23,7 +23,7 @@ namespace Spacetide.UI
                 "SidebarIcons", "PagesAtSide", "KeepTasksOpen", "TasksHeight", "QueueRows", "SidebarWidth", "ClassicLayout", "UiScale", "Zoom", "ShowMemory", "MemoryAsShare", "PageIcons", "Movement", "Animations",
                 "TaskAnimation", "ProgressStyle", "PasteTheme", "PasteBar", "PasteLookDark", "PasteLookLight", "LogicalSize", "DecimalUnits",
                 "DisplayUnit", "DecimalPlaces", "FileDates", "HideEmptyFolders", "TreeFreeSpace", "TreeUnaccounted",
-                "TreeHardLinks", "ExploreMeasure", "ExploreColumns", "ExploreSort", "ExploreDescending",
+                "TreeHardLinks", "ExploreMeasure", "ExploreColumns", "ExploreSort", "ExploreDescending", "ExploreDefaultSort", "ExploreKeepSort",
                 "BarColoring", "WashAway", "RowBars", "FolderColors", "AccentColor", "AccentColors", "SelectionColor", "SelectionColors", "ShallowColor", "ShallowColors", "DeepColor", "DeepColors", "Font", "LetterEdges", "TextColor", "ChartTextColor", "ButtonShape", "Corners", "ItemMarks", "RowRoom", "MovingCharts", "ShowNotes", "ExploreTreeVisible", "BarComparison", "BoldFolderPercent", "BarLevelColours",
                 "Chart", "ChartOrder", "ExtraCharts", "ChartNames", "SunburstColorGrouping", "ExploreChartVisible",
                 "ExploreChartPosition", "ExploreTreeWidth", "FolderMapLevels", "FolderMapFreeSpace",
