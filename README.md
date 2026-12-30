@@ -73,7 +73,8 @@ file in about a millisecond, clears the junk, and copies, renames and recovers f
 
 ## Careful with your files
 
-- **Check the publisher.** Download SpaceTide only from [spacetide.app](https://www.spacetide.app/get).
+- **Check the publisher.** Download SpaceTide from [spacetide.app](https://www.spacetide.app/get)
+  or the [official SourceForge project](https://sourceforge.net/projects/spacetide/).
   Right-click the installer and choose **Properties → Digital Signatures**.
   Select **Zitah LLC** and check **Details**. The [212 KB downloader](docs/RELEASING.md#verify-a-download)
   stays the same across releases. It checks the latest installer’s SHA-256, signature, publisher and edition before opening it.
@@ -382,6 +383,7 @@ The website, checkout and signing tools are separate from the app.
 | --- | --- |
 | [NativeHash](src/NativeHash) | Optional x64 desktop acceleration and hashing shared with Explorer Paste |
 | [Launcher](src/Launcher) | Windows x64 entry point for the desktop and Explorer Paste |
+| [Setup downloader](src/Starter) | Source and build instructions for the small Windows downloader |
 | [NativePaste](src/NativePaste) | Native transfer engine and Explorer Paste window |
 | [Core](src/Spacetide/Core) | Drive scanning, file trees, search, [copy engine](src/Spacetide/Core/Copy) and file operations |
 | [UI](src/Spacetide/UI) | WPF [pages](src/Spacetide/UI/Views), shared controls and themes |

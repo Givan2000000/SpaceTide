@@ -74,7 +74,7 @@
 
 ## 小心對待您的檔案
 
-- **確認發行者。** 請只從 [spacetide.app](https://www.spacetide.app/zh-hant/get) 下載 SpaceTide。在安裝程式上按一下滑鼠右鍵，選擇**內容 → 數位簽章**。選取 **Zitah LLC**，再查看**詳細資料**。[212 KB 的下載程式](../RELEASING.md#verify-a-download)在每次發行時都維持不變。它會先檢查最新安裝程式的 SHA-256、簽章、發行者和版別，然後才開啟。
+- **確認發行者。** 請只從 [spacetide.app](https://www.spacetide.app/zh-hant/get) 或 [SourceForge](https://sourceforge.net/projects/spacetide/) 下載 SpaceTide。在安裝程式上按一下滑鼠右鍵，選擇**內容 → 數位簽章**。選取 **Zitah LLC**，再查看**詳細資料**。[212 KB 的下載程式](../RELEASING.md#verify-a-download)在每次發行時都維持不變。它會先檢查最新安裝程式的 SHA-256、簽章、發行者和版別，然後才開啟。
 - **不需系統管理員權限就能開始。** 標準掃描會讀取您的 Windows 帳戶可以存取的內容。[快速掃描](../how-it-works.md#two-scanners)則會請求權限，以讀取磁碟機的檔案系統記錄。
 - **清楚知道哪些資料會離開您的電腦。** 您可以關閉自動檢查更新。[應用程式為了更新和付費安裝會傳送什麼](../how-it-works.md#checking-for-a-newer-version) · [隱私權政策](https://www.spacetide.app/zh-hant/privacy)
 - **變更前先看清楚。** 「刪除」、「重新命名」和「清理」都會先顯示將要變更的內容。「刪除」預設使用[資源回收筒](../how-it-works.md#moving-items-to-the-recycle-bin)。「清理」會永久移除您同意的項目。在支援的 NTFS 磁碟機上[清空資源回收筒](../how-it-works.md#emptying-the-recycle-bin)時，可以即時看到進度，也能暫停和停止。

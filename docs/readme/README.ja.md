@@ -74,7 +74,7 @@ Windows PC のための、速くて美しいアプリ。何がドライブの容
 
 ## ファイルは、ていねいに扱います
 
-- **発行元を確認する。** SpaceTide は [spacetide.app](https://www.spacetide.app/ja/get) からのみダウンロードしてください。インストーラーを右クリックして **プロパティ → デジタル署名** を開き、**Zitah LLC** を選んで **詳細** を確認します。[212 KB のダウンローダー](../RELEASING.md#verify-a-download)は、どのリリースでも同じものです。最新のインストーラーを開く前に、その SHA-256、署名、発行元、エディションを確認します。
+- **発行元を確認する。** SpaceTide は [spacetide.app](https://www.spacetide.app/ja/get) または [SourceForge](https://sourceforge.net/projects/spacetide/) からのみダウンロードしてください。インストーラーを右クリックして **プロパティ → デジタル署名** を開き、**Zitah LLC** を選んで **詳細** を確認します。[212 KB のダウンローダー](../RELEASING.md#verify-a-download)は、どのリリースでも同じものです。最新のインストーラーを開く前に、その SHA-256、署名、発行元、エディションを確認します。
 - **管理者権限なしで始める。** 標準スキャンは、お使いの Windows アカウントでアクセスできるものを読み取ります。[ファストスキャン](../how-it-works.md#two-scanners)は、ドライブのファイルシステムの記録を読み取る許可を求めます。
 - **PC から何が送られるかを知る。** 更新の自動確認はオフにできます。[更新と有料版のインストールのためにアプリが送る情報](../how-it-works.md#checking-for-a-newer-version) · [プライバシーポリシー](https://www.spacetide.app/ja/privacy)
 - **変更を先に確認する。** 「削除」「名前の変更」「クリーンアップ」は、何が変わるのかを先に見せます。「削除」は標準で[ごみ箱](../how-it-works.md#moving-items-to-the-recycle-bin)を使います。「クリーンアップ」は、承認した項目を完全に削除します。対応する NTFS ドライブでは、[ごみ箱を空にする](../how-it-works.md#emptying-the-recycle-bin)ときに進み具合がリアルタイムで表示され、一時停止も停止もできます。

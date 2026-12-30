@@ -74,7 +74,7 @@
 
 ## 你的文件，我们小心对待
 
-- **核对发布者。** 只从 [spacetide.app](https://www.spacetide.app/zh/get) 下载 SpaceTide。右键点击安装程序，选择**属性 → 数字签名**，选中 **Zitah LLC**，再查看**详细信息**。[212 KB 的下载器](../RELEASING.md#verify-a-download)不随版本更新而改变。打开最新的安装程序之前，它会先检查安装程序的 SHA-256、签名、发布者和版本类型。
+- **核对发布者。** 只从 [spacetide.app](https://www.spacetide.app/zh/get) 或 [SourceForge](https://sourceforge.net/projects/spacetide/) 下载 SpaceTide。右键点击安装程序，选择**属性 → 数字签名**，选中 **Zitah LLC**，再查看**详细信息**。[212 KB 的下载器](../RELEASING.md#verify-a-download)不随版本更新而改变。打开最新的安装程序之前，它会先检查安装程序的 SHA-256、签名、发布者和版本类型。
 - **启动时无需管理员权限。** 标准扫描读取你的 Windows 账户能访问的内容。[快速扫描](../how-it-works.md#two-scanners)会先征得许可，再读取磁盘的文件系统记录。
 - **看清有什么离开你的电脑。** 你可以关闭自动检查更新。[应用为更新和付费安装发送什么](../how-it-works.md#checking-for-a-newer-version) · [隐私政策](https://www.spacetide.app/zh/privacy)
 - **先看清会改什么。** 删除、重命名和清理都会显示将要更改的内容。删除默认使用[回收站](../how-it-works.md#moving-items-to-the-recycle-bin)。清理会永久移除你确认的项目。在支持的 NTFS 磁盘上，你可以[清空回收站](../how-it-works.md#emptying-the-recycle-bin)，实时查看进度，还能暂停或停止。

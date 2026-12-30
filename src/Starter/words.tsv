@@ -1,0 +1,250 @@
+en	Starting	Starting…
+en	Downloading	Downloading: {0} of {1}
+en	Cancel	Cancel
+en	Again	Try again
+en	Page	Open download page
+en	Close	Close
+en	Stopped	The download stopped before it was complete. Check the internet connection and try again.
+en	Failed	The download did not work. Get SpaceTide from the download page instead.
+en	Refused	This license key does not work. Get a new installer from your download page.
+en	Full	Drive {0} is full. Free up some space and try again.
+ar	Starting	بدء…
+ar	Downloading	جارٍ التنزيل: {0} من {1}
+ar	Cancel	إلغاء
+ar	Again	إعادة المحاولة
+ar	Page	فتح صفحة التنزيل
+ar	Close	إغلاق
+ar	Stopped	توقف التنزيل قبل اكتماله. تحقق من اتصال الإنترنت وحاول مجددًا.
+ar	Failed	لم ينجح التنزيل. احصل على SpaceTide من صفحة التنزيل بدلاً من ذلك.
+ar	Refused	مفتاح الترخيص هذا لا يعمل. احصل على برنامج تثبيت جديد من صفحة التنزيل الخاصة بك.
+ar	Full	محرك الأقراص {0} ممتلئ. أفرغ بعض المساحة وحاول مجددًا.
+bn	Starting	আরম্ভ করা হচ্ছে…
+bn	Downloading	ডাউনলোড হচ্ছে: {1}-এর মধ্যে {0}
+bn	Cancel	বাতিল
+bn	Again	আবার চেষ্টা করুন
+bn	Page	ডাউনলোড পৃষ্ঠা খুলুন
+bn	Close	বন্ধ
+bn	Stopped	ডাউনলোড শেষ হওয়ার আগেই থেমে গেছে। ইন্টারনেট সংযোগ দেখে আবার চেষ্টা করুন।
+bn	Failed	ডাউনলোড কাজ করেনি। এর বদলে ডাউনলোড পৃষ্ঠা থেকে SpaceTide নিন।
+bn	Refused	এই লাইসেন্স কী কাজ করছে না। আপনার ডাউনলোড পৃষ্ঠা থেকে নতুন ইনস্টলার নিন।
+bn	Full	{0} ড্রাইভে আর জায়গা নেই। কিছু জায়গা খালি করে আবার চেষ্টা করুন।
+cs	Starting	Spouštění…
+cs	Downloading	Stahování: {0} z {1}
+cs	Cancel	Zrušit
+cs	Again	Zkusit znovu
+cs	Page	Otevřít stránku ke stažení
+cs	Close	Zavřít
+cs	Stopped	Stahování se zastavilo před koncem. Zkontrolujte připojení k internetu a zkuste to znovu.
+cs	Failed	Stažení se nezdařilo. Získejte SpaceTide raději ze stránky ke stažení.
+cs	Refused	Tento licenční klíč nefunguje. Stáhněte si nový instalátor ze své stránky ke stažení.
+cs	Full	Jednotka {0} je plná. Uvolněte místo a zkuste to znovu.
+de	Starting	Wird gestartet…
+de	Downloading	Wird heruntergeladen: {0} von {1}
+de	Cancel	Abbrechen
+de	Again	Erneut versuchen
+de	Page	Downloadseite öffnen
+de	Close	Schließen
+de	Stopped	Der Download brach ab, bevor er fertig war. Prüfen Sie die Internetverbindung und versuchen Sie es erneut.
+de	Failed	Der Download hat nicht funktioniert. Laden Sie SpaceTide stattdessen von der Downloadseite herunter.
+de	Refused	Dieser Lizenzschlüssel funktioniert nicht. Laden Sie das Installationsprogramm neu von Ihrer Downloadseite herunter.
+de	Full	Laufwerk {0} ist voll. Geben Sie etwas Platz frei und versuchen Sie es erneut.
+es	Starting	Iniciando…
+es	Downloading	Descargando: {0} de {1}
+es	Cancel	Cancelar
+es	Again	Reintentar
+es	Page	Abrir página de descarga
+es	Close	Cerrar
+es	Stopped	La descarga se detuvo antes de completarse. Compruebe la conexión a Internet e inténtelo de nuevo.
+es	Failed	La descarga no funcionó. Obtenga SpaceTide desde la página de descarga.
+es	Refused	Esta clave de licencia no funciona. Descargue un instalador nuevo desde su página de descarga.
+es	Full	La unidad {0} está llena. Libere espacio e inténtelo de nuevo.
+fa	Starting	شروع…
+fa	Downloading	در حال دانلود: {0} از {1}
+fa	Cancel	لغو
+fa	Again	تلاش دوباره
+fa	Page	باز کردن صفحهٔ دانلود
+fa	Close	بستن
+fa	Stopped	دانلود پیش از کامل شدن متوقف شد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.
+fa	Failed	دانلود انجام نشد. به‌جای آن، SpaceTide را از صفحهٔ دانلود دریافت کنید.
+fa	Refused	این کلید مجوز کار نمی‌کند. نصب‌کنندهٔ جدیدی از صفحهٔ دانلود خود دریافت کنید.
+fa	Full	درایو {0} پر است. کمی فضا آزاد کنید و دوباره تلاش کنید.
+fr	Starting	Démarrage…
+fr	Downloading	Téléchargement : {0} sur {1}
+fr	Cancel	Annuler
+fr	Again	Réessayer
+fr	Page	Ouvrir la page de téléchargement
+fr	Close	Fermer
+fr	Stopped	Le téléchargement s’est arrêté avant la fin. Vérifiez la connexion Internet et réessayez.
+fr	Failed	Le téléchargement a échoué. Obtenez plutôt SpaceTide depuis la page de téléchargement.
+fr	Refused	Cette clé de licence ne fonctionne pas. Téléchargez un nouveau programme d’installation depuis votre page de téléchargement.
+fr	Full	Le lecteur {0} est plein. Libérez de l’espace et réessayez.
+hi	Starting	प्रारंभ कर रहा है…
+hi	Downloading	डाउनलोड हो रहा है: {1} में से {0}
+hi	Cancel	रद्द करें
+hi	Again	फिर कोशिश करें
+hi	Page	डाउनलोड पेज खोलें
+hi	Close	बंद करें
+hi	Stopped	डाउनलोड पूरा होने से पहले रुक गया। इंटरनेट कनेक्शन जाँचकर फिर कोशिश करें।
+hi	Failed	डाउनलोड नहीं हो सका। इसके बजाय डाउनलोड पेज से SpaceTide लें।
+hi	Refused	यह लाइसेंस कुंजी काम नहीं कर रही। अपने डाउनलोड पेज से नया इंस्टॉलर लें।
+hi	Full	ड्राइव {0} भर गई है। कुछ जगह खाली करें और फिर कोशिश करें।
+id	Starting	Memulai…
+id	Downloading	Mengunduh: {0} dari {1}
+id	Cancel	Batal
+id	Again	Coba lagi
+id	Page	Buka halaman unduhan
+id	Close	Tutup
+id	Stopped	Unduhan terhenti sebelum selesai. Periksa koneksi internet lalu coba lagi.
+id	Failed	Unduhan gagal. Sebagai gantinya, dapatkan SpaceTide dari halaman unduhan.
+id	Refused	Kunci lisensi ini tidak berfungsi. Unduh penginstal baru dari halaman unduhan Anda.
+id	Full	Drive {0} penuh. Bebaskan ruang lalu coba lagi.
+it	Starting	Avvio in corso…
+it	Downloading	Download in corso: {0} di {1}
+it	Cancel	Annulla
+it	Again	Riprova
+it	Page	Apri la pagina di download
+it	Close	Chiudi
+it	Stopped	Il download si è fermato prima della fine. Controlla la connessione Internet e riprova.
+it	Failed	Il download non è riuscito. Scarica invece SpaceTide dalla pagina di download.
+it	Refused	Questa chiave di licenza non funziona. Scarica un nuovo programma di installazione dalla tua pagina di download.
+it	Full	L’unità {0} è piena. Libera un po’ di spazio e riprova.
+ja	Starting	起動中…
+ja	Downloading	ダウンロード中: {0} / {1}
+ja	Cancel	キャンセル
+ja	Again	再試行
+ja	Page	ダウンロードページを開く
+ja	Close	閉じる
+ja	Stopped	ダウンロードが途中で止まりました。インターネット接続を確認して再試行してください。
+ja	Failed	ダウンロードできませんでした。代わりにダウンロードページから SpaceTide を入手してください。
+ja	Refused	このライセンスキーは使えません。お客様のダウンロードページから新しいインストーラーを入手してください。
+ja	Full	ドライブ {0} に空きがありません。空き容量を増やして再試行してください。
+ko	Starting	시작 중…
+ko	Downloading	다운로드 중: {0} / {1}
+ko	Cancel	취소
+ko	Again	다시 시도
+ko	Page	다운로드 페이지 열기
+ko	Close	닫기
+ko	Stopped	다운로드가 끝나기 전에 중단되었습니다. 인터넷 연결을 확인하고 다시 시도하십시오.
+ko	Failed	다운로드하지 못했습니다. 대신 다운로드 페이지에서 SpaceTide를 받으십시오.
+ko	Refused	이 라이선스 키는 사용할 수 없습니다. 고객님의 다운로드 페이지에서 새 설치 파일을 받으십시오.
+ko	Full	{0} 드라이브가 가득 찼습니다. 공간을 확보한 후 다시 시도하십시오.
+ms	Starting	Memulakan…
+ms	Downloading	Memuat turun: {0} daripada {1}
+ms	Cancel	Batal
+ms	Again	Cuba lagi
+ms	Page	Buka halaman muat turun
+ms	Close	Tutup
+ms	Stopped	Muat turun terhenti sebelum selesai. Semak sambungan internet dan cuba lagi.
+ms	Failed	Muat turun tidak berjaya. Dapatkan SpaceTide dari halaman muat turun sebagai gantinya.
+ms	Refused	Kunci lesen ini tidak berfungsi. Dapatkan pemasang baharu dari halaman muat turun anda.
+ms	Full	Pemacu {0} penuh. Bebaskan sedikit ruang dan cuba lagi.
+nl	Starting	Bezig met starten…
+nl	Downloading	Downloaden: {0} van {1}
+nl	Cancel	Annuleren
+nl	Again	Opnieuw proberen
+nl	Page	Downloadpagina openen
+nl	Close	Sluiten
+nl	Stopped	Het downloaden stopte voordat het klaar was. Controleer de internetverbinding en probeer het opnieuw.
+nl	Failed	Het downloaden is mislukt. Haal SpaceTide in plaats daarvan op van de downloadpagina.
+nl	Refused	Deze licentiesleutel werkt niet. Haal een nieuw installatieprogramma op van uw downloadpagina.
+nl	Full	Station {0} is vol. Maak wat ruimte vrij en probeer het opnieuw.
+pl	Starting	Trwa uruchamianie…
+pl	Downloading	Pobieranie: {0} z {1}
+pl	Cancel	Anuluj
+pl	Again	Spróbuj ponownie
+pl	Page	Otwórz stronę pobierania
+pl	Close	Zamknij
+pl	Stopped	Pobieranie przerwało się przed końcem. Sprawdź połączenie z internetem i spróbuj ponownie.
+pl	Failed	Pobieranie nie powiodło się. Zamiast tego pobierz SpaceTide ze strony pobierania.
+pl	Refused	Ten klucz licencji nie działa. Pobierz nowy instalator ze swojej strony pobierania.
+pl	Full	Dysk {0} jest pełny. Zwolnij trochę miejsca i spróbuj ponownie.
+pt	Starting	Iniciando…
+pt	Downloading	Baixando: {0} de {1}
+pt	Cancel	Cancelar
+pt	Again	Tentar de novo
+pt	Page	Abrir página de download
+pt	Close	Fechar
+pt	Stopped	O download parou antes de terminar. Verifique a conexão com a internet e tente de novo.
+pt	Failed	O download não funcionou. Obtenha o SpaceTide na página de download.
+pt	Refused	Esta chave de licença não funciona. Baixe um novo instalador na sua página de download.
+pt	Full	A unidade {0} está cheia. Libere espaço e tente de novo.
+ru	Starting	Запуск…
+ru	Downloading	Загрузка: {0} из {1}
+ru	Cancel	Отмена
+ru	Again	Повторить
+ru	Page	Открыть страницу загрузки
+ru	Close	Закрыть
+ru	Stopped	Загрузка прервалась, не завершившись. Проверьте подключение к интернету и повторите.
+ru	Failed	Загрузка не удалась. Скачайте SpaceTide на странице загрузки.
+ru	Refused	Этот ключ лицензии не работает. Скачайте новый установщик на своей странице загрузки.
+ru	Full	Диск {0} заполнен. Освободите немного места и повторите.
+sv	Starting	Startar…
+sv	Downloading	Laddar ned: {0} av {1}
+sv	Cancel	Avbryt
+sv	Again	Försök igen
+sv	Page	Öppna nedladdningssidan
+sv	Close	Stäng
+sv	Stopped	Nedladdningen stoppades innan den var klar. Kontrollera internetanslutningen och försök igen.
+sv	Failed	Nedladdningen fungerade inte. Hämta SpaceTide från nedladdningssidan i stället.
+sv	Refused	Den här licensnyckeln fungerar inte. Hämta ett nytt installationsprogram från din nedladdningssida.
+sv	Full	Enheten {0} är full. Frigör lite utrymme och försök igen.
+th	Starting	กำลังเริ่ม…
+th	Downloading	กำลังดาวน์โหลด: {0} จาก {1}
+th	Cancel	ยกเลิก
+th	Again	ลองอีกครั้ง
+th	Page	เปิดหน้าดาวน์โหลด
+th	Close	ปิด
+th	Stopped	การดาวน์โหลดหยุดก่อนเสร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง
+th	Failed	ดาวน์โหลดไม่สำเร็จ ให้รับ SpaceTide จากหน้าดาวน์โหลดแทน
+th	Refused	คีย์สิทธิ์การใช้งานนี้ใช้ไม่ได้ ให้รับตัวติดตั้งใหม่จากหน้าดาวน์โหลดของคุณ
+th	Full	ไดรฟ์ {0} เต็มแล้ว เพิ่มพื้นที่ว่างแล้วลองอีกครั้ง
+tr	Starting	Başlıyor…
+tr	Downloading	İndiriliyor: {0} / {1}
+tr	Cancel	İptal
+tr	Again	Yeniden dene
+tr	Page	İndirme sayfasını aç
+tr	Close	Kapat
+tr	Stopped	İndirme tamamlanmadan durdu. İnternet bağlantısını kontrol edip yeniden deneyin.
+tr	Failed	İndirme başarısız oldu. SpaceTide'ı bunun yerine indirme sayfasından alın.
+tr	Refused	Bu lisans anahtarı çalışmıyor. İndirme sayfanızdan yeni bir yükleyici alın.
+tr	Full	{0} sürücüsü dolu. Biraz yer açıp yeniden deneyin.
+uk	Starting	Запуск…
+uk	Downloading	Завантаження: {0} з {1}
+uk	Cancel	Скасувати
+uk	Again	Спробувати ще
+uk	Page	Відкрити сторінку завантаження
+uk	Close	Закрити
+uk	Stopped	Завантаження перервалося, не завершившись. Перевірте інтернет і спробуйте ще раз.
+uk	Failed	Завантаження не вдалося. Завантажте SpaceTide зі сторінки завантаження.
+uk	Refused	Цей ключ ліцензії не працює. Завантажте новий інсталятор зі своєї сторінки завантаження.
+uk	Full	Диск {0} заповнений. Звільніть трохи місця й спробуйте ще раз.
+ur	Starting	شروع کیا جارہا ہے…
+ur	Downloading	ڈاؤن لوڈ ہو رہا ہے: {1} میں سے {0}
+ur	Cancel	منسوخ کریں
+ur	Again	دوبارہ کوشش
+ur	Page	ڈاؤن لوڈ صفحہ کھولیں
+ur	Close	بند کریں
+ur	Stopped	ڈاؤن لوڈ مکمل ہونے سے پہلے رک گیا۔ انٹرنیٹ کنکشن دیکھ کر دوبارہ کوشش کریں۔
+ur	Failed	ڈاؤن لوڈ نہیں ہو سکا۔ اس کے بجائے ڈاؤن لوڈ صفحے سے SpaceTide حاصل کریں۔
+ur	Refused	یہ لائسنس کلید کام نہیں کر رہی۔ اپنے ڈاؤن لوڈ صفحے سے نیا انسٹالر حاصل کریں۔
+ur	Full	ڈرائیو {0} بھر گئی ہے۔ کچھ جگہ خالی کر کے دوبارہ کوشش کریں۔
+vi	Starting	Đang khởi động…
+vi	Downloading	Đang tải về: {0} trên {1}
+vi	Cancel	Hủy
+vi	Again	Thử lại
+vi	Page	Mở trang tải về
+vi	Close	Đóng
+vi	Stopped	Tải về dừng giữa chừng. Kiểm tra kết nối Internet rồi thử lại.
+vi	Failed	Tải về không thành công. Hãy lấy SpaceTide từ trang tải về.
+vi	Refused	Khóa giấy phép này không dùng được. Hãy tải bộ cài mới từ trang tải về của bạn.
+vi	Full	Ổ {0} đã đầy. Hãy giải phóng bớt dung lượng rồi thử lại.
+zh	Starting	正在启动…
+zh	Downloading	正在下载：{0} / {1}
+zh	Cancel	取消
+zh	Again	重试
+zh	Page	打开下载页面
+zh	Close	关闭
+zh	Stopped	下载未完成就停止了。请检查网络连接后重试。
+zh	Failed	下载失败。请改从下载页面获取 SpaceTide。
+zh	Refused	此许可证密钥无法使用。请从你的下载页面获取新的安装程序。
+zh	Full	驱动器 {0} 已满。请释放一些空间后重试。

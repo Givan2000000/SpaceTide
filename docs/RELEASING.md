@@ -3,7 +3,9 @@
 ## Code signing policy
 
 Zitah LLC builds, signs and publishes SpaceTide's Windows downloads: the full app, its installer and portable ZIP,
-and SpaceTide Free. The official downloads come from [spacetide.app](https://www.spacetide.app/get). Every
+and SpaceTide Free. The official downloads come from [spacetide.app](https://www.spacetide.app/get).
+The [SpaceTide project on SourceForge](https://sourceforge.net/projects/spacetide/) also distributes
+the same signed [setup downloader](../src/Starter). Every
 distributed EXE and DLL must have a valid, timestamped signature from Zitah LLC before publication. Copies you build yourself from this source are unsigned.
 
 Zitah LLC maintains SpaceTide through [zitahdev](https://github.com/zitahdev). The maintainer reviews outside

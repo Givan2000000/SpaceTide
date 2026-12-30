@@ -23,6 +23,7 @@ Open PowerShell in the folder that contains `Spacetide.sln`. Choose the command 
 | `.\build.ps1 -Configuration Debug` | A debug build at `src\Spacetide\bin\Debug\SpaceTide.exe` |
 | `.\build.ps1 -Tests` | The release app and a developer copy at `src\Spacetide\bin\Tests\SpaceTide.exe`. Follow [Testing a change](#testing-a-change) to run the suite. |
 | `.\src\NativeHash\build.ps1` | The x64 hash library in `src\NativeHash\bin\` |
+| `.\src\Starter\build.ps1` | The unsigned [setup downloader](src/Starter) in `src\Starter\bin\Release\`. Requires the x86 C++ tools and Windows SDK. |
 | `.\src\NativePaste\build.ps1` | The standalone Explorer helper in `src\NativePaste\bin\Release\publish\` |
 | `.\build.ps1 -Package` | The x64 launcher, four DLLs, installer, portable ZIP and SHA-256 checksums in `dist\`. Install [Inno Setup](https://jrsoftware.org/isdl.php) 6.7 or newer for this command. |
 
@@ -54,7 +55,7 @@ You can also open `Spacetide.sln` in Visual Studio. The project picks up new C# 
 
 ## Keep private files out of Git
 
-This repository holds the full Windows app and its build tools. Website, shop and SpaceTide Free distribution code belong in the separate website repository. Generate public screenshots with [the sample-data script](docs/screenshots/make.ps1). Review the image itself for names and paths. Scan reports, crash dumps, credentials and built packages belong outside Git.
+This repository holds the full Windows app, the setup downloader and their build tools. Website, shop and SpaceTide Free packaging code belong in the separate website repository. Generate public screenshots with [the sample-data script](docs/screenshots/make.ps1). Review the image itself for names and paths. Scan reports, crash dumps, credentials and built packages belong outside Git.
 
 Install [Gitleaks 8](https://github.com/gitleaks/gitleaks/releases) on your `PATH`. From **Git Bash**, run this once per clone to check staged files before each commit and outgoing history before each push.
 

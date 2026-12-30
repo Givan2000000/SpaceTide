@@ -74,7 +74,7 @@ Windows PC를 위한 빠르고 아름다운 앱입니다. 무엇이 드라이브
 
 ## 파일은 조심스럽게 다룹니다
 
-- **게시자를 확인하세요.** SpaceTide는 [spacetide.app](https://www.spacetide.app/ko/get)에서만 다운로드하세요. 설치 프로그램을 마우스 오른쪽 버튼으로 클릭하고 **속성 → 디지털 서명**을 선택합니다. **Zitah LLC**를 고른 다음 **자세히**를 확인하세요. [212 KB 다운로더](../RELEASING.md#verify-a-download)는 릴리스가 바뀌어도 그대로입니다. 최신 설치 프로그램을 열기 전에 SHA-256, 서명, 게시자, 에디션을 확인합니다.
+- **게시자를 확인하세요.** SpaceTide는 [spacetide.app](https://www.spacetide.app/ko/get) 또는 [SourceForge](https://sourceforge.net/projects/spacetide/)에서만 다운로드하세요. 설치 프로그램을 마우스 오른쪽 버튼으로 클릭하고 **속성 → 디지털 서명**을 선택합니다. **Zitah LLC**를 고른 다음 **자세히**를 확인하세요. [212 KB 다운로더](../RELEASING.md#verify-a-download)는 릴리스가 바뀌어도 그대로입니다. 최신 설치 프로그램을 열기 전에 SHA-256, 서명, 게시자, 에디션을 확인합니다.
 - **관리자 권한 없이 시작하세요.** 표준 스캔은 사용 중인 Windows 계정으로 접근할 수 있는 것을 읽습니다. [빠른 스캔](../how-it-works.md#two-scanners)은 드라이브의 파일 시스템 레코드를 읽어도 되는지 권한을 요청합니다.
 - **PC에서 무엇이 나가는지 확인하세요.** 자동 업데이트 확인은 끌 수 있습니다. [업데이트와 유료 설치를 위해 앱이 보내는 정보](../how-it-works.md#checking-for-a-newer-version) · [개인정보 보호정책](https://www.spacetide.app/ko/privacy)
 - **바꾸기 전에 먼저 살펴보세요.** 삭제, 이름 바꾸기, 정리는 무엇이 바뀌는지 먼저 보여 줍니다. 삭제는 기본적으로 [휴지통](../how-it-works.md#moving-items-to-the-recycle-bin)을 사용합니다. 정리는 승인한 항목을 영구적으로 제거합니다. 지원되는 NTFS 드라이브에서는 진행 상황을 실시간으로 보면서 [휴지통을 비울](../how-it-works.md#emptying-the-recycle-bin) 수 있고, 일시 정지와 중지도 됩니다.
