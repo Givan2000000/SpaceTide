@@ -50,7 +50,7 @@
 
 Brza i lepa aplikacija za vaš Windows računar. Pokazuje šta puni vaše diskove, otvara fascikle jednu pored druge, pronalazi svaku datoteku za otprilike jednu milisekundu i čisti smeće, a uz to kopira, preimenuje i vraća datoteke.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Brza i lepa aplikacija za vaš Windows računar. Pokazuje šta puni vaše diskov
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/sr/get"><img src="images/sr/button-free.svg" width="250" alt="Preuzmite besplatno" /></a>
-<a href="https://www.spacetide.app/sr/get"><img src="images/sr/button-full.svg" width="250" alt="Kupite SpaceTide, $10 jednom" /></a>
-
-<a href="https://www.spacetide.app/sr/support"><img src="images/sr/button-tip.svg" width="250" alt="Podržite SpaceTide" /></a>
+<a href="https://www.spacetide.app/sr/get"><img src="images/sr/button-full.svg" width="250" alt="Kupite SpaceTide, $10 jednom" /></a><br>
+<a href="https://www.spacetide.app/sr/support"><img src="images/sr/button-tip.svg" alt="Podržite SpaceTide" /></a>
 
 [Proverite preuzetu datoteku](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Provere izdanja i kontrolni zbirovi](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Poverljivo prijavite bezbednosni problem](../../SECURITY.md)
 

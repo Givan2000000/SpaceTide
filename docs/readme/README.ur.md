@@ -52,7 +52,7 @@
 
 آپ کے Windows PC کے لیے ایک تیز اور خوبصورت ایپ۔ یہ دکھاتی ہے کہ ڈرائیوز کس چیز سے بھری ہیں، آپ کے فولڈر ساتھ ساتھ کھولتی ہے، کوئی بھی فائل تقریباً ایک ملی سیکنڈ میں ڈھونڈ نکالتی ہے، فالتو چیزیں صاف کرتی ہے، اور فائلیں کاپی کرتی، ان کے نام بدلتی اور حذف شدہ فائلیں واپس بھی لاتی ہے۔
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -61,9 +61,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ur/get"><img src="images/ur/button-free.svg" width="250" alt="مفت ڈاؤن لوڈ" /></a>
-<a href="https://www.spacetide.app/ur/get"><img src="images/ur/button-full.svg" width="250" alt="SpaceTide خریدیں، صرف ایک بار &lrm;$10" /></a>
-
-<a href="https://www.spacetide.app/ur/support"><img src="images/ur/button-tip.svg" width="250" alt="SpaceTide کی مدد کریں" /></a>
+<a href="https://www.spacetide.app/ur/get"><img src="images/ur/button-full.svg" width="250" alt="SpaceTide خریدیں، صرف ایک بار &lrm;$10" /></a><br>
+<a href="https://www.spacetide.app/ur/support"><img src="images/ur/button-tip.svg" alt="SpaceTide کی مدد کریں" /></a>
 
 [اپنا ڈاؤن لوڈ جانچیں](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [ریلیز کی جانچ اور چیک سم](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [سکیورٹی کا مسئلہ نجی طور پر بتائیں](../../SECURITY.md)
 

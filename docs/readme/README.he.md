@@ -52,7 +52,7 @@
 
 אפליקציה מהירה ויפה למחשב ה-Windows שלך. היא מראה מה ממלא את הכוננים, פותחת את התיקיות שלך זו לצד זו, מוצאת כל קובץ בערך באלפית שנייה, מנקה את הזבל, וגם מעתיקה קבצים, משנה להם שם ומשחזרת אותם.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -61,9 +61,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/he/get"><img src="images/he/button-free.svg" width="250" alt="הורדה בחינם" /></a>
-<a href="https://www.spacetide.app/he/get"><img src="images/he/button-full.svg" width="250" alt="רכישת SpaceTide, &lrm;$10 פעם אחת" /></a>
-
-<a href="https://www.spacetide.app/he/support"><img src="images/he/button-tip.svg" width="250" alt="תמיכה ב-SpaceTide" /></a>
+<a href="https://www.spacetide.app/he/get"><img src="images/he/button-full.svg" width="250" alt="רכישת SpaceTide, &lrm;$10 פעם אחת" /></a><br>
+<a href="https://www.spacetide.app/he/support"><img src="images/he/button-tip.svg" alt="תמיכה ב-SpaceTide" /></a>
 
 [אימות ההורדה](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [בדיקות הגרסה וסכומי ביקורת](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [דיווח פרטי על בעיית אבטחה](../../SECURITY.md)
 

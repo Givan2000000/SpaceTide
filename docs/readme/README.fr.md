@@ -50,7 +50,7 @@
 
 Une application belle et rapide pour votre PC Windows. Elle montre ce qui remplit vos disques, ouvre vos dossiers côte à côte, trouve n’importe quel fichier en une milliseconde environ, fait le ménage, et sait aussi copier, renommer et récupérer des fichiers.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Une application belle et rapide pour votre PC Windows. Elle montre ce qui rempli
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/fr/get"><img src="images/fr/button-free.svg" width="250" alt="Téléchargement gratuit" /></a>
-<a href="https://www.spacetide.app/fr/get"><img src="images/fr/button-full.svg" width="250" alt="Acheter SpaceTide, $10 une seule fois" /></a>
-
-<a href="https://www.spacetide.app/fr/support"><img src="images/fr/button-tip.svg" width="250" alt="Soutenir SpaceTide" /></a>
+<a href="https://www.spacetide.app/fr/get"><img src="images/fr/button-full.svg" width="250" alt="Acheter SpaceTide, $10 une seule fois" /></a><br>
+<a href="https://www.spacetide.app/fr/support"><img src="images/fr/button-tip.svg" alt="Soutenir SpaceTide" /></a>
 
 [Vérifier votre téléchargement](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Vérifications de la version et sommes de contrôle](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Signaler un problème de sécurité en privé](../../SECURITY.md)
 

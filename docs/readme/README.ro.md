@@ -50,7 +50,7 @@
 
 O aplicație rapidă și frumoasă pentru PC-ul dvs. cu Windows. Vă arată ce vă umple unitățile, vă deschide folderele unul lângă altul, găsește orice fișier în aproximativ o milisecundă, face curat și, pe deasupra, copiază, redenumește și recuperează fișiere.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ O aplicație rapidă și frumoasă pentru PC-ul dvs. cu Windows. Vă arată ce v
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ro/get"><img src="images/ro/button-free.svg" width="250" alt="Descărcați gratuit" /></a>
-<a href="https://www.spacetide.app/ro/get"><img src="images/ro/button-full.svg" width="250" alt="Cumpărați SpaceTide, $10, plată unică" /></a>
-
-<a href="https://www.spacetide.app/ro/support"><img src="images/ro/button-tip.svg" width="250" alt="Susțineți SpaceTide" /></a>
+<a href="https://www.spacetide.app/ro/get"><img src="images/ro/button-full.svg" width="250" alt="Cumpărați SpaceTide, $10, plată unică" /></a><br>
+<a href="https://www.spacetide.app/ro/support"><img src="images/ro/button-tip.svg" alt="Susțineți SpaceTide" /></a>
 
 [Verificați descărcarea](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Verificările versiunii și sumele de control](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Raportați confidențial o problemă de securitate](../../SECURITY.md)
 

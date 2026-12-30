@@ -50,7 +50,7 @@
 
 Nopea ja kaunis sovellus Windows-tietokoneellesi. Se näyttää, mikä täyttää asemasi, avaa kansiosi rinnakkain, löytää minkä tahansa tiedoston noin millisekunnissa ja siivoaa roskat, ja lisäksi se kopioi, nimeää uudelleen ja palauttaa tiedostoja.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Nopea ja kaunis sovellus Windows-tietokoneellesi. Se näyttää, mikä täyttä�
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/fi/get"><img src="images/fi/button-free.svg" width="250" alt="Lataa ilmaiseksi" /></a>
-<a href="https://www.spacetide.app/fi/get"><img src="images/fi/button-full.svg" width="250" alt="Osta SpaceTide, Kertamaksu $10" /></a>
-
-<a href="https://www.spacetide.app/fi/support"><img src="images/fi/button-tip.svg" width="250" alt="Tue SpaceTidea" /></a>
+<a href="https://www.spacetide.app/fi/get"><img src="images/fi/button-full.svg" width="250" alt="Osta SpaceTide, Kertamaksu $10" /></a><br>
+<a href="https://www.spacetide.app/fi/support"><img src="images/fi/button-tip.svg" alt="Tue SpaceTidea" /></a>
 
 [Tarkista lataamasi tiedosto](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Julkaisun tarkistukset ja tarkistussummat](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Ilmoita tietoturvaongelmasta luottamuksellisesti](../../SECURITY.md)
 

@@ -50,7 +50,7 @@
 
 Rýchla a krásna aplikácia pre váš počítač s Windowsom. Ukáže, čo zapĺňa vaše disky, otvorí priečinky vedľa seba, nájde akýkoľvek súbor asi za milisekundu, vyčistí haraburdie a súbory aj kopíruje, premenúva a obnovuje.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Rýchla a krásna aplikácia pre váš počítač s Windowsom. Ukáže, čo zap�
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/sk/get"><img src="images/sk/button-free.svg" width="250" alt="Stiahnuť zadarmo" /></a>
-<a href="https://www.spacetide.app/sk/get"><img src="images/sk/button-full.svg" width="250" alt="Kúpiť SpaceTide, $10 jednorazovo" /></a>
-
-<a href="https://www.spacetide.app/sk/support"><img src="images/sk/button-tip.svg" width="250" alt="Podporte SpaceTide" /></a>
+<a href="https://www.spacetide.app/sk/get"><img src="images/sk/button-full.svg" width="250" alt="Kúpiť SpaceTide, $10 jednorazovo" /></a><br>
+<a href="https://www.spacetide.app/sk/support"><img src="images/sk/button-tip.svg" alt="Podporte SpaceTide" /></a>
 
 [Overte si stiahnutý súbor](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Kontroly vydania a kontrolné súčty](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Nahláste bezpečnostný problém súkromne](../../SECURITY.md)
 

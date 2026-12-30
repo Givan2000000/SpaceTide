@@ -52,7 +52,7 @@
 
 تطبيق سريع وجميل لحاسوبك العامل بنظام Windows. يريك ما يملأ أقراصك، ويفتح مجلداتك جنبًا إلى جنب، ويعثر على أي ملف في نحو مللي ثانية، وينظّف ما لا لزوم له، وينسخ الملفات ويعيد تسميتها ويسترجع المحذوف منها أيضًا.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -61,9 +61,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ar/get"><img src="images/ar/button-free.svg" width="250" alt="تنزيل مجاني" /></a>
-<a href="https://www.spacetide.app/ar/get"><img src="images/ar/button-full.svg" width="250" alt="شراء SpaceTide، &lrm;$10 مرة واحدة" /></a>
-
-<a href="https://www.spacetide.app/ar/support"><img src="images/ar/button-tip.svg" width="250" alt="ادعم SpaceTide" /></a>
+<a href="https://www.spacetide.app/ar/get"><img src="images/ar/button-full.svg" width="250" alt="شراء SpaceTide، &lrm;$10 مرة واحدة" /></a><br>
+<a href="https://www.spacetide.app/ar/support"><img src="images/ar/button-tip.svg" alt="ادعم SpaceTide" /></a>
 
 [تحقّق من ملف التنزيل](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [اختبارات الإصدار ومجاميع التحقق](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [أبلغ عن مشكلة أمنية بسرّية](../../SECURITY.md)
 

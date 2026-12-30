@@ -50,7 +50,7 @@
 
 Una app rápida y bonita para tu PC con Windows. Te enseña qué llena tus discos, abre tus carpetas una al lado de otra, encuentra cualquier archivo en cosa de un milisegundo, limpia la basura y además copia, renombra y recupera archivos.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Una app rápida y bonita para tu PC con Windows. Te enseña qué llena tus disco
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/es/get"><img src="images/es/button-free.svg" width="250" alt="Descargar gratis" /></a>
-<a href="https://www.spacetide.app/es/get"><img src="images/es/button-full.svg" width="250" alt="Comprar SpaceTide, $10, pago único" /></a>
-
-<a href="https://www.spacetide.app/es/support"><img src="images/es/button-tip.svg" width="250" alt="Apoya SpaceTide" /></a>
+<a href="https://www.spacetide.app/es/get"><img src="images/es/button-full.svg" width="250" alt="Comprar SpaceTide, $10, pago único" /></a><br>
+<a href="https://www.spacetide.app/es/support"><img src="images/es/button-tip.svg" alt="Apoya SpaceTide" /></a>
 
 [Comprueba tu descarga](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Comprobaciones de la versión y sumas de verificación](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Informa en privado de un problema de seguridad](../../SECURITY.md)
 

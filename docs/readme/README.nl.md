@@ -50,7 +50,7 @@
 
 Een snelle, mooie app voor je Windows-pc. Hij laat zien wat je schijven vult, opent je mappen naast elkaar, vindt elk bestand in ongeveer een milliseconde, ruimt de rommel op en kan bestanden ook kopiëren, hernoemen en herstellen.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Een snelle, mooie app voor je Windows-pc. Hij laat zien wat je schijven vult, op
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/nl/get"><img src="images/nl/button-free.svg" width="250" alt="Gratis downloaden" /></a>
-<a href="https://www.spacetide.app/nl/get"><img src="images/nl/button-full.svg" width="250" alt="SpaceTide kopen, Eenmalig $10" /></a>
-
-<a href="https://www.spacetide.app/nl/support"><img src="images/nl/button-tip.svg" width="250" alt="Steun SpaceTide" /></a>
+<a href="https://www.spacetide.app/nl/get"><img src="images/nl/button-full.svg" width="250" alt="SpaceTide kopen, Eenmalig $10" /></a><br>
+<a href="https://www.spacetide.app/nl/support"><img src="images/nl/button-tip.svg" alt="Steun SpaceTide" /></a>
 
 [Controleer je download](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Releasecontroles en checksums](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Meld een beveiligingsprobleem vertrouwelijk](../../SECURITY.md)
 

@@ -50,7 +50,7 @@
 
 一款又快又好看的 Windows 电脑应用。磁盘被什么占满了，一眼就能看清；多个文件夹可以并排打开；任何文件，大约一毫秒就能找到；还能清理垃圾，复制、重命名和恢复文件也不在话下。
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/zh/get"><img src="images/zh/button-free.svg" width="250" alt="免费下载" /></a>
-<a href="https://www.spacetide.app/zh/get"><img src="images/zh/button-full.svg" width="250" alt="购买 SpaceTide，$10 一次买断" /></a>
-
-<a href="https://www.spacetide.app/zh/support"><img src="images/zh/button-tip.svg" width="250" alt="支持 SpaceTide" /></a>
+<a href="https://www.spacetide.app/zh/get"><img src="images/zh/button-full.svg" width="250" alt="购买 SpaceTide，$10 一次买断" /></a><br>
+<a href="https://www.spacetide.app/zh/support"><img src="images/zh/button-tip.svg" alt="支持 SpaceTide" /></a>
 
 [验证你下载的文件](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [发布检查与校验和](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [私下报告安全问题](../../SECURITY.md)
 

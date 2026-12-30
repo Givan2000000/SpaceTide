@@ -50,7 +50,7 @@
 
 แอปที่ทั้งเร็วและสวยสำหรับพีซี Windows ของคุณ บอกได้ว่าอะไรกินพื้นที่ในไดรฟ์ เปิดโฟลเดอร์เคียงข้างกันได้ หาไฟล์ไหนก็เจอในราวหนึ่งมิลลิวินาที เคลียร์ไฟล์ขยะ แถมยังคัดลอก เปลี่ยนชื่อ และกู้คืนไฟล์ได้ด้วย
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/th/get"><img src="images/th/button-free.svg" width="250" alt="ดาวน์โหลดฟรี" /></a>
-<a href="https://www.spacetide.app/th/get"><img src="images/th/button-full.svg" width="250" alt="ซื้อ SpaceTide, $10 จ่ายครั้งเดียว" /></a>
-
-<a href="https://www.spacetide.app/th/support"><img src="images/th/button-tip.svg" width="250" alt="สนับสนุน SpaceTide" /></a>
+<a href="https://www.spacetide.app/th/get"><img src="images/th/button-full.svg" width="250" alt="ซื้อ SpaceTide, $10 จ่ายครั้งเดียว" /></a><br>
+<a href="https://www.spacetide.app/th/support"><img src="images/th/button-tip.svg" alt="สนับสนุน SpaceTide" /></a>
 
 [ตรวจสอบไฟล์ที่ดาวน์โหลด](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [ผลตรวจรุ่นที่เผยแพร่และค่าเช็กซัม](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [แจ้งปัญหาความปลอดภัยแบบส่วนตัว](../../SECURITY.md)
 

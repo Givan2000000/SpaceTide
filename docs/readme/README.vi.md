@@ -50,7 +50,7 @@
 
 Ứng dụng nhanh và đẹp cho máy tính Windows của bạn. Nó cho bạn thấy thứ gì đang chiếm hết chỗ trên ổ đĩa, mở các thư mục cạnh nhau, tìm ra bất kỳ tệp nào trong khoảng một mili giây, dọn sạch rác, còn sao chép, đổi tên hay khôi phục tệp cũng làm được hết.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/vi/get"><img src="images/vi/button-free.svg" width="250" alt="Tải miễn phí" /></a>
-<a href="https://www.spacetide.app/vi/get"><img src="images/vi/button-full.svg" width="250" alt="Mua SpaceTide, $10 trả một lần" /></a>
-
-<a href="https://www.spacetide.app/vi/support"><img src="images/vi/button-tip.svg" width="250" alt="Ủng hộ SpaceTide" /></a>
+<a href="https://www.spacetide.app/vi/get"><img src="images/vi/button-full.svg" width="250" alt="Mua SpaceTide, $10 trả một lần" /></a><br>
+<a href="https://www.spacetide.app/vi/support"><img src="images/vi/button-tip.svg" alt="Ủng hộ SpaceTide" /></a>
 
 [Xác minh bản tải về của bạn](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Kiểm tra bản phát hành và mã checksum](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Báo riêng một vấn đề bảo mật](../../SECURITY.md)
 

@@ -50,7 +50,7 @@
 
 Швидкий і гарний застосунок для вашого ПК з Windows. Він показує, чим заповнені диски, відкриває папки поруч одна з одною, знаходить будь-який файл приблизно за мілісекунду, прибирає мотлох, а ще копіює, перейменовує та відновлює файли.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/uk/get"><img src="images/uk/button-free.svg" width="250" alt="Завантажити безплатно" /></a>
-<a href="https://www.spacetide.app/uk/get"><img src="images/uk/button-full.svg" width="250" alt="Купити SpaceTide, $10 один раз" /></a>
-
-<a href="https://www.spacetide.app/uk/support"><img src="images/uk/button-tip.svg" width="250" alt="Підтримати SpaceTide" /></a>
+<a href="https://www.spacetide.app/uk/get"><img src="images/uk/button-full.svg" width="250" alt="Купити SpaceTide, $10 один раз" /></a><br>
+<a href="https://www.spacetide.app/uk/support"><img src="images/uk/button-tip.svg" alt="Підтримати SpaceTide" /></a>
 
 [Перевірте завантажений файл](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Перевірки випуску й контрольні суми](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Конфіденційно повідомити про проблему безпеки](../../SECURITY.md)
 

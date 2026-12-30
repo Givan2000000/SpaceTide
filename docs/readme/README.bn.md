@@ -50,7 +50,7 @@
 
 আপনার Windows PC-র জন্য দ্রুত, সুন্দর একটি অ্যাপ। ড্রাইভ কীসে ভরছে তা দেখায়, ফোল্ডারগুলো পাশাপাশি খোলে, যেকোনো ফাইল খুঁজে দেয় প্রায় এক মিলিসেকেন্ডে, জঞ্জাল সাফ করে, আর ফাইল কপি করা, নাম বদলানো আর মুছে ফেলা ফাইল ফিরিয়ে আনার কাজও করে।
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/bn/get"><img src="images/bn/button-free.svg" width="250" alt="ফ্রি ডাউনলোড করুন" /></a>
-<a href="https://www.spacetide.app/bn/get"><img src="images/bn/button-full.svg" width="250" alt="SpaceTide কিনুন, একবারই $10" /></a>
-
-<a href="https://www.spacetide.app/bn/support"><img src="images/bn/button-tip.svg" width="250" alt="SpaceTide-কে সহায়তা করুন" /></a>
+<a href="https://www.spacetide.app/bn/get"><img src="images/bn/button-full.svg" width="250" alt="SpaceTide কিনুন, একবারই $10" /></a><br>
+<a href="https://www.spacetide.app/bn/support"><img src="images/bn/button-tip.svg" alt="SpaceTide-কে সহায়তা করুন" /></a>
 
 [ডাউনলোড যাচাই করুন](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [রিলিজের পরীক্ষা ও চেকসাম](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [নিরাপত্তার সমস্যা গোপনে জানান](../../SECURITY.md)
 

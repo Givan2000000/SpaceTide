@@ -49,7 +49,7 @@
 A fast, beautiful app for your Windows PC. It shows what fills your drives, opens your folders side by side, finds any
 file in about a millisecond, clears the junk, and copies, renames and recovers files too.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="docs/RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -58,9 +58,8 @@ file in about a millisecond, clears the junk, and copies, renames and recovers f
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-free.svg" width="250" alt="Download free" /></a>
-<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Buy SpaceTide, $10 once" /></a>
-
-<a href="https://www.spacetide.app/support"><img src="docs/screenshots/button-tip.svg" width="250" alt="Support SpaceTide" /></a>
+<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Buy SpaceTide, $10 once" /></a><br>
+<a href="https://www.spacetide.app/support"><img src="docs/screenshots/button-tip.svg" alt="Support SpaceTide" /></a>
 
 [Verify your download](docs/RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Release checks and checksums](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Report a security issue privately](SECURITY.md)
 

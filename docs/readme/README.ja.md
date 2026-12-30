@@ -50,7 +50,7 @@
 
 Windows PC のための、速くて美しいアプリ。何がドライブの容量を食っているのかがひと目でわかり、フォルダーをいくつも並べて開け、どんなファイルも約 1 ミリ秒で見つかります。いらないものの片付けも、ファイルのコピー、名前の変更、復元も、これひとつ。
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Windows PC のための、速くて美しいアプリ。何がドライブの容
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ja/get"><img src="images/ja/button-free.svg" width="250" alt="無料ダウンロード" /></a>
-<a href="https://www.spacetide.app/ja/get"><img src="images/ja/button-full.svg" width="250" alt="SpaceTide を購入、$10 の買い切り" /></a>
-
-<a href="https://www.spacetide.app/ja/support"><img src="images/ja/button-tip.svg" width="250" alt="SpaceTide を支援する" /></a>
+<a href="https://www.spacetide.app/ja/get"><img src="images/ja/button-full.svg" width="250" alt="SpaceTide を購入、$10 の買い切り" /></a><br>
+<a href="https://www.spacetide.app/ja/support"><img src="images/ja/button-tip.svg" alt="SpaceTide を支援する" /></a>
 
 [ダウンロードを検証する](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [リリースの検査とチェックサム](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [セキュリティの問題を非公開で報告する](../../SECURITY.md)
 

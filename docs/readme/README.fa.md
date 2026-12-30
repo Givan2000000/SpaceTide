@@ -52,7 +52,7 @@
 
 برنامه‌ای سریع و زیبا برای رایانهٔ Windows شما. نشان می‌دهد چه چیزی درایوهایتان را پر کرده، پوشه‌هایتان را کنار هم باز می‌کند، هر فایلی را در حدود یک میلی‌ثانیه پیدا می‌کند، چیزهای به‌دردنخور را پاک می‌کند و فایل‌ها را کپی می‌کند، تغییر نام می‌دهد و حذف‌شده‌ها را هم برمی‌گرداند.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -61,9 +61,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/fa/get"><img src="images/fa/button-free.svg" width="250" alt="دانلود رایگان" /></a>
-<a href="https://www.spacetide.app/fa/get"><img src="images/fa/button-full.svg" width="250" alt="خرید SpaceTide، یک بار پرداخت &lrm;$10" /></a>
-
-<a href="https://www.spacetide.app/fa/support"><img src="images/fa/button-tip.svg" width="250" alt="از SpaceTide حمایت کنید" /></a>
+<a href="https://www.spacetide.app/fa/get"><img src="images/fa/button-full.svg" width="250" alt="خرید SpaceTide، یک بار پرداخت &lrm;$10" /></a><br>
+<a href="https://www.spacetide.app/fa/support"><img src="images/fa/button-tip.svg" alt="از SpaceTide حمایت کنید" /></a>
 
 [بررسی فایل دانلودشده](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [بررسی‌های هر نسخه و چک‌سام‌ها](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [گزارش محرمانهٔ مشکل امنیتی](../../SECURITY.md)
 

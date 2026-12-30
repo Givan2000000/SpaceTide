@@ -50,7 +50,7 @@
 
 En rask og flott app for Windows-PC-en din. Den viser hva som fyller stasjonene, åpner mappene dine side om side, finner en hvilken som helst fil på omtrent et millisekund, rydder bort skrotet, og kopierer, gir nytt navn til og gjenoppretter filer også.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ En rask og flott app for Windows-PC-en din. Den viser hva som fyller stasjonene,
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/nb/get"><img src="images/nb/button-free.svg" width="250" alt="Last ned gratis" /></a>
-<a href="https://www.spacetide.app/nb/get"><img src="images/nb/button-full.svg" width="250" alt="Kjøp SpaceTide, $10 én gang" /></a>
-
-<a href="https://www.spacetide.app/nb/support"><img src="images/nb/button-tip.svg" width="250" alt="Støtt SpaceTide" /></a>
+<a href="https://www.spacetide.app/nb/get"><img src="images/nb/button-full.svg" width="250" alt="Kjøp SpaceTide, $10 én gang" /></a><br>
+<a href="https://www.spacetide.app/nb/support"><img src="images/nb/button-tip.svg" alt="Støtt SpaceTide" /></a>
 
 [Kontroller nedlastingen din](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Utgivelseskontroll og kontrollsummer](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Meld fra om et sikkerhetsproblem privat](../../SECURITY.md)
 

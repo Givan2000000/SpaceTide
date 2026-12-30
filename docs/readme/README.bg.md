@@ -50,7 +50,7 @@
 
 Бързо и красиво приложение за вашия компютър с Windows. Показва какво пълни дисковете ви, отваря папките ви една до друга, намира всеки файл за около една милисекунда и разчиства боклука, а освен това копира, преименува и възстановява файлове.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/bg/get"><img src="images/bg/button-free.svg" width="250" alt="Безплатно изтегляне" /></a>
-<a href="https://www.spacetide.app/bg/get"><img src="images/bg/button-full.svg" width="250" alt="Купете SpaceTide, $10 веднъж" /></a>
-
-<a href="https://www.spacetide.app/bg/support"><img src="images/bg/button-tip.svg" width="250" alt="Подкрепете SpaceTide" /></a>
+<a href="https://www.spacetide.app/bg/get"><img src="images/bg/button-full.svg" width="250" alt="Купете SpaceTide, $10 веднъж" /></a><br>
+<a href="https://www.spacetide.app/bg/support"><img src="images/bg/button-tip.svg" alt="Подкрепете SpaceTide" /></a>
 
 [Проверете изтегления файл](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Проверки на изданието и контролни суми](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Съобщете поверително за проблем със сигурността](../../SECURITY.md)
 

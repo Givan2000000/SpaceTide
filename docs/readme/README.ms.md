@@ -50,7 +50,7 @@
 
 Aplikasi yang pantas dan cantik untuk PC Windows anda. Ia menunjukkan apa yang memenuhkan pemacu anda, membuka folder anda sebelah-menyebelah, mencari apa-apa fail dalam kira-kira satu milisaat, membersihkan fail sampah, dan turut menyalin, menamakan semula serta memulihkan fail.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Aplikasi yang pantas dan cantik untuk PC Windows anda. Ia menunjukkan apa yang m
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ms/get"><img src="images/ms/button-free.svg" width="250" alt="Muat turun percuma" /></a>
-<a href="https://www.spacetide.app/ms/get"><img src="images/ms/button-full.svg" width="250" alt="Beli SpaceTide, $10, bayar sekali sahaja" /></a>
-
-<a href="https://www.spacetide.app/ms/support"><img src="images/ms/button-tip.svg" width="250" alt="Sokong SpaceTide" /></a>
+<a href="https://www.spacetide.app/ms/get"><img src="images/ms/button-full.svg" width="250" alt="Beli SpaceTide, $10, bayar sekali sahaja" /></a><br>
+<a href="https://www.spacetide.app/ms/support"><img src="images/ms/button-tip.svg" alt="Sokong SpaceTide" /></a>
 
 [Sahkan muat turun anda](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Semakan keluaran dan checksum](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Laporkan isu keselamatan secara tertutup](../../SECURITY.md)
 

@@ -50,7 +50,7 @@
 
 為您的 Windows 電腦打造的應用程式，又快又美。它會告訴您是什麼佔滿磁碟機，將資料夾並排開啟，約一毫秒就找到任何檔案，清掉垃圾，還能複製、重新命名和救援檔案。
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/zh-hant/get"><img src="images/zh-Hant/button-free.svg" width="250" alt="免費下載" /></a>
-<a href="https://www.spacetide.app/zh-hant/get"><img src="images/zh-Hant/button-full.svg" width="250" alt="購買 SpaceTide，$10，一次付清" /></a>
-
-<a href="https://www.spacetide.app/zh-hant/support"><img src="images/zh-Hant/button-tip.svg" width="250" alt="支持 SpaceTide" /></a>
+<a href="https://www.spacetide.app/zh-hant/get"><img src="images/zh-Hant/button-full.svg" width="250" alt="購買 SpaceTide，$10，一次付清" /></a><br>
+<a href="https://www.spacetide.app/zh-hant/support"><img src="images/zh-Hant/button-tip.svg" alt="支持 SpaceTide" /></a>
 
 [驗證您下載的檔案](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [發行檢查與總和檢查碼](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [私下回報安全性問題](../../SECURITY.md)
 

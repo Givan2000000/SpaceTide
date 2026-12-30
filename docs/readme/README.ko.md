@@ -50,7 +50,7 @@
 
 Windows PC를 위한 빠르고 아름다운 앱입니다. 무엇이 드라이브를 채우는지 보여 주고, 폴더를 나란히 열고, 어떤 파일이든 약 1밀리초 만에 찾아내고, 쓸모없는 파일을 치워 줍니다. 파일 복사, 이름 바꾸기, 복구까지 다 됩니다.
 
-<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?style=flat&amp;label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
 <a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
 <img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
 <a href="../RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
@@ -59,9 +59,8 @@ Windows PC를 위한 빠르고 아름다운 앱입니다. 무엇이 드라이브
 [![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/ko/get"><img src="images/ko/button-free.svg" width="250" alt="무료 다운로드" /></a>
-<a href="https://www.spacetide.app/ko/get"><img src="images/ko/button-full.svg" width="250" alt="SpaceTide 구매, $10 한 번 결제" /></a>
-
-<a href="https://www.spacetide.app/ko/support"><img src="images/ko/button-tip.svg" width="250" alt="SpaceTide 후원하기" /></a>
+<a href="https://www.spacetide.app/ko/get"><img src="images/ko/button-full.svg" width="250" alt="SpaceTide 구매, $10 한 번 결제" /></a><br>
+<a href="https://www.spacetide.app/ko/support"><img src="images/ko/button-tip.svg" alt="SpaceTide 후원하기" /></a>
 
 [다운로드한 파일 확인하기](../RELEASING.md#verify-a-download) &nbsp;·&nbsp; [릴리스 검사와 체크섬](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [보안 문제 비공개로 신고하기](../../SECURITY.md)
 
