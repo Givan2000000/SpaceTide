@@ -25,7 +25,7 @@ namespace Spacetide.Core.Cleanup
                 internal FolderSelection In(FilePreview preview)
                 {
                     var same = new FolderSelection(preview);
-                    foreach (var (folder, include) in Rules)
+                    foreach (var (folder, include) in _rules)
                         if (preview.Find(folder.Path) is Entry now) same._rules.Add((now, include));
                     return same;
                 }

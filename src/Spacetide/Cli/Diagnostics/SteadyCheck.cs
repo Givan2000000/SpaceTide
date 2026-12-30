@@ -18,7 +18,7 @@ namespace Spacetide.UI
         /// what stands over it and on its own row must stay to the pixel, as must the way the page is scrolled.  What stands under
         /// it may only make room for rows that came or went.  Writes <c>&lt;output&gt;.steady.txt</c>, which ends with STEADY PASSED.
         /// </summary>
-        async Task CheckSteady(string output)
+        async Task<bool> CheckSteady(string output)
         {
             // these write for Windows itself, start a helper or ask first: settings-check looks after them
             var left = new HashSet<string>(new[] { "Keep running in the system tray", "Start in the tray at sign-in", "Track changes while SpaceTide is closed",
@@ -27,6 +27,7 @@ namespace Spacetide.UI
             var report = new List<string>();
             bool passed = true;
             int clicks = 0;
+            ShowView("settings");
             var settings = GetView<SettingsView>("settings");
 
             static string Said(FrameworkElement part) => System.Windows.Automation.AutomationProperties.GetName(part) is { Length: > 0 } name ? name
@@ -80,20 +81,15 @@ namespace Spacetide.UI
                         if (box == null) break;
                         double bottom = was.First(p => p.Name == click).Box.Bottom;
                         bool classic = Settings.Current.UseClassicLayout;
-                        var shape = Theme.Look.Shape;
-                        bool edged = Theme.Look.Edged;
                         box.IsChecked = box is RadioButton || box.IsChecked != true;
                         clicks++;
                         await Settle();
                         var now = Now().GroupBy(p => p.Name).ToDictionary(g => g.Key, g => g.First().Box);
                         bool other = new[] { "uiscale", "font", "letters", "pages" }.Any(all => click.StartsWith("RadioButton settings-" + all + "/")) || classic != Settings.Current.UseClassicLayout;   // (another size of everything)
                         bool look = click.StartsWith("RadioButton settings-look") || click.StartsWith("RadioButton settings-theme/");   // (its own color comes last in the rows of colors, and the + after it makes room)
-                        var moved = other ? new List<string>() : was.Where(p => !(look && p.Name.StartsWith("Button /" + Words.Get("Choose any color…"))) && !(p.Part is Button && shape != Theme.Look.Shape) && now.TryGetValue(p.Name, out var at) && !InFrame(p.Part, p.Box, at) && (Math.Abs(at.Left - p.Box.Left) > .6 || p.Part is not TextBlock && Math.Abs(at.Width - p.Box.Width) > .6
+                        var moved = other ? new List<string>() : was.Where(p => !(look && p.Name.StartsWith("Button /" + Words.Get("Choose any color…"))) && now.TryGetValue(p.Name, out var at) && (Math.Abs(at.Left - p.Box.Left) > .6 || p.Part is not TextBlock && Math.Abs(at.Width - p.Box.Width) > .6
                             || p.Box.Top <= bottom && Math.Abs(at.Top - p.Box.Top) > .6)).Select(p => $"{p.Name}: {p.Box.X:0.#},{p.Box.Y:0.#} {p.Box.Width:0.#} wide -> {now[p.Name].X:0.#},{now[p.Name].Y:0.#} {now[p.Name].Width:0.#} wide").ToList();
-                        // (the shapes with outlines put one round the choices of a row, which stand that much further in)
-                        bool InFrame(FrameworkElement part, Rect before, Rect after) => part is RadioButton && edged != Theme.Look.Edged && Math.Abs(after.Width - before.Width) < .6 &&
-                            Math.Abs(after.Left - before.Left) <= 3 && Math.Abs(after.Top + after.Height / 2 - before.Top - before.Height / 2) < .6;
-                        double under = other ? 0 : was.Where(p => p.Box.Top > bottom && now.TryGetValue(p.Name, out var at) && !InFrame(p.Part, p.Box, at)).Select(p => now[p.Name].Top - p.Box.Top).DefaultIfEmpty().Max(Math.Abs);
+                        double under = other ? 0 : was.Where(p => p.Box.Top > bottom && now.TryGetValue(p.Name, out var at)).Select(p => now[p.Name].Top - p.Box.Top).DefaultIfEmpty().Max(Math.Abs);
                         int came = now.Keys.Except(was.Select(p => p.Name)).Count(), went = was.Select(p => p.Name).Except(now.Keys).Count();
                         if (under > .6 && came + went == 0) moved.Add($"what stands under it moves by {under:0.#} though no row came or went");
                         if (!other && Math.Abs(settings.Scroller.VerticalOffset - scrolled) > .6 && settings.Scroller.VerticalOffset < settings.Scroller.ScrollableHeight - 1)
@@ -110,8 +106,7 @@ namespace Spacetide.UI
                 report.Add($"looked through {section}");
             }
             report.Add($"{clicks} clicks");
-            report.Add(passed && clicks > 3 * asked.Length ? "STEADY PASSED" : "STEADY FAILED");
-            File.WriteAllLines(output + ".steady.txt", report);
+            return FinishCheck(output + ".steady.txt", report, "STEADY", passed && clicks > 3 * asked.Length);
         }
     }
 }

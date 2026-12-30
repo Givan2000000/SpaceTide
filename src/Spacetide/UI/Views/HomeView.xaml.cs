@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using Spacetide.Core;
 using Spacetide.Core.Drives;
+using Spacetide.Core.Scanning;
 using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
@@ -26,6 +27,7 @@ namespace Spacetide.UI.Views
         readonly Action _unwatch;
         List<VolumeInfo> _drives = new List<VolumeInfo>();
         List<WslDistro> _distros = new List<WslDistro>();
+        List<WslMount> _mounted = new List<WslMount>();
         string _shownTarget;
         string _chosen;         // the target of the chosen place
         bool _filling;
@@ -110,7 +112,6 @@ namespace Spacetide.UI.Views
             if (Panes.Visibility == Visibility.Visible)
                 Panes.Offer(menu, Words.Get("Large numbers and a map beside the list"));
             menu.Line();
-            menu.Add(Words.Get("Run a full scan"), () => _main.RefreshScan(full: true), "IcRefresh", keys: "Ctrl+F5", enabled: LocalTarget != null);
             menu.AddExport(_main, null);
             menu.Line();
             menu.AddSchedule(_main);
@@ -127,19 +128,19 @@ namespace Spacetide.UI.Views
         {
             menu.Items.Clear();
             var items = new PageMenu(menu.Items);
-            items.Add(Words.Get("Show in Explore"), () => place.Open(), "IcTreemap", keys: "Enter", enabled: place.Open != null);
+            items.Add(Words.Get("Show in Disk usage"), () => place.Open(), "IcTreemap", keys: "Enter", enabled: place.Open != null);
             if (place.Paths.Length == 1) items.Add(Words.Get("Open in File Explorer"), () => Actions.OpenFolder(place.Paths[0]), "IcFolderOpen");
             var scan = place.Buttons.Last();
             void Press(Button button, string icon = null) => items.Add(Place.Text(button), () => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), icon, enabled: button.IsEnabled);
             Press(scan, "IcRefresh");
-            if (place.Drive != null) foreach (var setting in place.Links) Press(setting);
+            if (place.Drive != null) foreach (var setting in place.Links) Press(setting, "IcSpeed");
             items.Line();
             void Page(string text, string icon, string view, bool enabled = true) => items.Add(Words.Get(text), () =>
             {
                 if (view == "changes") UseScan(place.Tree);
                 _main.ShowView(view);
             }, icon, enabled: enabled);
-            Page("Changes", "IcHistory", "changes", place.Tree != null);
+            Page("Disk changes", "IcHistory", "changes", place.Tree != null);
             Page("Apps & games", "IcApps", "apps");
             Page("Cleanup", "IcBroom", "clean");
             if (place.Drive != null) Page("Drive health", "IcDrive", "drives");
@@ -149,7 +150,7 @@ namespace Spacetide.UI.Views
             Pins.AddTo(items, _main, place.Paths[0]);
             items.Line();
             if (place.Drive != null) DriveNameDialog.AddItem(items, _main, place.Drive.Root);
-            if (place.Drive?.Eject != null) items.Add(Words.Get("Eject…"), () => _ = EjectDrive(place.Drive), enabled: !_ejecting);
+            if (place.Drive?.Eject != null) items.Add(Words.Get("Eject…"), () => _ = EjectDrive(place.Drive), "IcDrive", enabled: !_ejecting);
             items.Add(Words.Get("Properties"), () => Actions.ShowProperties(place.Paths[0]), "IcInfo");
         }
 
@@ -230,9 +231,18 @@ namespace Spacetide.UI.Views
         List<string> _others = new List<string>();
         readonly HashSet<string> _asking = new HashSet<string>();   // (one question at a time to a share that does not answer)
 
+        async Task ShowLinux(Task<List<WslMount>> reading, int read)
+        {
+            var mounted = await reading;
+            if (read != _driveRead || _main.IsClosed) return;
+            _mounted = mounted;
+            if (_distros.Count > 0) RefreshDriveCards();
+        }
+
         async Task ReadDrives()
         {
-            _driveRead++;
+            int read = ++_driveRead;
+            var linux = Views.Places.LinuxPlaces();
             using var loading = Loading.Begin(this, Words.Get("Reading available drives"));
             List<WslDistro> distros = null;
             List<string> others = null;
@@ -261,6 +271,7 @@ namespace Spacetide.UI.Views
             var seen = _drives.Where(drive => others.Contains(drive.Root) && !found.Exists(known => known.Root == drive.Root)).ToList();
             _drives = seen.Count == 0 ? found : found.Concat(seen).OrderBy(drive => drive.Letter).ToList();
             _distros = distros ?? new List<WslDistro>();
+            _ = ShowLinux(linux, read);
             LocationButton.NoteLocalDrives(AllLocal());
             RefreshDriveCards();
             foreach (string root in others) AskOther(root);
@@ -363,7 +374,8 @@ namespace Spacetide.UI.Views
             if (_main.InUse == this) _main.UpdateNavigation();
             ScanAll.Visibility = local.Count > (first ? 0 : 1) ? Visibility.Visible : Visibility.Collapsed;
             ScanAll.Content = local.Count == 1 ? string.Format(Words.Get("Scan {0}"), local[0].Letter + ":") : Words.Get("Scan This PC");
-            ScanAll.ToolTip = local.Count < 2 ? null : string.Format(Words.Get("Scan all ready local drives together ({0})"), string.Join(", ", local.Select(d => d.Letter + ":")));
+            ScanAll.IsEnabled = !_main.BeingScanned(LocalTarget);
+            ScanAll.ToolTip = !ScanAll.IsEnabled ? Words.Get("Scanning now") : local.Count < 2 ? null : string.Format(Words.Get("Scan all ready local drives together ({0})"), string.Join(", ", local.Select(d => d.Letter + ":")));
 
             var places = _drives.Select(DrivePlace).ToList();
             places.AddRange(_distros.Select(LinuxPlace));
@@ -500,7 +512,7 @@ namespace Spacetide.UI.Views
                 Words.Get(place.Open != null ? "Open them to see what uses the space." : "Scan it to see what uses its space."));
             else
             {
-                Map.Title = Words.Get("What is using") + " " + LocationButton.Label(place.Tree.GetPath(place.Node));
+                Map.Title = string.Format(Words.Get("What is using {0}"), LocationButton.Label(place.Tree.GetPath(place.Node)));
                 Map.Show(place.Tree, place.Node);
             }
         }
@@ -544,25 +556,32 @@ namespace Spacetide.UI.Views
             var local = AllLocal();
             _free.Caption = local.Count == 1 ? string.Format(Words.Get("Free on {0}"), local[0].Letter + ":") : string.Format(Words.Get("Free on {0} drives"), local.Count);
             _free.Show(Format.Bytes(free), string.Format(Words.Get("of {0}"), Format.Bytes(total)));
-            _free.Picture.Meter(total > 0 ? 1 - free / (double)total : 0, V.Res("Text2"));
-            Found(_clean, LastFound.Cleanup, "measured {0}", "not measured yet", "Success");
-            Found(_copies, LastFound.Copies, "found {0}", "not searched for yet", "Text");
+            _free.Picture.Room(total > 0 ? 1 - free / (double)total : 0);
+            if (!Found(_clean, LastFound.Cleanup, "measured {0}", "Success")) _clean.Ask(Words.Get("Measure now"), Words.Get("not measured yet"), () => _main.ShowView("clean"));   // (which it does as it opens)
+            if (!Found(_copies, LastFound.Copies, "found {0}", "Text")) _copies.Ask(Words.Get("Search now"), Words.Get("not searched for yet"), () =>
+            {
+                _main.ShowView("dupes");
+                _main.GetView<DuplicatesView>("dupes").Find();
+            });
             _ = ShowMonth(place);
         }
 
-        static void Found(Figure figure, string what, string known, string unknown, string ink)
+        static bool Found(Figure figure, string what, string known, string ink)
         {
-            if (LastFound.Of(what) is (long bytes, DateTime when)) figure.Show(Format.Bytes(bytes), string.Format(Words.Get(known), Age(when)), bytes > 0 ? ink : "Text");
-            else figure.Show(Format.Unknown, Words.Get(unknown));
+            if (LastFound.Of(what) is not (long bytes, DateTime when)) return false;
+            figure.Show(Format.Bytes(bytes), string.Format(Words.Get(known), Age(when)), bytes > 0 ? ink : "Text");
+            return true;
         }
 
         void NoMonth()
         {
-            _month.Show(Format.Unknown, Words.Get("no scan that old yet"));
+            string none = Words.Get("no scan that old yet");
             _month.Picture.Clear();
+            if (Settings.Current.Schedule.IsOff) _month.Ask(Words.Get("Scheduled scans…"), none, () => _main.OpenSettings("schedule"));
+            else _month.Show(Format.Unknown, none);   // (it comes by itself)
         }
 
-        /// <summary>What the chosen place grew by in a month, as Changes says it.</summary>
+        /// <summary>What the chosen place grew by in a month, as Disk changes says it.</summary>
         async Task ShowMonth(Place place)
         {
             int request = ++_figuresFor;

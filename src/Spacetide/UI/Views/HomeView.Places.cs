@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -69,8 +70,8 @@ namespace Spacetide.UI.Views
             if (now?.LiveSession != null && now.FindByPath(drive.Root) is int there && there >= 0) return (now, there);
             AppState.I.Trees.TryGetValue(drive.Root, out var tree);
             var combined = AppState.I.Trees.Values.Where(t => t.IsSet && t.Parts.Contains(drive.Root, StringComparer.OrdinalIgnoreCase))
-                .OrderByDescending(t => t.ScannedAt).FirstOrDefault();
-            if (combined != null && (tree == null || combined.ScannedAt >= tree.ScannedAt)) tree = combined;
+                .OrderByDescending(t => t.ScannedOf(drive.Root)).FirstOrDefault();
+            if (combined != null && (tree == null || combined.ScannedOf(drive.Root) >= tree.ScannedAt)) tree = combined;
             return (tree, tree?.FindByPath(drive.Root) ?? -1);
         }
 
@@ -112,7 +113,7 @@ namespace Spacetide.UI.Views
             bool trimOff = erases == false && v.Trim == true;   // an SSD that takes the command, with Windows set not to send it
             string device = Words.Get(v.DeviceDescription) + (erases == true ? " (" + Words.Get("TRIM on") + ")" : trimOff ? " (" + Words.Get("TRIM off") + ")" : "");
             place.Device = string.Join(", ", new[] { v.FileSystemName, device }.Where(text => !string.IsNullOrEmpty(text)));
-            place.DeviceTip = erases == true ? Words.Get("This drive clears deleted files by itself, so they are often gone within seconds.")
+            place.DeviceTip = erases == true ? Words.Get("This drive erases deleted data automatically (TRIM), so deleted files often cannot be recovered after a few seconds.")
                 : trimOff ? Words.Get("Deleted files stay on this SSD until their space is needed again.") : null;
         }
 
@@ -126,11 +127,11 @@ namespace Spacetide.UI.Views
             string whySlow = ScanEngine.WhyNotFast(v, Settings.Current.ScanOptionsFor(v.Root).Method, asAdministrator, Words.Get);
             place.Method = Words.Get(whySlow == null ? "Fast scan" : "Standard scan");
             place.MethodTip = whySlow == null ? Words.Get("Fast scan reads the drive's file index.")
-                : Words.Get("A scan reads this drive the standard way, folder by folder, which takes much longer:") + " " + whySlow;
+                : Words.Get("Scanning this drive takes much longer, because SpaceTide has to read it folder by folder.") + " " + whySlow;
             if (whySlow == null || !ScanEngine.CanFastScanIfElevated(v)) return;
             bool restart = !asAdministrator && !Elevation.IsAdministrator;
             place.Links.Add(Link(Words.Get(restart ? "Enable Fast scan…" : "Enable Fast scan"),
-                Words.Get(restart ? "Restart as administrator to scan the drive\u2019s file index directly." : "Use the drive\u2019s file index for faster full scans."), _main.EnableFastScan));
+                Words.Get(restart ? "Restart as administrator for faster full scans." : "Use the drive\u2019s file index for faster full scans."), _main.EnableFastScan));
         }
 
         void SayTracking(Place place, VolumeInfo v)
@@ -151,7 +152,8 @@ namespace Spacetide.UI.Views
         void SayState(Place place, VolumeInfo v)
         {
             var tree = place.Tree;
-            var live = _main.ActiveScan?.For(v.Root);
+            string state = _main.ScanStateOf(v.Root, out bool behind);
+            var live = behind ? null : _main.ActiveScan?.For(v.Root);
             if (tree != null && (live == null || live.Ready != null)) place.Open = () => OpenIn(tree, place.Node);
             if (live != null)
             {
@@ -165,15 +167,27 @@ namespace Spacetide.UI.Views
             if (saved != null || _tiles && place.Open != null)
                 place.Buttons.Add(V.Button(Words.Get("Open results"), (s, e) => place.Open()));
             string scan = place.Whole || saved != null ? Words.Get("Scan again") : v.Letter != '\0' ? string.Format(Words.Get("Scan {0}"), v.Letter + ":") : Words.Get("Scan");
-            place.Buttons.Add(V.Button(scan, (s, e) => _main.ScanOverview(v.Root)));
-            place.Status = tree != null ? ScannedText(tree.ScannedAt) : saved != null ? ScannedText(saved.ScannedAt) : Words.Get("Ready to scan");
-            place.Unread = tree == null && saved == null;
+            place.Buttons.Add(ScanButton(scan, v.Root));
+            var when = tree?.ScannedOf(v.Root) ?? default;
+            place.Status = state != null ? Words.Get(state) : tree != null ? ScannedText(when) : saved != null ? ScannedText(saved.CheckedAt) : Words.Get("Ready to scan");
+            place.Unread = tree == null && saved == null && state == null;
             if (tree == null) return;
             string files = tree.Files[place.Node].ToString("N0");
             // (its last scan may have been of one folder on it)
-            place.StatusTip = place.Whole ? string.Format(Words.Get("Ready, scanned {0}, {1} files"), Age(tree.ScannedAt), files)
-                : string.Format(Words.Get("Last scan here: {0}, {1}, {2} files"), tree.RootPath, Age(tree.ScannedAt), files);
-            if (!place.Whole) place.Status = ExploreView.ShortName(tree.RootPath) + ", " + Age(tree.ScannedAt);
+            place.StatusTip = place.Whole ? string.Format(Words.Get("Ready, scanned {0}, {1} files"), Age(when), files)
+                : string.Format(Words.Get("Last scan here: {0}, {1}, {2} files"), tree.RootPath, Age(when), files);
+            if (!place.Whole && state == null) place.Status = ExploreView.ShortName(tree.RootPath) + ", " + Age(when);
+        }
+
+        /// <summary>Off while a scan has the place already: nothing is read twice at once.</summary>
+        Button ScanButton(string text, string target)
+        {
+            var button = V.Button(text, (s, e) => _main.ScanOverview(target));
+            if (!_main.BeingScanned(target)) return button;
+            button.IsEnabled = false;
+            button.ToolTip = Words.Get("Scanning now");
+            ToolTipService.SetShowOnDisabled(button, true);
+            return button;
         }
 
         async void Browse(LiveScan.Part part)
@@ -184,6 +198,8 @@ namespace Spacetide.UI.Views
 
         // ------------------------------------------------------------------ Linux
 
+        readonly Dictionary<string, string> _startingLinux = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// A Linux distribution of WSL: what it takes on the Windows drive - known without starting it - and a way to look
         /// inside, which does start it and says so.  Nothing else in the app starts one.
@@ -191,47 +207,161 @@ namespace Spacetide.UI.Views
         Place LinuxPlace(WslDistro d)
         {
             bool one = d.Version == 1;
+            var here = _mounted.Where(m => string.Equals(m.Distro, d.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            bool running = here.Count != 0 || WslSessions.Current?.InUse(d.Name) == true;
+            bool starting = _startingLinux.TryGetValue(d.Name, out string phase);
             string disk = one ? d.Folder : d.DiskFile, target = one ? d.Folder : d.Root;
             string drive = disk.Length >= 2 && disk[1] == ':' ? disk.Substring(0, 2).ToUpperInvariant() : "";
             FileTree tree = null;
             if (!one) AppState.I.Trees.TryGetValue(d.Root + "\\", out tree);
             bool whole = tree != null && string.Equals(tree.RootPath.TrimEnd('\\'), target.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-            string kept = drive.Length > 0 ? string.Format(Words.Get(one ? "a folder on {0}" : "one disk file on {0}"), drive) : Words.Get(one ? "a folder" : "one disk file");
+            string kept = Words.Alone(drive.Length > 0 ? string.Format(Words.Get(one ? "a folder on {0}" : "one disk file on {0}"), drive) : Words.Get(one ? "a folder" : "one disk file"));
             var place = new Place
             {
                 Target = target, Paths = new[] { target }, Icon = "IcTerminal", Name = d.Name, Tree = tree, Node = tree?.Root ?? -1, Whole = whole,
-                Figure = one ? "" : d.DiskFileBytes < 0 ? Words.Get("Its disk file is not there")
+                Figure = one ? "" : d.DiskFileBytes < 0 ? Words.Get("Its virtual disk file was not found")
                     : drive.Length > 0 ? string.Format(Words.Get("{0} on {1}"), Format.Bytes(d.DiskFileBytes), drive) : Format.Bytes(d.DiskFileBytes),
-                FigureTip = d.DiskFileBytes >= 0 && !one ? disk + "\n" + Words.Get("The file grows as Linux fills it, and does not get smaller by itself when files are deleted there.") : disk,
+                FigureTip = d.DiskFileBytes >= 0 && !one ? disk + "\n" + Words.Get("The file grows as Linux uses more space, and does not shrink automatically when files are deleted there.") : disk,
                 Device = string.Join(", ", Words.Get("Linux (WSL)"), one ? Words.Get("WSL 1") : "ext4", kept),
                 DeviceTip = Words.Get(one ? "WSL 1: Linux files kept as ordinary files in a folder of the Windows drive" : "WSL 2: a Linux file system inside one disk file on the Windows drive"),
-                Status = tree != null ? ScannedText(tree.ScannedAt) : one ? Words.Get("SpaceTide reads this Linux distribution from its folder on the Windows drive.")
-                    : Words.Get("A scan starts it if it is not running, and only reads"),
-                StatusTip = tree == null ? one ? null : string.Format(Words.Get("Looking inside starts {0} if it is not running. SpaceTide only reads."), d.Name) : string.Format(Words.Get("Scanned {0}, {1} files in {2}"), Age(tree.ScannedAt), tree.Files[tree.Root].ToString("N0"), tree.RootPath),
+                Status = one ? Words.Get("SpaceTide reads this Linux distribution from its folder on the Windows drive.")
+                    : Words.Get(running ? "Running" : "Stopped") + ", " + Words.Get("Read-only") +
+                        (tree == null ? "" : " · " + ScannedText(tree.ScannedAt)),
+                StatusTip = tree == null ? one ? null : Words.Get("SpaceTide keeps this Linux distribution available until you stop it or exit the app.") : string.Format(Words.Get("Scanned {0}, {1} files in {2}"), Age(tree.ScannedAt), tree.Files[tree.Root].ToString("N0"), tree.RootPath),
             };
             // after a look inside: how much of the disk file the files in it account for
             long used = whole && !one ? tree.VolumeTotalBytes - tree.VolumeFreeBytes : 0;
             if (used > 0)
                 place.More.Add(Fact(string.Format(Words.Get("{0} used inside"), Format.Bytes(used)), d.DiskFileBytes > used ? Words.Get("Linux freed this space, but its disk file has not shrunk.") : null, "Text2"));
-            if (tree != null) place.Open = () => OpenIn(tree, tree.Root);
-            place.Buttons.Add(V.Button(Words.Get(tree != null ? "Scan again" : "Scan"), (s, e) => _main.ScanOverview(target)));
-            if (!one)
-                foreach (string mounted in WslScanner.OtherDisks(d.Name)) place.More.Add(OtherDisk(d, mounted));
+            if (tree != null)
+            {
+                place.Open = () => OpenIn(tree, tree.Root);
+                place.Buttons.Add(V.Button(Words.Get("Open results"), (s, e) => place.Open()));
+            }
+            if (starting)
+            {
+                place.Status = place.StatusTip = phase;
+            }
+            else if (!one && running && _main.ScanStateOf(target, out _) is string step)
+                place.Status = Words.Get(step) + " · " + Words.Get("Read-only");
+            if (!one && (!running || starting))
+            {
+                place.Buttons.Add(V.Button(Words.Get("Start now"), (s, e) => StartLinux(d, scan: false)));
+                place.Buttons.Add(V.Button(Words.Get("Start and scan"), (s, e) => StartLinux(d, scan: true)));
+                if (starting) foreach (var button in place.Buttons) button.IsEnabled = false;
+            }
+            else
+            {
+                if (!one)
+                {
+                    var stop = V.Button(Words.Get("Stop distro") + "…", (s, e) => StopLinux(d));
+                    stop.IsEnabled = !_main.ReadingLinux(target);
+                    place.Buttons.Add(stop);
+                }
+                place.Buttons.Add(ScanButton(Words.Get(tree != null ? "Scan again" : "Scan"), target));
+            }
+            if (!one && running && !starting)
+            {
+                foreach (var mount in here.Where(m => m.Partition)) place.More.Add(OtherDisk(d, mount.Folder, mount));
+                foreach (string mounted in WslScanner.OtherDisks(d.Name))
+                    if (!mounted.StartsWith("/mnt/wsl/", StringComparison.Ordinal) && !here.Exists(m => m.Folder == mounted))
+                        place.More.Add(OtherDisk(d, mounted));
+            }
             return place;
         }
 
         /// <summary>Another disk the last look found mounted in it (Docker's images, "wsl --mount"): a scan of its own.</summary>
-        FrameworkElement OtherDisk(WslDistro d, string mounted)
+        FrameworkElement OtherDisk(WslDistro d, string mounted, WslMount mount = null)
         {
             string at = d.Root + mounted.Replace('/', '\\');
             var scan = Link(Words.Get("Scan"), string.Format(Words.Get("Scan {0}"), at), () => _main.ScanOverview(at));
+            scan.IsEnabled = !_main.BeingScanned(at);
             scan.Margin = V.Space(left: 12);
-            DockPanel.SetDock(scan, Dock.Right);
-            return new DockPanel
+            var row = new WrapPanel();
+            row.Children.Add(Fact(mounted, string.Format(Words.Get("Another disk, mounted in {0} at {1}. A scan of the distro does not include it."), d.Name, mounted), "Text2"));
+            row.Children.Add(scan);
+            if (mount != null)
             {
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Children = { scan, Fact(mounted, string.Format(Words.Get("Another disk, mounted in {0} at {1}. It is not part of a look inside the distro itself."), d.Name, mounted), "Text2") },
-            };
+                var unmount = Link(Words.Get("Unmount") + "…", at + " (" + mount.Device + ")", () => Unmount(mount));
+                unmount.Margin = V.Space(left: 12);
+                unmount.IsEnabled = !_main.ReadingLinux(at);
+                row.Children.Add(unmount);
+            }
+            return row;
+        }
+
+        async void StartLinux(WslDistro distro, bool scan)
+        {
+            var sessions = WslSessions.Current;
+#if TESTS
+            if (FakeDrives != null || FakeDistros != null) return;
+#endif
+            string name = distro.Name, key = "wsl:" + name;
+            if (sessions == null || _startingLinux.ContainsKey(name)) return;
+            string title = name + " · " + Words.Get("Linux (WSL)");
+            void Show(string phase)
+            {
+                _startingLinux[name] = phase;
+                _main.ShowToolActivity(this, "home", title, operation: key, now: phase);
+                RefreshDriveCards();
+            }
+
+            string issue;
+            using (Loading.Begin(this, title, report: false))
+            {
+                try
+                {
+                    Show(Words.Get("Starting…"));
+                    var opening = sessions.OpenSession(name, start: true);
+                    if (await Task.WhenAny(opening, Task.Delay(1500)) != opening && !_main.IsClosed)
+                        Show(string.Format(Words.Get(ScanProgress.NoAnswer), name));
+                    issue = await opening;
+                }
+                finally
+                {
+                    _startingLinux.Remove(name);
+                    _main.ShowToolActivity(this, "home", null, operation: key);
+                }
+            }
+            if (_main.IsClosed) return;
+            if (issue != null)
+                _main.Toast(string.Format(Words.Get(issue), name), kind: NoteKind.Problem);
+            else if (scan) _main.ScanOverview(distro.Root);
+            // Scanning can begin as soon as this connection answers. Other distros may take longer.
+            RefreshDriveCards();
+            await RefreshLinux();
+        }
+
+        async void StopLinux(WslDistro distro)
+        {
+#if TESTS
+            if (FakeDrives != null || FakeDistros != null) return;
+#endif
+            if (_main.ReadingLinux(distro.Root)) return;
+            if (await _main.StopLinux(distro.Name, onExit: false)) await RefreshLinux();
+        }
+
+        async System.Threading.Tasks.Task RefreshLinux()
+        {
+            _mounted = await Views.Places.LinuxPlaces();
+            if (!_main.IsClosed)
+            {
+                if (_main.InUse is CommanderView panels) panels.ShowLinux(_mounted);
+                RefreshDriveCards();
+                DriveWatch.Tell();
+            }
+        }
+
+        async void Unmount(WslMount mount)
+        {
+            string title = Words.Get("Unmount");
+            if (_main.ReadingLinux(mount.Path) || !Dialogs.Confirm(_main, title,
+                mount.Distro + "   " + mount.Folder + "   " + mount.Device + "\n\n" +
+                Words.Get("Close files here first. This unmounts only this location. The disk stays attached to WSL."), title, danger: true, review: true)) return;
+            using (Loading.Begin(this, title))
+                if (_main.ReadingLinux(mount.Path) || !await mount.Unmount())
+                    _main.Toast(Words.Get("Could not unmount. The location may be busy or may have changed."), kind: NoteKind.Problem);
+            await RefreshLinux();
         }
 
         // ------------------------------------------------------------------ drives and folders scanned together
@@ -242,16 +372,16 @@ namespace Spacetide.UI.Views
             AppState.I.Trees.TryGetValue(target, out var tree);
             if (AppState.I.Tree is { LiveSession: not null } live && live.Target == target) tree = live;
             var saved = tree == null ? ScanCache.Find(target) : null;
-            DateTime? when = tree?.ScannedAt ?? saved?.ScannedAt;
+            DateTime? when = tree?.ScannedAt ?? saved?.CheckedAt;
             long bytes = tree != null ? tree.Alloc[tree.Root] : saved?.Bytes ?? 0;
             int drives = parts.Count(ScanSet.IsDriveRoot), folders = parts.Length - drives;
             var letters = parts.Select(p => p.Substring(0, Math.Min(2, p.Length)).ToUpperInvariant()).Distinct().ToList();
             var place = new Place
             {
-                Target = target, Paths = parts, Icon = "IcFiles", Name = drives == parts.Length && drives > 3 ? string.Join(", ", letters) : Words.Label(target), NameTip = string.Join("\n", parts),
+                Target = target, Paths = parts, Icon = "IcFiles", Name = drives == parts.Length && drives > 3 && Settings.Current.GroupName(target) == null ? string.Join(", ", letters) : Words.Label(target), NameTip = string.Join("\n", parts),
                 Tree = tree, Node = tree?.Root ?? -1, Whole = tree != null, Figure = tree != null ? Format.Bytes(bytes) : "",
                 // (a name that already says how many: where they are instead)
-                Device = parts.Length > 3 && drives < parts.Length ? string.Format(Words.Get("on {0}"), letters.Count == 1 ? letters[0] : ToolList.Count(letters.Count, "drive", "drives"))
+                Device = parts.Length > 3 && drives < parts.Length ? Words.Alone(string.Format(Words.Get("on {0}"), letters.Count == 1 ? letters[0] : ToolList.Count(letters.Count, "drive", "drives")))
                     : folders == 0 ? ToolList.Count(drives, "drive", "drives") : drives == 0 ? ToolList.Count(folders, "folder", "folders")
                     : ToolList.Count(drives, "drive", "drives") + ", " + ToolList.Count(folders, "folder", "folders"),
                 DeviceTip = string.Join("\n", parts),
@@ -272,10 +402,14 @@ namespace Spacetide.UI.Views
                 button.ToolTip = tip;
                 place.Links.Add(button);
             }
+            Add(Words.Get("Rename"), Words.Get("Give this group a name."), () =>
+            {
+                GroupNameDialog.Ask(Window.GetWindow(this), target);
+                Refresh();
+            });
             Add(Words.Get("Edit…"), Words.Get("Edit this group. The new group starts its own scan history."), async () =>
             {
-                string changed = await ScanSetDialog.AskAsync(Window.GetWindow(this), target);
-                if (!string.IsNullOrEmpty(changed)) _main.ScanOverview(changed);
+                if (await GroupNameDialog.Change(Window.GetWindow(this), target) is { } changed) _main.ScanOverview(changed);
             });
             Add(Words.Get("Remove"), Words.Get("Remove this group from Overview. Its scan history is kept."), () =>
             {
@@ -283,7 +417,7 @@ namespace Spacetide.UI.Views
                 Refresh();
             });
             if (place.Open != null) place.Buttons.Add(V.Button(Words.Get("Open results"), (s, e) => place.Open()));
-            place.Buttons.Add(V.Button(Words.Get(place.Open != null ? "Scan again" : "Scan"), (s, e) => _main.ScanOverview(target)));
+            place.Buttons.Add(ScanButton(Words.Get(place.Open != null ? "Scan again" : "Scan"), target));
             return place;
         }
     }

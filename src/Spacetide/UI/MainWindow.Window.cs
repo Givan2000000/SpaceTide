@@ -44,20 +44,26 @@ namespace Spacetide.UI
             FitSidebarRoom();
         }
 
-        /// <summary>The names of the pages stand in the title row or in the list at the side: the same buttons, moved.</summary>
+        string _placed = "";   // the order the names stand in
+
+        /// <summary>The names of the pages stand in the title row or in the list at the side, in the order they were given: the same
+        /// buttons, moved.</summary>
         void PlacePages(bool side)
         {
-            if (side == (NavHome.Parent == RailBrowse)) return;
+            bool elsewhere = side != (NavHome.Parent == RailBrowse);
+            if (!elsewhere && _placed == Settings.Current.PageOrder) return;
+            _placed = Settings.Current.PageOrder;
+            Tabs.Ordered = _placed.Length > 0;
+            EnsureNavMap();
             var style = V.StyleOf(side ? "NavItem" : "NavTab");
-            foreach (var page in new[] { NavHome, NavExplore, NavFiles, NavTypes, NavChanges, NavRename, NavCopy, NavDelete,
-                NavClean, NavDupes, NavApps, NavRecover, NavDrives, NavSettings, NavAbout })
+            foreach (var page in PagesInOrder().Select(key => _navMap[key]).Concat(elsewhere ? new[] { NavSettings, NavAbout } : new RadioButton[0]))
             {
                 var home = page == NavSettings || page == NavAbout ? side ? RailApp : OwnTabs
-                    : !side ? (Panel)Tabs : PageTabs.GetIsTool(page) ? RailTools : RailBrowse;
+                    : !side ? Tabs : RailOf(PageTabs.GetGroup(page));
                 ((Panel)page.Parent).Children.Remove(page);
                 page.Style = style;
                 if (page.Visibility == Visibility.Hidden) page.Visibility = Visibility.Visible;   // (what the title row had no room for)
-                home.Children.Add(page);
+                home.Children.Insert(home.Children.Count - (home == Tabs ? 1 : 0), page);   // (the menu More tools stays the last)
             }
             ApplySimple();
             FitOwnTabs();
@@ -87,7 +93,7 @@ namespace Spacetide.UI
             s.Save();
             ApplySidebar();
             ApplyMinimumSize();
-            if (_navMap.TryGetValue(_current, out var item))
+            if (_navMap.TryGetValue(TabOf(_current), out var item))
             {
                 item.Focus();
                 RevealNavItem(item);
@@ -188,6 +194,7 @@ namespace Spacetide.UI
             Reading.SetLetters(this, scale * VisualTreeHelper.GetDpi(this).PixelsPerDip);
             RootGrid.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? null : new ScaleTransform(scale, scale);
             ApplyCaption();
+            CompareWindow.Open?.ApplyScale();
             var work = SystemParameters.WorkArea;
             ApplySidebar();
             ApplyMinimumSize();
@@ -219,6 +226,7 @@ namespace Spacetide.UI
             // Sizes saved before version 2 of the placement were the old start-up size (nearly the whole screen):
             // the first start after the update uses the new, smaller default instead.
             if (s.WinLayout < 2) return;
+            if (App.OneMore != null) return;     // (Windows finds one more window a place)
             if (double.IsNaN(s.WinLeft) || double.IsNaN(s.WinWidth) || s.WinWidth < MinWidth || !(s.WinHeight >= MinHeight)) return;
             // (before there is a window, this is the main screen's)
             if (Math.Abs(s.WinDpi - VisualTreeHelper.GetDpi(this).PixelsPerInchX) > 0.5)
@@ -276,7 +284,7 @@ namespace Spacetide.UI
 
         void SavePlacement()
         {
-            if (Settings.Disabled) return;
+            if (Settings.Disabled || App.OneMore != null) return;
             var s = Settings.Current;
             var r = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
             if (!r.IsEmpty && r.Width > 0)
@@ -362,8 +370,8 @@ namespace Spacetide.UI
         void CoverScreen(bool on)
         {
             if (on == _covering) return;
-            // a window drawn off-screen for a picture is never moved onto the screen (but in the runs that check just this)
-            if ((Arg("--render") != null || Arg("--render-all") != null) && Arg("--cover-test") == null && Arg("--input-test") == null) return;
+            // a window kept off the screen for a picture or a check is never moved onto it (but in the runs that check just this)
+            if (App.Unattended && Arg("--cover-test") == null && Arg("--input-test") == null) return;
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
             var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
@@ -418,6 +426,7 @@ namespace Spacetide.UI
             MovedAway.Look(this);
             PasteHere.Look(this);
             PasteChoices();
+            Labels.TakeIn();
             if (_covering) Topmost = true;
         }
 
@@ -436,22 +445,22 @@ namespace Spacetide.UI
         }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct RECT { public int Left, Top, Right, Bottom; }
+        internal struct RECT { public int Left, Top, Right, Bottom; }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
+        internal struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public int dwFlags; }
 
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         struct WINDOWPLACEMENT { public int length, flags, showCmd, minX, minY, maxX, maxY; public RECT rcNormalPosition; }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
+        internal static extern IntPtr MonitorFromWindow(IntPtr window, int flags);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern IntPtr MonitorFromRect(ref RECT place, int flags);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        internal static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
         /// <summary>The top and the bottom, in pixels, of the screen this window is on, without the taskbar.</summary>
         internal static (double Top, double Bottom) ScreenOf(Window window)
@@ -480,7 +489,7 @@ namespace Spacetide.UI
         static extern bool SetWindowPlacement(IntPtr window, ref WINDOWPLACEMENT placement);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
-        static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        internal static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool ShowWindow(IntPtr window, int command);
@@ -496,27 +505,38 @@ namespace Spacetide.UI
         /// its own round corners; before that the window draws it.  The Classic layout keeps the window it had.</summary>
         internal void ApplyEdge()
         {
+            EdgeOf(this, RootBorder, _covering);
+            CompareWindow.Open?.ApplyEdge();
+        }
+
+        internal static void EdgeOf(Window window, Border frame, bool covering = false)
+        {
             bool plain = Settings.Current.UseClassicLayout;
             if (WindowsDrawsEdge)
             {
-                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
                 if (hwnd == IntPtr.Zero) return;
                 uint edge = Theme.Look.Edge;
                 int corners = 2 /* round */, line = plain ? -1 /* the color Windows picks */ : (int)((edge & 0xFF) << 16 | edge & 0xFF00 | edge >> 16 & 0xFF);
                 DwmSetWindowAttribute(hwnd, 33, ref corners, 4);
                 DwmSetWindowAttribute(hwnd, 34, ref line, 4);
             }
-            else RootBorder.BorderThickness = new Thickness(plain || WindowState == WindowState.Maximized || _covering ? 0 : 1);
+            else frame.BorderThickness = new Thickness(plain || window.WindowState == WindowState.Maximized || covering ? 0 : 1);
         }
 
         void UpdateMaxState()
         {
-            double pad = SystemParameters.WindowResizeBorderThickness.Left + 4;
-            bool full = WindowState == WindowState.Maximized;
-            RootBorder.Padding = new Thickness(full ? pad : 0);
+            ShowMaxState(this, RootBorder, MaxBtn, MaxIcon);
             ApplyEdge();
-            MaxIcon.Data = Visuals.Icon(full ? "IcRestore" : "IcMaximize");
-            MaxBtn.ToolTip = full ? Words.Get("Restore") : Words.Get("Maximize");
+        }
+
+        internal static void ShowMaxState(Window window, Border frame, Button button, System.Windows.Shapes.Path icon)
+        {
+            double pad = SystemParameters.WindowResizeBorderThickness.Left + 4;
+            bool full = window.WindowState == WindowState.Maximized;
+            frame.Padding = new Thickness(full ? pad : 0);
+            icon.Data = Visuals.Icon(full ? "IcRestore" : "IcMaximize");
+            button.ToolTip = full ? Words.Get("Restore") : Words.Get("Maximize");
         }
 
         // ------------------------------------------------------------------ moving the window
@@ -527,10 +547,17 @@ namespace Spacetide.UI
         Point? _tabHeld;   // where a tab was pressed that may yet be dragged
 
         /// <summary>Windows moves the window by what is empty in the title row, and the tabs leave little of that.  A tab
-        /// moves it too when it is dragged (a click opens its page), and so does what is empty in the row below.</summary>
+        /// moves it too when it is pulled out of the row (a click opens its page; along the row the tab itself is moved, OrderPages),
+        /// and so does what is empty in the row below.</summary>
         void MoveByTopRows()
         {
-            TitleBar.PreviewMouseLeftButtonDown += (s, e) => _tabHeld = OnTab(e.GetPosition(TitleBar)) ? e.GetPosition(this) : (Point?)null;
+            bool page = false;
+            TitleBar.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                _tabHeld = OnTab(e.GetPosition(TitleBar)) ? e.GetPosition(this) : (Point?)null;
+                TabUnder(e, out var tab);
+                page = tab?.Parent == Tabs;
+            };
             TitleBar.PreviewMouseLeftButtonUp += (s, e) => _tabHeld = null;
             TitleBar.PreviewMouseMove += (s, e) =>
             {
@@ -539,7 +566,7 @@ namespace Spacetide.UI
                 bool held = e.LeftButton == MouseButtonState.Pressed;
                 if (held && way.Length < 8) return;   // a click with an unsteady hand
                 _tabHeld = null;
-                if (!held) return;
+                if (!held || page && Math.Abs(way.X) > Math.Abs(way.Y)) return;
                 Mouse.Capture(null);   // the tab is let go: its page does not open
                 HoldCaption();
             };
@@ -581,8 +608,10 @@ namespace Spacetide.UI
 #if TESTS
             administrator |= Actions.Film != null;
 #endif
-            AccessStatus.Text = administrator ? Words.Get("Running as administrator") : Words.Get("Running with standard permissions");
-            AccessStatus.ToolTip = administrator
+            AccessStatus.Text = administrator ? Words.Get("Administrator") : Words.Get("Standard permissions");
+            AccessShield.Visibility = administrator ? Visibility.Visible : Visibility.Collapsed;
+            System.Windows.Automation.AutomationProperties.SetName(AccessStatus, administrator ? Words.Get("Running as administrator") : Words.Get("Running with standard permissions"));
+            AccessFact.ToolTip = administrator
                 ? Words.Get("SpaceTide runs as administrator, so your scans are at their fastest.")
                 : Words.Get("SpaceTide sees the folders you can open. As administrator it sees all of them, and scans much faster.");
         }
@@ -684,7 +713,7 @@ namespace Spacetide.UI
             if (Elevation.RelaunchElevated(RestartArguments(), restarting: true))
             {
                 _scanCts?.Cancel();
-                BackgroundTasks.Exit();
+                StopAndExit();
             }
         }
 
@@ -703,20 +732,31 @@ namespace Spacetide.UI
             if (Elevation.Restart(RestartArguments(rescan: !Settings.Current.ReopenLastScan)))
             {
                 _scanCts?.Cancel();
-                BackgroundTasks.Exit();
+                StopAndExit();
             }
+        }
+
+        /// <summary>One more SpaceTide beside this one, with Commander at a folder (null: This PC).</summary>
+        internal void OpenWindow(string folder)
+        {
+            Settings.Current.WaitForSave();   // (the new one starts with them)
+            if (!Elevation.Restart("--window " + QuoteArg(folder ?? "."), beside: true)) Toast(Words.Get("Could not open one more window."), kind: NoteKind.Problem);
         }
 
         // What the new SpaceTide opens: the drives Recover was searching, or the scan being made now, or (rescan) the
         // one open now.
         string RestartArguments(bool rescan = true)
         {
+            string recover = ViewHost.Content is RecoverView recovery && !string.IsNullOrEmpty(recovery.SelectedLocations) ? "--recover-locations " + QuoteArg(recovery.SelectedLocations) : null;
+            if (App.OneMore != null)   // (it opens beside the first window again, in the folder it was in)
+            {
+                string folder = _views.TryGetValue("commander", out var view) && view is CommanderView files ? files.Folder : App.OneMore;
+                return "--window " + QuoteArg(string.IsNullOrEmpty(folder) ? "." : folder) + (recover == null ? "" : " " + recover);
+            }
             var t = AppState.I.Tree;
             string target = AppState.I.IsScanning ? _scanPath : !rescan ? null :
                 string.IsNullOrEmpty(t?.RequestedPath) ? t?.RootPath : t.RequestedPath;
-            return ViewHost.Content is RecoverView recovery && !string.IsNullOrEmpty(recovery.SelectedLocations)
-                ? "--recover-locations " + QuoteArg(recovery.SelectedLocations)
-                : string.IsNullOrEmpty(target) ? "--no-elevate" : "--scan " + QuoteArg(target);
+            return recover ?? (string.IsNullOrEmpty(target) ? "--no-elevate" : "--scan " + QuoteArg(target));
         }
 
         /// <summary>Quotes a path for a command line (ShellIntegration.QuoteArg, which the paste listener uses without WPF).</summary>

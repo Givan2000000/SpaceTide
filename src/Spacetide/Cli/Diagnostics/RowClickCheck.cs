@@ -25,7 +25,7 @@ namespace Spacetide.UI
         /// sends them, and the pointer where it is by the time they are read.  Writes <c>&lt;output&gt;.rows.txt</c>, which ends
         /// with ROW CLICKS PASSED.
         /// </summary>
-        async Task CheckRowClicks(string output)
+        async Task<bool> CheckRowClicks(string output)
         {
             const int move = 0x200, press = 0x201, release = 0x202, pressAgain = 0x203;
             var report = new List<string>();
@@ -171,7 +171,22 @@ namespace Spacetide.UI
                         Now(at, false);
                         Send(release, at, false);
                     });
-                    await Try("a double click" + where + " opens it once", async () => { await Click(At(a), 50); await Task.Delay(70); await Click(At(a), 50, again: true); });
+                    bool twice = false;
+                    void Pressed(object s, System.Windows.Input.MouseButtonEventArgs e) => twice |= e.ClickCount == 2;
+                    list.PreviewMouseLeftButtonDown += Pressed;
+                    await Try("a double click" + where + " opens it once", async () =>
+                    {
+                        var at = At(a);
+                        await Move(at);
+                        // A busy layout can take longer than a double click. Queue both taps together.
+                        Send(press, at, true);
+                        Send(release, at, false);
+                        Send(pressAgain, at, true);
+                        Send(release, at, false);
+                        Now(at, false);
+                    });
+                    list.PreviewMouseLeftButtonDown -= Pressed;
+                    Check(twice, kind + ": the two taps" + where + " reached the list as a double click");
                     int right = 0;
                     await Try("ten clicks" + where + " open and close it five times", async () =>
                     {
@@ -219,8 +234,7 @@ namespace Spacetide.UI
             page.ShowChart(usual);
             FileDrag.Dragged = null;
             ComponentDispatcher.ThreadFilterMessage -= Marked;
-            report.Add(!report.Any(line => line.StartsWith("FAIL")) ? "ROW CLICKS PASSED" : "ROW CLICKS FAILED");
-            File.WriteAllLines(output + ".rows.txt", report);
+            return FinishCheck(output + ".rows.txt", report, "ROW CLICKS", !report.Any(line => line.StartsWith("FAIL")));
         }
     }
 }

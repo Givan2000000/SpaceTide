@@ -126,8 +126,8 @@ namespace Spacetide.UI
                 card.BusyPause.IsChecked = true;
                 gate.Set();
                 await Task.Delay(200);
-                Check(card.Pause.Paused && row.Paused && calls < folders / 2 && rename.PreviewCount == 0 && StopAt() == stopAt && row.Visibility != Visibility.Visible,
-                    "Pause holds the workers without moving Stop or publishing partial results.");
+                Check(card.Pause.Paused && row.Paused && calls < folders / 2 && rename.PreviewCount == 0 && StopAt() == stopAt && row.Visibility == Visibility.Visible,
+                    "Pause holds the workers without moving Stop or publishing partial results, and keeps the task listed.");
                 await Capture(image + ".paused.png");
                 ShowView("about");
                 Check(await WaitForPage(() => row.Visibility == Visibility.Visible), "On another page the footer has the task.");

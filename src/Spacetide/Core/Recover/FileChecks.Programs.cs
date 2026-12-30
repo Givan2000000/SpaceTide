@@ -34,11 +34,11 @@ namespace Spacetide.Core.Recover
             }
             // (Where the header says the signature is, is not gone by: an uninstaller made from its installer still
             // names the installer's, which it does not have.)
-            if (extent > len) { what = Name + ": one of its sections lies past the end of the file"; return Result.Broken; }
+            if (extent > len) { what = Name + ": a section is past the end of the file"; return Result.Broken; }
             uint stated = LE32(head, pe + 88);
             if (stated == 0)
             {
-                what = Name + ": every section its header names lies inside the file (it carries no check sum)";
+                what = Name + ": every section in the header is inside the file (it has no checksum)";
                 return Result.Structure;
             }
             // the check sum: the file as numbers of two bytes added up, with the sum's own place counted as zero, plus its length
@@ -57,13 +57,13 @@ namespace Spacetide.Core.Recover
             sum = (sum & 0xFFFF) + (sum >> 16);
             if ((uint)(sum + len) == stated)
             {
-                what = Name + ": its own check sum is right over every byte";
+                what = Name + ": the checksum of the whole file is correct";
                 return Result.EveryByte;
             }
             // A sum that does not agree is a maybe, not a no: of the programs that are not Windows' own, about one in
             // five carries a sum that was never right, or was not kept up when something was added to the file
             // (measured).
-            what = Name + ": its sections lie inside the file, but its check sum does not agree - damaged, or a sum that was never kept up (many programs carry one)";
+            what = Name + ": the sections are inside the file, but the checksum does not match: either damaged, or the checksum was never updated (common in programs)";
             return Result.Unsure;
         }
 
@@ -78,7 +78,7 @@ namespace Spacetide.Core.Recover
             const string Name = "font";
             var b = new byte[12];
             var fonts = new List<long>();
-            what = Name + ": its list of tables is damaged";
+            what = Name + ": the table list is damaged";
             if (At(h, n, 0, "ttcf"))
             {
                 // a collection: several fonts that share tables
@@ -108,14 +108,14 @@ namespace Spacetide.Core.Recover
                 {
                     uint sum = BE32(list, i * 16 + 4), got = 0;
                     long at = BE32(list, i * 16 + 8), size = BE32(list, i * 16 + 12);
-                    if (at + size > len) { what = Name + ": one of its tables lies past the end of the file"; return Result.Broken; }
+                    if (at + size > len) { what = Name + ": a table is past the end of the file"; return Result.Broken; }
                     if (!seen.Add(at)) continue;
                     // Tables never share bytes (in a collection fonts share whole tables, each counted once above).
                     // Ones that overlap would have the same bytes added up again and again: a list of 2 million
                     // tables that each run to the end of the file.
                     if ((inTables += size) > len)
                     {
-                        what = Name + ": its tables overlap one another, so not every byte was added up";
+                        what = Name + ": the tables overlap, so not every byte was checked";
                         return wrong == 0 ? Result.Structure : Result.Unsure;
                     }
                     // the table as numbers of four bytes added up, the last filled up with zeros; in the "head" table
@@ -142,11 +142,11 @@ namespace Spacetide.Core.Recover
                 // A stretch of a cluster or more that no table's sum covers (a signature behind the tables, as the
                 // fonts of Windows have) could be damaged without it showing.
                 long bare = len - summed;
-                what = bare < 4096 ? $"{Name}: the check sum of all {tables:N0} tables is right"
-                                   : $"{Name}: the check sum of all {tables:N0} tables is right; {bare:N0} bytes besides them (a signature, as a rule) have none";
+                what = bare < 4096 ? $"{Name}: all {tables:N0} tables have the correct checksum"
+                                   : $"{Name}: all {tables:N0} tables have the correct checksum; {bare:N0} other bytes (usually a signature) have no checksum";
                 return bare < 4096 ? Result.EveryByte : Result.Structure;
             }
-            what = $"{Name}: the check sum of {wrong:N0} of its {tables:N0} tables is wrong - damaged, or written by a program that does not keep them";
+            what = $"{Name}: {wrong:N0} of {tables:N0} tables have the wrong checksum: either damaged, or written by a program that does not update them";
             return Result.Unsure;
         }
 
@@ -154,7 +154,7 @@ namespace Spacetide.Core.Recover
         static Result Woff(byte[] h, int n, long len, out string what)
         {
             bool ok = n >= 12 && BE32(h, 8) == len;
-            what = ok ? "web font: as long as its header says" : "web font: its header and its length do not agree";
+            what = ok ? "web font: the file size matches the header" : "web font: the file size does not match the header";
             return ok ? Result.Structure : Result.Broken;
         }
     }

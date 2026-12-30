@@ -98,7 +98,7 @@ namespace Spacetide.Cli
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { continue; }
                     string key = o.Kind ?? (o.Proof == Proof.Structure ? "text" : "(no check)");
                     // (a JPEG stored in several passes is held against its marks only: counted apart from those taken apart block by block)
-                    if (key == "jpeg" && o.Whole && !o.What.Contains("unpack")) key = "jpeg, passes";
+                    if (key == "jpeg" && o.Whole && !o.What.Contains(FileChecks.Unpacked)) key = "jpeg, passes";
                     if (!kinds.TryGetValue(key, out var t)) kinds[key] = t = new Tally();
                     t.Extensions.TryGetValue(pair.Key, out int had);
                     t.Extensions[pair.Key] = had + 1;

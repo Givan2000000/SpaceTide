@@ -65,6 +65,7 @@ namespace Spacetide.Core.Recover
 
         public void Dispose()
         {
+            if (_h.IsClosed) return;
             Native.VirtualFree(_buf, UIntPtr.Zero, Native.MEM_RELEASE);
             _h.Dispose();
         }

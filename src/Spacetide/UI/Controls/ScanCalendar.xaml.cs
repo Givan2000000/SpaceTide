@@ -19,6 +19,8 @@ namespace Spacetide.UI.Controls
         {
             public DateTime Time;
             public long Bytes;
+            /// <summary>A recorded scan of this very location, which can be deleted here; else it is known from one of a place around it.</summary>
+            public bool Kept = true;
         }
 
         /// <summary>One scan of the list.  The texts are made as they are shown.</summary>
@@ -32,12 +34,13 @@ namespace Spacetide.UI.Controls
             internal int Index { get; }
             bool Current => Index == _card._scans.Count - 1;
             string Role => Index == _card._from ? Words.Get("From") : Index == _card._to ? Words.Get("To") : null;
-            public string When => (Current ? Words.Get("Current scan") : DateText(_scan.Time) + ", " + Format.Clock(_scan.Time)) + (Role == null ? "" : ", " + Role);
+            public string When => (Current ? Words.Get("Current scan") : DateText(_scan.Time) + ", " + Format.Clock(_scan.Time, seconds: true)) + (Role == null ? "" : ", " + Role);
             public string Moment => Format.Moment(_scan.Time, seconds: true);
             public string SizeText => Format.Bytes(_scan.Bytes);
             public string ChangeText => Index == 0 ? "" : Format.SignedBytes(_scan.Bytes - _card._scans[Index - 1].Bytes);
             public string DeleteText => string.Format(Words.Get("Delete saved scan from {0}"), Moment);
-            public Visibility Bin => Current ? Visibility.Collapsed : Visibility.Visible;
+            public Visibility Bin => Current || !_scan.Kept ? Visibility.Collapsed : Visibility.Visible;
+            public Visibility Indirect => !Current && !_scan.Kept ? Visibility.Visible : Visibility.Collapsed;
             /// <summary>One that cannot be this end of the comparison steps back.</summary>
             public double Ink => Role != null || _card.CanPick(Index) ? 1 : 0.5;
         }
@@ -101,7 +104,7 @@ namespace Spacetide.UI.Controls
             }
             ScanSize.Width = GridColumns.SizeRoom(Saved, 70);
             ScanChange.Width = GridColumns.SizeRoom(Saved, 74);
-            Saved.Width = 228 + ScanSize.Width + ScanChange.Width;   // (with the time, the bin and the scroll bar)
+            Saved.Width = 262 + ScanSize.Width + ScanChange.Width;   // (with the time, the bin and the scroll bar)
             _days ??= _byDay.Keys.OrderBy(d => d).ToArray();
             ShowMonths(center);
             var rows = new LazyRows<SavedScan>(_scans.Count, i => new SavedScan(this, _scans.Count - 1 - i), row => _scans.Count - 1 - row.Index);

@@ -10,7 +10,7 @@ namespace Spacetide.Core.Copy
     {
         const string Stopped = "Stopped.";
         readonly HashChoice _hashChoice = ContentHash.Preference;
-        const string NotTheSame = "The copy did not read back the same. It was removed, and the original is untouched.";
+        const string NotTheSame = "Verification failed: the copy does not match the original. The copy was removed, and the original was not changed.";
         // On SMB, bypassing the client cache alone does not ask the server to commit
         // the write. Small files request write-through. Large files flush once at the end.
         const uint FILE_WRITE_THROUGH = 0x2;
@@ -42,13 +42,11 @@ namespace Spacetide.Core.Copy
             if (_fat32 && planned >= 4L << 30)
             {
                 w.Bytes += planned;
-                Fail(w, d, part, i, "It is too large for a FAT32 drive, which holds files of up to 4 GB.");
+                Fail(w, d, part, i, "This file is too large. FAT32 drives only support files of up to 4 GB.");
                 return;
             }
-#if NATIVE_PASTE
             // One of a few: several threads write it at once, as they do a large file.
             if (_spread && _spreadShort && planned >= SpreadFrom) { CopyLarge(w, d, part, i); return; }
-#endif
             char* name = names + part.NameAt[i];
             int chars = part.NameLength[i];
 
@@ -68,7 +66,7 @@ namespace Spacetide.Core.Copy
             if (status != 0)
             {
                 w.Bytes += planned;
-                Fail(w, d, part, i, "It could not be opened: " + Message(status));
+                Fail(w, d, part, i, "This file could not be opened: " + Message(status));
                 return;
             }
             IntPtr target = IntPtr.Zero;
@@ -77,7 +75,7 @@ namespace Spacetide.Core.Copy
             w.Before = before;
             try
             {
-                if (!Query(source, out OpenInfo info)) { why = "It could not be read."; return; }
+                if (!Query(source, out OpenInfo info)) { why = "This file could not be read."; return; }
                 if (NeedsApproval(part, i) && !SourceMatches(d, i, source, info)) { why = SourceChanged; return; }
                 if ((info.Attributes & OwnWay) != 0)
                 {
@@ -119,8 +117,9 @@ namespace Spacetide.Core.Copy
                 if (buffered && !readDirect) block = Math.Min(block, LargeChunk);
                 status = OpenTarget(d, part, i, targetFolder, name, chars, info, size, ref direct, out target, out string publish, out bool skip);
                 if (skip) { part.Result[i] = CopyPlan.Skipped; w.Skipped++; w.Bytes = before + planned; done = true; return; }
-                if (status != 0) { why = "The copy could not be made: " + Message(status); return; }
-                int order = buffered ? System.Threading.Interlocked.Increment(ref _leftToWindows) : 0;
+                if (status != 0) { why = "The copy could not be created: " + Message(status); return; }
+                // Files that live in the drive's index have no data of their own to send.
+                int order = _waits || buffered && size >= _tiny && publish == null ? _writeOrder.Reserve() : -1;
 #if TESTS
                 if (time) t2 = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
@@ -162,19 +161,15 @@ namespace Spacetide.Core.Copy
                 bool earlyMove = _skipMoveFlush && direct && publish == null;
                 if (!earlyMove && (why = FinishWrite(target, d, publish == null)) != null) return;
                 if (dateLeft) w.DatesLeft++;
-                if (publish != null && (status = Publish(d, target, targetFolder, publish, info.Modified, _plan.Clash, out skip, i)) != 0)
+                if (publish != null && (status = Publish(d, target, targetFolder, publish, info.Modified, ClashFor(part, i), out skip, i)) != 0)
                 {
                     if (skip) { part.Result[i] = CopyPlan.Skipped; w.Skipped++; return; }
-                    why = "It could not replace the file that is there: " + Message(status);
+                    why = "The existing file could not be replaced: " + Message(status);
                     return;
                 }
                 CompleteFile(w, d, part, i, ref source, ref target, info, retain);
-                if (buffered && publish == null)
-                {
-                    w.Buffered = true;
-                    // (one that lives in the drive's index has no data of its own to send)
-                    if (size >= _tiny) Unconfirmed(w, target, order);
-                }
+                if (buffered && publish == null) w.Buffered = true;
+                if (order >= 0) Unconfirmed(target, order);
                 if (earlyMove) w.EarlyMoves++;
                 w.Bytes = before + planned;
                 done = true;
@@ -187,7 +182,7 @@ namespace Spacetide.Core.Copy
                     if (target != IntPtr.Zero) Unlink(target, 0);     // nothing half written is left behind
                     w.Bytes = w.Off ? before : why == Stopped ? Math.Min(w.Bytes, before + planned) : before + planned;   // (as a large file's)
                     if (w.Off) { Drop(w, part, i); w.Off = false; }
-                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "It was not copied.");
+                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "This item was not copied.");
                 }
                 w.Before = -1;
 #if TESTS
@@ -271,7 +266,7 @@ namespace Spacetide.Core.Copy
             string renamed = NameThere(part, i);
             int status;
             // (the plan saw a file of this name, and it gives way: no need to find that out again)
-            bool replaces = (part.Flags[i] & CopyPlan.There) != 0 && _plan.Clash != CopyClash.KeepBoth;
+            bool replaces = (part.Flags[i] & CopyPlan.There) != 0 && (_plan.Clash != CopyClash.KeepBoth || (part.Flags[i] & CopyPlan.Mine) != 0);
             if (replaces) status = STATUS_OBJECT_NAME_COLLISION;
             else
             {
@@ -487,10 +482,10 @@ namespace Spacetide.Core.Copy
             {
                 status = ReadPart(source, cached, w.Data, block, at, size, out io);
                 if (status == STATUS_END_OF_FILE) break;
-                if (status != 0) return "It could not be read: " + Message(status);
+                if (status != 0) return "This file could not be read: " + Message(status);
                 int n = (int)(long)io.Information;
                 if (n == 0) break;
-                if (at + n > size) return "It changed while it was copied.";
+                if (at + n > size) return "This file changed while it was being copied.";
                 int length = n;
                 if (direct && (n & (Sector - 1)) != 0)
                 {
@@ -511,8 +506,8 @@ namespace Spacetide.Core.Copy
                 {
                     int part = Math.Min(piece, length - written);
                     status = WritePart(target, !direct, w.Data + written, part, at + written, out io);
-                    if (status != 0) return "It could not be written: " + Message(status);
-                    if ((long)io.Information != part) return "It could not be written in full.";
+                    if (status != 0) return "The copy could not be written: " + Message(status);
+                    if ((long)io.Information != part) return "The copy could not be written in full.";
                 }
 #if TESTS
                 AfterWriteForTests?.Invoke(target, at, length);
@@ -532,7 +527,7 @@ namespace Spacetide.Core.Copy
                 _o.Pause?.Wait(_ct);
                 if (_ct.IsCancellationRequested) return Stopped;
             }
-            if (at != size) return "It changed while it was copied.";
+            if (at != size) return "This file changed while it was being copied.";
             if (_verify && !atOnce)
             {
                 IntPtr check = target;
@@ -564,7 +559,7 @@ namespace Spacetide.Core.Copy
                 }
             }
             if (direct && (size & (Sector - 1)) != 0 && (status = SetLength(target, size)) != 0)
-                return "It could not be given its length: " + Message(status);
+                return "Space for the copy could not be allocated: " + Message(status);
             return _verify && !HasLength(target, size) ? NotTheSame : null;
         }
 
@@ -590,12 +585,41 @@ namespace Spacetide.Core.Copy
         // A new copy (nothing replaced) in a folder on the volume Barrier flushes is sent to the drive without its
         // own wait for the drive's cache: Barrier waits once for all of them before any original is removed.
         /// <summary>A file named before the drive confirmed it, for <see cref="WriteCheck"/>: its full name as it is now.</summary>
-        static void Unconfirmed(Worker w, IntPtr target, int order)
+        void Unconfirmed(IntPtr target, int order)
         {
             using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(target, false);
-            string path = Native.FinalPath(handle);
-            if (path != null) (w.Unconfirmed ??= new List<Left>()).Add(new Left { Order = order, Path = path });
+            _writeOrder.Record(order, Native.FinalPath(handle));
         }
+
+        /// <summary>The end of a copy that waits for its drive (<see cref="_waits"/>): every file of it is sent there, and
+        /// what the drive refuses, or takes with it when it is unplugged now, has failed.  False: stopped before that.</summary>
+        bool WaitForDrive(CopyResult result)
+        {
+            if (_ct.IsCancellationRequested) return false;
+            var files = _writeOrder.Finish();
+            if (files == null || files.Count == 0)
+            {
+                // Folders and links alone: the drive stores them with a file made for that.
+                long links = 0;
+                foreach (var w in _workers) links += w.LinksCopied;
+                string why = result.FoldersMade == 0 && links == 0 ? null : Barrier();
+                if (_ct.IsCancellationRequested) return false;
+                if (why == null) return true;
+                _workers[0].Failed++;
+                Problem(_plan.Target, NotWritten + why);
+                return true;
+            }
+            var refused = WriteCheck.Wait(files, result.DiskSenders, _sendsApart, _ct);
+            if (_ct.IsCancellationRequested) return false;
+#if TESTS
+            result.Waited = files.Count;
+#endif
+            _workers[0].Failed += refused.Count;
+            foreach (var (path, why) in refused) Problem(path, NotWritten + why);
+            return true;
+        }
+
+        const string NotWritten = "The drive could not finish writing the copy: ";
 
         string FinishWrite(IntPtr file, int d = -1, bool fresh = false) => !_flushEach ? null :
             Flush(file, dataOnly: false, noSync: fresh && d >= 0 && _folderOnVolume != null &&
@@ -625,7 +649,7 @@ namespace Spacetide.Core.Copy
 #if TESTS && NATIVE_PASTE
             if (status == 0 && !dataOnly) System.Threading.Interlocked.Increment(ref NativeFlushed);
 #endif
-            return status == 0 ? null : "The drive could not finish writing the copy: " + Message(status);
+            return status == 0 ? null : NotWritten + Message(status);
         }
 
         // ------------------------------------------------------------------ data stored beside a file's own
@@ -663,8 +687,8 @@ namespace Spacetide.Core.Copy
                 }
                 status = Native.NtQueryInformationFile(source, out io, w.Check, (uint)capacity, FileStreamInformation);
             }
-            if (status != 0) return "The data stored beside the file could not be listed: " + Message(status);
-            const string invalid = "The file has an invalid list of named streams.";
+            if (status != 0) return "The extra data stored with this file could not be read: " + Message(status);
+            const string invalid = "The list of extra data stored with this file is damaged.";
             long length = io.Information.ToInt64();
             if (length == 0) return null;
             if (length < 0 || length > capacity) return invalid;
@@ -686,7 +710,7 @@ namespace Spacetide.Core.Copy
                 if (!_streamsTo)
                 {
                     if (DownloadMark(stream)) continue;
-                    if (_o.Move) return "The destination cannot keep data stored beside this file (" + StreamName(stream) + ").";
+                    if (_o.Move) return "The destination drive does not support the extra data stored with this file (" + StreamName(stream) + ").";
                     lost = true;
                     continue;
                 }
@@ -697,15 +721,15 @@ namespace Spacetide.Core.Copy
                 // Our retained primary handle already has delete access and denies other deleters.
                 uint share = Native.FILE_SHARE_READ | (retain ? Native.FILE_SHARE_DELETE : 0);
                 status = Create(source, stream, FILE_READ_DATA | SYNCHRONIZE, share, FILE_OPEN, options, 0, 0, out IntPtr from);
-                if (status != 0) return "What is stored beside it (" + StreamName(stream) + ") could not be read: " + Message(status);
+                if (status != 0) return "The extra data stored with this file (" + StreamName(stream) + ") could not be read: " + Message(status);
                 status = Create(target, stream, FILE_WRITE_DATA | FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, Native.FILE_SHARE_READ | Native.FILE_SHARE_DELETE, FILE_OPEN_IF,
                     options | (direct ? FILE_NO_INTERMEDIATE_BUFFERING : 0), 0, 0, out IntPtr to);
                 try
                 {
-                    if (status != 0) return "What is stored beside it (" + StreamName(stream) + ") could not be written: " + Message(status);
+                    if (status != 0) return "The extra data stored with this file (" + StreamName(stream) + ") could not be written: " + Message(status);
                     string why = CopyData(w, from, true, to, size, direct, block);
                     w.Bytes = counted;      // (the bar counts a file's own data)
-                    if (why != null) return why == NotTheSame || why == Stopped ? why : "What is stored beside it (" + StreamName(stream) + "): " + why;
+                    if (why != null) return why == NotTheSame || why == Stopped ? why : "The extra data stored with this file (" + StreamName(stream) + "): " + why;
                     if ((why = FinishWrite(to)) != null) return why;
 #if TESTS
                     // The primary file length excludes these streams. Use their declared

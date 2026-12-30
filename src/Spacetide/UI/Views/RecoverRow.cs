@@ -67,7 +67,7 @@ namespace Spacetide.UI.Views
         bool HasDeletedTime => Deletion >= 0 || (File >= 0 && Source?.Search?.Files.DeletedAt[File] > 0);
         public string WhenText
         {
-            get => _whenText ??= When <= 0 ? Words.Get("Unknown") : string.Format(HasDeletedTime ? Words.Get("deleted {0}") : Words.Get("changed {0}"), Words.Age(When));
+            get => _whenText ??= When <= 0 ? Words.Get("Unknown") : Words.Alone(string.Format(HasDeletedTime ? Words.Get("deleted {0}") : Words.Get("changed {0}"), Words.Age(When)));
             set => _whenText = value;
         }
         public string WhenTip
@@ -80,7 +80,7 @@ namespace Spacetide.UI.Views
                 if (files == null) return null;
                 return _whenTip = HasDeletedTime
                     ? string.Format(Words.Get("Deleted {0}; last changed {1}"), Moment(files.DeletedAt[File]), Moment(files.Modified[File]))
-                    : string.Format(Words.Get("When it was deleted is not recorded. Last changed {0}"), Moment(files.Modified[File]));
+                    : string.Format(Words.Get("Deletion date unknown. Last changed {0}"), Moment(files.Modified[File]));
             }
             set => _whenTip = value;
         }
@@ -116,6 +116,8 @@ namespace Spacetide.UI.Views
             set => _folder = value;
         }
 
+        public string Path => string.IsNullOrEmpty(Folder) ? Name : FileTree.Join(Folder, Name);
+
         /// <summary>The one drive all rows are of ("D:\"), which their column of folders then names; null: each row names its own.</summary>
         internal string Within;
         public string FolderText
@@ -128,6 +130,7 @@ namespace Spacetide.UI.Views
         }
 
         internal bool IsFolder;
+        public string TypeText => FolderContents.FileType(Name, IsFolder);
         FileCategory Kind => FileTypes.OfName(Name);
         public ItemSymbol Icon => IsFolder ? ItemSymbol.ForPath(Name, true) : ItemSymbol.File(Kind);
 

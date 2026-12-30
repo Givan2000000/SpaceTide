@@ -16,7 +16,9 @@ namespace Spacetide.UI
         static IDropTargetHelper _helper;
         static object _over;          // what is dragged, once Windows' helper was told of it
         static string _said, _shown;  // what a page said of this place; what the pointer says
+        static bool _open;            // it is still to be asked: neither the sign for a copy nor that for a move
         static int _moves;
+        static (object Data, string[] Paths) _read;
 
         internal static void Attach(Window window)
         {
@@ -30,6 +32,7 @@ namespace Spacetide.UI
             }), handledEventsToo: true);
             window.AddHandler(DragDrop.DropEvent, new DragEventHandler((s, e) =>
             {
+                _read = default;
                 if (_over == null) return;
                 var at = Spot(window, e);
                 Quietly(() => _helper.Drop((Com.IDataObject)e.Data, ref at, (int)e.Effects));
@@ -38,10 +41,19 @@ namespace Spacetide.UI
             }), handledEventsToo: true);
         }
 
+        /// <summary>What is dragged: asked for once, as the pointer moves many times.</summary>
+        internal static string[] Paths(IDataObject data)
+        {
+            if (!ReferenceEquals(_read.Data, data)) _read = (data, FileDrag.Own?.Paths ?? FileDrop.Read(data) ?? Array.Empty<string>());
+            return _read.Paths;
+        }
+
         /// <summary>What letting go here does.</summary>
         /// <param name="what">"Move to {0}"; without it the pointer alone tells.</param>
-        internal static void Say(DragEventArgs e, DragDropEffects effect, string what = null, string where = null)
+        /// <param name="open">What is done is asked when they are dropped.</param>
+        internal static void Say(DragEventArgs e, DragDropEffects effect, string what = null, string where = null, bool open = false)
         {
+            _open = open;
             e.Effects = effect;
             e.Handled = true;
             _said = what == null ? null : string.Format(what, "%1") + "\n" + where;
@@ -55,10 +67,10 @@ namespace Spacetide.UI
             _moves++;
             string said = e.Effects == DragDropEffects.None ? null : _said;
             _said = null;
-            if (e.Data is not Com.IDataObject data || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            if (e.Data is not Com.IDataObject data || !e.Data.GetDataPresent(DataFormats.FileDrop) && !GivenFiles.In(e.Data)) return;
             var at = Spot(window, e);
             int effect = (int)e.Effects;
-            if (_over == null || said != _shown) Quietly(() => Describe(data, effect, said));
+            if (_over == null || said != _shown) Quietly(() => Describe(data, _open && said != null ? 8 : effect, said));
             _shown = said;
             Quietly(() =>
             {
@@ -78,6 +90,7 @@ namespace Spacetide.UI
             }
             _over = null;
             _shown = null;
+            _read = default;
         }
 
         // (the picture is a nicety: a program that gives none, or an odd one, drops its files all the same)
@@ -87,7 +100,7 @@ namespace Spacetide.UI
             catch (Exception ex) when (ex is COMException || ex is NotImplementedException || ex is InvalidCastException || ex is ArgumentException) { }
         }
 
-        // DROPDESCRIPTION: which small sign (1 copy, 2 move, 4 link; -1 as it is without words), the words, and what %1 stands for.
+        // DROPDESCRIPTION: which small sign (1 copy, 2 move, 4 link, 8 none; -1 as it is without words), the words, and what %1 stands for.
         static unsafe void Describe(Com.IDataObject data, int effect, string said)
         {
             const int letters = 260;

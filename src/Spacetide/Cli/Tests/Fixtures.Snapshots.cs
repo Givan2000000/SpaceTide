@@ -40,6 +40,7 @@ namespace Spacetide.Cli
                 CompareWithoutIgnoredFixture(sb);
                 ScanSetFixtures.Run(sb, Path.Combine(dir, "sets"), (ok, what) => Check(sb, ok, what));
                 CacheBlocksFixture(sb, Path.Combine(dir, "cache-blocks"));
+                CacheFormsFixture(sb, Path.Combine(dir, "cache-forms"));
                 SavedScanMovesOn(sb, Path.Combine(dir, "moves-on"));
                 SharedNamesFixture(sb, Path.Combine(dir, "shared-names"));
                 NameStoreFixtures.Run(sb, Path.Combine(dir, "name-store"), (ok, what) => Check(sb, ok, what));
@@ -228,6 +229,77 @@ namespace Spacetide.Cli
             tree.Names[charsPerBlock + 733]++;
             ScanCache.Save(tree);
             Check(sb, ScanCache.Load(file, 30).Names.ToManagedArray().SequenceEqual(tree.Names.ToManagedArray()), "editing one of two identical cache blocks preserves both");
+        }
+
+        /// <summary>The ways an array is laid out before it is packed (ScanCache.Form) give it back as it was, whatever is in it
+        /// and wherever a piece ends; and a scan whose blocks were saved before is saved with them as they are.</summary>
+        static unsafe void CacheFormsFixture(StringBuilder sb, string target)
+        {
+            var random = new Random(9);
+            string wrong = "";
+            const int most = 5000;
+            var (from, laid, back) = (new byte[most + 8], new byte[most + 8], new byte[most + 8]);
+            for (int round = 0; round < 4000 && wrong == ""; round++)
+            {
+                int length = random.Next(most + 1), kind = random.Next(4);
+                bool first = random.Next(2) == 0;
+                fixed (byte* a = from, b = laid, c = back)
+                {
+                    var numbers = (uint*)a;
+                    for (int i = 0; i < from.Length / 4; i++)
+                        numbers[i] = kind == 0 ? (uint)random.Next(int.MinValue, int.MaxValue) : kind == 1 ? (uint)(i * 3) : kind == 2 ? unchecked((uint)-random.Next(9)) : 0;
+                    // (what a piece follows in memory, its last number)
+                    *(uint*)c = numbers[0];
+                    for (var form = ScanCache.Form.Plain; form <= ScanCache.Form.Steps4; form++)
+                    {
+                        ScanCache.Lay(form, a + 4, b, length, first);
+                        for (int i = 4; i < back.Length; i++) c[i] = 0xA5;
+                        ScanCache.Restore(form, b, c + 4, length, first);
+                        for (int i = 0; i < length; i++)
+                            if (c[i + 4] != a[i + 4]) { wrong = $" round {round}, {form}, {length} bytes, at {i}"; break; }
+                        if (length < most && c[length + 4] != 0xA5) wrong = $" round {round}, {form}: wrote beyond the end";
+                    }
+                }
+            }
+            Check(sb, wrong == "", "numbers laid out to be packed come back as they were" + wrong);
+
+            // 700,000 entries: several blocks a column
+            const int count = 700_000;
+            var builder = new TreeBuilder(count, 1024, false);
+            int root = builder.AddNode(-1, "root", NodeFlags.Directory), folder = root;
+            for (int i = 1; i < count; i++)
+            {
+                bool opens = i % 40 == 1;
+                int node = builder.AddNode(opens ? root : folder, (opens ? "folder" : "file") + i % 1000, opens ? NodeFlags.Directory : NodeFlags.None);
+                if (opens) folder = node;
+                else
+                {
+                    builder.Size[node] = random.Next(1 << 20);
+                    builder.Alloc[node] = (builder.Size[node] + 4095) / 4096 * 4096;
+                }
+                builder.Modified[node] = 133_000_000_000_000_000 + i * 10_000_000L;
+            }
+            var tree = FileTree.Build(builder, root, target);
+            string file = ScanCache.FileFor(target);
+            bool Same(FileTree a, FileTree b) => a.Count == b.Count && a.Parent.ToManagedArray().SequenceEqual(b.Parent.ToManagedArray()) && a.Modified.ToManagedArray().SequenceEqual(b.Modified.ToManagedArray()) &&
+                a.ChildList.ToManagedArray().SequenceEqual(b.ChildList.ToManagedArray()) && Enumerable.Range(0, count).All(i => a.Size[i] == b.Size[i] && a.Alloc[i] == b.Alloc[i] && a.GetName(i) == b.GetName(i));
+            ScanCache.SavePlainForTests = true;
+            try { ScanCache.Save(tree); }
+            finally { ScanCache.SavePlainForTests = false; }
+            long plain = new FileInfo(file).Length;
+            var opened = ScanCache.Load(file, 30);
+            bool same = Same(opened, tree);
+            opened.Modified[count / 2]--;
+            ScanCache.Save(opened);
+            var again = ScanCache.Load(file, 30);
+            byte[] once = File.ReadAllBytes(file);
+            Check(sb, same && Same(again, opened) && once.Length < plain * 95 / 100, $"a large scan in the format before this one opens, and takes less room once it is saved in this one ({plain:N0} and {once.Length:N0} bytes)");
+            again.Modified[count / 2]++;
+            ScanCache.Save(again);
+            opened = ScanCache.Load(file, 30);
+            byte[] twice = File.ReadAllBytes(file);
+            Check(sb, Same(opened, again) && Math.Abs(twice.Length - once.Length) < once.Length / 100, $"one changed date later, it opens as it was changed ({twice.Length:N0} bytes)");
+            File.Delete(file);
         }
 
         /// <summary>A saved scan writes each different name once (ScanCache.ShareNames): every entry reopens with its own
@@ -500,7 +572,7 @@ namespace Spacetide.Cli
             var course = Snapshots.Follow(changes, new[] { R }, CancellationToken.None);
             Check(sb, changes.Count > 0 && changes.Select((info, i) => course.Sizes[i]?[0] ==
                 saved[Path.GetFileName(info.File)].ByPath[R].Alloc).All(ok => ok),
-                "Changes follows a list of deltas after their base headers have left memory");
+                "Disk changes follows a list of deltas after their base headers have left memory");
 
             void Remove(string what, Func<List<Snapshots.Info>, Snapshots.Info> pick)
             {

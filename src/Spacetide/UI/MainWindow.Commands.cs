@@ -57,15 +57,16 @@ namespace Spacetide.UI
 
             group = Words.Get("Pages");
             EnsureNavMap();
+            string[] numbered = Pages.Where(page => page != "commander").ToArray();   // (the others keep the digits people know)
             var letters = new Dictionary<string, string>
             {
-                ["home"] = "h", ["explore"] = "e", ["files"] = "f", ["types"] = "y", ["changes"] = "c", ["rename"] = "r", ["copy"] = "m", ["delete"] = "d",
-                ["clean"] = "k", ["dupes"] = "u", ["apps"] = "a", ["recover"] = "v", ["drives"] = "b", ["settings"] = "s", ["log"] = "l", ["scans"] = "n",
+                ["home"] = "h", ["explore"] = "e", ["files"] = "f", ["types"] = "y", ["changes"] = "c", ["commander"] = "w", ["rename"] = "r", ["copy"] = "m", ["delete"] = "d",
+                ["clean"] = "k", ["dupes"] = "u", ["apps"] = "a", ["recover"] = "v", ["drives"] = "b", ["settings"] = "s", ["log"] = "l", ["scans"] = "n", ["errors"] = "i", ["notifications"] = "p",
             };
             foreach (var page in letters)
             {
-                int at = Array.IndexOf(Pages, page.Key);   // (the same key for a page in a wide window and in a narrow one)
-                string keys = page.Key switch { "settings" => "Ctrl+,", "log" => "Ctrl+Shift+H", "scans" => "Ctrl+H", _ => at < 10 ? "Alt+" + (at + 1) % 10 : "" };
+                int at = Array.IndexOf(numbered, page.Key);   // (the same key for a page in a wide window and in a narrow one)
+                string keys = page.Key switch { "settings" => "Ctrl+,", "log" => "Ctrl+Shift+H", "scans" => "Ctrl+H", _ => at is >= 0 and < 10 ? "Alt+" + (at + 1) % 10 : "" };
                 Add((string)_navMap[page.Key].Content, keys, "", "g " + page.Value, () => { if (_sheet != null && page.Key == _current) CloseSheet(); else ShowView(page.Key); }, always: true).Page = _navMap[page.Key];
             }
             Add(Words.Get("Next page"), "Ctrl+Tab", "", "g t", () => NextPage(1), always: true, repeats: true);
@@ -75,10 +76,11 @@ namespace Spacetide.UI
 
             group = Words.Get("Getting around");
             Add(Words.Get("Back"), "Alt+Left", "", "H", NavigateBack, () => BackBtn.IsEnabled, repeats: true);
-            Add(Words.Get("Forward"), "Alt+Right", "", "L", NavigateForward, () => s.CanGoForward, repeats: true);
+            Add(Words.Get("Forward"), "Alt+Right", "", "L", NavigateForward, () => ForwardBtn.IsEnabled, repeats: true);
             Add(Words.Get("Up one folder"), "Alt+Up|Backspace", "Ctrl+PgUp", "-", NavigateUp, () => UpBtn.IsEnabled, repeats: true);
-            Add(Words.Get("Top folder"), "Alt+Home", "Ctrl+\\", "g /", () => s.Open(s.Tree.Root), () => UpBtn.IsEnabled);
-            Add(Words.Get("Choose a location"), "Ctrl+L|Alt+D|F4", "Alt+F1|Alt+F2", "c d", () => Press(PageLocation.Content as ButtonBase), () => PageLocation.Content is ButtonBase { IsVisible: true, IsEnabled: true }, Words.Get("Location"));
+            Add(Words.Get("Top folder"), "Alt+Home", "Ctrl+\\", "g /", () => { if (InUse is CommanderView panels) panels.Open(System.IO.Path.GetPathRoot(panels.Folder)); else s.Open(s.Tree.Root); }, () => UpBtn.IsEnabled);
+            Add(Words.Get("Choose a location"), "Ctrl+L|Alt+D|F4", "Alt+F1|Alt+F2", "c d", () => { if (InUse is CommanderView panels) panels.Current.EditPath(); else Press(PageLocation.Content as ButtonBase); },
+                () => InUse is CommanderView || PageLocation.Content is ButtonBase { IsVisible: true, IsEnabled: true }, Words.Get("Location"));
             Add(Words.Get("Add files or folders…"), "Ctrl+O", "", "a", () => Press(AddButton), () => AddButton is { IsVisible: true, IsEnabled: true });
             Add(Words.Get("Next part of the page"), "F6", "Tab", "w", () => NextPart(1), () => Parts().Count > 1 || !InList(), Words.Get("Next part"));
             Add(Words.Get("Previous part of the page"), "Shift+F6", "Shift+Tab", "W", () => NextPart(-1), () => Parts().Count > 1);
@@ -93,15 +95,19 @@ namespace Spacetide.UI
             Add(Words.Get("Search or filter the page"), "Ctrl+F|F3|Ctrl+E", "F7|Alt+F7|Ctrl+S", "/", () => { if (!FocusPageBox()) OpenSearch(); }, shortly: Words.Get("Search"), always: true);
             Add(Words.Get("Search all files and folders"), "Ctrl+Shift+F", "", "", OpenSearch, always: true);
             Add(Words.Get("Filters"), "Alt+F", "", "z /", () => { if (FiltersButton is Picker one) one.Open(); else Press(FiltersButton as ButtonBase); }, () => FiltersButton != null);
-            Add(Words.Get("Guide"), "Alt+G", "", "z g", () => { if (InUse is RenameView rename) rename.ToggleGuide(); else ToggleSearchGuide(); }, () => InUse is RenameView or ExploreView);
+            Add(Words.Get("Guide"), "Alt+G", "", "z g", () => { if (InUse is RenameView rename) rename.ToggleGuide(); else
+            {
+                if (InUse is CommanderView panels && !panels.Current.Searches) panels.Current.Search(true);
+                ToggleSearchGuide();
+            } }, () => InUse is RenameView or ExploreView or CommanderView { Current: { Searchable: true } } || PageBox is { HasGuide: true, IsVisible: true });
 
             group = Words.Get("Files and folders");
             Add(Words.Get("Open"), "Enter", "F3", "e", () => Send(Key.Enter), InList).ByList = true;
             Files(Words.Get("Rename") + "…", "F2", "F2|Shift+F6", "c w", ItemMenu.Act.Name, Words.Get("Rename"));
             Files(Words.Get("Copy"), "Ctrl+C", "", "y y", ItemMenu.Act.Copy);
-            Files(Words.Get("Copy path"), "Ctrl+Shift+C", "", "y p", ItemMenu.Act.CopyPath);
+            Add(Words.Get("Copy path"), "Ctrl+Shift+C", "", "y p", () => { if (!OnPicked(ItemMenu.Act.CopyPath) && OpenFolder is { } folder) Actions.CopyPath(PathCopy.Format(new[] { folder }, PathCopy.Form.Quoted), this); }, () => FilesPicked || OpenFolder != null).ByList = true;
             Files(Words.Get("Cut"), "Ctrl+X", "", "d d", ItemMenu.Act.Cut);
-            Add(Words.Get("Paste"), "Ctrl+V", "", "p p", PasteHereNow, () => InUse is ExploreView or RenameView or CopyView or DeleteFilesView).ByList = true;
+            Add(Words.Get("Paste"), "Ctrl+V", "", "p p", PasteHereNow, () => InUse is ExploreView or RenameView or CopyView or DeleteFilesView or CommanderView || GoesToPasted).ByList = true;
             Files(Words.Get("Add to Copy / Move…"), "Ctrl+M", "F5", "t c", ItemMenu.Act.ToCopy, Words.Get("Copy"));
             Files(Words.Get("Move or sort…"), "", "F6", "t m", ItemMenu.Act.ToMove, Words.Get("Move"));
             Files(Words.Get("Add to Delete…"), "Ctrl+Del", "", "t d", ItemMenu.Act.ToDelete);
@@ -110,14 +116,26 @@ namespace Spacetide.UI
             Files(Words.Get("Delete permanently…"), "Shift+Del", "Shift+F8", "", ItemMenu.Act.Erase);
             Add(Words.Get("Open in File Explorer"), "Ctrl+Shift+E", "F4", "g x", () => { if (!OnPicked(ItemMenu.Act.Explorer) && OpenFolder is { } folder) Actions.OpenFolder(folder); }, () => FilesPicked || OpenFolder != null, "Explorer");
             Add(Words.Get("PowerShell here"), "Ctrl+T", "", "S", () => { if (!OnPicked(ItemMenu.Act.Prompt) && OpenFolder is { } folder) ItemMenu.Prompt(this, folder, true); }, () => FilesPicked || OpenFolder != null);
-            Files(Words.Get("Show in Explore"), "Ctrl+G", "", "g o", ItemMenu.Act.Explore);
+            Files(Words.Get("Show in Disk usage"), "Ctrl+G", "", "g o", ItemMenu.Act.Explore);
             Files(Words.Get("Pin or unpin the folder"), "Ctrl+D", "", "m", ItemMenu.Act.Pin);
             Files(Words.Get("Properties"), "Alt+Enter", "", "i", ItemMenu.Act.Properties);
             Add(Words.Get("Menu of the selected item"), "Shift+F10", "", "M", () => Send(Key.Apps, letGo: true), InList).ByList = true;   // (Windows opens it when the key is let go)
             for (int place = 0; place < Pins.All.Count && place < 9; place++)
             {
                 string pinned = Pins.All[place];
-                Add(string.Format(Words.Get("Pinned: {0}"), Pins.NameOf(pinned)), Pins.KeysOf(place), "", "' " + (place + 1), () => Pins.Open(this, pinned));
+                Add(string.Format(Words.Get("Pinned: {0}"), Pins.NameOf(pinned)), Pins.KeysOf(place), "", "' " + (place + 1), () => { if (InUse is CommanderView panels) panels.Open(pinned); else Pins.Open(this, pinned); });
+            }
+
+            var spare = new List<(Command Command, string Key)>();
+            foreach (var command in CommanderView.Commands(() => InUse as CommanderView))
+            {
+                // (listed with the others; the keys themselves are answered by the page: some are for something else elsewhere)
+                var set = Settings.Current.Keys;
+                string own = command.KeysIn(set);
+                command.Shown = KeyTable.Split(own).FirstOrDefault() ?? "";
+                if (own.Length == 0 && command.Windows.Length > 0) spare.Add((command, KeyTable.Split(command.Windows)[0]));
+                command.Windows = command.Commander = "";
+                all.Add(command);
             }
 
             group = Words.Get("Selection");
@@ -145,9 +163,10 @@ namespace Spacetide.UI
             Add(Words.Get("All keys and commands"), "F1|Ctrl+K", "", "?|:", () => KeysDialog.Show(this), shortly: Words.Get("Keys"), always: true);
             Add(Words.Get("View"), "Alt+V", "F9", "z v", () => Press(ViewMenu), () => ViewMenu.IsVisible);
             Add(Words.Get("Options"), "Alt+M", "", "z m", () => Press(OwnMenu), () => OwnMenu?.IsVisible == true);
-            Add(Words.Get("Main button of the page"), "Ctrl+Enter", "", "", () => MainButton(false), () => InUse is RenameView or CopyView or DeleteFilesView or DuplicatesView);
+            Add(Words.Get("Main button of the page"), "Ctrl+Enter", "", "", () => MainButton(false), () => InUse is RenameView or CopyView or DeleteFilesView or DuplicatesView or CommanderView);
             Add(Words.Get("Refresh"), "F5|Ctrl+R", "Ctrl+R", "R", () => Refresh_Click(null, null), () => RefreshBtn.IsEnabled);
-            Add(Words.Get("Run a full scan"), "Ctrl+F5|Ctrl+Shift+R", "", "", () => RefreshScan(full: true), () => (InUse is HomeView || PageLocation.Content != null) && InUse is not IRefreshable && RefreshBtn.IsEnabled);
+            Add(Words.Get("Run a full scan"), "Ctrl+F5|Ctrl+Shift+R", "", "", () => { if (InUse is CommanderView files) files.FullScan(); else RefreshScan(full: true); },
+                () => InUse is CommanderView files ? files.Current.CanScan : (InUse is HomeView || PageLocation.Content != null) && InUse is not IRefreshable && RefreshBtn.IsEnabled);
             Add(Words.Get("Undo"), "Ctrl+Z", "", "u u", () => ApplicationCommands.Undo.Execute(null, this), () => ApplicationCommands.Undo.CanExecute(null, this)).ByList = true;
             Add(Words.Get("Tasks"), "Ctrl+J", "", "z t", () => ActivityButton_Click(null, null), always: true);
             Add(Words.Get("Pages at the side"), "Ctrl+B", "", "z s", ToggleSidebar, () => _chartRoom == ChartRoom.Page);
@@ -156,6 +175,9 @@ namespace Spacetide.UI
             Add(Words.Get("Normal size"), "Ctrl+0", "", "z 0", () => ChangeZoom(0));
             Add(Words.Get("Letters on every button"), "", "", "f", () => ShowLetters());
             Add(Words.Get("Close"), "Ctrl+W", "F10", "Z Z|Z Q", Close);
+            // (Windows' key for it, where these keys have no other use for that one)
+            foreach (var (command, key) in spare)
+                if (!all.Any(other => KeyTable.Split(other.KeysIn(Settings.Current.Keys)).Contains(key))) command.Shown = key;
             return all;
         }
 
@@ -210,6 +232,17 @@ namespace Spacetide.UI
             bool typing = Keyboard.FocusedElement is TextBox;
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             _altAlone = key == Key.LeftAlt && mods == ModifierKeys.Alt && (_altAlone || !e.Held());
+            if (key == Key.Escape && Mouse.Captured is GridSplitter { Parent: TwoPanes panes } && panes.CancelResize())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (key == Key.Escape && mods == 0 && _updateCard?.IsOpen == true)   // (it opens by itself, and the keys stay in the page)
+            {
+                _updateCard.IsOpen = false;
+                e.Handled = true;
+                return;
+            }
             if (Arranging && !BusyOverlay.IsVisible)
             {
                 if (key != Key.Escape) return;
@@ -219,10 +252,16 @@ namespace Spacetide.UI
                 return;
             }
             bool under = BusyOverlay.IsVisible;
+            string said = KeyTable.Said(key, mods, Settings.Current.Keys == KeySet.Vim);
             if (_letters != null) e.Handled = LetterTyped(key);
             else if (key == Key.Escape && _begun.Length > 0)
             {
                 EndTips();
+                e.Handled = true;
+            }
+            else if (!under && key == Key.Escape && mods == 0 && _pane != null)
+            {
+                ShowGuide(null);
                 e.Handled = true;
             }
             else if (!under && mods == 0 && _begun.Length == 0 && Keyboard.FocusedElement is IKeyChart && ChartKeys.Takes(key)) return;
@@ -238,17 +277,44 @@ namespace Spacetide.UI
                 CloseSheet();
                 e.Handled = true;
             }
-            else if (Answer(KeyTable.Said(key, mods, Settings.Current.Keys == KeySet.Vim), typing, e.Held(), under)) e.Handled = true;
+            else if (!under && _begun.Length == 0 && (!typing || said?.Length > 1 && said[0] == 'F') && OwnKey(said, e.Held())) e.Handled = true;
+            else if (Answer(said, typing, e.Held(), under)) e.Handled = true;
             else if (!under) e.Handled = OfPage(key, mods, typing);
+        }
+
+        /// <summary>What a key is for on the page that is open: one of the page's own commands goes before those of the window.</summary>
+        internal (Command Command, bool Own) Meant(string said)
+        {
+            var found = KeyTable.Find(said);
+            var (command, own) = (InUse as CommanderView)?.Keys.Find(said) ?? default;
+            return command != null && (own || !found.Own) ? (command, own) : found;
+        }
+
+        internal KeyTable PageKeys => (InUse as CommanderView)?.Keys;
+
+        bool OwnKey(string said, bool again)
+        {
+            if (said == null || InUse is not CommanderView { Keys: { } keys } || Meant(said).Command is not { } command || !keys.Commands.Contains(command)) return false;
+            string why = command.Ready ? null : command.Why?.Invoke();
+            if (!command.Ready && why == null) return false;
+            EndTips();
+            if (why != null)
+            {
+                if (!again) Toast(why);
+                return true;
+            }
+            if (!again || command.Repeats) command.Do();
+            return true;
         }
 
         /// <summary>The page's own keys: Ctrl+V takes files copied in File Explorer.</summary>
         bool OfPage(Key key, ModifierKeys mods, bool typing) => InUse switch
         {
+            _ when typing && FolderBox.TakesPaste(key, mods) => false,
             RenameView rename => rename.OnKey(key, mods, typing),
             DeleteFilesView delete => delete.OnKey(key, mods, typing),
             CopyView copy => copy.OnKey(key, mods, typing),
-            _ => false
+            _ => key == Key.V && mods == ModifierKeys.Control && GoesToPasted && PasteOnPage(typing)
         };
 
         /// <summary>Signs, which every keyboard has somewhere else, as they come: "/" and "?" of Vim.</summary>
@@ -277,27 +343,31 @@ namespace Spacetide.UI
 
         // ------------------------------------------------------------------ what the commands are for
 
-        /// <summary>The list with the keyboard, or that had it last on this page; else its first.</summary>
+        // The list that gets the keyboard if none had it: the page's first, in File manager that of the panel in use.
+        ListBox PageList => InUse is CommanderView { Current: { Files: { IsVisible: true } files } } ? files : V.FirstList(HostInUse);
+
+        /// <summary>The list with the keyboard, or that had it last on this page; else <see cref="PageList"/>.</summary>
         internal ListBox KeyList
         {
             get
             {
                 ListBox list = null;
                 _keysList?.TryGetTarget(out list);
-                return list != null && Takes(list) ? list : V.FirstList(HostInUse);
+                return list != null && Takes(list) ? list : PageList;
             }
         }
 
         // (with the keyboard on a chart, the box it is on)
         Func<(FileTree Tree, IList<int> Nodes)> Picks => Keyboard.FocusedElement is IKeyChart and UIElement chart ? ItemMenu.GetPicked(chart) : KeyList is { SelectedIndex: >= 0 } list ? ItemMenu.GetPicked(list) : null;
 
-        bool FilesPicked => Picks != null;
+        bool FilesPicked => InUse is CommanderView panels ? panels.Current.PickedCount > 0 : Picks != null;
 
         /// <summary>The folder on show, or the one the chosen file is in.</summary>
-        string OpenFolder => ShowsFolder && AppState.I is { ExploreRoot: >= 0 } s && !(s.Tree.IsSet && s.ExploreRoot == s.Tree.Root) ? s.Tree.GetPath(s.ExploreRoot) : null;
+        string OpenFolder => InUse is CommanderView panels ? panels.Folder : ShowsFolder && AppState.I is { ExploreRoot: >= 0 } s && !(s.Tree.IsSet && s.ExploreRoot == s.Tree.Root) ? s.Tree.GetPath(s.ExploreRoot) : null;
 
         bool OnPicked(ItemMenu.Act act)
         {
+            if (InUse is CommanderView panels) return panels.Do(act);
             if (Picks?.Invoke() is not { Tree: { } tree, Nodes: { Count: > 0 } nodes }) return false;
             return ItemMenu.Do(act, this, tree, nodes);
         }
@@ -305,6 +375,7 @@ namespace Spacetide.UI
         void PasteHereNow()
         {
             if (InUse is ExploreView explore) _ = explore.Paste();
+            else if (InUse is CommanderView panels) panels.Do(ItemMenu.Act.Paste);
             else OfPage(Key.V, ModifierKeys.Control, typing: false);
         }
 
@@ -316,6 +387,7 @@ namespace Spacetide.UI
                 case DeleteFilesView delete: delete.DefaultAction(typing); break;
                 case CopyView copy: copy.DefaultAction(typing); break;
                 case DuplicatesView duplicates: duplicates.DefaultAction(); break;
+                case CommanderView panels: panels.DefaultAction(); break;
             }
         }
 
@@ -363,15 +435,15 @@ namespace Spacetide.UI
                 if (turn) explore.ToggleCharts();
                 return AppState.I.Tree != null;
             }
-            var panes = V.All<TwoPanes>(HostInUse).FirstOrDefault(two => two.SideUseful && two.SideName != null);
-            if (panes == null) return false;
+            var panes = InUse is CommanderView panels ? panels.Preview : V.All<TwoPanes>(HostInUse).FirstOrDefault(two => two.SideUseful && two.SideName != null);
+            if (panes?.SideUseful != true) return false;
             if (turn) panes.SideOpen = !panes.SideOpen;
             return true;
         }
 
         void NextPage(int way)
         {
-            var shown = Pages.Concat(new[] { "settings", "about" }).Where(key => _navMap[key].Visibility != Visibility.Collapsed).ToList();
+            var shown = PagesInOrder().OrderBy(key => Settings.Current.PagesAtSide ? PageTabs.GetGroup(_navMap[key]) : 0).Concat(new[] { "settings", "about" }).Where(key => _navMap[key].Visibility != Visibility.Collapsed).ToList();
             int at = shown.IndexOf(PageUnder);
             ShowView(shown[at < 0 ? 0 : (at + way + shown.Count) % shown.Count]);
         }

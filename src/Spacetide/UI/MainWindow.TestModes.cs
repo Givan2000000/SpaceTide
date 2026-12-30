@@ -31,6 +31,8 @@ namespace Spacetide.UI
     ///                                             a full collection and the arrays of 256 KB or more that hold it
     ///   --tray-test <report>                      closing to the notification area: the scan let go of, a check with
     ///                                             the window closed, the window and the scan back (memory at each step)
+    ///   --schedule-test <report>                  scheduled scans beside other scans, copies and each other, on several disks,
+    ///                                             with the window open, minimized and closed
     ///   --offscreen                               the normal window, placed off-screen
     ///   --warm-up                                 (with --render, --render-all or --scan-test) first compile ahead what
     ///                                             the window compiles in its idle time after a start (WarmUp)
@@ -41,8 +43,8 @@ namespace Spacetide.UI
         /// exactly so is near the top.</summary>
         static void ScrollToText(FrameworkElement page, string text)
         {
-            var sv = Find<ScrollViewer>(page, _ => true);
             var target = Find<TextBlock>(page, tb => tb.Text == text);
+            var sv = Find<ScrollViewer>(page, one => target == null || one.Content is Visual inside && target.IsDescendantOf(inside));
             if (sv == null || target == null || !(sv.Content is UIElement inner)) return;
             sv.ScrollToVerticalOffset(Math.Max(0, target.TranslatePoint(new Point(0, 0), inner).Y - 40));
         }
@@ -71,13 +73,13 @@ namespace Spacetide.UI
             if (render) DriveLabel.InsteadForTest = (root, label) => 0;   // (a picture or a check gives no drive another name)
             if (render && (Arg("--sample-data") != null || Arg("--demo") != null || Arg("--fake-drives") != null))
                 PrepareSampleDrives();
-            bool timing = Arg("--reopen-test") != null || Arg("--scan-test") != null || Arg("--tray-test") != null;
+            bool timing = Arg("--reopen-test") != null || Arg("--scan-test") != null || Arg("--tray-test") != null || Arg("--schedule-test") != null;
             if (render || timing || Arg("--offscreen") != null)
             {
                 ShowActivated = false;
                 ShowInTaskbar = false;
                 WindowStartupLocation = WindowStartupLocation.Manual;
-                Left = -32000;
+                Left = Cli.Walk.OffScreen;
                 Top = 0;
             }
             // A picture or a check (--render, --render-all, docs\screenshots\make.ps1) never takes the keyboard of the
@@ -194,7 +196,7 @@ namespace Spacetide.UI
             }
         }
 
-        async Task<string> CheckLiveChanges(string scratch)
+        async Task<(string Report, bool Passed)> CheckLiveChanges(string scratch)
         {
             if (Directory.Exists(scratch)) throw new IOException("The history test needs a new scratch folder.");
             string first = Directory.CreateDirectory(Path.Combine(scratch, "First")).FullName;
@@ -245,8 +247,25 @@ namespace Spacetide.UI
             await RescanAsync();
             SaveHistoryNow();
             var points = Snapshots.List(first);
-            for (int wait = 0; wait < 100 && page.EarlierPointsForTest < 2; wait++) await Task.Delay(20);
-            bool refreshed = _current == "changes" && page.EarlierPointsForTest == 2 && points.Count == 3 && points[0].Files == 1 && points[2].Files == 0;
+            for (int wait = 0; wait < 100 && page.EarlierPointsForTest.Count < 2; wait++) await Task.Delay(20);
+            async Task<bool> Lists(string file, string change, bool alone = false)
+            {
+                bool Listed() => page.ListedForTest.Contains(file + " " + change) && (!alone || page.ListedForTest.Length == 1);
+                for (int wait = 0; wait < 100 && !Listed(); wait++) await Task.Delay(20);
+                return Listed();
+            }
+            // (what is compared stays: still with the first scan, until the next one is picked)
+            bool since = await Lists("growth.bin", "+2.00 MB") && page.ListedForTest.Length == 1;
+            Find<Controls.TideChart>(page, _ => true).StepEndpoint(1);
+            bool NoChanges() => Find<TextBlock>(page, text => text.IsVisible && text.Text == "No files changed.") != null;
+            for (int wait = 0; wait < 100 && !NoChanges(); wait++) await Task.Delay(20);
+            bool refreshed = _current == "changes" && page.EarlierPointsForTest.Count == 2 && points.Count == 3 && points[0].Files == 1 && points[2].Files == 0 && since && NoChanges();
+
+            // a small file, then a refresh of the folder, of the folder inside it, and of the locations it belongs to: each time Disk changes names what came
+            File.WriteAllBytes(Path.Combine(first, "small.txt"), new byte[28 << 10]);
+            await RescanAsync();
+            SaveHistoryNow();
+            bool small = _current == "changes" && await Lists("small.txt", "+28.0 KB");
 
             string nested = Directory.CreateDirectory(Path.Combine(first, "Nested")).FullName;
             string sibling = Directory.CreateDirectory(Path.Combine(second, "Sibling")).FullName;
@@ -255,19 +274,36 @@ namespace Spacetide.UI
             var combinedTree = AppState.I.Tree;
             await OpenLocations("explore", first);
             ShowView("changes");
-            bool NoChanges() => Find<TextBlock>(page, text => text.IsVisible && text.Text.StartsWith("No folder changed by ")) != null;
-            for (int wait = 0; wait < 100 && !NoChanges(); wait++) await Task.Delay(20);
+            string added = Words.Alone(Words.Get("new"));
+            bool folder = await Lists("Nested", added);
             var chart = Find<Controls.TideChart>(page, _ => true);
-            bool scoped = AppState.I.Tree == combinedTree && page.EarlierPointsForTest == 3 && chart?.Points.Count == 4 &&
-                chart.Points.Take(3).All(p => p.Tag is Snapshots.Info info && info.RootPath == first) &&
-                chart.Points[3].Value == combinedTree.Alloc[combinedTree.FindByPath(first)] &&
-                chart.Points[3].Value < combinedTree.Alloc[combinedTree.Root] && NoChanges();
+            // The whole range starts at the first scan. Then pick the previous scan and check just the new folder.
+            bool range = folder && chart?.From == 0 && chart.To == 4 && page.ListedForTest.Length == 3 &&
+                page.ListedForTest.Contains("growth.bin +2.00 MB") && page.ListedForTest.Contains("small.txt +28.0 KB");
+            for (int step = 0; step < 3; step++) chart?.StepEndpoint(1);
+            bool previous = await Lists("Nested", added, alone: true);
+            bool scoped = range && previous && chart?.From == 3 && chart.To == 4 && AppState.I.Tree == combinedTree && page.EarlierPointsForTest.Count == 4 && chart?.Points.Count == 5 &&
+                chart.Points.Take(4).All(p => p.Tag is Snapshots.Moment { Scan: { } info } && info.RootPath == first) &&
+                chart.Points[4].Value == combinedTree.Alloc[combinedTree.FindByPath(first)] &&
+                chart.Points[4].Value < combinedTree.Alloc[combinedTree.Root];
+
+            File.WriteAllBytes(Path.Combine(first, "with both.txt"), new byte[12 << 10]);
+            await StartScanAsync(set, ScanMethod.Enumerate, resultView: "explore");
+            SaveHistoryNow();
+            await OpenLocations("changes", first);
+            bool together = await Lists("with both.txt", "+12.0 KB");
             await OpenLocations("changes", nested);
             await RescanAsync(interactive: true);
             SaveHistoryNow();
             bool rescanned = _current == "changes" && AppState.I.Tree?.Target == nested && Snapshots.List(nested).Count == 1;
-            return $"History before the second location finished: {recorded}; reopened an earlier scan: {reopened}; opened the ready folder in Changes: {opened}; combined point saved once: {combined}; two rapid F5 points on Changes: {refreshed}; scoped history and current size: {scoped}; F5 records the scoped folder: {rescanned}. " +
-                (recorded && reopened && opened && combined && refreshed && scoped && rescanned ? "LIVE CHANGES PASSED" : "LIVE CHANGES FAILED");
+            File.WriteAllBytes(Path.Combine(nested, "inside.txt"), new byte[8 << 10]);
+            await RescanAsync(interactive: true);
+            SaveHistoryNow();
+            bool inside = await Lists("inside.txt", "+8.00 KB");
+            string why = $"{Snapshots.List(nested).Count} scans, {page.EarlierPointsForTest.Count} earlier points";
+            bool passed = recorded && reopened && opened && combined && refreshed && small && scoped && together && rescanned && inside;
+            return ($"History before the second location finished: {recorded}; reopened an earlier scan: {reopened}; opened the ready folder in Disk changes: {opened}; combined point saved once: {combined}; two rapid F5 points on Changes: {refreshed} (the same comparison after them: {since}); a small file is named: {small}; scoped history and current size: {scoped} (whole range: {range}, previous scan: {previous}); named after a scan of both locations: {together}; F5 records the scoped folder: {rescanned}; and names what came inside: {inside} ({string.Join(", ", page.ListedForTest)}; {why}). " +
+                (passed ? "LIVE CHANGES PASSED" : "LIVE CHANGES FAILED"), passed);
         }
 
         async Task<string> CheckLiveTools(string scratch)
@@ -646,8 +682,8 @@ namespace Spacetide.UI
                 }
                 if (Arg("--explore-controls-test") != null)
                 {
-                    await CheckExploreControls(Arg("--scan-test"));
-                    Close();
+                    if (await CheckExploreControls(Arg("--scan-test"))) Close();
+                    else Application.Current.Shutdown(1);
                     return true;
                 }
                 if (Arg("--tree-times") != null)
@@ -664,8 +700,10 @@ namespace Spacetide.UI
                 }
                 if (Arg("--history-test") is string scratch)
                 {
-                    File.WriteAllText(Arg("--scan-test"), await CheckLiveChanges(scratch));
-                    Close();
+                    var check = await CheckLiveChanges(scratch);
+                    File.WriteAllText(Arg("--scan-test"), check.Report);
+                    if (check.Passed) Close();
+                    else Application.Current.Shutdown(1);
                     return true;
                 }
                 if (Arg("--live-tools-test") is string toolScratch)
@@ -677,8 +715,9 @@ namespace Spacetide.UI
                 // a real scan through the window, then where the time went
                 if (Arg("--no-journal-refresh") != null) Settings.Current.JournalRefresh = false;
                 string warmed = await WarmUpForTest();
-                var running = StartScanAsync(scan);
+                var running = StartScanAsync(scan, Arg("--time-f5") == "standard" ? ScanMethod.Enumerate : ScanMethod.Auto);
                 string browseReport = warmed.Length > 0 ? "\n" + warmed : "";
+                bool scanPassed = true;
                 if (Arg("--browse-test") != null)
                 {
                     var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -723,8 +762,9 @@ namespace Spacetide.UI
                     var result = AppState.I.Tree;
                     bool kept = cancel ? result == null && _current == "home" && !AppState.I.IsScanning && AppState.I.Trees.Count == 0
                         : result != null && result.FindByPath(openedFolder) == AppState.I.Folder && (stay ? _current == "settings" : ViewHost.Content is ExploreView);
+                    scanPassed = footer && live && home && settings && returned && kept;
                     browseReport = $"\nLive browse: footer {footer}, opened {opened} ms, contents {listed} ms, during scan {live}, Overview {home}, Settings {settings}, returned {returned}, final page and scan {kept}. " +
-                        (footer && live && home && settings && returned && kept ? "LIVE BROWSE PASSED" : "LIVE BROWSE FAILED");
+                        (scanPassed ? "LIVE BROWSE PASSED" : "LIVE BROWSE FAILED");
                 }
                 await running;
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
@@ -732,6 +772,7 @@ namespace Spacetide.UI
                 var t = AppState.I.Tree;
                 string report = (t == null ? "no scan" : $"{t.RootPath}: {t.Files[t.Root]:N0} files, {t.Count:N0} entries; {_scanTimings}") +
                                 browseReport + Environment.NewLine + string.Join(Environment.NewLine, t?.Notes ?? new List<string>());
+                if (t == null && (Arg("--browse-test") != "cancel" || Arg("--time-f5") != null || Arg("--add-location-test") != null || Arg("--repeat-scan") != null)) scanPassed = false;
                 if (t != null && Arg("--time-f5") != null)
                 {
                     report += $"\nAdministrator: {Elevation.IsAdministrator}; full scan method: {t.ScanMethod}";
@@ -739,11 +780,11 @@ namespace Spacetide.UI
                     for (int pass = 1; pass <= 3; pass++)
                     {
                         var watch = System.Diagnostics.Stopwatch.StartNew();
-                        await RescanAsync();
+                        await RescanAsync(interactive: true);
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                         var current = AppState.I.Tree;
                         report += $"\nF5 #{pass}: {watch.ElapsedMilliseconds:N0} ms to paint; {ToastSaid}\n" +
-                                  $"{current.RefreshNote} ({current.Files[current.Root]:N0} files)";
+                                  $"{current.RefreshNote} ({current.Files[current.Root]:N0} files, {current.ScanMethod}, {current.DeniedCount:N0} folders not read)";
                     }
                 }
                 if (t != null && Arg("--add-location-test") is string extra)
@@ -752,6 +793,7 @@ namespace Spacetide.UI
                     await StartScanAsync(ScanSet.Canonical(new[] { t.Target, extra }));
                     var combined = AppState.I.Tree;
                     bool reused = combined.IsSet && combined.Notes.Any(n => n.Contains("checked against the change journal"));
+                    scanPassed &= reused;
                     report += $"\nExpanded selection: {watch.ElapsedMilliseconds:N0} ms. " +
                         string.Join("\n", combined.Notes) + (reused ? "\nDRIVE REUSE PASSED" : "\nDRIVE REUSE FAILED");
                 }
@@ -764,17 +806,20 @@ namespace Spacetide.UI
                     var repeat = StartScanAsync(t.Target);
                     bool usable = _current == "explore" && ReferenceEquals(AppState.I.Tree, t) &&
                                   ViewHost.Content is ExploreView && BusyOverlay.Visibility != Visibility.Visible &&
-                                  ScanFooter.Visibility == Visibility.Visible && UpdatingChip.Visibility == Visibility.Visible;
+                                  Refreshes && TaskPeek.IsVisible && ScanFooter.Visibility == Visibility.Visible && UpdatingChip.Visibility == Visibility.Collapsed;
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     long shown = watch.ElapsedMilliseconds;
                     await repeat;
                     var checkedTree = AppState.I.Tree;
+                    bool finished = !_quietUpdate && ScanFooter.Visibility == Visibility.Collapsed && checkedTree != null && (checkedTree != t || t.RefreshNote.Length > 0);
+                    scanPassed &= usable && finished;
                     report += $"\nRepeat: previous results painted at {shown} ms; check finished at {watch.ElapsedMilliseconds} ms. " +
-                              (usable && !_quietUpdate && (checkedTree != t || t.RefreshNote.Length > 0) ? "REPEAT PASSED" : "REPEAT FAILED") +
-                              "\n" + string.Join("\n", checkedTree.Notes);
+                              (usable && finished ? "REPEAT PASSED" : $"REPEAT FAILED (usable {usable}, finished {finished})") +
+                              "\n" + string.Join("\n", checkedTree?.Notes ?? new List<string>());
                 }
                 File.WriteAllText(Arg("--scan-test"), report);
-                Close();
+                if (scanPassed) Close();
+                else Application.Current.Shutdown(1);
                 return true;
             }
             if (string.IsNullOrEmpty(scan) && Arg("--reopen-test") != null)
@@ -789,6 +834,7 @@ namespace Spacetide.UI
                 ContentRendered += (s, e) => firstFrameMs = (DateTime.Now - me.StartTime).TotalMilliseconds;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 string report;
+                bool passed = true;
                 double worst = 0, worstAt = 0, worstWarming = 0;
                 int stalls = 0;
                 double lastTick = StartClock.Elapsed.TotalMilliseconds;   // the same clock as the marks
@@ -814,13 +860,14 @@ namespace Spacetide.UI
                 try
                 {
                     await OpenLastScanAtStartup();
+                    if (AppState.I.Tree == null) StartWarmUp();   // (as OnLoaded does)
                     while (_refreshing) await Task.Delay(50);
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     double idleMs = (DateTime.Now - me.StartTime).TotalMilliseconds;
                     var t = AppState.I.Tree;
                     report = t == null ? "no saved scan was opened"
                         : $"opened {t.RootPath}: {t.Files[t.Root]:N0} files, {t.Dirs[t.Root]:N0} folders; on screen after {_shownAfterMs:N0} ms, {(t.FromCache ? "saved results ready" : "up to date")} after {sw.ElapsedMilliseconds:N0} ms; " +
-                          $"refreshes since full scan: {t.RefreshCount}; from cache flag: {t.FromCache}; view: {_current}" + Environment.NewLine +
+                          $"refreshes since full scan: {t.RefreshCount}; from cache flag: {t.FromCache}; {t.ScanMethod}; view: {_current}" + Environment.NewLine +
                           $"toast: {ToastSaid}" + Environment.NewLine + $"status: {StatusLeft.Text} {StatusTook.Text}{DrivesTook.Text}" + Environment.NewLine +
                           $"longest the window could not respond: {worst:N0} ms (from {worstAt:N0} ms); pauses over 100 ms: {stalls}: {string.Join("; ", pauses)}" + Environment.NewLine +
                           $"full garbage collections: {GC.CollectionCount(2)}; marks: {string.Join(", ", StartMarks)}";
@@ -844,7 +891,12 @@ namespace Spacetide.UI
                     if (openings != null) Cli.OpeningsList.End(openings);
                     if (Arg("--tasks-at-random") is string any) report += Environment.NewLine + await TasksAtRandom(any, Arg("--scan-also").Split('|'));
                     if (Arg("--several-tasks") is string own) report += Environment.NewLine + await SeveralTasks(own, Arg("--scan-also").Split('|'));
-                    if (Arg("--typing-times") is string boxes) report += Environment.NewLine + await TypingTimes(boxes);
+                    if (Arg("--typing-times") is string boxes)
+                    {
+                        var typing = await TypingTimes(boxes);
+                        report += Environment.NewLine + typing.Report;
+                        passed = typing.Passed;
+                    }
                     if (Arg("--memory") != null)
                     {
                         long wsBefore = UI.Controls.MemoryReadout.Read(out _), heapBefore = GC.GetTotalMemory(false);
@@ -858,18 +910,29 @@ namespace Spacetide.UI
                         foreach (var l in large.OrderByDescending(l => l.Key).Take(40)) report += Environment.NewLine + $"    {l.Key / 1048576.0,6:N1} MB  {l.Value}";
                     }
                 }
-                catch (Exception ex) { report = "FAILED: " + ex; }
+                catch (Exception ex) { passed = false; report = "FAILED: " + ex; }
                 if (_stalls != null) report += Environment.NewLine + _stalls.Report();
                 File.WriteAllText(Arg("--reopen-test"), report);
-                Close();
+                if (passed) Close();
+                else Application.Current.Shutdown(1);
                 return true;
             }
-            if (string.IsNullOrEmpty(scan) && Arg("--tray-test") != null)
+            if (string.IsNullOrEmpty(scan) && (Arg("--tray-test") ?? Arg("--schedule-test")) is string trayReport)
             {
-                string report;
-                try { report = await TrayTest(); }
+                string report = null;
+                bool tray = Arg("--tray-test") != null;
+                // a program that ends before its report is written says so, and where it was told to
+                string closed = "with its window open";
+                Closed += (s, e) => closed = $"with its window, closed (stays in the notification area: {BackgroundTasks.KeepsRunning})" + Environment.NewLine + Environment.StackTrace;
+                Application.Current.Exit += (s, e) =>
+                {
+                    if (report?.TrimEnd().EndsWith(tray ? "TRAY TEST PASSED" : "SCHEDULE TEST PASSED", StringComparison.Ordinal) != true)
+                        e.ApplicationExitCode = 1;
+                    if (report == null) File.WriteAllText(trayReport, "FAILED: the program ended before the test did, " + closed);
+                };
+                try { report = await (tray ? TrayTest() : ScheduleTest(trayReport)); }
                 catch (Exception ex) { report = "FAILED: " + ex; }
-                File.WriteAllText(Arg("--tray-test"), report);
+                File.WriteAllText(trayReport, report);
                 BackgroundTasks.Exit();
                 return true;
             }
@@ -938,7 +1001,7 @@ namespace Spacetide.UI
                 return $"{drawn,8:N0} {filled,8:N0} {frozen,8:N0}{where}";
             }
             await Task.Delay(4000);
-            foreach (string page in new[] { "files", "types", "changes", "home", "explore", "rename", "copy", "delete", "dupes", "clean", "apps", "drives", "recover", "log", "scans", "settings", "about" })
+            foreach (string page in new[] { "files", "types", "changes", "home", "explore", "rename", "copy", "commander", "delete", "dupes", "clean", "apps", "drives", "recover", "log", "scans", "errors", "notifications", "settings", "about" })
             {
                 string first = await Open(page);
                 await Open(page == "explore" ? "about" : "explore");
@@ -1058,6 +1121,7 @@ namespace Spacetide.UI
 
         async Task<string> TrayTest()
         {
+            if (Settings.Disabled) return "TRAY TEST FAILED: the tray is disabled in unattended mode. Run without --offscreen.";
             string Mem()
             {
                 GC.Collect();
@@ -1081,6 +1145,7 @@ namespace Spacetide.UI
         async Task<string> TrayRoundTrip(Func<string> Mem)
         {
             var sb = new System.Text.StringBuilder();
+            bool stays = await CheckIconStays(sb);
             Settings.Current.TrayMode = true;
             Settings.Current.TrayHintShown = true;   // no "still running here" notification on the tester's screen
             BackgroundTasks.Apply();
@@ -1094,7 +1159,7 @@ namespace Spacetide.UI
             string target = t.Target, taken = TakeOneFile(t);
             t = null;
             // every page has been open: none of them may hold on to the scan
-            foreach (string page in new[] { "home", "files", "types", "changes", "rename", "copy", "delete", "clean", "dupes", "recover", "apps", "drives", "settings", "log", "explore" })
+            foreach (string page in new[] { "home", "files", "types", "changes", "rename", "copy", "commander", "delete", "clean", "dupes", "recover", "apps", "drives", "settings", "log", "explore" })
             {
                 ShowView(page);
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
@@ -1142,7 +1207,7 @@ namespace Spacetide.UI
             for (int i = 0; i < 150 && (AppState.I.Tree == null || IsBusy); i++) await Task.Delay(100);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             bool asked = IsVisible && AppState.I.Tree != null && _current == "changes";
-            sb.AppendLine((asked ? "PASS  " : "FAIL  ") + $"Changes, chosen in the icon's menu, opens and gets the scan ({_current}, scan held {AppState.I.Tree != null})");
+            sb.AppendLine((asked ? "PASS  " : "FAIL  ") + $"Disk changes, chosen in the icon's menu, opens and gets the scan ({_current}, scan held {AppState.I.Tree != null})");
             // closed while the scan is checked: it stays until that is done, not until the window is closed the next time
             using (var reading = Loading.Begin((DependencyObject)ViewHost.Content, "Reading"))
             {
@@ -1179,7 +1244,8 @@ namespace Spacetide.UI
             if (!open) sb.AppendLine($"  (busy {IsBusy}, refreshing {_refreshing}, work {string.Join(", ", ToolActivities.Children.OfType<UI.Controls.ToolActivity>().Select(row => row.Page + "/" + row.Key))}, waiting {string.Join(", ", _slots.Select(slot => slot.Page + "/" + slot.Key + "/" + slot.Title))})");
             bool work = await CheckKeptWork(sb);
             bool due = await CheckDueWithWindow(sb);
-            sb.AppendLine(saved && row && hidden && r && menu && asked && keeps && back && open && work && due ? "TRAY TEST PASSED" : "TRAY TEST FAILED");
+            bool record = await CheckRecordWhileShown(sb);
+            sb.AppendLine(stays && saved && row && hidden && r && menu && asked && keeps && back && open && work && due && record ? "TRAY TEST PASSED" : "TRAY TEST FAILED");
             return sb.ToString();
         }
 
@@ -2311,6 +2377,15 @@ namespace Spacetide.UI
             if (live != null) await ChangeRegion(started);
         }
 
+        /// <summary>The tasks open, as they are now.</summary>
+        internal async Task PictureOfTasks()
+        {
+            _tasksOpen = true;
+            ShowTasks();
+            await Task.Delay(400);
+            SaveShown(Arg("--render") + ".busy.png");
+        }
+
         /// <summary>What is on show, with the menus and cards that are open beside it (they stand in windows of their own).</summary>
         void SaveShown(string file, FrameworkElement surface = null, bool includeAdorners = false)
         {
@@ -2323,6 +2398,13 @@ namespace Spacetide.UI
                 var picture = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth * scale), (int)Math.Ceiling(card.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
                 picture.Render(card);
                 Save(picture, $"{file}.open{++open}.png");
+            }
+            if (CompareWindow.Open?.Frame is Border compared)
+            {
+                var dpi = VisualTreeHelper.GetDpi(compared);
+                var picture = new RenderTargetBitmap((int)(compared.ActualWidth * dpi.DpiScaleX), (int)(compared.ActualHeight * dpi.DpiScaleY), 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+                picture.Render(compared);
+                Save(picture, file + ".compare.png");
             }
             if (Arg("--dump-texts") != null) DumpTexts(file + ".texts.txt");
         }
@@ -2366,17 +2448,18 @@ namespace Spacetide.UI
         async Task<List<string>> TypingTimes(string view, Controls.SearchBox box, string words)
         {
             const int Gap = 120, Rounds = 8;
+            if (words.Length == 0) throw new ArgumentException("A typing test needs at least one character.");
             Func<bool> shown;
             Func<int> lists;
             if (view == "search" && GetView<ExploreView>("explore").Results is SearchView search) { shown = () => search.ShowsResultsFor(words); lists = () => search.ListsShown; }
             else if (GetView(view) is LargestFilesView files) { shown = () => files.ShowsResultsFor(words); lists = () => files.ListsShown; }
-            else return new List<string> { "--typing-times types into Search or Largest files" };
+            else throw new ArgumentException("--typing-times types into Search or Largest files.");
             var lines = new List<string> { $"\"{words}\" typed into {view}, a key every {Gap} ms, {Rounds} times; {AppState.I.Tree?.Count:N0} entries in the scan" };
             var results = new List<double>();
             var waits = new List<double>();
             for (int round = 1; round <= Rounds; round++)
             {
-                box.Text = "";
+                TypeKey(box, "");
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 await Task.Delay(400);
                 int before = lists(), gen2 = GC.CollectionCount(2), gen0 = GC.CollectionCount(0);
@@ -2395,13 +2478,18 @@ namespace Spacetide.UI
                         {
                             double now = clock.Elapsed.TotalMilliseconds;
                             longest = Math.Max(longest, now - posted);
-                            box.Text = text;
+                            TypeKey(box, text);
                             if (last) lastHandled.SetResult(now);
                         }));
                     }
                 });
                 double lastKey = await lastHandled.Task;
-                while (!shown()) await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                while (!shown())
+                {
+                    if (clock.Elapsed.TotalMilliseconds - lastKey >= 30000)
+                        throw new TimeoutException("The expected results did not appear for " + words);
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                }
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);   // laid out
                 double after = clock.Elapsed.TotalMilliseconds - lastKey;
                 lines.Add($"round {round}: results {after:N1} ms after the last key; longest wait of a key {longest:N1} ms; {lists() - before} lists shown" +
@@ -2494,7 +2582,7 @@ namespace Spacetide.UI
             within.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         }
 
-        async Task CheckSidebar(string output)
+        async Task<bool> CheckSidebar(string output)
         {
             async Task Idle() => await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             var page = ViewHost.Content;
@@ -2530,8 +2618,10 @@ namespace Spacetide.UI
                             AppState.I.Folder == folder && AppState.I.Selected == selected;
             SetSidebarWidth(width);
             SetPagesAtSide(side);
+            bool passed = hidden && chart && restored;
             File.WriteAllText(output + ".txt", $"Page width {before} to {expanded}, sidebar {sidebar}. Full width {hidden}, chart {chart}, restored {restored}." +
-                Environment.NewLine + (hidden && chart && restored ? "SIDEBAR PASSED" : "SIDEBAR FAILED"));
+                Environment.NewLine + (passed ? "SIDEBAR PASSED" : "SIDEBAR FAILED"));
+            return passed;
         }
 
         /// <summary>Smoke test: drives navigation, selection, metric / chart switches and a duplicate search, capturing every page.</summary>
@@ -2565,7 +2655,7 @@ namespace Spacetide.UI
                 : key == "drives" ? () => ((DrivesView)GetView("drives")).IsReady
                 : key == "types" ? () => ((FileTypesView)GetView("types")).IsReady
                 : key == "clean" ? () => ((CleanupView)GetView("clean")).DevReady : (Func<bool>)null;
-            foreach (var key in new[] { "home", "explore", "rename", "copy", "files", "types", "apps", "dupes", "delete", "clean", "changes", "drives", "settings", "about" })
+            foreach (var key in new[] { "home", "explore", "rename", "copy", "commander", "files", "types", "apps", "dupes", "delete", "clean", "changes", "drives", "settings", "about" })
             {
                 await Step("open " + key + " (first time)", () => ShowView(key), ReadyOf(key));
                 await Task.Delay(key == "clean" ? 4000 : 300);
@@ -2597,7 +2687,7 @@ namespace Spacetide.UI
                                madeWrong.Any(p => p.Contains("\"System\"") && p.Contains("baseline")) &&
                                madeWrong.Any(p => p.Contains("\"565 GB\"") && p.Contains("two-line text"));
                 var found = new Dictionary<string, List<string>>();   // what is wrong -> the pages it shows on
-                var pages = new[] { "home", "explore", "rename", "copy", "files", "types", "apps", "dupes", "delete", "clean", "recover", "changes", "drives", "settings", "about" };
+                var pages = new[] { "home", "explore", "rename", "copy", "commander", "files", "types", "apps", "dupes", "delete", "clean", "recover", "changes", "drives", "settings", "about" };
                 void Record(string where, string what)
                 {
                     if (!found.TryGetValue(what, out var on)) found[what] = on = new List<string>();
@@ -2748,7 +2838,8 @@ namespace Spacetide.UI
             File.WriteAllLines(Path.Combine(dir, "timings.txt"), times);
             // Deleting for good from a list, several at once - two files, a folder and a file inside that folder - the
             // way Explore, Search and Largest files all do it.  Only in a scratch folder, and only files made here.
-            if (Safety.Holds(Path.GetTempPath(), tree.RootPath))
+            bool checkDelete = Safety.Holds(Path.GetTempPath(), tree.RootPath);
+            if (checkDelete)
             {
                 async Task Settled()
                 {
@@ -2849,7 +2940,7 @@ namespace Spacetide.UI
             }
             if (Words.Translated)   // what follows finds buttons and entries by their English words
             {
-                File.WriteAllText(Path.Combine(dir, "render-all.ok"), "ok");
+                FinishRender(dir, checkDelete, translated: true);
                 return;
             }
 
@@ -3071,7 +3162,7 @@ namespace Spacetide.UI
                 // a tab without room in the row is hidden there and stands in the menu of More tools; a tool that is left out is collapsed
                 int Listed() => _navMap.Values.Count(b => b.Visibility != Visibility.Collapsed);
                 // A real cleanup measurement can still be running when this check reaches the short list.
-                var basic = new HashSet<string> { "home", "explore", "rename", "settings", "about", "log", "scans" };
+                var basic = new HashSet<string> { "home", "explore", "rename", "settings", "about", "log", "scans", "errors", "notifications" };
                 bool ShortListMatches(string opened = null) => _navMap.All(entry =>
                     (entry.Value.Visibility != Visibility.Collapsed) == (basic.Contains(entry.Key) ||
                     entry.Key == opened || Loading.GetPending(entry.Value) > 0));
@@ -3085,6 +3176,17 @@ namespace Spacetide.UI
                 int few = Listed();
                 bool shortList = ShortListMatches();
                 bool bare = Settings.Current.Simple && explore.Switches.Visibility != Visibility.Visible && (string)NavMore.Content == "More tools";
+                int pending = Loading.GetPending(NavCommander);
+                var panel = AddActivity("commander");
+                RefreshActivityCounts();
+                bool shared = Loading.GetPending(NavCommander) == pending + 1 && NavCommander.Visibility != Visibility.Collapsed;
+                var compare = AddActivity(CompareView.Page);
+                RefreshActivityCounts();
+                shared &= Loading.GetPending(NavCommander) == pending + 2;
+                RemoveActivity(panel);
+                shared &= Loading.GetPending(NavCommander) == pending + 1;
+                RemoveActivity(compare);
+                shared &= Loading.GetPending(NavCommander) == pending && ShortListMatches();
                 await Capture(Path.Combine(dir, "simple-explore.png"));
                 ShowView("home");
                 await Task.Delay(300);
@@ -3098,8 +3200,8 @@ namespace Spacetide.UI
                             (string)NavMore.Content == "Fewer tools" && ReferenceEquals(explore, GetView<ExploreView>("explore")) && AppState.I.Folder == shownFolder && _current == "explore";
                 File.WriteAllText(Path.Combine(dir, "simple-view.txt"),
                     $"tools in the list: {all}; in the simple view: {few}; what the simple view leaves out is left out: {bare}; Duplicates, opened another way, joined the list: {joined}; " +
-                    $"everything back, same Explore page and folder: {back}" + Environment.NewLine +
-                    (all == 17 && shortList && bare && joined && back ? "SIMPLE VIEW PASSED" : "SIMPLE VIEW FAILED"));
+                    $"Commander and Compare share one tab and task count: {shared}; everything back, same Explore page and folder: {back}" + Environment.NewLine +
+                    (all == 20 && shortList && bare && shared && joined && back ? "SIMPLE VIEW PASSED" : "SIMPLE VIEW FAILED"));
             }
 
             await CheckExploreOptions(dir);   // Explore's filters, its bars by level and the treemap's light
@@ -3128,6 +3230,23 @@ namespace Spacetide.UI
             }
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             if (PageLoadingBar.IsVisible) throw new InvalidOperationException("Loading stayed visible after the last read.");
+            FinishRender(dir, checkDelete, translated: false);
+        }
+
+        // A picture can be written even when the checks beside it failed. Keep all
+        // the pictures and reports, but signal success only when each check passed.
+        static void FinishRender(string dir, bool checkDelete, bool translated)
+        {
+            var reports = new List<string> { "align" };
+            if (checkDelete) reports.Add("delete");
+            if (!translated) reports.AddRange(new[] { "chart-room", "sidebar", "chart-input", "theme-switch", "looks",
+                "simple-view", "explore-options", "memory-card", "chart-previews", "settings-search" });
+            foreach (string name in reports)
+            {
+                string path = Path.Combine(dir, name + ".txt");
+                if (File.ReadLines(path).LastOrDefault() != name.Replace('-', ' ').ToUpperInvariant() + " PASSED")
+                    throw new InvalidOperationException("Check failed. See " + name + ".txt.");
+            }
             File.WriteAllText(Path.Combine(dir, "render-all.ok"), "ok");
         }
 
@@ -3147,6 +3266,8 @@ namespace Spacetide.UI
                 for (int i = HomeView.FakeDrives.Count; i < many; i++)
                     HomeView.FakeDrives.Add(new VolumeInfo { Root = (char)('C' + i) + @":\", Letter = (char)('C' + i), Label = "Archive " + i, FileSystem = "NTFS", TotalBytes = (long)(i + 1) * 931 << 30, FreeBytes = (long)(i * 97 % 700) << 30, Kind = DriveKind.Fixed, BusType = "SATA", IsReady = true });
             }
+            if (Arg("--slow-drives") is string slow)   // (letters of drives that are still to answer)
+                DriveWatch.SlowForTest = slow.ToDictionary(letter => letter + @":\", _ => new TaskCompletionSource<VolumeInfo>());
             // and a made-up Linux distro beside them (never this PC's own in a picture)
             HomeView.FakeDistros = new List<WslDistro>
             {
@@ -3157,7 +3278,9 @@ namespace Spacetide.UI
                 Spacetide.Cli.DemoTree.DriveGB = large;
                 HomeView.FakeDrives[0].TotalBytes = (long)large << 30;
                 HomeView.FakeDrives[0].FreeBytes = (long)(large - 470) << 30;
+                Spacetide.Cli.DemoTree.FilmFreeGB = large - 470;   // (its scan says the same)
             }
+            if (Arg("--action")?.StartsWith("readable-check") == true) HomeView.FakeDrives[0].FreeBytes = HomeView.FakeDrives[0].TotalBytes / 50;   // (its warning is read too)
             if (Arg("--demo-tree") is string film)   // (a drive of its own for a film, and exactly this much free on it)
             {
                 Spacetide.Cli.DemoTree.FilmLines = File.ReadAllLines(film);
@@ -3172,6 +3295,15 @@ namespace Spacetide.UI
             }
             DrivesView.Fake = Spacetide.Cli.DemoDrives.Make(DateTime.Now);
             DrivesView.FakeTests = Spacetide.Cli.DemoDrives.Tests(DateTime.Now, DrivesView.Fake);
+            DrivesView.FakeRecord = Spacetide.Cli.DemoDrives.Record(DateTime.Now, DrivesView.Fake);
+        }
+
+        // A failed check must also fail the process, even if its screenshot was saved.
+        internal static bool FinishCheck(string file, List<string> report, string name, bool passed)
+        {
+            report.Add(name + (passed ? " PASSED" : " FAILED"));
+            File.WriteAllLines(file, report);
+            return passed;
         }
 
         async Task RenderToPng()
@@ -3191,6 +3323,7 @@ namespace Spacetide.UI
                 return;
             }
             string output = Arg("--render");
+            bool checksPassed = true;
             try
             {
                 if (Arg("--dialog") == "permissions")
@@ -3204,7 +3337,8 @@ namespace Spacetide.UI
                 if (Arg("--schedule") is string picturedSchedule)
                 {
                     Settings.Current.Schedule = ScanSchedule.Parse(picturedSchedule);
-                    Settings.Current.ScheduleAllDrives = true;
+                    if (sampleData) BackgroundTasks.PlanForPictures = () => BackgroundTasks.SamplePlan(Arg("--plan"));   // --plan works, waits
+                    Settings.Current.ScheduleAllDrives = !Settings.Current.ScheduleSelected;
                     if (sampleData && Arg("--schedule-drives") is string letters)
                     {
                         Settings.Current.ScheduleAllDrives = false;
@@ -3229,6 +3363,7 @@ namespace Spacetide.UI
                 {
                     var tree = sampleData ? Spacetide.Cli.DemoTree.Make(DateTime.Now)
                                     : await Task.Run(() => ScanEngine.Scan(new ScanOptions { Path = scan, Method = ScanMethod.Auto }, new ScanProgress(), CancellationToken.None));
+                    if (sampleData && Arg("--view") == "changes") Spacetide.Cli.DemoHistory.Follow(tree);
                     AppState.I.SetTree(tree);
                     if (tree.IsSet) Settings.Current.RememberSet(tree.Target);   // its card on Overview (kept in memory only here)
                     if (AppState.I.AppsLoading != null) await AppState.I.AppsLoading;
@@ -3279,13 +3414,13 @@ namespace Spacetide.UI
                     if (Arg("--names") == "off") ev.ToggleNames();
                     if (Arg("--enlarge") != null) ev.ChartsOnlyMenuForTest().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));   // the chart on the whole window
                     if (Arg("--fullscreen") != null) ev.ToggleFullScreen();            // ...on the whole screen (as it is laid out: the window stays where it is)
-                    if (Arg("--action") == "classic-treemap") ev.UseClassicTreemap();
-                    else if (Arg("--treemap") != null) ev.ShowChart(ChartKind.Treemap);
+                    if (Arg("--treemap") != null) ev.ShowChart(ChartKind.Treemap);
                     else if (Enum.TryParse(Arg("--chart") ?? "", true, out ChartKind chart) && Enum.IsDefined(typeof(ChartKind), chart)) ev.ShowChart(chart);
                     if (Arg("--add-charts") is string added)   // charts beside it, as its button adds them: --add-charts treemap,bars
                         foreach (var kind in Charts.ReadPanels(added)) ev.AddChartPanel(kind);
                     string pick = Arg("--select");   // selected only, as with a click in the list: the chart marks it
                     if (!string.IsNullOrEmpty(pick) && AppState.I.Tree?.FindByPath(pick) is int p && p >= 0) AppState.I.Select(p);
+                    if (Arg("--action") == "lines") Controls.FolderLines.Of(GetView<ExploreView>("explore").Folders).Over(true);   // (as with the mouse over the list)
                 }
                 // Exercise the same accepted locations as the picker, without opening a native dialog during renders.
                 if (locations is string chosen)
@@ -3308,8 +3443,9 @@ namespace Spacetide.UI
                 else if (Arg("--action") != "refresh-check" && (view != "recover" || locations == null || Arg("--action") != null))
                     (GetView(view) as IRenderPrep)?.PrepareForRender(Arg("--action"));
                 if (view == "recover") await GetView<RecoverView>(view).LabForRender;
-                if (view == "rename") await GetView<RenameView>(view).RenderSteps;
-                if (view == "drives") await GetView<DrivesView>(view).RenderSteps;
+                if (view == "rename") checksPassed &= await GetView<RenameView>(view).RenderSteps;
+                if (view == "drives") checksPassed &= await GetView<DrivesView>(view).RenderSteps;
+                if (view == "commander") await GetView<CommanderView>(view).RenderSteps;
                 if (GetView(view) is LogView log) await log.Prepared;
                 if (Arg("--dialog") is "set" or "add" or "restore-to" or "folder")
                 {
@@ -3327,7 +3463,7 @@ namespace Spacetide.UI
                     else if (Arg("--dialog") == "folder")
                         card = ScanSetDialog.ForRender(Arg("--dialog-target"), new List<VolumeInfo>(HomeView.FakeDrives ?? ScanSet.LocalDrives()), LocationUse.Folder, Arg("--dialog-steps"));
                     else if (Arg("--dialog") == "restore-to")
-                        card = GetView<RecoverView>("recover").WhereForRender(HomeView.FakeDrives ?? new List<VolumeInfo>(), Arg("--dialog-target"));
+                        card = GetView<RecoverView>("recover").WhereForRender(HomeView.FakeDrives != null ? DriveWatch.List() : new List<VolumeInfo>(), Arg("--dialog-target"));
                     else card = ScanSetDialog.ForRender(Arg("--dialog-target") ?? (cur != null && cur.IsSet ? cur.Target : null), new List<VolumeInfo>(HomeView.FakeDrives ?? ScanSet.LocalDrives()),
                         view switch
                         {
@@ -3348,15 +3484,23 @@ namespace Spacetide.UI
                     overlay.Children.Add(card);
                     RootGrid.Children.Add(overlay);
                 }
-                if (Arg("--dialog") is "search-guide" or "search-start")
+                if (Arg("--dialog") == "scan-offer") await PictureScanOffer(Arg("--dialog-target"), Arg("--dialog-steps"));
+                if (Arg("--dialog") == "space-alert") await PictureSpaceAlert(Arg("--dialog-steps"));
+                if (Arg("--dialog") is "search-guide" or "search-start" or "search-ask")
                 {
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     if (Arg("--dialog") == "search-guide") ToggleSearchGuide();
                     else OpenStart();
+                    if (Arg("--dialog") == "search-ask")
+                    {
+                        await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                        Descendants<Button>(_start).First(b => b.Style == V.StyleOf("CloseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
                 }
                 if (Arg("--dialog") == "order") ChartOrderDialog.Choose(this, Settings.Current.ChartOrder, Settings.Current.Chart);
                 if (Arg("--dialog") == "toast") Toast(Words.Get("List cleared. No files were deleted."), Words.Get("Undo"), () => { });
                 if (Arg("--dialog") == "toast-next") Toast(Words.Get("Stopped") + "\n" + string.Format(Words.Get("Next task started: {0}."), string.Format(Words.Get("Copy {0}"), @"D:\Photos\2024")), Words.Get("Show"), () => { });
+                if (Arg("--dialog") is string pin && pin.StartsWith("pin:")) { Pins.Open(this, pin.Substring(4)); await Task.Delay(400); }   // (what is said of one that is not there)
                 if (Arg("--dialog") == "toast-long") Toast(string.Format(Words.Get("Scanned {0} files in {1} with a standard scan"), 307912, Format.Duration(TimeSpan.FromSeconds(41))) + ". " + Words.Get(ScanEngine.FolderReason));
                 if (Arg("--dialog") == "traymenu")
                 {
@@ -3393,7 +3537,7 @@ namespace Spacetide.UI
                     SetArranging(true);
                     UpdateLayout();
                 }
-                if ((Arg("--dialog") == "layout" || Arg("--dialog") == "dock") && GetView("explore") is ExploreView arranged)
+                if (Arg("--dialog") is "layout" or "dock" or "refresh" or "locations" && GetView("explore") is ExploreView arranged)
                 {
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     if (Arg("--dialog") == "dock")
@@ -3410,13 +3554,24 @@ namespace Spacetide.UI
                     }
                     else
                     {
-                        // the View menu, drawn under its button without opening it (as the tray menu above)
-                        var context = BuildViewMenu();
+                        // the View menu, the one beside Refresh or the one with the locations, drawn under its button without opening it (as the tray menu above)
+                        bool refresh = Arg("--dialog") == "refresh", places = Arg("--dialog") == "locations";
+                        var panel = view == "commander" ? Descendants<Controls.FilePanel>(this).First() : null;
+                        if (places)
+                        {
+                            if (panel != null) panel.ChoosePlace();
+                            else OfferLocations(arranged.Locations, "explore");
+                            await Task.Delay(500);   // (its drives come when they were read)
+                        }
+                        if (refresh && AppState.I.Tree?.FullIndex is FileTree sample)   // (the made-up scan does not say how its drive was read)
+                            sample.FactsByDrive ??= new System.Collections.Generic.Dictionary<string, FileTree.DriveFacts> { [sample.RootPath] = new FileTree.DriveFacts() };
+                        FrameworkElement under = panel != null ? panel.Place : places ? arranged.Locations : refresh ? RefreshMore : ViewMenu;
+                        var context = places ? under.ContextMenu : refresh ? BuildRefreshMenu() : BuildViewMenu();
                         var lines = context.Items.Cast<object>().ToList();
                         context.Items.Clear();
                         var stack = new StackPanel { MinWidth = 200 };
                         foreach (var line in lines) stack.Children.Add((UIElement)line);
-                        var at = ViewMenu.TranslatePoint(new Point(0, ViewMenu.ActualHeight + ButtonMenu.Gap), RootGrid);
+                        var at = under.TranslatePoint(new Point(0, under.ActualHeight + ButtonMenu.Gap), RootGrid);
                         var menu = new Border
                         {
                             Background = (Brush)FindResource("Elevated"), BorderBrush = (Brush)FindResource("BorderBrush"),
@@ -3453,7 +3608,7 @@ namespace Spacetide.UI
                     bool slowCard = scanCard != "scan" && !_scanHasNtfsHardDisk;
                     ScanTitle.Text = string.Format(Words.Get("Scanning {0}"), Words.Label(scanCard == "scan-other" ? @"N:\" : _scanHasNtfsHardDisk ? @"D:\" : @"C:\"));
                     ShowScanCounts(slowCard ? 412380 : 1284332, slowCard ? 58214 : 181204, (slowCard ? 96L : 312L) << 30);
-                    _scanWhySlow = scanCard == "scan-slow" ? "SpaceTide is not running as administrator, which Fast scan needs"
+                    _scanWhySlow = scanCard == "scan-slow" ? ScanEngine.NeedsAdministrator
                                  : scanCard == "scan-off" ? "Fast scan is switched off"
                                  : scanCard == "scan-other" ? "Fast scan cannot read N: (ReFS): it reads NTFS, exFAT and FAT drives" : null;
                     SwitchToInstant.Visibility = scanCard == "scan-slow" ? Visibility.Visible : Visibility.Collapsed;
@@ -3521,26 +3676,35 @@ namespace Spacetide.UI
                     Dialogs.PictureIn = RootGrid;
                     CleanupView.DrawMenu(GetView<ExploreView>("explore").MenuOf(at, keys: true), new Point(260, 60));
                 }
-                if (Arg("--caret-test") != null) await CheckTextCarets(output);
-                if (view == "delete" && Arg("--action") == "delete-check") await Cli.DeleteFilesPageCheck.Run(this, output);
-                if (view == "log" && Arg("--action") == "log-check") await CheckLogs(output);
-                if (view == "explore" && Arg("--action") == "pins-check") await CheckPins(output);
-                if (view == "explore" && Arg("--action") == "found-charts-check") await CheckFoundCharts(output);
-                if (view == "explore" && Arg("--action") == "undo-check") await CheckUndoNote(output);
-                if (view == "explore" && Arg("--action") == "files-check") await CheckFilesInOut(output);
-                if (view == "explore" && Arg("--action") == "keys-check") await CheckKeys(output);
-                if (view == "explore" && Arg("--action") == "row-click-check") await CheckRowClicks(output);
-                if (view == "copy" && Arg("--action") == "copy-check") await Cli.CopyPageCheck.Run(this, output);
+                bool caretsPassed = Arg("--caret-test") == null || await CheckTextCarets(output);
+                if (view == "delete" && Arg("--action") == "delete-check") checksPassed = await Cli.DeleteFilesPageCheck.Run(this, output);
+                if (view == "log" && Arg("--action") == "log-check") checksPassed = await CheckLogs(output);
+                if (view == "explore" && Arg("--action") == "pins-check") checksPassed = await CheckPins(output);
+                if (view == "explore" && Arg("--action") == "found-charts-check") checksPassed = await CheckFoundCharts(output);
+                if (view == "explore" && Arg("--action") == "undo-check") checksPassed = await CheckUndoNote(output);
+                if (view == "explore" && Arg("--action") == "files-check") checksPassed = await CheckFilesInOut(output);
+                if (view == "explore" && Arg("--action") == "given-paths-check") checksPassed = await CheckGivenPaths(output);
+                if (view == "explore" && Arg("--action") == "keys-check") checksPassed = await CheckKeys(output);
+                if (view == "explore" && Arg("--action") == "row-click-check") checksPassed = await CheckRowClicks(output);
+                if (view == "settings" && Arg("--action") == "page-charts-check") checksPassed = await GetView<SettingsView>("settings").CheckPageCharts(output);
+                if (view == "copy" && Arg("--action") == "copy-check") checksPassed = await Cli.CopyPageCheck.Run(this, output);
+                if (view == "commander" && Arg("--action") == "commander-check") checksPassed = await Cli.CommanderPageCheck.Run(this, output);
+                if (view == "commander" && Arg("--action") == "commander-search") checksPassed = await Cli.CommanderSearchCheck.Run(this, output);
+                if (view == "commander" && Arg("--action") == "commander-clicks") checksPassed = await Cli.CommanderClickCheck.Run(this, output);
+                if (view == "commander" && Arg("--action") == "commander-copies") checksPassed = await Cli.CommanderCopies.Run(this, output);
+                if (view == "commander" && Arg("--action") == "compare-times") checksPassed = await CompareTimes(output);
                 if (Arg("--action") is "admin-notice" or "admin-notice-ticked" or "admin-notice-closing" or "scan-notice")
                 {
                     AdminNotice.Visibility = Visibility.Visible;
                     AdminNotice.Tag = Arg("--action") == "scan-notice" ? "Off" : Arg("--action") == "admin-notice-closing" ? "Closing" : null;
                     AdminNotice.DataContext = Arg("--action") == "admin-notice-ticked";
                 }
-                if (view == "clean" && Arg("--action") == "clean-check") await Cli.CleanupPageCheck.Run(this, output);
-                if (view == "apps" && Arg("--action") == "apps-check") await Cli.AppsPageCheck.Run(this, output);
-                if (Arg("--action") == "progress-layout") await CheckProgressLayout(output);
-                if (Arg("--action") == "explorer-menu-check") await CheckExplorerMenu(output);
+                if (view == "dupes" && Arg("--action") is string livecheck && livecheck.StartsWith("live-check")) checksPassed = await GetView<DuplicatesView>("dupes").CheckLive(output, int.TryParse(livecheck.Split(':').Last(), out int livesets) ? livesets : 11989);
+                if (view == "clean" && Arg("--action") == "clean-check") checksPassed = await Cli.CleanupPageCheck.Run(this, output);
+                if (view == "clean" && Arg("--action") == "clean-lists-check") checksPassed = await Cli.CleaningListsCheck.Run(this, output);
+                if (view == "apps" && Arg("--action") == "apps-check") checksPassed = await Cli.AppsPageCheck.Run(this, output);
+                if (Arg("--action") == "progress-layout") checksPassed = await CheckProgressLayout(output);
+                if (Arg("--action") == "explorer-menu-check") checksPassed = await CheckExplorerMenu(output);
                 if (sampleData && view == "search" && Arg("--action") == "rename-import-check") await CheckRenameImport(output);
                 if (Arg("--action") == "refresh-check") await CheckRefresh(output);
                 if (HomeView.FakeDrives != null && Arg("--action") == "overview-check") await CheckOverview(output);
@@ -3553,24 +3717,31 @@ namespace Spacetide.UI
                     EndToast(ToastSaid);
                     await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
                 }
-                if (Arg("--action") == "exclusions-check") await CheckExclusions(output);
+                if (Arg("--action") == "exclusions-check") checksPassed = await CheckExclusions(output);
                 if (HomeView.FakeDrives != null && Arg("--action") == "drive-name-check") await CheckDriveNames(output);
-                if (sampleData && view == "recover" && Arg("--action") == "filter-layout") await CheckFilterLayout(output);
-                if (Arg("--action") == "menu-gaps") await CheckMenuGaps(output);
-                if (Arg("--action") == "outline-check") await CheckOutlines(output);
-                if (Arg("--action") == "buttons-check") await CheckButtons(output);
-                if (Arg("--action") == "steady-check") await CheckSteady(output);
-                if (Arg("--action") is string readable && readable.StartsWith("readable-check")) await CheckReadable(output, readable.Split('|').Skip(1).ToArray());
-                if (Arg("--action") is string hover && hover.StartsWith("hover-check")) await CheckHover(output, hover.Split('|').Skip(1).ToArray());
-                if (Arg("--action") == "close-check") await CheckClosing(output);
-                if (Arg("--action") == "loading-check") await CheckLoading(output);
-                if (Arg("--action") == "move-check") await CheckMoving(output);
-                if (Arg("--action") == "pages-check") await CheckPages(output);
+                if (sampleData && view == "recover" && Arg("--action") == "filter-layout") checksPassed = await CheckFilterLayout(output);
+                if (Arg("--action") == "menu-gaps") checksPassed = await CheckMenuGaps(output);
+                if (Arg("--action") == "outline-check") checksPassed = await CheckOutlines(output);
+                if (Arg("--action") == "buttons-check") checksPassed = await CheckButtons(output);
+                if (Arg("--action") == "colors-check") checksPassed = await CheckColors(output);
+                if (Arg("--action") == "steady-check") checksPassed = await CheckSteady(output);
+                if (Arg("--action") is string readable && readable.StartsWith("readable-check")) checksPassed = await CheckReadable(output, readable.Split('|').Skip(1).ToArray());
+                if (Arg("--action") is string hover && hover.StartsWith("hover-check")) checksPassed = await CheckHover(output, hover.Split('|').Skip(1).ToArray());
+                if (Arg("--action") == "close-check") checksPassed = await CheckClosing(output);
+                if (Arg("--action") == "scan-offer-check") checksPassed = await CheckScanOffer(output);
+                if (Arg("--action") == "space-alert-check") checksPassed = await CheckSpaceAlerts(output);
+                if (Arg("--action") == "scan-once-check") checksPassed = await CheckScannedOnce(output);
+                if (Arg("--action") == "drive-lists-check") checksPassed = await CheckDriveLists(output);
+                if (Arg("--action") == "search-start-check") checksPassed = await CheckSearchStart(output);
+                if (Arg("--action") == "loading-check") checksPassed = await CheckLoading(output);
+                if (Arg("--action") == "move-check") checksPassed = await CheckMoving(output);
+                if (Arg("--action") == "pages-check") checksPassed = await CheckPages(output);
                 if (view == "settings" && Arg("--action") == "region-check") await CheckRegion(output);
-                if (Arg("--action") == "units-check") await CheckUnits(output);
+                if (Arg("--action") == "units-check") checksPassed = await CheckUnits(output);
+                if (Arg("--action") == "figures-check") checksPassed = await CheckFigures(output);
                 if (Arg("--action") == "storage-check") await CompressionDialog.Check(this, output);
                 if (Arg("--action") == "memory-card") await CheckMemoryCard(Path.GetDirectoryName(Path.GetFullPath(output)));
-                if (Arg("--action") == "update-check") await CheckUpdateNotice(output);
+                if (Arg("--action") == "update-check") checksPassed = await CheckUpdateNotice(output);
                 int delay = int.TryParse(Arg("--delay"), out int d) ? d : 1500;
                 await Task.Delay(delay);
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
@@ -3597,16 +3768,33 @@ namespace Spacetide.UI
                     await Task.Delay(delay);
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 }
-                // --section appearance: the section of Settings on show
+                // --section appearance: the section of Settings on show; charts:Bars, charts:-5: with that chart to customize
                 if (Arg("--section") is string section && GetView(view) is SettingsView sections)
                 {
-                    sections.ShowCategory(section);
+                    bool panelPreview = sampleData && section == "commander" && Arg("--action") == "panel-preview";
+                    if (panelPreview)
+                    {
+                        Settings.Current.CommanderPlaces = Controls.PanelView.Photos;
+                        Settings.Current.CommanderFolderView = Controls.PanelView.Details;
+                        Settings.Current.CommanderCounts = true;
+                        Settings.Current.ColumnWidths["commander"] = "name:404";
+                        Settings.Current.ColumnWidths["commander.columns"] = "name:100,size:101,changed:102,type:103";
+                    }
+                    if (section.StartsWith("charts:")) sections.EditChart(Enum.TryParse(section.Substring(7), out ChartKind edited) ? edited : PageCharts.On(section.Substring(7))[0]);
+                    else sections.ShowCategory(section);
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                    if (panelPreview)
+                    {
+                        var table = Descendants<Grid>(sections).FirstOrDefault(g => g.IsVisible && g.ColumnDefinitions.Count == 4 &&
+                            g.RowDefinitions.Count >= 4 && g.Children.OfType<TextBlock>().Any(t => t.Text.Contains(Words.Get("Last change"))));
+                        checksPassed &= table != null && table.RowDefinitions.All(r => r.ActualHeight > 0 && r.ActualHeight < 40) &&
+                            table.ColumnDefinitions.All(c => c.ActualWidth >= 60);
+                    }
                 }
-                if (sampleData && view == "settings" && Arg("--action") == "icon-check") await CheckIconThemes(output);
+                if (sampleData && view == "settings" && Arg("--action") == "icon-check") checksPassed &= await CheckIconThemes(output);
                 if (sampleData && Arg("--action") == "options-check") await CheckExploreOptions(Path.GetDirectoryName(Path.GetFullPath(output)));
                 if (sampleData && Arg("--action") == "settings-check") await CheckSettings(Path.GetDirectoryName(Path.GetFullPath(output)));
-                // --type "words": typed into the page's search box (Settings, Apps & games, Largest files, Changes)
+                // --type "words": typed into the page's search box (Settings, Apps & games, Largest files, Disk changes)
                 if (Arg("--type") is string typed && (PageBox ?? Descendants<Controls.SearchBox>(GetView(view)).FirstOrDefault()) is Controls.SearchBox typeBox)
                 {
                     // --typing-times (Search, Largest files): a key at a time, timed - output.typing.txt
@@ -3616,6 +3804,7 @@ namespace Spacetide.UI
                     await Task.Delay(delay);   // (what is typed is answered off the window's thread)
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 }
+                else if (Arg("--typing-times") != null) throw new ArgumentException("--typing-times needs --type and a search box.");
                 // --choose "Audio|Older than 3 years": each picked from the picker of the page that has it, as a click on the picker
                 // and then on the choice does it - output.picker.txt says how each went and ends with PICKER PASSED
                 if (Arg("--choose") is string choose)
@@ -3632,6 +3821,7 @@ namespace Spacetide.UI
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                     }
                     went.Add(picked ? "PICKER PASSED" : "PICKER FAILED");
+                    checksPassed &= picked;
                     File.WriteAllLines(output + ".picker.txt", went);
                     await Task.Delay(delay);
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
@@ -3664,8 +3854,9 @@ namespace Spacetide.UI
                 }
                 if (Arg("--film") is string film) await Cli.Film.Run(this, film, output, Arg);
                 else SaveShown(output);
-                if (sampleData && Arg("--section-check") != null) await CheckSections(GetView(view), output);
-                if (Arg("--sidebar-test") != null) await CheckSidebar(output + ".sidebar");
+                checksPassed &= caretsPassed;
+                if (sampleData && Arg("--section-check") != null) checksPassed &= await CheckSections(GetView(view), output);
+                if (Arg("--sidebar-test") != null) checksPassed &= await CheckSidebar(output + ".sidebar");
                 if (RenameView.RenderReport.Count > 0) File.WriteAllLines(output + ".rename.txt", RenameView.RenderReport);
                 if (DrivesView.RenderReport.Count > 0) File.WriteAllLines(output + ".drives.txt", DrivesView.RenderReport);
                 // --cover-test: after the picture, the chart on the whole screen for real - output.cover.txt says
@@ -3685,7 +3876,7 @@ namespace Spacetide.UI
                 Application.Current.Shutdown(1);
                 return;
             }
-            Application.Current.Shutdown();
+            Application.Current.Shutdown(checksPassed ? 0 : 1);
         }
     }
 }

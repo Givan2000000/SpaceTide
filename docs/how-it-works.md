@@ -1,6 +1,6 @@
 # How SpaceTide works
 
-SpaceTide builds a searchable map of your files. Explore, Search, charts and file tools can
+SpaceTide builds a searchable map of your files. Disk usage, Search, charts and file tools can
 use the same scan. A saved scan shows what was on the drive when it was recorded. Before
 changing files, SpaceTide checks the items on disk.
 
@@ -30,21 +30,21 @@ installed apps can also share folders, so adding their separate estimates can co
 
 ## Browsing during a scan
 
-As folders become available, you can open them in Explore or search the names already
+As folders become available, you can open them in Disk usage or search the names already
 found. Totals, rankings and charts can change until the scan finishes. Search filters
 narrow the results by criteria such as file type, size and date. A missing result during
 a scan may simply mean SpaceTide has yet to reach the folder.
 
 If you open a freshly pasted file with **SpaceTide…** in File Explorer and the live
-scan has already passed its folder, Explore checks the file on disk and reads that
+scan has already passed its folder, Disk usage checks the file on disk and reads that
 folder again. The scan continues. Its final index can be older than the folder
-listing, so Explore checks the selected path again and uses the usual journal
+listing, so Disk usage checks the selected path again and uses the usual journal
 refresh or folder scan if needed. Stopping the scan or choosing another file
 cancels the pending selection.
 
 ### Memory while browsing a large scan
 
-Explore, its search and Largest files use the same saved scan. Creating a fresh scan can use
+Disk usage, its search and Largest files use the same saved scan. Creating a fresh scan can use
 more memory than browsing a saved one. [The benchmarks](benchmarks.md#browsing-a-saved-scan)
 gives the peak for a saved scan of three million entries as private working set, the
 memory resident for SpaceTide alone, and including shared and mapped pages.
@@ -52,9 +52,29 @@ memory resident for SpaceTide alone, and including shared and mapped pages.
 ## Finding duplicates
 
 SpaceTide groups files by size, checks samples and hashes the full contents of the
-remaining candidates. Where a reliable change history is available, it can reuse a
-previous result for the same file version. Before removing a duplicate or replacing it
+remaining candidates. Large files whose samples are the same are listed first and compared in
+full afterwards. A set that turns out to be different is taken off the list. On NTFS drives it can
+reuse a previous result for the same file version. Before removing a duplicate or replacing it
 with a hard link, SpaceTide compares the open files byte for byte, including named streams.
+With **Compare full contents** turned off the search ends with the samples. The comparison before
+removing stays.
+
+Google Drive for desktop shows files that may not be on the PC. It keeps a record of each one beside
+it, with the MD5 checksum Google has. SpaceTide compares those checksums, so nothing is downloaded and no
+sign-in is needed. A checksum counts only while the size and the date in the record are those of the file.
+After you change a file, its record keeps the old checksum until the change is uploaded, and says that the
+contents are waiting. SpaceTide leaves such a file out, even if a program gave it its old date back. Before
+removing a copy, SpaceTide reads the records of both files again.
+
+A file on another drive can have the same size as one in Google Drive. If that one is available offline, SpaceTide
+compares a few samples first, which it can read without downloading anything. Only where they are the same does it
+read the other file in full to work out its checksum. If the one in Google Drive is only in the cloud, the
+other file is always read in full, after everything else has been compared.
+
+OneDrive, Dropbox and Box mark each file that is only in the cloud, and reading such a file downloads it. A search
+leaves those files out. A file can also leave the PC after the scan. So SpaceTide opens a file first, looks at
+its mark, and only then reads it: a file that is open cannot leave. The same check comes before a copy is
+removed, so a file that is only in the cloud is neither read nor removed there.
 
 **Folders** works out which folders hold the same files from a finished search, without reading
 the files again. How alike two folders are is the size of what is the same, as a share of
@@ -306,9 +326,8 @@ finished copying. The paste chooser starts from **Auto verify**. A change there 
 that paste’s clipboard sequence and leaves the saved default alone. The pass reuses the worker buffers
 and the original plan, with a record of any names numbered at write time. It opens only
 successfully copied pairs for reading, checks source size and modification time, and
-compares lengths, data and supported named streams. A single buffer’s worth of data is
-compared directly. Larger files use the job’s selected block hash on both sides, including
-the short last block. This pass compares the files as they are then. It leaves both in place
+compares lengths, data and supported named streams. The data of both is compared directly,
+piece by piece, including the short last piece. This pass compares the files as they are then. It leaves both in place
 on failure and cannot restore an overwritten file. A read may come from the Windows cache.
 Checking contents and waiting for the drive to confirm a write are separate operations.
 
@@ -401,6 +420,13 @@ file without replacement before removing the moved copy. Completed entries are
 recorded for retries. The journal contains no file contents. It cannot recover
 overwritten data.
 
+The same files can be renamed or moved again later, each time with a record of its own.
+Undo of an earlier run follows them through the later ones. It lists the runs that have to
+go back first and undoes the newest first. Before anything moves, it checks each step
+against the drive and names what cannot go back, with the reason. An item that changed, that
+is missing or whose old name is taken stays where it is, and so does everything that depends
+on it. Nothing is overwritten or deleted to make room.
+
 ### Write caching
 
 Like File Explorer, SpaceTide can finish a new copy to an internal drive as soon as
@@ -409,17 +435,59 @@ can send those writes in batches, then has the drive confirm the files and
 names any file it refuses. On an NVMe SSD it can write directly to the drive
 and wait for confirmation in the background.
 
-Replacements, verified copies and copies to USB and network drives always wait until
-the drive has stored the data, and so do moves unless their write confirmation is
-skipped. A power loss right after a copy that finished early can damage it. To make every
-copy wait, turn on **Wait until each copy is on the drive** in **Settings → Copy / Move**.
-**Fast copy** can then still finish one copy early.
+A copy to a drive you can unplug never finishes early, whether it is a USB stick, a memory
+card or an external drive on USB, Thunderbolt, eSATA or FireWire. SpaceTide says it is done
+once the drive has stored every file, and names each one it could not store. Windows tells
+SpaceTide which drives can be unplugged. A Thunderbolt or eSATA drive set to **Better
+performance** in Windows counts as an internal one, so use **Safely Remove Hardware** before
+you unplug it.
+
+Moves wait as well, unless their write confirmation is skipped. A power loss right after a
+copy that finished early can damage it. To make every copy wait, turn on **Wait until each
+copy is on the drive** in **Settings → Copy / Move**. **Fast copy** can then still finish one
+copy early.
+
+### Files that need administrator rights
+
+Copies and moves run with the rights of your Windows account. When a folder or a file needs
+administrator rights, SpaceTide says which one and asks. After your OK, Windows asks for its
+permission, and SpaceTide does the transfer itself with those rights. They are for that one
+transfer only and end with it. This is the same when you paste in File Explorer, with or
+without **Ask each time**, when you paste or drop inside SpaceTide, and on **Copy / Move**. A
+new folder or file, a pasted picture and files taken out of an archive go into such a folder in
+the same way.
+
+If only some of the files need administrator rights, SpaceTide copies the others first and then
+asks for the rest. Programs with administrator rights do not see every connected network drive.
+For those, SpaceTide offers to let File Explorer do the paste.
 
 ### Verified transfers and network shares
 
 Network shares vary in their support for caching, named streams and write confirmation.
 A server controls how it stores acknowledged writes. Read-back checks the contents
 available at that time. It cannot guarantee recovery after a later hardware failure.
+
+## Cleaning lists
+
+Cleanup can use two lists of the [Winapp2 project](https://github.com/MoscaDotTo/Winapp2), `winapp2.ini` and
+`winapp3.ini`. Both are off at first, and neither comes with SpaceTide. Turning one on downloads it from the project's
+page on GitHub. While one is on, SpaceTide asks GitHub for a newer one once a week when you open Cleanup. **Update the lists
+every week** turns that off. The request contains nothing about you, your license or what was found.
+
+A list is only data to SpaceTide. It decides itself what a rule may do:
+
+- A rule counts only if the program it is for is found on the PC. A rule with a condition SpaceTide does not know is left
+  out as a whole.
+- Everything SpaceTide protects from deleting is protected from the lists too: Windows' own files, main folders such as
+  Documents, and your ignore list. Beyond that, it follows no rule for a whole drive or a folder that many programs share, and none for
+  passwords, keys, the settings of apps from the Microsoft Store, or text you have not saved yet, such as the open tabs of Notepad.
+- Links to other folders are not followed.
+- The files are listed before the question. Only those are deleted, and one that was changed or replaced since then stays.
+
+In the registry, SpaceTide removes only what programs remember below `Software`. What decides how Windows starts, which
+program opens a file, what is installed and who may do what is never touched. All entries of a cleanup are first saved to a
+file that Windows can read back, in `%LOCALAPPDATA%\SpaceTide\registry-backups`. If that file cannot be written and read
+again, nothing is removed.
 
 ## Moving items to the Recycle Bin
 
@@ -428,6 +496,30 @@ because the drive has no bin or the path is too long. SpaceTide has Windows say 
 item whether it goes to the bin. If it does not, SpaceTide stops before that item is
 touched. The item stays where it is, with the reason, and the others go to the bin.
 SpaceTide deletes it permanently only if you say so.
+
+## Emptying the Recycle Bin
+
+Both editions can empty your bin from Cleanup, and from Delete once you have moved something there. The
+full installer can also add **Empty with SpaceTide…** to the Recycle Bin's menu. It asks and shows
+its progress in a small window of its own, without opening SpaceTide. Installing the shortcut never deletes anything, and Windows keeps its own command.
+
+SpaceTide checks what is in the bin before asking for confirmation and checks the count and size again
+before it starts. If the bin has grown, you get another chance to review it. In a cleanup with other
+items, the bin goes last and stays untouched if it has grown.
+
+On local NTFS drives, SpaceTide can match each item in your bin to the record Windows uses to restore
+it. When the list accounts for the whole bin, SpaceTide reads each folder in batches and can empty
+separate folders in parallel. In a large folder on an SSD it can check the next files while removing
+the previous ones. Within that batch it handles hard links in order, counting the space freed only
+when a file loses its last name.
+
+SpaceTide checks each opened item before removing it and leaves later arrivals alone. It can remove
+a link without following it. If a link has replaced a folder you reviewed, that link stays in the bin.
+It removes a restore record only after removing its contents. If you stop halfway through a folder,
+what remains still has its record. Files already removed are gone permanently.
+
+If SpaceTide cannot match the whole list, it uses the Windows operation instead. Once SpaceTide has
+started removing items itself, it never asks Windows to empty what remains.
 
 ## Finding and restoring deleted files
 
@@ -445,8 +537,20 @@ SpaceTide displays the readings exposed by a drive and its controller. A USB enc
 can limit the information available. Temperature, background activity and write caches
 can all affect sustained transfer speeds.
 
+Windows gives the health of most built-in drives to every program. A SATA drive in a USB case or a multi-bay
+enclosure (DAS) is asked through the chip of the case, with the standard commands for that. Windows lets only an
+administrator send them. SpaceTide sends just the ones that read. They change nothing on the drive, and one that rests
+is not woken for it.
+
 Each drive is read on its own. One that takes long to answer does not keep the others from
 the list, and one that never does is listed as that.
+
+The speed test goes past Windows' own memory and measures the drive itself. It works in one file that it makes for this
+and removes afterwards, so none of your files are touched. The test across a whole hard disk only reads. If a program
+keeps part of a drive in memory, SpaceTide says that this is what was measured.
+
+SpaceTide does not check or repair a drive's file system. Windows does that (chkdsk) and leaves a report on the drive,
+and SpaceTide shows what it says.
 
 ## Checking for a newer version
 
@@ -456,8 +560,9 @@ failed. Checking asks www.spacetide.app for a small text file listing the latest
 no license key, installation number, version or setting. Automatic checks run after startup and once a day while
 the app stays minimized or in the system tray.
 
-A new version appears as an **Update** button in the title bar while the main window has focus and is idle.
-There is no separate pop-up, toast or sound. **Not now** puts it away until the next start. **Skip this version**
+A new version appears as an **Update** button in the title bar while the main window has focus and is idle. Its card
+opens below the button by itself, until you have closed it once. There is no toast, no sound, and nothing outside the
+window. **Not now** puts it away until the next start. **Skip this version**
 keeps it out of automatic offers until a later release. **Show again** in Settings clears the skip.
 **Don’t show again** turns off automatic checks. You can still check manually without changing those preferences.
 
@@ -472,6 +577,11 @@ works offline. The number contains no information about your hardware, files or 
 still valid. It counts installations and downloads separately, storing only a hash of the number. A portable
 copy or a full installation without a key offers the download page. SpaceTide Free uses its own download
 and needs no key.
+
+If the shop confirms during setup or a download that access has been revoked, SpaceTide pauses automatic
+checks for that key. It saves a local marker based on a hash of the key. **Check now** still works.
+Checking the version alone cannot tell whether access has changed. When setup confirms the key again or
+SpaceTide verifies a new download for it, automatic checks resume if you had them turned on.
 
 Before starting an installer, SpaceTide checks its publisher’s signature, edition and the exact version you chose.
 A full update must also match the version and SHA-256 supplied by the website. SpaceTide holds the checked file

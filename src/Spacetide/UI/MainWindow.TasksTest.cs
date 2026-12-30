@@ -308,7 +308,7 @@ namespace Spacetide.UI
         [System.Runtime.InteropServices.DllImport("kernel32.dll")]
         static extern int GetCurrentThreadId();
 
-        static void MakeTaskFiles(string source, string twice, string names)
+        static void MakeTaskFiles(string source, string twice, string names, bool copies = true)
         {
             var random = new Random(7);
             void Fill(string path, long bytes, int seed)
@@ -323,7 +323,7 @@ namespace Spacetide.UI
                     file.Write(block, 0, (int)Math.Min(block.Length, bytes - at));
                 }
             }
-            if (!Directory.Exists(source))
+            if (copies && !Directory.Exists(source))
             {
                 for (int i = 0; i < 3000; i++) Fill(Path.Combine(source, "folder " + i % 40, $"file {i}.dat"), random.Next(200, 60_000), i);
                 for (int i = 0; i < 6; i++) Fill(Path.Combine(source, "large", $"film {i}.bin"), 300L << 20, i);

@@ -18,11 +18,18 @@ namespace Spacetide.Cli
     /// </summary>
     static class SearchBench
     {
-        public static bool Run(StringBuilder sb, int names)
+        /// <param name="only">"sort": just the orders of a long list, more often; "long": just the expressions on long names.</param>
+        public static bool Run(StringBuilder sb, int names, string only = null)
         {
+            if (only == "long") return TimeLongNames(sb, names / 4);
             var clock = Stopwatch.StartNew();
             var t = Make(Math.Max(1000, names));
             sb.AppendLine($"Searching {t.Count - 1:N0} made-up names ({t.Dirs[t.Root]:N0} folders, {t.Files[t.Root]:N0} files; made in {clock.ElapsedMilliseconds:N0} ms). The best of 5 each time.");
+            if (only == "sort")
+            {
+                TimeOrders(t, sb, 25);
+                return TimeEveryFile(t, sb, 9);
+            }
             bool ok = true;
 
             sb.AppendLine();
@@ -35,16 +42,7 @@ namespace Spacetide.Cli
                 if (text == "*.mp4") mp4 = found;
                 sb.AppendLine($"  {text,-34}{ms,8:N1} ms   {found,10:N0} found");
             }
-            foreach (var (what, text, order) in new[] { ("e, the newest first", "e", NameSearch.Order.Changed), ("e, in the order of the names", "e", NameSearch.Order.Name),
-                                                        ("report, in the order of the names", "report", NameSearch.Order.Name),
-                                                        ("e, in the order of the folders", "e", NameSearch.Order.Folder),
-                                                        ("report, in the order of the folders", "report", NameSearch.Order.Folder) })
-            {
-                var q = new NameSearch.Query(text);
-                bool descending = order == NameSearch.Order.Changed;
-                double ms = Best(5, () => { NameSearch.Find(t, q, NameSearch.Kind.All, 1000, out int n, default(CancellationToken), order, descending); return n; }, out int found);
-                sb.AppendLine($"  {what,-34}{ms,8:N1} ms   {found,10:N0} found");
-            }
+            TimeOrders(t, sb, 5);
 
             // First query in a chosen folder, including the cost of gathering its scope.
             int small = t.Files.FindIndex(n => n >= 800 && n <= 1200);
@@ -93,6 +91,8 @@ namespace Spacetide.Cli
                 sb.AppendLine($"  {pattern,-34}{first,11:N1} ms{ms,11:N1} ms{shared,19:N1} ms   {found,10:N0} found" + (same ? "" : "   WRONG: not the same number found each way"));
             }
 
+            ok &= TimeLongNames(sb, names / 4);
+
             // the Largest files page goes through the same names at each change of the folder or a filter
             sb.AppendLine();
             sb.AppendLine($"The Largest files list (the {LargestFilesView.MaxRows:N0} largest that pass the filters):");
@@ -111,6 +111,10 @@ namespace Spacetide.Cli
                 ("the whole scan, /\\d{4}-\\d{2}/", t.Root, 0, anyDate, @"/\d{4}-\d{2}/"),
                 ("its largest folder", folder, 0, anyDate, ""),
                 ("recent videos and images", t.Root, video | images, (month, DateTime.UtcNow.ToFileTimeUtc()), ""),
+                ("the same as the page asks: videos", t.Root, 0, anyDate, "video:"),
+                ("  an old change", t.Root, 0, anyDate, "date:<30days"),
+                ("  recent videos and images", t.Root, 0, anyDate, "video:|pic: date:30days"),
+                ("  more than 1 GB", t.Root, 0, anyDate, "size:>1gb"),
             })
             {
                 var q = new NameSearch.Query(text);
@@ -124,7 +128,60 @@ namespace Spacetide.Cli
             return ok;
         }
 
-        static bool TimeEveryFile(FileTree tree, StringBuilder sb)
+        static void TimeOrders(FileTree t, StringBuilder sb, int rounds)
+        {
+            foreach (var (what, text, order) in new[] { ("e, the newest first", "e", NameSearch.Order.Changed), ("e, in the order of the names", "e", NameSearch.Order.Name),
+                                                        ("report, in the order of the names", "report", NameSearch.Order.Name),
+                                                        ("e, in the order of the folders", "e", NameSearch.Order.Folder),
+                                                        ("report, in the order of the folders", "report", NameSearch.Order.Folder) })
+            {
+                var q = new NameSearch.Query(text);
+                bool descending = order == NameSearch.Order.Changed;
+                double ms = Best(rounds, () => { NameSearch.Find(t, q, NameSearch.Kind.All, 1000, out int n, default(CancellationToken), order, descending); return n; }, out int found);
+                sb.AppendLine($"  {what,-34}{ms,8:N1} ms   {found,10:N0} found");
+            }
+        }
+
+        /// <summary>Names as long as those of Windows' own components, where a pattern has the most ways to match.</summary>
+        static bool TimeLongNames(StringBuilder sb, int files)
+        {
+            var b = new TreeBuilder(files + 1, files * 90, false);
+            int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
+            string[] parts = { "networking", "security", "shell-experience", "directx-graphics", "printing-foundation", "storage-management" };
+            for (int i = 0; i < files; i++)
+                b.AddNode(root, $"amd64_microsoft-windows-{parts[i % parts.Length]}-{parts[i / 7 % parts.Length]}_31bf3856ad364e35_10.0.{26100 + i % 900}.{i % 5000}_none_{i * 2654435761L & 0xFFFFFFFFFF:x10}", NodeFlags.None);
+            var t = FileTree.Build(b, root, @"X:\");
+            string all = NameSearch.TextOf(t).Text;
+            sb.AppendLine();
+            sb.AppendLine($"Regular expressions on {files:N0} long names ({all.Length / Math.Max(1, files)} characters each):");
+            bool ok = true;
+            var patterns = new[] { @"^amd64_.*security.*_none_", @".*shell.*graphics", @"^.+_10\.0\.\d+\.42\d*_", @"[a-z0-9_-]+printing\S+ff$", @"microsoft.+?storage", @"(\w+-)+foundation" };
+            var ms = new double[patterns.Length];
+            var found = new int[patterns.Length];
+            // The answers to the last expression are kept, so each round asks all of them in turn.
+            for (int round = 0; round < 3; round++)
+                for (int p = 0; p < patterns.Length; p++)
+                {
+                    var q = new NameSearch.Query(patterns[p], regex: true);
+                    try
+                    {
+                        double took = Best(1, () => { NameSearch.Find(t, q, NameSearch.Kind.All, 1000, out int n); return n; }, out found[p]);
+                        ms[p] = round == 0 ? took : Math.Min(ms[p], took);
+                    }
+                    catch (TimeoutException) { found[p] = -1; }
+                }
+            for (int p = 0; p < patterns.Length; p++)
+            {
+                if (found[p] < 0) { ok = false; sb.AppendLine($"  {patterns[p],-34}   WRONG: given up as too slow"); continue; }
+                var one = new Regex(patterns[p], RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+                bool same = Shared(t, all, one) == found[p];
+                ok &= same;
+                sb.AppendLine($"  {patterns[p],-34}{ms[p],11:N1} ms   {found[p],10:N0} found" + (same ? "" : "   WRONG: not the same number found each way"));
+            }
+            return ok;
+        }
+
+        static bool TimeEveryFile(FileTree tree, StringBuilder sb, int rounds = 3)
         {
             var query = new NameSearch.Query("");
             IList<int> files = null;
@@ -160,7 +217,7 @@ namespace Spacetide.Cli
             // the same files put in the order of another header
             foreach (string header in new[] { "name", "folder", "age", "kind", "type" })
             {
-                double ms = Best(3, () => LargestFilesView.Arrange(tree, files, header, descending: false, CancellationToken.None).Count, out int sorted);
+                double ms = Best(rounds, () => LargestFilesView.Arrange(tree, files, header, descending: false, CancellationToken.None).Count, out int sorted);
                 sb.AppendLine($"  {"  then sorted by " + header,-34}{ms,8:N1} ms   {sorted,10:N0} files" + (sorted == count ? "" : "   WRONG: not every file"));
                 if (sorted != count) return false;
             }

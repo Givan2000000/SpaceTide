@@ -9,31 +9,32 @@
             <Grid>
                 <c:OneLine x:Name="Before">
                     <StackPanel x:Name="How" Orientation="Horizontal" VerticalAlignment="Center">
-                        <c:Picker x:Name="MethodPicker" Caption="{ui:Tr 'Method'}" Explained="True">
-                            <RadioButton Content="{ui:Tr 'Recycle Bin'}" IsChecked="True" ToolTip="{ui:Tr 'Restore files from the Recycle Bin until you empty it to free the space.'}" />
-                            <RadioButton Content="{ui:Tr 'Delete permanently'}" ToolTip="{ui:Tr 'Skip the Recycle Bin. Recovery software may still find the file contents.'}" />
-                            <RadioButton Content="{ui:Tr 'Overwrite with zeros'}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="0,5,0,0" ToolTip="{ui:Tr 'Write zeros across each file before deleting it. One pass covers its current contents on a conventional hard disk.'}" />
-                            <RadioButton Content="{ui:Tr 'Overwrite with random data'}" ToolTip="{ui:Tr 'Write new random data on each pass, then delete the file.'}" />
-                            <RadioButton Content="{ui:Tr 'DoD-style (3 passes)'}" ToolTip="{ui:Tr 'The 1995 DoD 5220.22-M pattern writes zeros, then ones, then a repeated random byte. The final pass is read back before deletion.'}" />
-                            <RadioButton Content="{ui:Tr 'Alternating (7 passes)'}" ToolTip="{ui:Tr 'Alternate zeros and ones for six passes, then write random data on the seventh.'}" />
-                            <RadioButton Content="{ui:Tr 'Gutmann (35 passes)'}" ToolTip="{ui:Tr 'For older magnetic disks. Uses eight random passes and 27 shuffled recording patterns.'}" />
-                        </c:Picker>
-                        <StackPanel x:Name="OverwriteOptions" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
-                            <StackPanel x:Name="PassOptions" Orientation="Horizontal" Margin="0,0,12,0">
-                                <Label Content="{ui:Tr '_Passes'}" Target="{Binding ElementName=Passes}" Foreground="{DynamicResource Text}"
-                                       Padding="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBox x:Name="Passes" Text="1" Width="46" MaxLength="2" VerticalContentAlignment="Center"
-                                         AutomationProperties.Name="{ui:Tr 'Overwrite passes'}" ToolTip="{ui:Tr 'Write each file 1 to 35 times before deleting it.'}" />
+                        <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                            <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
+                                <RadioButton x:Name="ToBin" Content="{ui:Tr 'Recycle Bin'}" Style="{StaticResource Segment}" IsChecked="True"
+                                             ToolTip="{ui:Tr 'You can restore the files until you empty the Recycle Bin, which frees the space.'}" />
+                                <RadioButton x:Name="ForGood" Content="{ui:Tr 'Delete permanently'}" Style="{StaticResource Segment}"
+                                             ToolTip="{ui:Tr 'Skip the Recycle Bin. This cannot be undone.'}" />
                             </StackPanel>
-                            <CheckBox x:Name="Verify" Content="{ui:Tr 'Verify final write'}" VerticalAlignment="Center"
-                                      ToolTip="{ui:Tr 'Read the whole file back and compare its contents before deleting it.'}" />
-                            <TextBlock x:Name="RequiredVerify" Text="{ui:Tr 'The final write is verified'}" VerticalAlignment="Center" Foreground="{DynamicResource Text2}"
-                                      ToolTip="{ui:Tr 'The DoD-style preset always reads back and verifies the final write.'}" />
-                        </StackPanel>
+                        </Border>
+                        <c:Picker x:Name="MethodPicker" Caption="{ui:Tr 'Method'}" Explained="True" Margin="12,0,0,0" />
                     </StackPanel>
+                    <!-- where they have no room beside the button they are behind one menu -->
+                    <c:OverflowGroup x:Name="OverwriteOptions" Label="{ui:Tr 'Options'}" Margin="12,0,0,0">
+                        <StackPanel x:Name="PassOptions" Orientation="Horizontal" Margin="0,0,12,0">
+                            <Label Content="{ui:Tr '_Passes'}" Target="{Binding ElementName=Passes}" Foreground="{DynamicResource Text}"
+                                   Padding="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBox x:Name="Passes" Text="1" Width="46" MaxLength="2" VerticalContentAlignment="Center"
+                                     AutomationProperties.Name="{ui:Tr 'Overwrite passes'}" ToolTip="{ui:Tr 'Write each file 1 to 35 times before deleting it.'}" />
+                        </StackPanel>
+                        <CheckBox x:Name="Verify" Content="{ui:Tr 'Verify final write'}" VerticalAlignment="Center"
+                                  ToolTip="{ui:Tr 'Read the whole file back and compare its contents before deleting it.'}" />
+                        <TextBlock x:Name="RequiredVerify" Text="{ui:Tr 'The final write is verified'}" VerticalAlignment="Center" Foreground="{DynamicResource Text2}"
+                                   ToolTip="{ui:Tr 'The DoD-style preset always reads back and verifies the final write.'}" />
+                    </c:OverflowGroup>
                     <TextBlock x:Name="PassProblem" Foreground="{DynamicResource DangerText}" VerticalAlignment="Center" Margin="14,0,0,0"
                                Text="{ui:Tr 'Enter 1 to 35 passes.'}" Visibility="Collapsed" />
-                    <Button x:Name="Review" Style="{StaticResource Danger}" HorizontalAlignment="Right" MinWidth="230" VerticalAlignment="Center" Margin="14,0,0,0"
+                    <Button x:Name="Review" Style="{StaticResource Danger}" HorizontalAlignment="Right" MinWidth="130" VerticalAlignment="Center" Margin="14,0,0,0"
                             Click="Review_Click" ToolTip="{ui:Tr 'Review the paths before confirming (Enter).'}" />
                     <TextBlock x:Name="Freed" c:OneLine.Drop="1" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="{DynamicResource Text2}" />
                 </c:OneLine>
@@ -45,6 +46,8 @@
                     <Button x:Name="Retry" Style="{StaticResource Danger}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="Retry_Click" />
                     <Button x:Name="AsAdmin" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="AsAdmin_Click"
                             Content="{ui:Tr 'Restart as administrator'}" ToolTip="{ui:Tr 'Some of these files need administrator rights.'}" />
+                    <Button x:Name="EmptyBin" Style="{StaticResource Danger}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="EmptyBin_Click"
+                            Content="{ui:Tr 'Empty Recycle Bin…'}" />
                 </c:OneLine>
             </Grid>
         </Border>
@@ -71,7 +74,7 @@
                                 <c:EmptyState Margin="24,8">
                                     <ContentControl Style="{StaticResource EmptySign}" Tag="{StaticResource IcTreemap}" />
                                     <TextBlock Style="{StaticResource EmptyTitle}" Text="{ui:Tr 'The map needs a scan'}" />
-                                    <TextBlock Style="{StaticResource EmptyText}" Text="{ui:Tr 'With a scan open in Explore, you see here where the listed items are, and a click on a file adds it to the list.'}" />
+                                    <TextBlock Style="{StaticResource EmptyText}" Text="{ui:Tr 'With a scan open in Disk usage, you see here where the listed items are, and a click on a file adds it to the list.'}" />
                                 </c:EmptyState>
                             </DockPanel>
                         </Grid>

@@ -78,6 +78,37 @@ namespace Spacetide.Cli
             Verify(SizeMetric.Logical, i => (1L << 50) + (i % 4097), "one range with different low bits");
         }
 
+        /// <summary>The tests of the scan history and the Disk changes page alone.</summary>
+        internal static bool Changes(StringBuilder sb, string root, int times)
+        {
+            _fail = 0;
+            ChangeFixtures(sb, Path.GetFullPath(root), times);
+            return _fail == 0;
+        }
+
+        /// <summary>The tests of the search, the Largest files list, dates and the languages alone.</summary>
+        internal static bool Search(StringBuilder sb, string root)
+        {
+            _fail = 0;
+            root = Path.GetFullPath(root);
+            SearchFixture(sb);
+            SearchFilterFixtures.Run(sb, Path.Combine(root, "find"), (ok, what) => Check(sb, ok, what));
+            LargestListFixture(sb);
+            LargestFixture(sb, Path.Combine(root, "largest"));
+            RegionFixtures.Run(Path.Combine(root, "region"), (ok, what) => Check(sb, ok, what));
+            LanguageFixture(sb, Path.Combine(root, "language"));
+            return _fail == 0;
+        }
+
+        static void ChangeFixtures(StringBuilder sb, string root, int times = 4)
+        {
+            SnapshotFixture(sb, Path.Combine(root, "snap"));
+            ChangeHistoryFixtures.Run(Path.Combine(root, "change-history"), (ok, what) => Check(sb, ok, what), times);
+            UI.Views.GrowthView.CheckList((ok, what) => Check(sb, ok, what));
+            UI.Views.GrowthView.CheckRecent((ok, what) => Check(sb, ok, what));
+            UI.Views.GrowthView.CheckEndpoints((ok, what) => Check(sb, ok, what));
+        }
+
         public static bool Run(StringBuilder sb, string root, bool keep)
         {
             _fail = 0;
@@ -113,16 +144,22 @@ namespace Spacetide.Cli
             StoppedSetFixtures.Run(Path.Combine(root, "stopped-sets"), (ok, what) => Check(sb, ok, what));
             FolderEditFixtures.Run(Path.Combine(root, "folder-edits"), (ok, what) => Check(sb, ok, what));
             CleanupFixture(sb, Path.Combine(root, "cleanup"));
+            BinFixture(sb, Path.Combine(root, "bin-contents"));
             IgnoreFixture(sb, Path.Combine(root, "ignore"));
             DuplicateFixture(sb, Path.Combine(root, "dupes"));
             DuplicateProgressFixture(sb, Path.Combine(root, "dupe-progress"));
             DuplicateLiveFixtures.Run(Path.Combine(root, "dupe-live"), (pass, message) => Check(sb, pass, message));
+            DuplicateSamplesFixtures.Run(Path.Combine(root, "dupe-samples"), (pass, message) => Check(sb, pass, message));
+            WinappFixtures.Run(Path.Combine(root, "cleaning-lists"), (pass, message) => Check(sb, pass, message));
+            CloudFixtures.Run(Path.Combine(root, "cloud-files"), (pass, message) => Check(sb, pass, message));
             CopyMarkFixtures.Run((pass, message) => Check(sb, pass, message));
             SimilarFolderFixtures.Run(Path.Combine(root, "similar-folders"), (pass, message) => Check(sb, pass, message));
+            FarFolderFixtures.Run(Path.Combine(root, "far-folders"), (ok, message) => Check(sb, ok, message));
             FileHistoryFixtures.Run(Path.Combine(root, "file-actions"), (ok, message) => Check(sb, ok, message));
             WorkPlacesFixtures.Run(Path.Combine(root, "work-places"), (ok, message) => Check(sb, ok, message));
             DriveReadFixtures.Run(sb, Path.Combine(root, "drive-reads"), (ok, what) => Check(sb, ok, what));
             OrganizeFixtures.Run(sb, Path.Combine(root, "organize"), (ok, what) => Check(sb, ok, what));
+            UndoFixtures.Run(Path.Combine(root, "undo"), null, 60, (ok, what) => Check(sb, ok, what));
             RenameFixtures.Run(sb, Path.Combine(root, "rename"), (ok, what) => Check(sb, ok, what));
             RenameScanFixtures.Run(Path.Combine(root, "rename from a scan"), (ok, what) => Check(sb, ok, what));
             DriveLabelFixtures.Run((ok, what) => Check(sb, ok, what));
@@ -134,17 +171,18 @@ namespace Spacetide.Cli
             OddPathFixtures.Run(Path.Combine(root, "odd paths"), (ok, what) => Check(sb, ok, what));
             DeleteFixture(sb, Path.Combine(root, "delete"));
             TreeFixture(sb, Path.Combine(root, "tree"));
-            SnapshotFixture(sb, Path.Combine(root, "snap"));
-            UI.Views.GrowthView.CheckList((ok, what) => Check(sb, ok, what));
-            UI.Views.GrowthView.CheckEndpoints((ok, what) => Check(sb, ok, what));
+            ChangeFixtures(sb, root);
             DevFolderFixture(sb, Path.Combine(root, "dev"));
             CsvFixture(sb, Path.Combine(root, "csv"));
             LinkGroupingFixture(sb, Path.Combine(root, "link-groups"));
             OpenHistoryFixture(sb, Path.Combine(root, "open-history"));
+            HistoryDates((ok, what) => Check(sb, ok, what));
             RefreshFixture(sb, Path.Combine(root, "refresh"));
+            RescanFixture(sb, Path.Combine(root, "rescan"));
             ColumnFixture(sb);
             ColumnDragFixtures.Run((ok, what) => Check(sb, ok, what));
             BackgroundChecks.Rules(sb, (ok, what) => Check(sb, ok, what));
+            ScheduleRecordFixtures.Run(Path.Combine(root, "schedule record"), (ok, what) => Check(sb, ok, what));
             AppFolderFixture(sb);
             DataFolderFixtures.Run(sb, Path.Combine(root, "data-folder"), (ok, what) => Check(sb, ok, what));
             DamagedRecordFixtures.Run(Path.Combine(root, "damaged"), (ok, what) => Check(sb, ok, what));
@@ -179,8 +217,11 @@ namespace Spacetide.Cli
             RegionFixtures.Run(Path.Combine(root, "region"), (ok, what) => Check(sb, ok, what));
             LanguageFixture(sb, Path.Combine(root, "language"));
             ReadingFixtures.Run((ok, what) => Check(sb, ok, what));
+            TranslationFixtures.Run((ok, what) => Check(sb, ok, what), Path.Combine(root, "translation"));
             ThemeFixtures.Run(sb, Path.Combine(root, "looks"), (ok, what) => Check(sb, ok, what));
             ChartFixtures.Run(sb, Path.Combine(root, "charts"), (ok, what) => Check(sb, ok, what));
+            PageChartFixtures.Run(Path.Combine(root, "page-charts"), (ok, what) => Check(sb, ok, what));
+            SentenceFixtures.Run((ok, what) => Check(sb, ok, what));
             ExploreOptionFixtures.Run(sb, Path.Combine(root, "explore-options"), (ok, what) => Check(sb, ok, what));
             UpdateFixtures.Run(sb, Path.Combine(root, "updates"), (ok, what) => Check(sb, ok, what));
             UpdateDownloadFixtures.Run(sb, Path.Combine(root, "update-download"), (ok, what) => Check(sb, ok, what));
@@ -323,6 +364,11 @@ namespace Spacetide.Cli
             }
             Check(sb, Words("  Colour  GREY colour ").SequenceEqual(new[] { "color", "gray" }) && Words(" ").Length == 0 && Words("Café").SequenceEqual(new[] { "cafe" }),
                   "the words of a settings search are folded, spelt as the app spells them, and each kept once");
+            var names = new[] { "Disk usage", "Folder map", "Files", "3D pie", "Colour wheel" };
+            Check(sb, UI.SettingsSearch.Words(" levels  Folder MAP levels", names).SequenceEqual(new[] { "folder map", "levels" }) &&
+                      UI.SettingsSearch.Words("folder maps", names).SequenceEqual(new[] { "folder", "maps" }) && UI.SettingsSearch.Words("map folder", names).SequenceEqual(new[] { "map", "folder" }) &&
+                      UI.SettingsSearch.Words("color wheel disk usage", names).SequenceEqual(new[] { "color wheel", "disk usage" }) && UI.SettingsSearch.Words(" ", names).Length == 0,
+                  "the name of a chart or a section counts as one word of a settings search, whole and in its order only");
             const string rocket = "\U0001F680";
             Check(sb, Words(rocket + " CAFÉ").SequenceEqual(new[] { rocket, "cafe" }) &&
                       UI.SettingsSearch.Marks(rocket + " Café", Words(rocket + " cafe"), false).SequenceEqual(new[] { (0, 2), (3, 4) }) &&
@@ -390,11 +436,21 @@ namespace Spacetide.Cli
             var prefs = UI.Settings.Read(file);
             Check(sb, prefs.ReopenLastScan && prefs.UpdateAtStart == UI.StartUpdate.Off, "a new profile reopens saved results with manual refresh");
             Check(sb, !prefs.AlwaysAdmin && !prefs.HideAdminNotice, "a new profile starts without asking for administrator rights, with the Fast scan reminder on");
+            Check(sb, prefs.AskToScan, "a new profile suggests a scan for a drive that has none");
             File.WriteAllText(file, "AlwaysAdmin=True");
             Check(sb, !UI.Settings.Read(file).AlwaysAdmin, "AlwaysAdmin=True, the default earlier files were written with, no longer asks at every start");
-            File.WriteAllText(file, "StartAsAdmin=True\r\nHideAdminNotice=True");
+            File.WriteAllText(file, "StartAsAdmin=True\r\nHideAdminNotice=True\r\nAskToScan=False");
             var chosen = UI.Settings.Read(file);
-            Check(sb, chosen.AlwaysAdmin && chosen.HideAdminNotice, "The choice to start as administrator and hide the startup reminder is kept");
+            Check(sb, chosen.AlwaysAdmin && chosen.HideAdminNotice && !chosen.AskToScan, "The choice to start as administrator, hide the startup reminder and have no scans suggested is kept");
+            Check(sb, prefs.SearchSuggestions && !prefs.SearchSuggestionsAsked, "a new profile shows suggestions under an empty search box");
+            chosen.SearchSuggestions = false;
+            chosen.SearchSuggestionsAsked = true;
+            string exported = Path.Combine(dir, "suggestions.ini");
+            chosen.ExportPreferences(exported);
+            Check(sb, UI.Settings.OnDisk(exported).TryGetValue("SearchSuggestions", out string shown) && shown == "False", "the choice to hide them goes along with exported settings");
+            File.WriteAllText(file, "SearchSuggestions=False\r\nSearchSuggestionsAsked=True");
+            chosen = UI.Settings.Read(file);
+            Check(sb, !chosen.SearchSuggestions && chosen.SearchSuggestionsAsked, "and is kept");
             foreach (string legacy in new[] { "RefreshOnStart=True", "UpdateAtStart=Background\r\nRefreshOnStart=True", "AlwaysAdmin=False", "UpdateAtStart=999" })
             {
                 File.WriteAllText(file, legacy);
@@ -417,21 +473,40 @@ namespace Spacetide.Cli
             finally { Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData); }
         }
 
+        static void AlertSettings(StringBuilder sb, string file)
+        {
+            const string volume = @"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}", stick = @"\\?\Volume{11111111-89ab-cdef-0123-456789abcdef}";
+            bool Defaults(UI.Settings s) => s.ShowTrayIcon && s.SpaceAlerts && s.LowSpaceGB == 0 && s.AlertGB == 5 && s.AlertDrives.Count == 0 && s.AlertsTold.Count == 0 && !s.AlertsBegan;
+            bool known = Defaults(new UI.Settings()) && !new UI.Settings().Entries().Any(entry => entry.Key.StartsWith("Alert") && entry.Key != "AlertGB" || entry.Key is "ShowTrayIcon" or "SpaceAlerts" or "LowSpaceGB");
+            File.WriteAllText(file, "ShowTrayIcon=maybe\nSpaceAlerts=\nLowSpaceGB=33\nAlertDrive.0=>\nAlertDrive.1=x" + volume + ">C\nAlertDrive.2=+\nAlertTold.0=\nAlertTold.1=7" + volume + "\nAlertTold.2=1");
+            Check(sb, known && Defaults(UI.Settings.Read(file)), "a new profile has the icon and disk space alerts on, and so has one with damaged lines");
+            var chosen = new UI.Settings { ShowTrayIcon = false, SpaceAlerts = false, LowSpaceGB = 50, AlertGB = 100, AlertsBegan = true };
+            chosen.WatchSpaceOf(volume, disk: true, on: false, "Data > more (D:)");
+            chosen.WatchSpaceOf(stick, disk: false, on: true, "Stick (S:)");
+            (chosen.AlertsTold[volume], chosen.AlertsTold["Z:\\"]) = (2, 1);
+            File.WriteAllLines(file, chosen.Entries().Select(entry => entry.Key + "=" + entry.Value));
+            var back = UI.Settings.Read(file);
+            Check(sb, !back.ShowTrayIcon && !back.SpaceAlerts && back.LowSpaceGB == 50 && back.AlertGB == 100 && back.AlertsBegan && back.AlertDrives.Count == 2 &&
+                back.AlertDrives[volume.ToUpperInvariant()] == (false, "Data > more (D:)") && back.AlertDrives[stick] == (true, "Stick (S:)") &&
+                back.AlertsTold.Count == 2 && back.AlertsTold[volume] == 2 && back.AlertsTold["z:\\"] == 1, "the choices for disk space alerts, the drives picked for them and what was said of each are kept");
+        }
+
         static void DisplaySettingsFixture(StringBuilder sb, string dir)
         {
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, "settings.ini");
             bool Defaults(UI.Settings s) => s.CompareBars == new UI.Settings().CompareBars && s.CompareBars == UI.BarComparison.Location && s.BoldFolderPercent == 0 &&
-                s.FileDates == UI.FileDateStyle.Relative && s.LowSpacePercent == 10;
+                s.FileDates == UI.FileDateStyle.Relative && s.PathsOnHover == UI.PathsOnHover.Full && s.LowSpacePercent == 10;
             Check(sb, Defaults(UI.Settings.Read(file)), "new profiles compare with the location, ordinary names, relative dates and a 10% free space warning");
-            File.WriteAllText(file, "BarComparison=no\nBoldFolderPercent=77\nFileDates=-1\nLowSpacePercent=99");
+            File.WriteAllText(file, "BarComparison=no\nBoldFolderPercent=77\nFileDates=-1\nPathsOnHover=7\nLowSpacePercent=99");
             Check(sb, Defaults(UI.Settings.Read(file)), "invalid display preferences use the original defaults");
             var prefs = new UI.Settings { CompareBars = UI.BarComparison.Parent, BoldFolderPercent = 25,
-                FileDates = UI.FileDateStyle.Seconds, LowSpacePercent = 15 };
+                FileDates = UI.FileDateStyle.Seconds, PathsOnHover = UI.PathsOnHover.FromFolder, LowSpacePercent = 15 };
             File.WriteAllLines(file, prefs.Entries().Select(kv => kv.Key + "=" + kv.Value));
             var back = UI.Settings.Read(file);
             Check(sb, back.CompareBars == prefs.CompareBars && back.BoldFolderPercent == 25 &&
-                back.FileDates == prefs.FileDates && back.LowSpacePercent == 15, "folder display, file dates and low space settings round trip");
+                back.FileDates == prefs.FileDates && back.PathsOnHover == prefs.PathsOnHover && back.LowSpacePercent == 15, "folder display, file dates, hover paths and low space settings round trip");
+            AlertSettings(sb, file);
             Check(sb, back.FolderWeight(0.25) == System.Windows.FontWeights.Bold && back.FolderWeight(0.2499) == System.Windows.FontWeights.Normal,
                 "bold folders include the exact threshold");
             var date = new DateTime(2025, 4, 8, 14, 30, 12, DateTimeKind.Local);
@@ -448,7 +523,7 @@ namespace Spacetide.Cli
             back.FileDates = UI.FileDateStyle.Date;
             dates &= Shown("en-US") == "4/8/2025" && Shown("de-DE") == "08.04.2025";
             back.FileDates = UI.FileDateStyle.Relative;
-            Check(sb, dates && back.LastChange(ft) == Format.Age(ft), "Last change uses local dates in the region's form, optional seconds, or age and leaves missing timestamps blank");
+            Check(sb, dates && back.LastChange(ft) == Format.Age(ft) && back.LastChange(DateTime.UtcNow.ToFileTimeUtc()) == "Just now", "Last change uses local dates in the region's form, optional seconds, or age and leaves missing timestamps blank");
 
             // a date in the future has no age, and is not when a folder last changed
             DateTime now = DateTime.UtcNow, ahead = now.AddYears(3), before = now.AddDays(-9);
@@ -677,7 +752,7 @@ namespace Spacetide.Cli
             apps.Attach(scan);
             var rows = UI.Views.AppRow.Measure(apps, scan, out long total);
             Check(sb, rows[0].Bytes == scan.Alloc[scan.FindByPath(classic)] && rows[2].Bytes == scan.Alloc[scan.FindByPath(retail)] &&
-                      rows[0].SizeNote == "edition only" && total == scan.Alloc[scan.Root] && total > rows[0].Bytes + rows[2].Bytes,
+                      rows[0].SizeNote == "Edition only" && total == scan.Alloc[scan.Root] && total > rows[0].Bytes + rows[2].Bytes,
                 "edition rows measure their own files; the installation total includes the shared archive exactly once");
             Check(sb, apps.IsInstallFolder(scan.Root) && apps.Containing(scan.FindByPath(Path.Combine(wow, "Data"))) == null &&
                       apps.Containing(scan.FindByPath(classic)) == registered,
@@ -782,6 +857,10 @@ namespace Spacetide.Cli
                 "Windows' own programs are started by their full path, and anything else as it was given");
             Check(sb, InstalledApps.InQuotes("Tom Clancy\u2019s \"Siege\" 'x'") == "Tom Clancy\u2019\u2019s Siege ''x''",
                 "an app's name with a curly apostrophe cannot end the quoted text of the Store uninstall command");
+            Check(sb, FileTypes.OfPath(@"Q:\data.jpg\.pdf") == FileCategory.Other && FileTypes.OfPath(@"Q:\data.jpg\file") == FileCategory.Other &&
+                      FileTypes.OfPath(@"Q:\日本語\資料.XLSM") == FileCategory.Documents && FileTypes.OfPath(@"Q:\pagefile.sys") == FileCategory.System &&
+                      FileTypes.OfPath(@"Q:\files\model.safetensors") == FileCategory.Data && FileTypes.OfPath(@"Q:\") == FileCategory.Other,
+                "a path takes its category from the file name, including dotfiles, long extensions and Windows memory files");
             Check(sb, FileTypes.OfName("model.safetensors") == FileCategory.Data && FileTypes.OfName("Setup.MSIXBUNDLE") == FileCategory.Archives &&
                       FileTypes.OfName("x.TMContainer00000000000000000001.regtrans-ms") == FileCategory.System && FileTypes.OfName(".safetensors") == FileCategory.Other &&
                       FileTypes.OfName("a-long-name-without-any-extension") == FileCategory.Other && FileTypes.OfName("film.mp4") == FileCategory.Video,
@@ -885,7 +964,12 @@ namespace Spacetide.Cli
                 (any, anyDate, ""), (new[] { FileCategory.Images }, anyDate, ""), (any, (0L, month), ""),
                 (any, anyDate, "e"), (any, anyDate, @"/\d{4}/"),
                 (new[] { FileCategory.Video, FileCategory.Images }, (month, now.ToFileTimeUtc()), ""),
-                (new[] { FileCategory.Other, FileCategory.Documents }, (1L, month), "e")
+                (new[] { FileCategory.Other, FileCategory.Documents }, (1L, month), "e"),
+                // the same written as words, alone and beside others
+                (any, anyDate, "video:"), (any, anyDate, "date:<30days"), (any, anyDate, "video:|pic: date:30days"), (any, anyDate, "e other:|doc: date:<30days"),
+                (any, anyDate, "!video:"), (any, anyDate, "!date:30days"), (any, anyDate, "video:|e"), (any, anyDate, "video:e"), (any, anyDate, "date:today|date:<1year"),
+                (any, anyDate, "video:|pic: video:|doc:"), (any, anyDate, "date:1year date:<30days"), (any, anyDate, @"pic: date:<30days /\d{4}/"), (any, anyDate, "video: size:>1mb"),
+                (new[] { FileCategory.Video }, (0L, month), "pic:|video: date:1year")
             };
             var wrong = new List<string>();
             int cases = 0;
@@ -1069,6 +1153,18 @@ namespace Spacetide.Cli
                       (Elevation.IsAdministrator ? plain == null : plain != null && plain.Contains("administrator")),
                 "a drive says beforehand how it will be scanned: Fast scan for NTFS, exFAT and FAT as administrator; else the standard scan, with the reason (" +
                 refs + " / " + off + " / " + (plain ?? "Fast scan, as these tests run as administrator") + ")");
+            Check(sb, ScanEngine.WhyFull(DirectoryScanner.SpaceDriftMessage(0, 8L << 30, 1L << 30)) == ScanEngine.FullForSpace &&
+                      ScanEngine.WhyFull("most folders changed") == ScanEngine.FullForMuch && ScanEngine.WhyFull("a full scan is due") == ScanEngine.FullWhenDue &&
+                      ScanEngine.WhyFull("the change journal was recreated since the last scan") == ScanEngine.FullForRecord &&
+                      ScanEngine.WhyFull("the background record of changes has a gap (1)") == ScanEngine.FullForRecord &&
+                      ScanEngine.WhyFull("the earlier scan did not record a change-journal position") == ScanEngine.FullForRecord &&
+                      ScanEngine.WhyFull("a changed folder could not be listed") == ScanEngine.FullForOther && ScanEngine.WhyFull(null) == ScanEngine.FullForOther,
+                "a refresh that turns into a full scan says why in a whole sentence, without technical words");
+            var cloud = Drive("FAT32");
+            cloud.FromProgram = true;
+            Check(sb, ScanEngine.CanFastScanIfElevated(Drive("FAT32")) && !ScanEngine.CanFastScanIfElevated(cloud) && Why(cloud) == ScanEngine.ProgramReason &&
+                      Why(cloud, admin: false) == ScanEngine.ProgramReason && Why(cloud, ScanMethod.Enumerate) == ScanEngine.SwitchedOff,
+                "a drive that a program such as Google Drive shows is no FAT disk: a standard scan, and nothing an administrator could change");
             Check(sb, Drive("FAT", clusters: 2880).FileSystemName == "FAT12" && Drive("FAT", clusters: 60000).FileSystemName == "FAT16" &&
                       Drive("FAT32").FileSystemName == "FAT32" && Drive("NTFS").FileSystemName == "NTFS" && new VolumeInfo { FileSystem = "FAT" }.FileSystemName == "FAT",
                 "a drive Windows calls FAT is shown as FAT12 or FAT16, by how many clusters it has");
@@ -1223,6 +1319,10 @@ namespace Spacetide.Cli
             var workEntry = preview.Children(preview.Root).Single(e => e.Path == work);
             var buildEntry = preview.Children(workEntry).Single(e => e.Path == output);
             var exportEntry = preview.Children(workEntry).Single(e => e.Path == export);
+            var obj = preview.Children(exportEntry).Single(e => e.IsFolder);
+            Check(sb, new[] { preview.Root, workEntry, buildEntry, exportEntry, obj }.All(e => preview.Find(e.Path).Equals(e)) &&
+                preview.Find(dir) == null && preview.Find(work + "-old") == null && preview.Find(export + "-") == null &&
+                preview.Find(Path.Combine(export, "photo.jpg")) == null, "cleanup finds exactly each folder's files, without neighbouring paths, files or ancestors");
             pick.SetSiblings(workEntry, new[] { (buildEntry, true) });
             Check(sb, pick.ChildStates(preview.Root, out _)[work] == null && !pick.ChildStates(workEntry, out _).ContainsKey(export) && pick.Bytes == 100,
                 "picking a build folder leaves a similarly named export unchecked");
@@ -1432,9 +1532,13 @@ namespace Spacetide.Cli
             Write(Path.Combine(chosen, "added.txt"), 7, 0);
             stamp = ScannedDelete.Review(scanned, selectedDir, chosen);
             var partial = ScannedDelete.Remove(scanned, selectedDir, chosen, stamp, checkedProgress, default, 4);
+            Check(sb, partial.Files > 0 && partial.Files == checkedProgress.Files && partial.Bytes == checkedProgress.Bytes && partial.Dirs == checkedProgress.Dirs,
+                $"a delete says how much it took away ({partial.Files} files, {partial.Bytes} bytes)");
             Check(sb, !partial.RootRemoved && partial.Errors > 0 && !Directory.Exists(Path.Combine(chosen, "nested")) &&
                 File.Exists(Path.Combine(chosen, "added.txt")) && File.Exists(stale + ".old") &&
                 (scanned.FileId == null || File.Exists(stale)), "deleting a scanned folder preserves new names and same-size NTFS replacements and removes verified read-only children");
+
+            ProjectBelowOneFolder(sb, Path.Combine(dir, "project-below"));
 
             // as on a FAT stick or a network drive, which know only the plain way to delete: read-only files and folders
             // (every object of a Git repository) go there too, and one that has to stay is read-only as before
@@ -1508,11 +1612,14 @@ namespace Spacetide.Cli
             Write(model, 20, 0);
             Write(second, 20, 0);
             Write(bare, 20, 0);
+            string odd = Path.Combine(kinds, "notes.neverheardof");
+            Write(odd, 20, 0);
             var kindScan = ScanDir(kinds);
             var modelKind = FileTypes.Of(kindScan, kindScan.FindByPath(model), out ulong modelKey);
             FileTypes.Of(kindScan, kindScan.FindByPath(second), out ulong secondKey);
             var bareKind = FileTypes.Of(kindScan, kindScan.FindByPath(bare), out ulong bareKey);
-            Check(sb, modelKind == FileCategory.Data && modelKey == secondKey && modelKey > 1 && bareKind == FileCategory.Other && bareKey == 1 &&
+            FileTypes.Of(kindScan, kindScan.FindByPath(odd), out ulong oddKey);
+            Check(sb, modelKind == FileCategory.Data && modelKey == secondKey && modelKey > 1 && bareKind == FileCategory.Other && bareKey == 1 && oddKey == 0 &&
                       kindScan.GetExtension(kindScan.FindByPath(model)) == "safetensors",
                 "a scanned file with an extension longer than nine characters has its kind and one row of its own in File types");
 
@@ -1694,6 +1801,59 @@ namespace Spacetide.Cli
             finally { Wsl.Pretend = null; }
         }
 
+        /// <summary>All of a project is below a single folder, so several threads share out what is further down: what goes
+        /// and what stays must be the same as with one.</summary>
+        static void ProjectBelowOneFolder(StringBuilder sb, string dir)
+        {
+            var left = new List<string>[2];
+            var results = new FastDelete.Result[2];
+            bool pinned = false, whole = true;
+            for (int k = 0; k < 2; k++)
+            {
+                int threads = k == 0 ? 1 : 4;
+                string top = Path.Combine(dir, "threads " + threads, "project"), repository = Path.Combine(top, @"one\repository");
+                void Fill()
+                {
+                    foreach (string part in new[] { "a", "b", "c", "d" })
+                        for (int i = 0; i < 90; i++) Write(Path.Combine(repository, part, i < 60 ? "" : "sub" + i % 3, "file " + i + ".txt"), i + 1, 0);
+                }
+                // nothing changed: all of it goes, and nothing above what is being deleted can be moved meanwhile
+                Fill();
+                Directory.CreateDirectory(Path.Combine(repository, "empty"));
+                var scan = ScanDir(dir);
+                int node = scan.FindByPath(top);
+                var progress = new FastDelete.Progress();
+                int moved = 0;
+                progress.Removed = (path, bytes) =>
+                {
+                    if (bytes < 0 || Interlocked.Exchange(ref moved, 1) != 0) return;
+                    try { Directory.Move(repository, repository + " moved"); }
+                    catch (IOException) { pinned = true; }
+                };
+                var all = ScannedDelete.Remove(scan, node, top, ScannedDelete.Review(scan, node, top), progress, default, threads);
+                whole &= pinned && all.RootRemoved && !Directory.Exists(top) && all.Errors == 0 && all.Files == 360 && all.Dirs == 20 &&
+                    all.Bytes == 4 * 90 * 91 / 2 && progress.Files == all.Files && progress.Dirs == all.Dirs && progress.Bytes == all.Bytes;
+                pinned = false;
+
+                // a file changed, one that arrived, one in use and a folder somebody replaced: they stay, with the folders they are in
+                Fill();
+                scan = ScanDir(dir);
+                node = scan.FindByPath(top);
+                var stamp = ScannedDelete.Review(scan, node, top);
+                File.AppendAllText(Path.Combine(repository, @"a\sub1\file 61.txt"), "more");
+                Write(Path.Combine(repository, @"b\arrived.txt"), 5, 0);
+                Directory.Delete(Path.Combine(repository, "d"), true);
+                Write(Path.Combine(repository, @"d\somebody else's.txt"), 5, 0);
+                using (File.Open(Path.Combine(repository, @"c\file 7.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    results[k] = ScannedDelete.Remove(scan, node, top, stamp, new FastDelete.Progress(), default, threads);
+                left[k] = Directory.EnumerateFileSystemEntries(top, "*", SearchOption.AllDirectories).Select(path => path.Substring(top.Length)).OrderBy(path => path, StringComparer.Ordinal).ToList();
+            }
+            Check(sb, whole, "a project below a single folder is deleted whole with exact counts by one thread and by several, and is held in place meanwhile");
+            Check(sb, left[1].SequenceEqual(left[0]) && left[1].Count(path => path.EndsWith(".txt")) == 4 && left[1].Count == 11 && results.All(r => !r.RootRemoved && r.Errors > 0) &&
+                results[0].Files == results[1].Files && results[0].Dirs == results[1].Dirs && results[0].Bytes == results[1].Bytes,
+                $"several threads leave the changed, new and used files of a project where they are, as one does ({string.Join(", ", left[1])})");
+        }
+
         /// <summary>--bench-delete: the previous single-threaded delete vs. the parallel engine on identical trees.</summary>
         public static void BenchDelete(StringBuilder sb, string root, int files)
         {
@@ -1733,6 +1893,26 @@ namespace Spacetide.Cli
                 new FastDelete.Progress(), CancellationToken.None, threads);
             sw.Stop();
             sb.AppendLine($"Reviewed folder ({threads} threads):              {sw.ElapsedMilliseconds,7:N0} ms = {files / sw.Elapsed.TotalSeconds,8:N0} files/s  (removed: {r.RootRemoved}, {r.Errors} errors)");
+
+            // Again as it is, and as a project or an unpacked archive: all of it below a single folder, so nothing to share out at the top.
+            foreach (bool below in new[] { false, true })
+            {
+                var took = new List<double>();
+                for (int round = 0; round < 5; round++)
+                {
+                    string c = Path.Combine(root, "again");
+                    MakeTree(below ? Path.Combine(c, "one", "two") : c, files);
+                    deleteTree = ScanDir(root);
+                    chosen = deleteTree.FindByPath(c);
+                    var stamp = ScannedDelete.Review(deleteTree, chosen, c);
+                    sw.Restart();
+                    r = ScannedDelete.Remove(deleteTree, chosen, c, stamp, new FastDelete.Progress(), CancellationToken.None, threads);
+                    if (r.RootRemoved && !Directory.Exists(c)) took.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                took.Sort();
+                sb.AppendLine((below ? "The same below a single folder" : "The same five times more") +
+                    (took.Count == 5 ? $":  best {took[0]:N0} ms, median {took[2]:N0} ms" : ":  FAILED"));
+            }
 
             // A list of single files, as Search and Duplicates hand them over: one after the other (as the list was
             // deleted before), and the list as one job.
@@ -1930,6 +2110,28 @@ namespace Spacetide.Cli
             groups = DirectoryScanner.DedupeHardLinks(b, root, dir, out bytes, restore: true);
             Check(sb, groups == 0 && bytes == 0 && b.Size[alias] == 4242 && b.Flags[alias] == ordinary,
                 "refresh restores a former secondary name even when it is the only file left");
+        }
+
+        static void HistoryDates(Action<bool, string> check)
+        {
+            var bad = new DateTime(1500, 5, 6, 1, 2, 3, DateTimeKind.Local);
+            var record = new ScanHistory.Entry { Start = bad, Kind = "Drive or folder scan", Target = @"C:\Marker", Status = "Completed",
+                Detail = "First line\r\nAdditional information" };
+            var scan = new UI.Views.ScanSource.Entry(record);
+            var raw = new LoggedAction { When = bad };
+            var action = new UI.Views.ActionSource.Entry(raw);
+            bool found;
+            try { found = new UI.Views.ScanSource().Mentions(scan, new NameSearch.Query("Marker"), CancellationToken.None); }
+            catch (ArgumentOutOfRangeException) { found = false; }
+            check(found && scan.When == default && action.When == default && raw.When == bad && record.Start == bad,
+                "history: a damaged date is unavailable for display and filtering without losing the matching record or changing its identity");
+            check(scan.Result == "First line" && scan.Said == "First line\nAdditional information",
+                "history: the result is just the first line and details keep every line");
+            record.Start = DateTime.Now;
+            record.Detail = null;
+            scan = new UI.Views.ScanSource.Entry(record);
+            check(scan.When == record.Start && scan.Result == "" && scan.Said == "",
+                "history: a valid local time and missing details can be read together");
         }
 
         static void OpenHistoryFixture(StringBuilder sb, string dir)
@@ -2339,6 +2541,9 @@ namespace Spacetide.Cli
             var rel = found.Select(f => f.Path.Substring(dir.Length + 1)).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
             string got = string.Join(", ", rel);
             Check(sb, got == @"app\bin, app\obj, linked\node_modules, py\.venv, web\node_modules", "detected exactly the marked, outermost folders, none inside tool installs or Electron apps (" + got + ")");
+            long least = found.Max(f => f.Reclaimable);
+            Check(sb, DevFolders.Find(t, root, new[] { Path.Combine(dir, "excluded") }, null, least).Select(f => f.Path).SequenceEqual(found.Where(f => f.Reclaimable >= least).Select(f => f.Path)),
+                "with a least size, the same folders are found as without one, but for the smaller ones");
             var linked = found.FirstOrDefault(f => f.Path.EndsWith(@"linked\node_modules"));
             int own = t.FindByPath(Path.Combine(dir, @"linked\node_modules\own.bin"));
             Check(sb, linked != null && own >= 0 && linked.Reclaimable == t.Alloc[own],
@@ -2468,6 +2673,100 @@ namespace Spacetide.Cli
                 Check(sb, written == selected.Length && ordered && reader.ReadLine() == null,
                     "large CSV output preserves every selected row in order, quoted paths, integer limits and local dates");
             }
+            ListCsv(dir, (ok, what) => Check(sb, ok, what));
+        }
+
+        sealed class CsvEvent : UI.Views.LogEntry
+        {
+            internal Action OnResult;
+            internal override int Kind => 0;
+            internal override string Id => "row";
+            internal override long Bytes => 12345;
+            internal override TimeSpan? Took => TimeSpan.FromMilliseconds(2345);
+            public override string Title => "Moved";
+            public override string What => "2 files";
+            public override string Note => "Part";
+            public override string Result { get { OnResult?.Invoke(); return "a,b"; } }
+            public override string Where => "=name";
+            internal override IEnumerable<(string About, string Text, string Ink)> Facts() { yield break; }
+        }
+
+        static void ListCsv(string dir, Action<bool, string> check)
+        {
+            string path = Path.Combine(dir, "list.csv");
+            var when = new DateTime(2024, 7, 15, 12, 34, 56, DateTimeKind.Local);
+            var folder = new UI.Views.FolderContents(@"C:\Items", new[] { "a,b.txt", "bad", "early", "empty" },
+                new long[] { 0, -1, long.MaxValue, 5 }, modified: new[] { when.ToFileTimeUtc(), long.MaxValue, 1L, 0L });
+            var tab = new UI.Controls.PanelTab();
+            bool empty;
+            try
+            {
+                empty = new[] { 1, 2, 3 }.All(i => new UI.Controls.PanelRow(folder, i, i, tab).When == null);
+            }
+            catch (ArgumentOutOfRangeException) { empty = false; }
+            check(empty && Format.FromFileTime(1) == default && Format.FromFileTime(long.MaxValue) == default &&
+                new UI.Controls.PanelRow(folder, 0, 0, tab).When == Format.Moment(when, true),
+                "Commander leaves unavailable dates blank and shows the local time for a valid date");
+            var early = new DateTime(1800, 3, 2, 1, 0, 0, DateTimeKind.Local);
+            var past = new UI.Views.FolderContents(@"C:\Items", new[] { "old" }, new long[] { 1 }, modified: new[] { early.ToFileTimeUtc() });
+            bool readable;
+            try { readable = RegionFixtures.In("ar-SA", () => new UI.Controls.PanelRow(past, 0, 0, tab).When == Format.Moment(early, true)); }
+            catch (ArgumentOutOfRangeException) { readable = false; }
+            check(readable, "Commander shows a valid file time even outside the regional calendar");
+            int written;
+            try { written = UI.Export.WritePanel(folder, new[] { 2, 0, 1 }, path, CancellationToken.None); }
+            catch (ArgumentOutOfRangeException) { written = -1; }
+            var lines = written < 0 ? Array.Empty<string>() : File.ReadAllLines(path);
+            check(written == 3 && lines.Length == 4 && lines[1].EndsWith(@",9223372036854775807,,C:\Items\early") &&
+                lines[2].StartsWith("\"a,b.txt\",") && lines[2].EndsWith(",0,2024-07-15 12:34:56,\"C:\\Items\\a,b.txt\"") &&
+                lines[3].EndsWith(@",,,C:\Items\bad"), "Commander exports just the listed rows in order, including files with no valid timestamp");
+
+            var item = new CsvEvent { When = when };
+            var entries = new List<UI.Views.LogEntry> { item };
+            UI.Export.WriteHistory(entries, "Action", path, CancellationToken.None);
+            check(File.ReadAllLines(path)[1] == "Moved,2 files,2024-07-15 12:34:56,12345,2.345,\"'=name\",\"Part a,b\"",
+                "history CSV keeps local time, numeric columns, quoting and the result text");
+
+            // The header and every selected row must stay in order across workers, including escaped paths.
+            int[] order = Enumerable.Range(0, 9001).Reverse().ToArray();
+            var names = Array.ConvertAll(order, n => (n % 31 == 0 ? "=a,b" : "文") + n);
+            var many = new UI.Views.FolderContents(@"C:\More", names, Array.ConvertAll(order, n => (long)n));
+            UI.Export.WritePanel(many, order, path, CancellationToken.None);
+            lines = File.ReadAllLines(path);
+            check(lines.Length == order.Length + 1 && order.All(i =>
+            {
+                string line = lines[i + 1];
+                return line.StartsWith(i % 31 == 0 ? "\"'=a,b" + i + "\"," : "文" + i + ",", StringComparison.Ordinal) &&
+                    line.EndsWith("," + i + ",," + (i % 31 == 0 ? "\"C:\\More\\=a,b" + i + "\"" : @"C:\More\文" + i), StringComparison.Ordinal);
+            }), "Commander keeps all selected rows, quotes formulas and preserves Unicode across batches");
+
+            UI.Export.WriteHistory(new List<UI.Views.LogEntry> { new CsvEvent() }, "Action", path, CancellationToken.None);
+            check(File.ReadAllLines(path)[1].StartsWith("Moved,2 files,,12345,", StringComparison.Ordinal),
+                "a missing history date stays empty in the report");
+
+            byte[] previous = Encoding.UTF8.GetBytes("previous");
+            File.WriteAllBytes(path, previous);
+            bool Stopped(Action<CancellationToken> write)
+            {
+                using var stop = new CancellationTokenSource();
+                var pause = new WorkPause();
+                pause.Set(true);
+                stop.CancelAfter(100);
+                try { WorkPause.Run(pause, () => write(stop.Token)); }
+                catch (OperationCanceledException) { return stop.IsCancellationRequested && File.ReadAllBytes(path).SequenceEqual(previous); }
+                finally { pause.Set(false); }
+                return false;
+            }
+            check(Stopped(stop => UI.Export.WritePanel(folder, new[] { 0 }, path, stop)), "Commander export waits at Pause until stopped and leaves the previous report alone");
+            File.WriteAllBytes(path, previous);
+            check(Stopped(stop => UI.Export.WriteHistory(entries, "Action", path, stop)), "history export waits at Pause until stopped and leaves the previous report alone");
+            File.WriteAllBytes(path, previous);
+            using var last = new CancellationTokenSource();
+            item.OnResult = last.Cancel;
+            bool cancelled = false;
+            try { UI.Export.WriteHistory(entries, "Action", path, last.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+            check(cancelled && File.ReadAllBytes(path).SequenceEqual(previous), "Stop in the last row keeps the previous report");
         }
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -2575,10 +2874,11 @@ namespace Spacetide.Cli
             // (by path alone it would be A\1 a\0 a\10 a\9 b\1 b\2 c\1)
             Check(sb, string.Join(" ", mixed.Select(f => f.Path)) == @"X:\A\1 X:\a\10 X:\a\9 X:\c\1 X:\b\2 X:\a\0 X:\b\1",
                   "reading order: files without a number by path, then the others by number, and by path where two have the same (" + string.Join(" ", mixed.Select(f => f.Path)) + ")");
-            var onDisk = DupOptions.For(new[] { new VolumeInfo { Root = @"X:\", SeekPenalty = true } }, 1, true);
-            var onSsd = DupOptions.For(new[] { new VolumeInfo { Root = @"X:\", SeekPenalty = false } }, 1, true);
-            Check(sb, onDisk.Threads == 1 && onDisk.ProbeThreads == 4 && onSsd.Threads >= 2 && onSsd.ProbeThreads >= 4,
-                  $"a spinning disk gets one reader for whole files and four for the first look at them ({onDisk.Threads} and {onDisk.ProbeThreads}; an SSD {onSsd.Threads} and {onSsd.ProbeThreads})");
+            var onDisk = DupOptions.For(new[] { Drive('D', true) }, 1, true);
+            var onSsd = DupOptions.For(new[] { Drive('C', false) }, 1, true);
+            Check(sb, onDisk.Spinning && !onDisk.LocalSsd && onDisk.Threads == 1 && onDisk.ProbeThreads == 16 &&
+                  onSsd.LocalSsd && !onSsd.Spinning && onSsd.Threads is >= 2 and <= 8 && onSsd.ProbeThreads is >= 4 and <= 16,
+                  $"a spinning disk gets one reader for whole files and sixteen for the first look at them ({onDisk.Threads} and {onDisk.ProbeThreads}, an SSD {onSsd.Threads} and {onSsd.ProbeThreads})");
             // several drives: every spinning disk (two partitions of one together) and the network have readers of their own
             VolumeInfo Drive(char letter, bool? seeks, DriveKind kind = DriveKind.Fixed) => new VolumeInfo { Root = letter + @":\", SeekPenalty = seeks, Kind = kind, FileSystem = "NTFS" };
             string Shared(params VolumeInfo[] of)
@@ -2591,7 +2891,7 @@ namespace Spacetide.Cli
             string sharing = string.Join(", ", Shared(Drive('C', false)), Shared(Drive('D', true)), Shared(Drive('C', false), Drive('E', false)), Shared(Drive('G', true), Drive('H', true)),
                 Shared(Drive('C', false), Drive('D', true), Drive('E', false)), Shared(Drive('D', true), Drive('G', true), Drive('H', true)), Shared(Drive('N', null, DriveKind.Network), Drive('C', false), Drive('D', true)),
                 Shared(Drive('N', null, DriveKind.Network), Drive('O', null, DriveKind.Network)));
-            Check(sb, sharing == "all SSD, all 1/4, all SSD, all 1/4, CE SSD D 1/4, D 1/4 GH 1/4, N 4/4 C SSD D 1/4, N 4/4 O 4/4", "several drives: a hard disk has its own readers, and the others do not wait for it (" + sharing + ")");
+            Check(sb, sharing == "all SSD, all 1/16, all SSD, all 1/16, CE SSD D 1/16, D 1/16 GH 1/16, N 4/4 C SSD D 1/16, N 4/4 O 4/4", "several drives: a hard disk has its own readers, and the others do not wait for it (" + sharing + ")");
             var drives = new[] { new DupOptions.DriveReaders { Roots = new[] { dir + "\\" }, Threads = 4, ProbeThreads = 4 },
                                  new DupOptions.DriveReaders { Roots = new[] { Path.Combine(dir, "sub") + "\\" }, Threads = 1, ProbeThreads = 1 } };
             var others = new System.Threading.CountdownEvent(groups[0].Files.Count - 1);

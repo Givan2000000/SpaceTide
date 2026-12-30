@@ -27,7 +27,7 @@ BEGIN
    VALUE "OriginalFilename", FILE_NAME
    VALUE "ProductName", "SpaceTide"
    VALUE "ProductVersion", PRODUCT_TEXT
-   VALUE "LegalCopyright", "Copyright \251 2026 Zitah LLC. FSL-1.1-MIT License."
+   VALUE "LegalCopyright", "Copyright \251 2026 Zitah LLC. GPL-3.0 License."
   END
  END
  BLOCK "VarFileInfo"

@@ -60,7 +60,7 @@ namespace Spacetide.Core
                 string escape = m.Substring("Unrecognized escape sequence".Length).Trim().TrimEnd('.');
                 return string.Format(Say("{0} has no meaning in a pattern. For the character itself, leave out the \\."), escape);
             }
-            if (m.IndexOf("range in reverse order", StringComparison.Ordinal) >= 0) return Say("A range in [ ] runs backwards, such as [z-a]: write it the other way round, [a-z].");
+            if (m.IndexOf("range in reverse order", StringComparison.Ordinal) >= 0) return Say("A range in [ ] runs backwards, such as [z-a]: write it the other way around, [a-z].");
             if (Says("Unrecognized grouping construct")) return Say("(? starts a kind of group the pattern does not know. For a ? after a bracket itself, write (\\?.");
             if (Says("Illegal {x,y} with x > y")) return Say("In {n,m} the first number is larger than the second.");
             return m.Length > 0 ? m : message;

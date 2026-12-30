@@ -37,7 +37,7 @@ namespace Spacetide.Cli
 
         static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
-        internal static async Task Run(MainWindow main, string output)
+        internal static async Task<bool> Run(MainWindow main, string output)
         {
             var report = new List<string>();
             void Check(bool ok, string what) => report.Add((ok ? "PASS " : "FAIL ") + what);
@@ -146,7 +146,7 @@ namespace Spacetide.Cli
                 for (int i = 0; i < 500 && page.Left.Rows.Items.Count != 2; i++) await Task.Delay(20);
                 await Idle();
                 Check(page.Left.Rows.Items.Count == 2 && page.Left.IsVisible && page.Chosen.Visibility == Visibility.Collapsed && !page.Act.IsEnabled, "what is left is listed under the map, with nothing marked");
-                Check(page.Left.Freed.Text.StartsWith("about") && Children<TextBlock>(page.Left).Any(text => text.Text == "may be your saved games"), "it says how much went, and what may be saved games (" + page.Left.Freed.Text + ")");
+                Check(page.Left.Freed.Text.StartsWith("About") && Children<TextBlock>(page.Left).Any(text => text.Text == "May be your saved games"), "it says how much went, and what may be saved games (" + page.Left.Freed.Text + ")");
                 page.List.SelectedItem = Of("Editor");
                 await Idle();
                 bool aside = page.Left.Visibility == Visibility.Collapsed && page.Chosen.Visibility == Visibility.Visible;
@@ -154,6 +154,62 @@ namespace Spacetide.Cli
                 await Idle();
                 Check(aside && page.Left.IsVisible, "it makes room for the details of an app, and is back when they are closed");
                 CheckBox Box(string name) => Children<CheckBox>(page.Left.Rows).First(box => AutomationProperties.GetName(box) == name);
+                var left = page.Left;
+                var rows = left.Rows;
+                rows.SelectAll();
+                var selected = rows.SelectedItems.Cast<object>().ToArray();
+                HeaderSort.GetOf(rows).Press("note");
+                Check(selected.Length == 2 && rows.SelectedItems.Count == 2 && selected.All(rows.SelectedItems.Contains),
+                    "sorting the leftovers keeps every selected row");
+                rows.UnselectAll();
+                await Idle();
+
+                async Task ReadAgain()
+                {
+                    var previous = rows.ItemsSource;
+                    left.LookAgain(read: true);
+                    bool waiting = rows.ItemsSource == previous && left.CanAct;
+                    for (int i = 0; i < 250 && rows.ItemsSource == previous; i++) await Task.Delay(20);
+                    await Idle();
+                    Check(!waiting && rows.ItemsSource != previous, "the next listing replaces the previous one before Delete is available");
+                }
+
+                string logs = Path.Combine(game.DiskFolder, "Logs");
+                Click(Box("Logs"));
+                await ReadAgain();
+                Check(left.Marked.SequenceEqual(new[] { logs }), "an unchanged folder stays marked after refreshing the leftovers");
+                Directory.Move(logs, Path.Combine(root, "old-logs"));
+                if (VolumeInfo.ForPath(root).IsNtfs) Make(@"Games\Tidewalker\Logs\new.log", 123);
+                else Make(@"Games\Tidewalker\Logs", 123);
+                await ReadAgain();
+                Check(!left.CanAct && left.Marked.Length == 0, "a replacement at the same path does not inherit a checkmark");
+
+                var rules = IgnoredPaths.Current;
+                try
+                {
+                    IgnoredPaths.Current = new IgnoredPaths(new[] { Path.GetDirectoryName(save) });
+                    await ReadAgain();
+                    if (!left.CanAct) Click(Box("Logs"));
+                    Check(rows.Items.Count == 1 && left.Marked.SequenceEqual(new[] { logs }) && left.Freed.Text.Length == 0,
+                        "a folder containing ignored saves is not offered as a whole, or their size reported as freed");
+                    IgnoredPaths.Current = new IgnoredPaths(new[] { Path.GetDirectoryName(save), logs });
+                    await ReadAgain();
+                    Check(rows.Items.Count == 0 && !left.CanAct && left.Marked.Length == 0 && left.Says.Text == Words.Get(IgnoredPaths.ContainsIgnored),
+                        "a folder with only ignored parts is not mistaken for an empty folder");
+                    IgnoredPaths.Current = new IgnoredPaths(new[] { game.DiskFolder });
+                    await ReadAgain();
+                    Check(rows.Items.Count == 0 && !left.CanAct && left.Says.Text.StartsWith("Could not preview"), "a failed read leaves no old action");
+                }
+                finally { IgnoredPaths.Current = rules; }
+
+                if (File.Exists(logs))
+                {
+                    File.Delete(logs);
+                    Directory.Move(Path.Combine(root, "old-logs"), logs);
+                }
+                page.ShowLeft(game, game.DiskFolder, 2_300_000);
+                for (int i = 0; i < 250 && rows.Items.Count != 2; i++) await Task.Delay(20);
+                await Idle();
                 Click(Box("Logs"));
                 await Idle();
                 Check(page.Act.IsEnabled && ((TextBlock)page.Act.Content).Text == "Add Logs to Delete…" && page.Left.Marked.SequenceEqual(new[] { Path.Combine(game.DiskFolder, "Logs") }), "one part can be handed to Delete");
@@ -183,9 +239,9 @@ namespace Spacetide.Cli
             {
                 AppState.I.SetTree(null);
                 try { Directory.Delete(root, true); } catch (IOException ex) { report.Add("left behind: " + ex.Message); }
-                report.Add(report.Any(line => line.StartsWith("FAIL ", StringComparison.Ordinal)) ? "APPS PAGE FAILED" : "APPS PAGE PASSED");
-                File.WriteAllLines(output + ".apps.txt", report);
             }
+            return MainWindow.FinishCheck(output + ".apps.txt", report, "APPS PAGE",
+                !report.Any(line => line.StartsWith("FAIL ", StringComparison.Ordinal)));
 
             Task Idle() => main.Dispatcher.InvokeAsync(main.UpdateLayout, DispatcherPriority.ApplicationIdle).Task;
         }

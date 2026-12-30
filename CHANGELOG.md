@@ -1,11 +1,52 @@
 # Version history
 
+<p align="center">
+  <strong>English</strong> |
+  <a href="docs/changelog/CHANGELOG.de.md">Deutsch</a> |
+  <a href="docs/changelog/CHANGELOG.es.md">Español</a> |
+  <a href="docs/changelog/CHANGELOG.fr.md">Français</a> |
+  <a href="docs/changelog/CHANGELOG.it.md">Italiano</a> |
+  <a href="docs/changelog/CHANGELOG.nl.md">Nederlands</a> |
+  <a href="docs/changelog/CHANGELOG.pl.md">Polski</a> |
+  <a href="docs/changelog/CHANGELOG.pt.md">Português (Brasil)</a> |
+  <a href="docs/changelog/CHANGELOG.sv.md">Svenska</a> |
+  <a href="docs/changelog/CHANGELOG.da.md">Dansk</a> |
+  <a href="docs/changelog/CHANGELOG.nb.md">Norsk</a> |
+  <a href="docs/changelog/CHANGELOG.fi.md">Suomi</a> |
+  <a href="docs/changelog/CHANGELOG.cs.md">Čeština</a> |
+  <a href="docs/changelog/CHANGELOG.sk.md">Slovenčina</a> |
+  <a href="docs/changelog/CHANGELOG.hu.md">Magyar</a> |
+  <a href="docs/changelog/CHANGELOG.ro.md">Română</a> |
+  <a href="docs/changelog/CHANGELOG.hr.md">Hrvatski</a> |
+  <a href="docs/changelog/CHANGELOG.sr.md">Srpski</a> |
+  <a href="docs/changelog/CHANGELOG.tr.md">Türkçe</a> |
+  <a href="docs/changelog/CHANGELOG.el.md">Ελληνικά</a> |
+  <a href="docs/changelog/CHANGELOG.bg.md">Български</a> |
+  <a href="docs/changelog/CHANGELOG.ru.md">Русский</a> |
+  <a href="docs/changelog/CHANGELOG.uk.md">Українська</a> |
+  <a href="docs/changelog/CHANGELOG.zh.md">简体中文</a> |
+  <a href="docs/changelog/CHANGELOG.zh-Hant.md">繁體中文</a> |
+  <a href="docs/changelog/CHANGELOG.ja.md">日本語</a> |
+  <a href="docs/changelog/CHANGELOG.ko.md">한국어</a> |
+  <a href="docs/changelog/CHANGELOG.vi.md">Tiếng Việt</a> |
+  <a href="docs/changelog/CHANGELOG.id.md">Bahasa Indonesia</a> |
+  <a href="docs/changelog/CHANGELOG.ms.md">Bahasa Melayu</a> |
+  <a href="docs/changelog/CHANGELOG.th.md">ไทย</a> |
+  <a href="docs/changelog/CHANGELOG.hi.md">हिन्दी</a> |
+  <a href="docs/changelog/CHANGELOG.bn.md">বাংলা</a> |
+  <a href="docs/changelog/CHANGELOG.ar.md">العربية</a> |
+  <a href="docs/changelog/CHANGELOG.he.md">עברית</a> |
+  <a href="docs/changelog/CHANGELOG.fa.md">فارسی</a> |
+  <a href="docs/changelog/CHANGELOG.ur.md">اردو</a>
+</p>
+
 The major changes and fixes in every version of SpaceTide, newest first. Installed copies of 1.5.0 and later find new
 versions by themselves. For older ones, [download the latest version](https://www.spacetide.app/get). It installs over
 yours and keeps your settings and scan history.
 
 | Version | Released | In short |
 | --- | --- | --- |
+| [1.6.0](#160) | 30 December 2026 | Manage files side by side, track disk changes over time and schedule scans in SpaceTide Free |
 | [1.5.4](#154) | 27 December 2026 | Scans of Linux distros work again, and long network paths show their server |
 | [1.5.3](#153) | 27 December 2026 | Every chart shows just what your search found |
 | [1.5.2](#152) | 26 December 2026 | Choose how Explore sorts each drive and folder you open |
@@ -19,6 +60,188 @@ yours and keeps your settings and scan history.
 | [1.2.0](#120) | 14 December 2026 | Copy / Move with every copy checked, and up to four charts side by side |
 | [1.1.0](#110) | 5 December 2026 | Rename, Recover, Drive health and search |
 | [1.0.0](#100) | 2 December 2026 | The first version |
+
+## 1.6.0
+
+### New
+
+- **Logs → Notifications**. The last 200 messages are kept until you close SpaceTide.
+- **Your storage over time.** **Disk changes** draws what was added and what was freed in each hour, day, week or month, in the colors of the folders where it happened. **Layers** shows how every folder grew or shrank, and **Line** shows the used space alone. Beside the chart, the folders that changed the most have a small line each. Zoom with the mouse wheel, drag the markers, and the list and the map show the files behind it.
+- **Hourly scans.** In **Disk changes**, use **Scan automatically** to choose a schedule and see when the next scan is due. On drives that support it, SpaceTide reads only what changed since the last scan.
+- **Choose what is scanned on schedule**, in **Settings → Scheduled scans**: check off drives, add folders, and put several of them into groups with a name. Each says when its next scan is. Scans of different drives run at the same time, and only those on the same drive wait for each other.
+- **The icon shows that a scan is running.** By the clock, a green ring turns in it, and the taskbar button has a green dot. **Settings → General** turns it off.
+- **Disk space alerts** are a card by the clock now. It comes up when a drive is almost full, as long as SpaceTide runs, and not only after a scheduled scan. One click shows what fills the drive, and **Don’t show again for D:** ends the alerts for it. Choose the limit, as a share or in GB, and the drives to watch in **Settings → General**, or turn the alerts off.
+- **A small window for the Recycle Bin.** **Empty with SpaceTide…** in the menu of the Recycle Bin asks and shows its progress in a window of its own, with **Pause** and **Stop**. SpaceTide itself no longer opens for it.
+- **The icon by the clock stays** as long as SpaceTide runs, also while its window is open. Click it to get back to the window. **Settings → General → Show tray icon** hides it.
+- **Colors for every chart.** **Settings → Charts** has the charts of all pages in one place now, also those of Disk changes, Copy / Move, Rename, Recover, Cleanup and Drive health. They follow your theme, and each can have colors of its own. A picture shows exactly what you change, and your presets work for all of them.
+- **File manager**, a new page to work with your folders: open as many as you like side by side, each with tabs of its own, and copy or move files between them with a button, a key, the mouse or the right-click menu.
+- **New panel defaults.** In **Settings → File manager**, choose separate views and sorting for folders and **This PC**. Set column order and widths, folder navigation, hidden items, size bars and more. The preview follows your choices. Open panels keep their settings.
+- **Search in File manager.** The magnifier in a panel or **Ctrl+F** finds a name in the folder with everything inside, on the whole drive or on the whole PC, as you type. It has all that the search in **Disk usage** has: the guide, your recent searches, and filters by kind, size and last change. Copy, rename or delete right in the results. A drive that was never scanned is scanned meanwhile, so the next search is instant.
+- **Scan suggestions.** A card in the corner offers a scan when a drive has none yet, so your searches are fast from the start. Scan the whole PC with one click, choose drives, or go on working. When you close it, it asks whether to show it again.
+- **Interrupted scans are noticed.** If SpaceTide was closed during a scan, it says so at the next start, names the drives that are still missing and offers to finish the scan.
+- Lay the panels out as you want. Drag one beside, above or below another and see right away how all of them will stand, pull a tab out into a panel of its own, or pick a ready layout. SpaceTide remembers the panels, their tabs and their sizes.
+- Drag files from one panel to another and SpaceTide asks whether to copy or move them. **Remember my choice** settles it for good, and **Settings → File manager** has it again.
+- **Double-click or single click.** Choose in **Settings → File manager** how folders open in File manager.
+- **View** shows a folder as details, a plain list, tiles, thumbnails in two sizes or a wall of photos, and puts a **Folder tree** beside it. Press **Space** for a large preview, and go through the folder with the arrow keys.
+- In File manager, choose **Options** → **Sort by** or right-click to sort by name, size, last change or type in any view. Only **Details** shows column headings.
+- **Label** files and folders with colors, give them a note, and choose an icon for a folder. They stay with the item when you rename or move it.
+- **ZIP, 7z, RAR and TAR files** open like folders. Look inside, copy out just what you need, extract everything to a new folder, or make a ZIP file of what you selected. Extracting uses all the cores of your PC. An **ISO file** opens as a drive. Formats other than ZIP need Windows 11 or an updated Windows 10.
+- **Pin** the folder of a panel with the button at the end of its path. Your pinned folders and drives are on one line above the panels, each one click away. Drag pins to reorder them. The keyboard shortcuts follow the new order.
+- Click a **pin** whose drive is unplugged or whose folder no longer exists, and SpaceTide tells you what happened. In File manager the folder opens by itself when you connect the drive again.
+- **Drop or paste files, folders and drives on any page**, and it does what fits: Rename, Copy / Move and Delete add them to the list, Duplicates and Recover search there, Largest files, File types and Disk changes show that folder, Apps & games finds the app a file belongs to. A folder dropped on **Destination** in Copy / Move becomes the destination.
+- **Copied paths work like the files themselves.** Copy a path in File Explorer, a message or a text, and press **Ctrl+V**: Disk usage and File manager go there, and the other pages use it. **Ctrl+Shift+C** copies the path of the open folder when nothing is selected.
+- Type a command such as `cmd` or `code .` where the path is, and it starts in the open folder.
+- **SFTP and FTP** connections open in File manager. Browse files and copy them in either direction. SFTP accepts a password or a key file. If the connection drops, SpaceTide reconnects and continues the copy. To use other tools on server files, copy them to a local folder first.
+- **Undo works back through later changes.** If you renamed or moved the same files again since then, **Undo…** shows which later runs have to go back first, and undoes them in the right order. It checks everything beforehand and says what cannot go back and why, such as a file that changed or a drive that is not connected. Nothing is overwritten.
+- **History** in **Copy / Move** and **Delete** lets you return to a job in the same window. Minimize a running job to start another list, then reopen it from History. The **Action log** also records jobs started elsewhere.
+- **Undo history** in **Settings → History and data** keeps as much as you like: every run, as many runs as you choose, or as much as fits in the space you give it.
+- **Compare** marks what differs between two folders. **Compare both folders…** lists every file of both side by side, with all the folders inside, in a window of its own.
+- **Error log**, beside **Action log** and **Scan history**: what did not work, with the files and the reasons. You can search it and save it as a CSV file.
+- **Paths on hover:** files and folders say their full path when you point at them. **Settings → Sizes and dates** can show it from the open folder instead.
+- Drop pictures from a browser and attachments from a mail straight into a folder.
+- **Preview** in File manager shows the selected file, its size, dates and attributes. You can play music and videos or select a folder to see a map of its contents. **Folder columns** shows the path above the file list. Pick a folder to open the next column, or a file to select it below.
+- **Layout → Save preset…** in File manager keeps the panels with their folders and tabs under a name, and one click opens them again. **Ctrl+Shift+T** brings back the tabs and panels you closed.
+- **Options** in each panel lets you color file names by type, count folder sizes, open a new window, print the list or export it to CSV. **Export all…** exports all panels together. Each list follows the panel’s search, sort order and visible columns.
+- **Folder levels** in Disk usage and every folder tree: fine lines show which folder each item belongs to. Colored lines, shades or colored names do the same, whichever you find easiest to read, in **Settings → Disk usage**.
+- The strip under **Disk usage** shows what kinds of files fill the selected folder, and the size bars start where each folder's name does.
+- **Disk usage** breaks down search results by file type and share of the location. The bottom strip shows the largest match and, for files alone, the average size.
+- **Open in File manager** and **Show in Disk usage** are in the right-click menus, so you can go on with a file or folder on the other page. **Tools** in the same menu sends one or many of them on to Rename, Duplicates, Copy / Move, Delete and Recover.
+- **Copy, move and paste in File manager** run on SpaceTide’s own engine, the same one as in Copy / Move.
+- **New** in File manager makes a folder, a text file, or a file of any kind your programs offer in Windows, such as a Word document.
+- **Paste a screenshot** with **Ctrl+V** and File manager makes a picture of it. **Paste** is in the right-click menus, and what you pasted is selected.
+- **Delete** asks once, right where you are: **Recycle Bin** or **Delete permanently**. Under **Method** you can have the files overwritten first.
+- In File manager, the outline shows the active panel. With three or more panels, check the boxes beside their tabs or **Ctrl+click** their headers to choose panels for **Swap**, **Same folder** and **Compare**.
+- Each tab remembers its own **This PC** view. Search just the current folder, filter by one or more label colors, or right-click a file to create a Windows shortcut.
+- **One color alone.** Point at a color in the legend of a chart or a map, and only the files of that color stay lit. Click it to keep it that way, and click again to see everything.
+- Put the pages in your own order: drag their names at the top, or right-click one.
+- **View → Reset all layouts…** restores the order, sizes and visibility of sections across the app. Open tabs and their folders stay in place.
+- **Settings** has four groups now, with two new pages. **Keyboard** shows the everyday keys on a picture of a keyboard, and **File Explorer** has everything SpaceTide does there.
+- In **About**, **What’s new** opens the release notes in your app language. **Share with a friend** copies a short message with a link to SpaceTide. You can also leave a tip.
+- Setup can add **SpaceTide…** to the right-click menu of File Explorer. The box is not checked at first.
+- **12 more languages**, 37 in all: Bulgarian, Chinese (Traditional), Croatian, Danish, Finnish, Greek, Hebrew, Hungarian, Norwegian, Romanian, Serbian and Slovak. English from Britain and Canada, French from Canada and Portuguese from Portugal have their own words where people there say it differently. SpaceTide starts in the language of your Windows, and **Settings → General** has them all.
+- **Linux (WSL)** has its own group in the location picker. You can scan running distributions and mounted partitions, find duplicates and copy files out. File manager lists running Linux locations separately. Scanning **This PC** covers only Windows drives.
+- In **Overview**, start a Linux distribution when you need it. SpaceTide keeps it available after scanning and asks before stopping a distribution it started when you exit. You can also unmount a verified partition under /mnt/wsl/ without detaching the disk.
+- **Duplicates in Google Drive** are found without downloading your files. SpaceTide compares the checksums that Google Drive for desktop already has on your PC, and asks for no password. You can search it together with your other drives.
+- **Duplicates in OneDrive, Dropbox and Box:** files on your PC are compared like any others. Files that are only in the cloud are never downloaded for it, and SpaceTide says how many it left out. It also tells you when the copies you remove go from the cloud too.
+- **Cleaning lists** in Cleanup: turn on winapp2.ini, a list of what more than 2,000 programs leave behind, and SpaceTide shows what it finds on your PC. winapp3.ini is there for experts, with a warning. Nothing is marked for you, **Show the rule** tells where each item comes from, and the lists update without a new version of SpaceTide. Many thanks to the [Winapp2 project](https://github.com/MoscaDotTo/Winapp2).
+- The same lists can clear **registry entries**, such as recently opened files. That is a choice of its own. SpaceTide saves a backup first, and opening the file puts everything back.
+- **A thorough speed test** in **Drive health**. Choose what to test, how large the file is and how often each test runs. It has large and small blocks, one at a time or many at once, reading and writing together, and 16 threads for NVMe SSDs. See the results as MB/s, GB/s, blocks a second or response time. SpaceTide says whether they are usual for such a drive and marks those that are lower.
+- **Every speed test is kept.** A chart shows all tests of a drive, so you see at once if it got slower. Click one to see all of it, and **Copy results** puts it into a message.
+- **Across the whole disk** reads a hard disk from its start to its end and draws how fast it is everywhere. A place it has trouble reading stands out.
+- **What Windows found on a drive.** **Drive health** says when Windows last checked a drive for errors (chkdsk), how that ended and when it last repaired something, and shows the whole report. SpaceTide has to run as administrator for it.
+- **When will the drive be full?** **Disk changes** draws where the used space is heading and says around when the drive is full, if it goes on at the pace of the last weeks.
+- **Mark a whole section** in Cleanup with the box beside its name or a right-click, and type its name in **Filter by name** to see only that one.
+
+### Changed
+
+- **Explore is called Disk usage now**, because that is what it is for: it shows what fills your drives. Its charts, list, search, filters and pins are all still there. At the top, **Overview**, **Disk usage** and **File manager** come first, then the other views of your scans, and then the tools.
+- Disk usage starts with five columns. Widening the list no longer reveals extra columns.
+- Set folder colors by space used or file count. Choose a color for each file type or use one for all folders.
+- The right-click menu in **Disk usage** is short now. **Open in File manager** is at the top, and what it no longer has is in the menu there.
+- **SpaceTide is open source now**, under the GNU General Public License (GPL-3.0). You may use, read, build, change and share it. Whoever passes it on has to offer its source code under the same license. Earlier versions keep the license they came with.
+- Files you paste or drop in **Disk usage** and **File manager** are now copied by SpaceTide itself and shown in **Tasks**, where you can pause, stop and check them. For the copy window of File Explorer as before, turn on **Use this window in SpaceTide too** in **Settings → File Explorer**.
+- Files dropped with the right mouse button in **Disk usage** and **File manager** ask whether to copy or move them.
+- **View → Arrange layout** goes by where you move the mouse: down puts a part at the bottom, up at the top, and onto another part the two change places. Past the edge of the page works too.
+- **Add files or folders…** opens directly in the file picker for Rename, Copy / Move and Delete. Navigate with the path above the list and keep your checks as you go.
+- **Disk changes**, called Changes before, now names the files. It lists everything that is new, grew, shrank or was deleted between two scans, down to the smallest file, and when it was found. The first scan with this version starts the list of files. Before that, only folders of 1 MB or more are known. **Recently written data** names files too.
+- **Scheduled scans keep a record of all your changes over time**, and that is what their page in **Settings** begins with now. It shows what such a record looks like, a button opens **Disk changes**, and what the scans need to run by themselves is right there: the system tray and the start with Windows. After the first scan of a drive, **Disk changes** offers to set them up.
+- **Full scan of just one folder.** The arrow beside **Refresh** reads everything in the open folder again, or the whole drive if you want that. It takes longer than Refresh, which reads only what changed, and the menu says so. **Ctrl+F5** does it for the open folder. In **File manager**, each panel has its own arrow. The same command is no longer in the menus of the pages.
+- **Emptying the Recycle Bin** is much faster on NTFS drives and shows how far it is, with **Pause** and **Stop**. After you move something to the bin in **Delete**, **Empty Recycle Bin…** is right beside **Undo**, so you can free the space without opening Cleanup.
+- **Action log** has everything SpaceTide changes on your drives now, also new folders, compressed files and uninstalled apps. Emptying the Recycle Bin says how many items went and how much space they took. A run that you stopped, or that left something behind, says what was done and what was not.
+- **Scan history** and the scan times say which drive was read with **Fast scan** and which with **Standard scan**, and why.
+- **The folder list in Disk usage has the colors of the chart beside it**, so you see at once which folder is which part of the chart.
+- A drive that is almost full is amber everywhere now, on **Overview**, in **Disk usage** and in the lists, and not only in some places.
+- **Drive health** draws temperature, wear and the other readings on scales, so you see what is good and how far off the limit is. The SMART list has the limit of each value, and says since when a count has grown. **What would help** says when a slow drive is a nearly full one.
+- **File manager** shows how much each file and folder takes with a bar behind its row. **Options → Size bars** turns them off.
+- The active **File manager** panel has a thin outline. Use its own **Options** menu to change its view, columns and folder navigation without changing the other panels.
+- **Copy / Move** draws how much does not fit when the destination is too small, and **See what fills C:** opens that drive in **Disk usage**.
+- Choose a set in **Duplicates**, and the map outlines all of its copies at once. If some are in a folder the map does not show, it says where.
+- The page file and the hibernation file no longer cover the map in **Disk changes**. One box brings them back, and the list always has them.
+- **Cleanup** moves what has nothing to clean to **Already clean** at the end of the list, and shows how much of the drive is free now and after.
+- **Rename** counts at the top how many names change, how many stay and why.
+- The small charts beside the lists have the colors of the file types, and are easier to read.
+- Point at a row in **Delete**, **File types** or **Cleanup**, and the map shows where it is, as in the other lists.
+- **Overview** has buttons where it had only a dash: **Measure now** for what Cleanup can free, **Search now** for duplicates, and **Scheduled scans…** for what changed in the last 30 days.
+- **Duplicates** shows how many copies a set has and what kind of file it is, instead of the name of just one of them. The copies below say their full paths, as before.
+- **Duplicates** and **Recover** keep the results and file actions together. You can rescan the same locations. Before switching locations, SpaceTide asks whether to clear the results and marks. Choose **Cancel** to keep them.
+- In **Recover**, **Pause** lets you resume the same scan. **Stop** finishes it and keeps what was found so far. You can fold **Drives searched** while it works.
+- The strip under **Largest files** and **File types** says what is listed while nothing is selected.
+- The line at the bottom of the window is shorter. **Logs** opens the log you used last and counts new errors, and a shield stands for administrator rights.
+- The map in **Disk changes** draws just what changed. The larger the box, the bigger the change. Click one to find it in the list.
+- **Largest files** and **File types** have the full search now, the same as in **Disk usage**: by name, size, kind, last change and more, with the guide and your recent searches. Type `size:>1gb` or click **More than 1 GB** under **Filters** to see only files over 1 GB.
+- **Guide** opens beside the search field. Click back in the field to return to recent searches and suggestions, even with a query already entered. The **Rename guide** opens beside the rules.
+- **Found** and a magnifying glass identify search results. **Filtered** and a funnel show when you narrowed an existing list. Searches show the elapsed time at the bottom right, with counts and sizes on the left.
+- Clear the search field to see recent searches and shortcuts for file types, sizes and dates. To hide these suggestions, close them and choose **Don’t show again**, or turn off **Search suggestions** in **Settings → Layout**.
+- **Duplicates** shows what it finds much sooner. On a hard disk, all sets of large files are listed after a few seconds instead of several minutes, and SpaceTide goes on comparing them in full while you look. **Smallest file → Compare full contents** turned off ends the search there. A copy is still compared in full before it is deleted.
+- The window stays quick while **Duplicates** searches a full drive, however many copies it finds, and the list stays where you are in it as more come in.
+- **Smallest file** in Duplicates has **Any size**, for the smallest files too.
+- Searching for duplicates again skips files that have not changed, now on every NTFS drive.
+- Deleting a folder for good is faster when everything in it is below one single folder, such as an unpacked project. Every file is still checked before it goes.
+- **Recover** finds music and GZIP files in the free space of a drive faster. It read each one twice before, once to find its end and once to check it.
+- Searching for duplicates as administrator is now as fast as without. For many files it used a way of reading that was slower on most PCs.
+- **SpaceTide opens faster** and needs less memory. The window and your last scan are there sooner, also when you open a folder with it from File Explorer.
+- The **Copy / Move** page responds faster on PCs without a graphics card and over Remote Desktop.
+- **Saved scans and Undo records** take less space on your PC, and open as fast as before.
+- **Large scans** are lighter on your PC. When you delete, rename or move several things one after another, SpaceTide saves the scan once you pause instead of after each one, and long lists with many files selected react faster and need less memory.
+- Searching in **Add files or folders…** and in the windows that choose drives and folders now uses your saved scans too, so matches come at once where SpaceTide had to go through the drive before.
+- **Whole drives in Rename** are counted at once from your last scan, also with millions of files. Before, SpaceTide read every folder on the drive again, and started over whenever you checked or unchecked another drive. **Add** reads only what has changed since the scan.
+- A search finds a file that has several names (hard links) under each of them. Its size still counts once, and its other names say **Shared**.
+- Messages that were cut short or technical are whole sentences in everyday words now, such as “A full scan was performed because the drive's used space changed more than expected.” In every list, the reason why something was not copied, moved, deleted or restored is right under its name.
+- When a new version is out, its card opens by itself while you are in SpaceTide. Until now only the **Update** button appeared.
+- **SpaceTide Free** removes the limits of 100 files and 10 GB. Copy, move, clean up and compress without those caps. Scheduled scans and disk change history are free too. You can rename individual items, restore Recycle Bin items, find duplicates and preview recoverable files.
+- The **paid version** adds batch renaming, saving permanently deleted files, removing duplicate sets’ extra copies or replacing them with hard links, File Explorer paste integration, the Recycle Bin menu command, low space alerts, exports and the command line.
+- When you upgrade from **SpaceTide Free**, Setup waits for you to choose whether SpaceTide should handle pastes in File Explorer.
+
+### Fixed
+
+- A copy to a drive you can unplug is done only when every file is on it. Small files on USB drives, and copies to external drives on Thunderbolt, eSATA or FireWire, could still be on their way when SpaceTide said it was done. **Wait until each copy is on the drive** in **Settings → Copy / Move** now waits for small files too.
+- A finished copy could appear as a new job that had never started. **History** now distinguishes the finished job from the next empty list.
+- The **Action log** could offer **Undo** after confirming that the item was gone from the Recycle Bin. The unavailable action now disappears.
+- Switching drives in **Recover** could leave the previous drive’s results on screen and keep **Search free space** unavailable. The option now follows the selected whole drive in **Permanently deleted**.
+- The Recycle Bin view no longer shows the controls for scanning permanently deleted files.
+- A query made up of an operator such as `video:` could appear as a filter and lose its search time. It now shows **Found** and the timer.
+- WSL locations could appear as copy destinations. SpaceTide now treats them as read-only, including in Rename, Delete, Move and duplicate removal.
+- Switching away from **By folder level** in Settings could leave the bottom of the page out of view. The scroll position now adjusts when the level colors disappear.
+- After **Pause**, the number of extra copies went on growing for a while.
+- After a duplicate search, the list could start in the middle, and with many files in color, the key under the map could leave out the most common kind.
+- When a copy or a move needs administrator rights, SpaceTide asks for them and then does it itself. It used to hand it to File Explorer or offer to restart. This is so when you paste in File Explorer, in **File manager** and **Disk usage**, and on **Copy / Move**, also when only some of the files need it. A new folder, a pasted picture and files taken out of an archive can go into a folder such as Program Files the same way. Cutting a protected file used to leave the original behind with the wrong reason.
+- After SpaceTide had changed something itself, such as deleted files or an emptied Recycle Bin, the next **Refresh** could read a whole drive again. On a large hard disk that took half a minute. Now it reads only what changed, as it does at other times, also when you closed SpaceTide after the change and start it again.
+- A search with a regular expression could end with "The pattern takes too long on some names" where names are very long, as in the folders of Windows. Such names are searched like any others now, and several times faster.
+- Moving thousands of single files to another folder of the same drive could take minutes. It takes seconds now, and **Undo** of such a move is twice as fast.
+- **Ctrl+Z** right after a copy, a new folder or a permanent deletion took back something older, such as a move from before. It only undoes what you did last now. The **Undo** button for the older step stays.
+- A drive could be scanned twice at the same time, such as with **Refresh** or a button on **Overview** while a scan was running. Now each drive is read by one scan at a time. The others leave it out or wait for it.
+- **Disk changes** did not notice every refresh. Now each scan and refresh counts, of a drive, a folder or several together, and you can compare any two of them.
+- A scheduled scan of one drive did not reach **This PC** or another group the drive is in, so **Disk changes** there showed nothing new. It is up to date by itself now, also while you look at it and after a restart.
+- A sleeping drive or a virtual drive could be missing from an open picker. The list now checks for drive letters that appear without a Windows notification. **Refresh** or **F5** updates the drives without losing your picks.
+- With all drives on the schedule, SpaceTide read drives twice that you also scan together, such as with **This PC**. Each is read once now.
+- The warnings about a drive that fills up now also come for drives that are scanned together.
+- Scheduled scans with the window closed took much longer than with it open, and kept the processor busy. They are several times faster now and still give way to what you are doing.
+- **Scheduled scans** showed the next three times even when no drive was chosen. It says now what is missing.
+- **Overview** said that all drives of a group were scanned when one of them was. Each has a time of its own now.
+- A scan of several drives was called **Standard scan** in **Scan history** as soon as one of them was read that way, such as Google Drive. It says **Fast and standard scan** now.
+- A drive first scanned without administrator rights stayed with the slower Standard scan at every refresh, even when SpaceTide ran as administrator later. The next refresh now goes over to Fast scan and stays with it. **Scan history** says why a scan was a Standard scan.
+- SpaceTide could close by itself when the window changed its size while **Cleanup** was measuring an item again.
+- SpaceTide stayed open with an error when Windows signed out, or an update was installed, while it was asking what to do when you close it.
+- When you pasted several times in File Explorer, a paste that was quickly done could be missing from the list of transfers and had a window of its own.
+- Two updates without restarting Windows in between could bring an older part of copying in File Explorer back at the restart. Setup prevents that now.
+- SpaceTide started in English even if you had picked another language when you installed it. Now it opens in the language you picked.
+- **File types** counted the page file and the hibernation file of Windows as **Programs**, or all drivers as **System**. Each is counted where it belongs now, as on the map beside it.
+- The map in **Delete** opens the folder of the files you list, but stayed in it when the list was empty again. It goes back to showing everything now.
+- After you had opened **Disk changes**, choosing another look left some colors of the old one on other pages.
+- In Arabic, Persian and Urdu, the percentage in the water of a drive on **Overview** was hard to read where the surface runs through it.
+- **Drive health** now reads hard disks and SATA SSDs in most USB cases and multi-bay enclosures (DAS) too, with their temperature and SMART values. For these drives SpaceTide has to run as administrator.
+- After a Fast scan, SpaceTide took files and folders of OneDrive, Dropbox and Box for links. Moving such files to another drive skipped them, and the folders could not be renamed.
+- When you deleted one name of a file that has several (hard links), the next refresh lost its size altogether. The name that is left has it now.
+- **Rename** could leave out a file whose name only changes between capital and small letters when another file wanted the same name.
+- Clicking the collapsed **Preview** pane in File manager could switch the active panel.
+- In File manager, the pictures of a photo wall could turn into plain icons when its panel changed its size.
+- Numbers read right in Russian, Ukrainian, Polish, Czech, Slovak, Serbian, Croatian and Romanian now, such as “3 файла” instead of “3 файлов”.
+- A damaged ZIP file in the free space of a drive could keep **Recover** at the same spot for ever.
+- **Last 7 days**, **Last 30 days** and the like in a search also listed files with a date in the future. They are left out now.
+- When you compared the contents of two folders, a file that could not be read was listed as **Changed**. SpaceTide says now that it could not be read.
+- If SpaceTide could not read its record of speed tests for a moment, the next test started a new record and the earlier results were lost. They are kept now.
+- How much is left on a drive that is almost full can be read in every theme. In the light ones and in High contrast it was dark on dark on the chosen drive.
+- The File manager preview in Settings now fits narrow windows, even with a wide Name column.
 
 ## 1.5.4
 

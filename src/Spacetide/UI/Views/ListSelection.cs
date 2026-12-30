@@ -58,8 +58,9 @@ namespace Spacetide.UI.Views
         /// </summary>
         /// <param name="follow">Asked with the press: what finds the item when the button is let go, in a list that may be another one
         /// by then; null where it is gone.</param>
+        /// <param name="counts">Whether a press on this row is one for it; without it each is.</param>
         /// <returns>To be called when a drag begins: the button is then let go of for the drag, not for a click.</returns>
-        internal static Action OnRowClick(ListView list, Action<object> clicked, Func<object, Func<object>> follow = null)
+        internal static Action OnRowClick(ListView list, Action<object> clicked, Func<object, Func<object>> follow = null, Func<ListViewItem, MouseButtonEventArgs, bool> counts = null)
         {
             const int Twice = 300, Quick = 300, Slip = 12;   // (Windows' own time for a double click is longer than between two clicks of a quick hand)
             (Func<object> Item, Rect Row, Point From, int At) pressed = default;
@@ -69,7 +70,7 @@ namespace Spacetide.UI.Views
                 pressed = default;
                 bool twice = e.ClickCount % 2 == 0 && unchecked(e.Timestamp - last) < Twice;
                 last = e.Timestamp;
-                if (twice || Keyboard.Modifiers != ModifierKeys.None || !(ItemAt(list, e) is ListViewItem row)) return;
+                if (twice || Keyboard.Modifiers != ModifierKeys.None || !(ItemAt(list, e) is ListViewItem row) || counts?.Invoke(row, e) == false) return;
                 for (var hit = e.OriginalSource as DependencyObject; hit != null && hit != row; hit = FileDrag.Above(hit))
                     if (hit is ButtonBase) return;
                 object item = row.Content;
@@ -88,7 +89,7 @@ namespace Spacetide.UI.Views
                 there |= OverForTest;
 #endif
                 if (!there || find() is not { } item) return;
-                if (list.SelectedItems.Count != 1 || list.SelectedItem != item)
+                if (list is not RangeList && (list.SelectedItems.Count != 1 || list.SelectedItem != item))   // (that one has picked it itself)
                 {
                     // (beside the names the mouse picks all rows it is pulled over)
                     if (!quick && list.SelectedItems.Count > 0) return;

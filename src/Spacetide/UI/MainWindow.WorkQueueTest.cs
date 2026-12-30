@@ -101,7 +101,7 @@ namespace Spacetide.UI
             ApplyTaskAnimation();
             Settings.Current.Save();
             var eta = new ProgressEstimate();
-            Must(eta.Sample(0, 0) == "" && eta.Sample(0.2, 2) == "about 8 s left" &&
+            Must(eta.Sample(0, 0) == "" && eta.Sample(0.2, 2) == "About 8 s left" &&
                   eta.Sample(0.2, 7) == "" && eta.Sample(0.4, 8, true) == "" &&
                   eta.Sample(0.5, 9) == "" && eta.Sample(0.7, 11, phase: "Next") == "" &&
                   eta.Sample(0.1, 12) == "" && eta.Sample(1, 15) == "", "the time left");
@@ -164,9 +164,11 @@ namespace Spacetide.UI
             AnswerBox("Undo", click, () => asked = !_slots.Any(slot => slot.Waiting));
             Task<int> Undo() => UndoRuns.Moved(this, "log", "no such journal", "Moved 3 files", 3);
             var first = Undo();
+            // (it looks first how the run goes back: neither that nor the question waits for the copy)
+            for (int i = 0; i < 200 && !_slots.Any(slot => slot.Waiting); i++) await Task.Delay(20);
             var waiting = _slots.Where(slot => slot.Waiting).ToArray();
             const string said = "Undo: Moved 3 files. Waits for: Copy notes";
-            check("Undo asks at once, then waits behind the copy and says so", asked && waiting.Length == 1 && waiting[0].Title == "Undo: Moved 3 files" && !first.IsCompleted &&
+            check("Undo asks while the copy runs, then waits behind the copy and says so", asked && waiting.Length == 1 && waiting[0].Title == "Undo: Moved 3 files" && !first.IsCompleted &&
                 ToastHost.Visibility == Visibility.Visible && ToastSaid == said);
             ToastClose_Click(this, null);
             check("A second click on it neither asks nor starts it again", await Undo() == -1 && _slots.Count(slot => slot.Waiting) == 1 && ToastHost.Visibility == Visibility.Visible && ToastSaid == said);
@@ -406,6 +408,18 @@ namespace Spacetide.UI
                 var apps = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 dupes.WaitForTest = token => apps.Task;
                 var preparing = dupes.RunSearchForTest();
+                UpdateLayout();
+                double stripHeight = (double)FindResource("StripHeight");
+                var duplicateRow = ToolActivities.Children.OfType<ToolActivity>().Single(r => r.Page == "dupes");
+                bool steady = dupes.ProgressStrip.IsVisible && dupes.ProgressStrip.ActualHeight == stripHeight;
+                Click(dupes.PauseBtn);
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                UpdateLayout();
+                steady &= duplicateRow.Paused && Equals(dupes.PauseBtn.Content, "Resume") && dupes.ProgressStrip.ActualHeight == stripHeight;
+                duplicateRow.PauseToggle.IsChecked = false;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                Check($"Pause and Resume agree with Tasks and keep the same strip height ({dupes.ProgressStrip.ActualHeight} of {stripHeight}, {dupes.PauseBtn.Content})", steady &&
+                    !duplicateRow.Paused && Equals(dupes.PauseBtn.Content, "Pause") && dupes.ProgressStrip.ActualHeight == stripHeight);
                 Click(dupes.StopBtn);
                 bool prompt = await Task.WhenAny(preparing, Task.Delay(3000)) == preparing;
                 apps.TrySetResult(true);
@@ -660,6 +674,28 @@ namespace Spacetide.UI
                 Settings.Current.TrayHintShown = true;   // no notification on the tester's screen
                 Check("Closing the window with tasks at work asks about them, and Cancel leaves everything as it is",
                     AskedToLeave("Cancel") && IsVisible && !BackgroundTasks.KeepsRunning && a == 0 && b == 0);
+                // By the window's own cross: the question stands beside the window, not in the middle of its closing, where nobody
+                // else could close it (Show refuses then, as Windows signing out and Setup were refused).
+                bool closing = false, asked = false;
+                var beside = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                beside.Tick += (s, e) =>
+                {
+                    var cancel = OwnedWindows.Cast<Window>().Select(window => Find<Button>(window, button => Equals(button.Content, "Cancel"))).FirstOrDefault(button => button != null);
+                    if (cancel == null) return;
+                    beside.Stop();
+                    asked = true;
+                    try { Show(); }
+                    catch (InvalidOperationException) { closing = true; }
+                    Click(cancel);
+                };
+                _asksOnClose = true;
+                beside.Start();
+                Close();
+                for (int i = 0; i < 100 && !asked; i++) await Task.Delay(50);
+                await Task.Delay(100);
+                beside.Stop();
+                _asksOnClose = false;
+                Check("The question on closing leaves the window free to be closed by Windows or Setup", asked && !closing && IsVisible && !_asksToLeave && a == 0 && b == 0);
                 bool kept = AskedToLeave("Keep in tray") && !IsVisible && BackgroundTasks.KeepsRunning && a == 0 && b == 0;
                 await ShowFromTray();
                 Check("Closing again while the question is open brings no second one", askedOnce);

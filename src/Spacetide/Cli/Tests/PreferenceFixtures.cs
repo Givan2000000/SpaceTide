@@ -5,6 +5,7 @@ using Spacetide.Core;
 using Spacetide.Core.Organize;
 using Spacetide.Core.Rename;
 using Spacetide.UI;
+using Spacetide.UI.Controls;
 
 namespace Spacetide.Cli
 {
@@ -77,8 +78,23 @@ namespace Spacetide.Cli
                 source.RenamePresets.Add(privateRule.Name, privateRule);
                 source.ChartDisplays[0] = new ChartDisplay[Charts.All.Length];
                 source.ChartDisplays[0][(int)ChartKind.Sunburst] = new ChartDisplay { Labels = false };
+                source.Tide(TideShape.Changes).Folders = 10;
+                source.Tide(TideShape.Changes).Bars = TideBars.Week;
+                source.Appearance(PageCharts.Added).SetColour(1, 0xFF448866);
+                source.NameGroup(@"X:\not-portable|Z:\", "not-portable");
+                var groups = new Settings();
+                string pair = ScanSet.Canonical(new[] { @"X:\", @"Z:\" });
+                groups.ScanSets.Add(pair);
+                groups.NameGroup(pair, "Games");
+                bool listed = groups.HasGroupName("games", null) && !groups.HasGroupName("Games", pair);
+                groups.ScanSets.Clear();
+                check(listed && !groups.HasGroupName("Games", null), "the name of a group that was removed can be given to another one");
+                source.ScanSign = false;
                 source.ExportPreferences(file);
                 var exported = Settings.OnDisk(file);
+                check(exported["SizeOverTime.Changes.Folders"] == "10" && exported["SizeOverTime.Changes.Bars"] == ((int)TideBars.Week).ToString() &&
+                    exported.Any(one => one.Key.StartsWith("PageChart.added.Colours") && one.Value.Contains("448866")) && !exported.Keys.Any(key => key.StartsWith("GroupName") || key.StartsWith("SchedulePlace")),
+                    "how the chart of Disk changes looks and its colors travel, the names of groups and what is scanned stay");
                 check(exported[rule.Key] == rule.Value && !exported.ContainsKey(privateRule.Key),
                     "reusable rename rules travel but a rule with a literal drive path stays local");
                 check(exported["DisplayLanguage"] == "es" && exported["BoldFolderPercent"] == "25" &&
@@ -262,6 +278,43 @@ namespace Spacetide.Cli
                 var future = Settings.ReadProfile(other, beside);
                 check(future.PortableUnavailable && future.TrySave() && File.ReadAllText(beside) == "SpaceTidePreferences=2\r\nTheme=Light",
                     "a newer or incomplete preferences file survives launch and exit intact");
+
+                // "Restore defaults" keeps what its page says it keeps
+                Settings.Disabled = true;
+                var own = Settings.Current;
+                var before = new Settings();
+                void Use(Settings one) => typeof(Settings).GetProperty(nameof(Settings.Current)).GetSetMethod(true).Invoke(null, new object[] { one });
+                try
+                {
+                    const string group = @"D:\Photos|E:\Photos";
+                    var rules = new RenamePreset("Kept rules", new[] { new Rule(RuleKind.Number) { Digits = 3 } });
+                    before.ScanSets.Add(group);
+                    before.NameGroup(group, "Kept group");
+                    before.Exclusions = new IgnoredPaths(new[] { @"X:\kept" });
+                    before.RecentSearches.Add("kept search");
+                    before.RecentFolders.Add(@"X:\kept");
+                    before.Pinned.Add(@"X:\kept");
+                    before.CommanderSets = "kept panels";
+                    before.LastScan = @"X:\kept";
+                    before.PasteCopyKept = "kept copy";
+                    before.AlertsTold["kept drive"] = 2;
+                    before.AddedColors["AccentColor"] = new[] { 0xFF112233 };
+                    before.SaveThemePreset("Kept theme");
+                    before.Treemap.SavePreset("Kept colors");
+                    before.RenamePresets[rules.Name] = rules;
+                    (before.DecimalPlaces, before.DecimalUnits, before.Simple) = (2, true, true);
+                    Use(before);
+                    Settings.Reset();
+                    var now = Settings.Current;
+                    check(now != before && !now.DecimalUnits && !now.Simple && now.DecimalPlaces == new Settings().DecimalPlaces, "Restore defaults puts the settings back");
+                    check(now.ScanSets.Contains(group) && now.GroupName(group) == "Kept group" && now.Exclusions == before.Exclusions && now.LastScan == before.LastScan &&
+                        now.RecentSearches.Contains("kept search") && now.RecentFolders.Contains(@"X:\kept") && now.Pinned.Contains(@"X:\kept") &&
+                        now.CommanderSets == "kept panels" && now.PasteCopyKept == "kept copy" && now.AlertsTold.ContainsKey("kept drive"),
+                        "and keeps saved places with their names, the ignore list, searches, pins, panel layouts and which drives were reported");
+                    check(now.AddedColors.ContainsKey("AccentColor") && now.ThemePresets.ContainsKey("Kept theme") && now.RenamePresets.ContainsKey(rules.Name) &&
+                        now.Treemap.SavedPresets.Any(preset => preset.EndsWith("|Kept colors")), "and the colors, themes, chart colors and Rename rules someone made");
+                }
+                finally { Use(own); }
             }
             finally
             {

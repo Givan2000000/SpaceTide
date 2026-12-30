@@ -121,6 +121,22 @@ namespace Spacetide.Cli
             string y = DateTime.Now.AddDays(-10).ToString("yyyy", CultureInfo.InvariantCulture), m = DateTime.Now.AddDays(-10).ToString("MM", CultureInfo.InvariantCulture);
             check(p.Steps[0].To == $@"C:\Sorted\{y}\{m}\a.jpg", "organize: {date:yyyy}\\{date:MM} makes year and month folders (" + p.Steps[0].To + ")");
 
+            var dated = new[] { 0L, 1L, TimeSpan.TicksPerDay - 1, Organizer.LastFileTime + 1, long.MaxValue }
+                .Select((time, i) => new Source { Path = $@"C:\Dl\undated{i}.jpg", Modified = time, Kind = FileCategory.Images })
+                .Concat(new[] { files[0] }).ToArray();
+            p = Organizer.Move(dated, new MoveRule { Subfolders = @"{date:yyyy}\{date:MM}" }, ClashMode.AddNumber, w);
+            check(p.CanApply && p.Ready == 1 && p.Order.Count == 1 && p.Order[0].To == $@"C:\Dl\{y}\{m}\a.jpg" &&
+                  p.Steps.Take(5).All(st => st.Status == StepStatus.Skipped && st.Note == Organizer.MissingModified && st.To.Length == 0),
+                "organize: missing or damaged dates skip only those files, without inventing year and month folders");
+            p = Organizer.Move(dated, new MoveRule { Subfolders = "{kind}" }, ClashMode.AddNumber, w);
+            check(p.Ready == dated.Length && p.Steps[0].To == @"C:\Dl\Images\undated0.jpg",
+                "organize: files without a date can still be sorted by kind");
+            p = Organizer.Move(dated, new MoveRule { Subfolders = "{date:%}" }, ClashMode.AddNumber, w);
+            check(p.Problem != null && !p.CanApply && p.Count(StepStatus.Invalid) == dated.Length,
+                "organize: an invalid date format stops the whole plan");
+            check(Organizer.Expand("{date}", dated[0], 1, 1, out string why) == null && why == Organizer.MissingModified,
+                "organize: the folder example and the move plan agree about an unknown date");
+
             var tree = new[] { S(@"C:\Proj\a\1.mov", 5000), S(@"C:\Proj\b\c\2.mov", 7000) };
             var drives = Fake();
             drives.FreeBytes = d => d == @"D:\" ? 1L << 30 : long.MaxValue;
@@ -223,6 +239,15 @@ namespace Spacetide.Cli
             check(large.Order.Select(st => st.From).SequenceEqual(serial.Order.Select(st => st.From).Concat(files.Skip(leading))) &&
                 large.Order.FindIndex(st => st.From == files[8]) < large.Order.FindIndex(st => st.From == files[7]),
                 "organize: a large preview moves an occupied source name out first and preserves the order of unrelated moves");
+
+            var chain = files.Skip(7).ToArray();
+            var clear = Organizer.Move(chain, rule, ClashMode.Skip, disk);
+            check(clear.Ready == chain.Length && clear.Order[0].From == chain[1] && clear.Order[1].From == chain[0] &&
+                  clear.Order.Skip(2).Select(st => st.From).SequenceEqual(chain.Skip(2)),
+                "organize: unique destinations still respect a move that frees another file's name");
+            var blocked = Organizer.Move(chain, rule, ClashMode.Skip, Fake(@"C:\Archive\2025\handoff.txt"));
+            check(blocked.Count(StepStatus.Clash) == 2 && blocked.Order.Select(st => st.From).SequenceEqual(chain.Skip(2)),
+                "organize: a blocked move leaves its source in place and blocks its dependent move");
         }
 
 
@@ -452,7 +477,7 @@ namespace Spacetide.Cli
                 OrganizeRun.RetainCopyForTests = true;
                 int putBack = OrganizeRun.Undo(log, progress, default, out problems);
                 OrganizeRun.RetainCopyForTests = false;
-                check(putBack == 1 && problems.Count == 1 && problems[0].Contains("both are there") &&
+                check(putBack == 1 && problems.Count == 1 && problems[0].Contains("so both were kept") &&
                     OrganizeRun.ReadHistoryRun(log).Restored == 1 && File.ReadAllText(b) == "bravo" &&
                     File.ReadAllText(bMoved) == "bravo", "undo records a verified restore even when both copies remain");
                 Write(b, "edited after restore");
@@ -497,7 +522,7 @@ namespace Spacetide.Cli
                 Strip("notes");
                 plan = Organizer.Move(new[] { Of(echo) }, rule, ClashMode.Skip, Real());
                 log = OrganizeRun.Apply(plan, "notes to FAT", progress, CancellationToken.None);
-                check(log == null && plan.Steps[0].Status == StepStatus.Failed && plan.Steps[0].Note?.Contains("cannot keep the data stored beside it (notes)") == true &&
+                check(log == null && plan.Steps[0].Status == StepStatus.Failed && plan.Steps[0].Note?.Contains("does not support the extra data stored with this file (notes)") == true &&
                       ReadStream(echo, "notes") == "the file's own notes" && !File.Exists(echoMoved) && !Directory.EnumerateDirectories(target, "*.spacetide-part").Any(),
                     "organize: a stream of the file's own that the drive cannot keep refuses the move, says which, and leaves the original: " + plan.Steps[0].Note);
             }
@@ -605,7 +630,7 @@ namespace Spacetide.Cli
             log = OrganizeRun.Apply(plan, "deleted after move", progress, CancellationToken.None);
             File.Delete(destination);
             check(OrganizeRun.Undo(log, progress, default, out problems) == 0 && problems.Count == 1 &&
-                problems[0].Contains("no longer there") && !File.Exists(original), "organize: undo reports a file deleted after the move");
+                problems[0].EndsWith(": this file no longer exists") && !File.Exists(original), "organize: undo reports a file deleted after the move");
 
             // 2. what a move to another drive does - copy, compare, rename, remove - forced on this drive; and back
             string from = Path.Combine(dir, "far", "src", "movie.mkv");
@@ -761,7 +786,7 @@ namespace Spacetide.Cli
         static void UndoHistory(string dir, Action<bool, string> check)
         {
             string savedData = Environment.GetEnvironmentVariable("SPACETIDE_DATA");
-            int savedLimit = OrganizeRun.HistoryLimit;
+            var savedLimit = OrganizeRun.HistoryLimit;
             Environment.SetEnvironmentVariable("SPACETIDE_DATA", dir);
             try
             {
@@ -797,12 +822,35 @@ namespace Spacetide.Cli
                 var older = OrganizeRun.ReadHistoryRun(files[11]);
                 check(files.Count == 108 && older.Title == "Run 96" && older.Undone && files.Contains(oldest),
                     "undo history: more than 100 runs are indexed newest first across active and undone records");
-                OrganizeRun.HistoryLimit = 100;
+                OrganizeRun.HistoryLimit = new Core.Copy.CopyHistory.Limit(100);
                 using (File.Open(oldest, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                     check(!OrganizeRun.TrimHistory() && File.Exists(oldest) && OrganizeRun.ReadHistoryRun(oldest).Unavailable,
                         "undo history: an open log survives retention and an unreadable row is reported individually");
                 check(OrganizeRun.TrimHistory() && !File.Exists(oldest) && File.Exists(legacy) && OrganizeRun.HistoryFiles().Count == 101,
                     "undo history: retention keeps the newest 100 runs and preserves other files");
+
+                // by size: whole records, the newest first, and none before one that does not fit
+                string Large(int minute, int bytes)
+                {
+                    string file = OrganizeRun.NewLogFile(started.AddMinutes(minute));
+                    var noise = new byte[bytes];
+                    new Random(minute).NextBytes(noise);
+                    File.WriteAllText(file, $"# Run {minute}\r\n#" + Convert.ToBase64String(noise) + "\r\n");
+                    return file;
+                }
+                string first = Large(200, 300 << 10), second = Large(201, 300 << 10), small = Add(202), last = Large(203, 300 << 10);
+                OrganizeRun.HistoryLimit = new Core.Copy.CopyHistory.Limit(1, bySize: true);
+                check(OrganizeRun.TrimHistory() && !File.Exists(first) && File.Exists(second) && File.Exists(small) && File.Exists(last) && File.Exists(legacy) &&
+                      OrganizeRun.HistoryFiles().Count == 4, "undo history: a limit in MB keeps the newest records that fit, and nothing before the first that does not");
+                string huge = Large(204, 3 << 20);
+                check(OrganizeRun.TrimHistory() && File.Exists(huge) && !File.Exists(last) && OrganizeRun.HistoryFiles().Count == 2,
+                    "undo history: the last run can be undone however large its record is");
+                File.Delete(huge);
+                OrganizeRun.HistoryLimit = new Core.Copy.CopyHistory.Limit(int.MaxValue, bySize: true);
+                Add(205);
+                check(OrganizeRun.HistoryLimit.Value == int.MaxValue && OrganizeRun.HistoryLimit.BySize && OrganizeRun.TrimHistory() && OrganizeRun.HistoryFiles().Count == 2,
+                    "undo history: a limit can be as large as one likes");
+                OrganizeRun.HistoryLimit = default;
 
                 string original = Path.Combine(dir, "original.txt"), replacement = Path.Combine(dir, "replacement.txt");
                 File.WriteAllText(replacement, "new");
@@ -811,6 +859,13 @@ namespace Spacetide.Cli
                 check(OrganizeRun.Undo(unverified, new OrganizeRun.Progress(), default, out var problems) == 0 &&
                     problems.Count == 1 && !File.Exists(original) && File.ReadAllText(replacement) == "new",
                     "undo history: a size-only record cannot move an unverified file");
+                string damaged = OrganizeRun.NewLogFile(started.AddDays(2));
+                File.WriteAllText(damaged, $"# Move\r\nmove\t{original}\t{replacement}\0\t3\t1\t1\t1\r\n");
+                check(OrganizeRun.Undo(damaged, new OrganizeRun.Progress(), default, out problems) == 0 &&
+                    problems.Count == 1 && problems[0].Contains("line 2") && File.Exists(damaged) &&
+                    !File.Exists(original) && File.ReadAllText(replacement) == "new",
+                    "Undo reports the original line number of a damaged record and leaves both names alone");
+                File.Delete(damaged);
 
                 // what a run did is told whatever language its title is in
                 OrganizeRun.RunKind Kind(string text)

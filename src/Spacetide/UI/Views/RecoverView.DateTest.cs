@@ -55,8 +55,8 @@ namespace Spacetide.UI.Views
                 DateFrom.IsDropDownOpen = false;
                 bool custom = WhenColumn.ActualWidth > 0 &&
                               Rows().Select(r => r.Name).SequenceEqual(new[] { "picture.png", "journal.txt", "tiny.txt", source.Free.FileName(0) }) &&
-                              _shown[0].WhenText.StartsWith("changed ") && _shown[2].WhenText.StartsWith("deleted ") &&
-                              _shown[3].WhenText.StartsWith("taken ");
+                              _shown[0].WhenText.StartsWith("Changed ") && _shown[2].WhenText.StartsWith("Deleted ") &&
+                              _shown[3].WhenText.StartsWith("Taken ");
                 await _main.Capture(Path.Combine(folder, "date-range.png"));
                 void SetTimes(string from, string through)
                 {

@@ -89,8 +89,57 @@ namespace Spacetide.UI
         }
 
         /// <summary>Its drive is connected now.  (Windows knows without waking one; a share or a Linux folder is asked when it is opened.)</summary>
-        internal static bool Connected(string path) => path.Length < 2 || path[1] != ':' ||
-            Directory.GetLogicalDrives().Any(drive => char.ToUpperInvariant(drive[0]) == char.ToUpperInvariant(path[0]));
+        internal static bool Connected(string path) => path.Length < 2 || path[1] != ':' || Connected(char.ToUpperInvariant(path[0]));
+
+        static bool Connected(char letter) => _silent.IndexOf(letter) < 0 && Directory.GetLogicalDrives().Any(drive => char.ToUpperInvariant(drive[0]) == letter);
+
+        // Letters nothing answered at, though Windows still lists them: it can do that for a while after a drive was pulled out.
+        static volatile string _silent = "";
+        static string _told = Drives;
+
+        static string Drives => string.Concat(Directory.GetLogicalDrives()) + _silent;
+
+        /// <summary>Whoever shows pins hears of drives that came or went since the last time.</summary>
+        static void Tell()
+        {
+            string now = Drives;
+            if (now == _told) return;
+            _told = now;
+            Changed?.Invoke();
+        }
+
+        /// <summary>Its drive was just asked, and answered or did not: the pins on it look like it.</summary>
+        internal static void Heard(string path, bool answers)
+        {
+            if (path == null || path.Length < 2 || path[1] != ':') return;
+            char letter = char.ToUpperInvariant(path[0]);
+            if (answers) _silent = _silent.Replace(letter.ToString(), "");
+            else if (Connected(letter)) _silent += letter;
+            Tell();
+        }
+
+        /// <summary>Windows told that a drive came or went.  It may do so a moment before its list of drives is right: a second look follows.</summary>
+        internal static async void DrivesChanged()
+        {
+            int change = ++_changes;
+            for (int look = 0; look < 2; look++)
+            {
+                string silent = _silent;
+                string back = silent.Length == 0 ? "" : await Task.Run(() => string.Concat(silent.Where(letter => Directory.Exists(letter + @":\"))));
+                foreach (char letter in back) _silent = _silent.Replace(letter.ToString(), "");
+                Tell();
+                await Task.Delay(1500);
+                if (change != _changes) return;
+            }
+        }
+
+        static int _changes;
+
+        /// <summary>One that was slow to wake has answered: a list with the drives in it has more to say of it now.</summary>
+        internal static void DriveAnswered() => Changed?.Invoke();
+
+        /// <summary>The list of them was hidden, over the folders or over the panels: where it is shown again.</summary>
+        internal static void SayHidden(MainWindow main) => main.Toast(Words.Get("Pinned folders are hidden. Options brings them back."), kind: NoteKind.Done);
 
         static int _asked;
 
@@ -110,11 +159,12 @@ namespace Spacetide.UI
                 return;
             }
             // (a drive that sleeps takes its time to answer: the window does not wait for it)
-            bool there = MainWindow.AvailableTree(view, path) != null || await Task.Run(() => Directory.Exists(path));
+            bool held = MainWindow.AvailableTree(view, path) != null;
+            var away = held ? null : await Task.Run(() => Away.Of(path));
             if (asked != _asked || main.IsClosed) return;
-            if (there) await main.OpenLocations(view, path);
-            else if (Connected(path)) main.Toast(string.Format(Words.Get("{0} no longer exists."), path), Words.Get("Unpin"), () => { if (Has(path)) Toggle(main, path); }, kind: NoteKind.Problem);
-            else main.Toast(string.Format(Words.Get("The drive of {0} is not connected."), path), kind: NoteKind.Problem);
+            if (!held) Heard(path, away?.Drive != true);
+            if (away == null) await main.OpenLocations(view, path);
+            else main.Toast((away.Title(whole: true) + "\n" + away.Why(waits: false)).TrimEnd(), away.Gone ? Words.Get("Unpin") : null, () => { if (Has(path)) Toggle(main, path); }, kind: NoteKind.Problem);
         }
     }
 }

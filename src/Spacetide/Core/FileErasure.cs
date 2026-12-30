@@ -23,56 +23,65 @@ namespace Spacetide.Core
 
         const uint DeleteAccess = 0x10000, GenericWrite = 0x40000000;
 
-        internal sealed class Target : IListedItem
+        internal class Target : IListedItem
         {
             internal Target(string path, RawFiles.BY_HANDLE_FILE_INFORMATION info, long onDisk)
             {
-                Path = path;
+                Key = path;
                 OnDisk = onDisk;
                 Volume = info.VolumeSerialNumber;
                 Id = ((long)info.IndexHigh << 32) | info.IndexLow;
                 Bytes = ((long)info.SizeHigh << 32) | info.SizeLow;
                 Modified = info.LastWriteTime;
                 Created = info.CreationTime;
-                FileCount = 1;
             }
 
-            public string Path { get; }
-            internal Target(string path, FileTree folder, ScannedDelete.Stamp stamp)
-                : this(path, stamp, folder, folder.Root)
+            internal ListedPath Key { get; private set; }
+            public string Path => Key.Full;
+            internal void ShareFolder(ref string folder) => Key = Key.Share(ref folder);
+
+            // A file needs none of a folder's review. A long list of files would otherwise carry a million empty stamps.
+            sealed class FolderTarget : Target
             {
-                Folder = folder;
+                internal readonly FileTree Tree;
+                internal readonly ScannedDelete.Stamp Review;
+                internal readonly int Files, Subfolders;
+
+                internal FolderTarget(string path, ScannedDelete.Stamp stamp, FileTree scan, int node, FileTree tree)
+                    : base(path, scan.Size[node], scan.Alloc[node], scan.Modified[node])
+                {
+                    Tree = tree;
+                    Review = stamp;
+                    Files = scan.Files[node];
+                    Subfolders = scan.Dirs[node];
+                }
             }
 
-            internal Target(string path, ScannedDelete.Stamp stamp, FileTree scan, int node)
-            {
-                Path = path;
-                Stamp = stamp;
-                Bytes = scan.Size[node];
-                OnDisk = scan.Alloc[node];
-                FileCount = scan.Files[node];
-                SubfolderCount = scan.Dirs[node];
-                Modified = scan.Modified[node];
-                IsFolder = true;
-            }
+            Target(string path, long bytes, long onDisk, long modified) =>
+                (Key, Bytes, OnDisk, Modified) = (path, bytes, onDisk, modified);
+
+            internal static Target Reviewed(string path, FileTree folder, ScannedDelete.Stamp stamp) =>
+                new FolderTarget(path, stamp, folder, folder.Root, folder);
+
+            internal static Target Preview(string path, ScannedDelete.Stamp stamp, FileTree scan, int node) =>
+                new FolderTarget(path, stamp, scan, node, null);
 
             /// <summary>A file as a scan has it: nothing is read of it before it is deleted, and then it must still be that file.</summary>
             internal Target(string path, FileTree scan, int node)
             {
-                Path = path;
+                Key = path;
                 Id = scan.IdentityOf(node);
                 Bytes = scan.Size[node];
                 OnDisk = scan.Has(node, NodeFlags.HardLink) ? 0 : scan.Alloc[node];
                 Modified = scan.Modified[node];
-                FileCount = 1;
                 _scanned = true;
             }
 
             /// <summary>As a scan knows it: not when it was made, and maybe not which file of the drive it is.</summary>
             readonly bool _scanned;
 
-            public string Name => System.IO.Path.GetFileName(Path);
-            public bool IsFolder { get; }
+            public string Name => Key.Name;
+            public bool IsFolder => this is FolderTarget;
             public bool Gone { get; private set; }
             public IListedItem AsGone()
             {
@@ -83,14 +92,14 @@ namespace Spacetide.Core
             long IPickedItem.Bytes => Bytes;
             long IPickedItem.FileCount => FileCount;
             long IPickedItem.Modified => Modified;
-            public string Contents => !IsFolder ? Say("File") : $"{FileCount:N0} {Say(FileCount == 1 ? "file" : "files")}, " +
-                $"{SubfolderCount:N0} {Say(SubfolderCount == 1 ? "subfolder" : "subfolders")}";
-            /// <summary>The reader's word list for <see cref="Contents"/>, which the Delete list shows: the page sets it.</summary>
-            internal static Func<string, string> Say = text => text;
+            public string Contents => Say(IsFolder ? FileCount : -1, SubfolderCount);
+            /// <summary><see cref="Contents"/> in the reader's words, for so many files (-1: it is a file) and subfolders. The Delete list shows it: the page sets it.</summary>
+            internal static Func<long, long, string> Say = (files, folders) => null;
             internal bool NeedsFolderReview => IsFolder && Folder == null;
-            internal readonly int FileCount, SubfolderCount;
-            internal readonly FileTree Folder;
-            internal readonly ScannedDelete.Stamp Stamp;
+            internal int FileCount => this is FolderTarget entry ? entry.Files : 1;
+            internal int SubfolderCount => this is FolderTarget entry ? entry.Subfolders : 0;
+            internal FileTree Folder => (this as FolderTarget)?.Tree;
+            internal ScannedDelete.Stamp Stamp => this is FolderTarget entry ? entry.Review : default;
             internal readonly long Id, Bytes, Modified, Created;
             /// <summary>What its drive gets back: less than its size when it is compressed, sparse or not all there, and
             /// nothing for a file that has another name.</summary>
@@ -134,7 +143,7 @@ namespace Spacetide.Core
             if ((info.Attributes & (Native.FILE_ATTRIBUTE_DIRECTORY | Native.FILE_ATTRIBUTE_REPARSE_POINT |
                 Native.FILE_ATTRIBUTE_SYSTEM | Native.FILE_ATTRIBUTE_OFFLINE | Native.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS |
                 Native.FILE_ATTRIBUTE_RECALL_ON_OPEN)) != 0)
-                throw new IOException("Only ordinary local files can be added. Folders, links, system files and cloud placeholders are skipped.");
+                throw new IOException("Only ordinary files on this PC can be added. Links, system files and cloud-only files are skipped.");
             CheckOriginalLocation(path, h, "file");
             string why = Safety.WhyKept(path, false);
             if (why != null) throw new IOException(why);
@@ -206,7 +215,7 @@ namespace Spacetide.Core
             if (!GetFileInformationByHandleEx(h, 7, data, (uint)data.Length) ||
                 BitConverter.ToUInt32(data, 0) != 0 || BitConverter.ToUInt32(data, 4) != 14 ||
                 Encoding.Unicode.GetString(data, 24, 14) != "::$DATA")
-                throw new IOException("Overwriting requires a file with one verified data stream. Extra streams or unsupported storage were found.");
+                throw new IOException("This file cannot be overwritten reliably, because Windows stores extra data with it or keeps it in a special way.");
         }
 
         internal sealed class Writer : IDisposable
@@ -252,7 +261,7 @@ namespace Spacetide.Core
                 actual.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
                 var digest = actual.Hash;
                 for (int i = 0; i < expected.Length; i++)
-                    if (expected[i] != digest[i]) throw new IOException("The final overwrite did not pass read-back verification.");
+                    if (expected[i] != digest[i]) throw new IOException("Verification of the final pass failed.");
             }
 
             internal void Remove(Target target, CancellationToken stop, Action<int, long> progress = null)
@@ -303,7 +312,7 @@ namespace Spacetide.Core
                 {
                     if (_buffer != null)
                     {
-                        if (info.Links != 1) throw new IOException("Another hard link shares this file's contents.");
+                        if (info.Links != 1) throw new IOException("This file has more than one name (hard links), so it was not overwritten.");
                         if ((info.Attributes & (Native.FILE_ATTRIBUTE_COMPRESSED | Native.FILE_ATTRIBUTE_SPARSE_FILE | Native.FILE_ATTRIBUTE_ENCRYPTED)) != 0)
                             throw new IOException("Sparse, compressed and encrypted files cannot be overwritten reliably.");
                         CheckStreams(h);
@@ -348,7 +357,7 @@ namespace Spacetide.Core
                     Damaged = true;
                     Progress?.Damaged?.Invoke(path, current.Bytes);
                     throw new IOException("Overwriting started. The file may be partly or fully overwritten and still at its path. " +
-                        (ex is OperationCanceledException ? "The run was stopped before this item was done." : ex.Message), ex);
+                        (ex is OperationCanceledException ? "The run was stopped before this item was finished." : ex.Message), ex);
                 }
                 finally { stream?.Dispose(); }
             }

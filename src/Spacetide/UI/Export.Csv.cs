@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Spacetide.Core;
 
@@ -8,6 +12,78 @@ namespace Spacetide.UI
 {
     public static partial class Export
     {
+        internal static int WritePanel(Views.FolderContents folder, int[] shown, string file, CancellationToken stop) =>
+            WriteList(file, stop, shown.Length, (row, i) => row.Panel(folder, shown[i]),
+                Words.Get("Name"), Words.Get("Type"), Words.Get("Size (bytes)"), Words.Get("Last change"), Words.Get("Path"));
+
+        // Each list gets a fresh row writer. The path prefix it caches belongs to that folder alone.
+        internal static int WritePanels((Views.FolderContents All, int[] Shown, string Location)[] panels, string file, CancellationToken stop)
+        {
+            int count = panels.Sum(panel => panel.Shown.Length);
+            return WriteSheet(file, stop, count, writer =>
+            {
+                for (int i = 0; i < panels.Length; i++)
+                {
+                    var (all, shown, location) = panels[i];
+                    if (shown.Length == 0) continue;
+                    string prefix = (i + 1).ToString(CultureInfo.InvariantCulture) + "," + Quote(location) + ",";
+                    WriteRows(writer, stop, shown.Length, (row, at) => row.Panel(all, shown[at], prefix));
+                }
+            }, Words.Get("Panel"), Words.Get("Location"), Words.Get("Name"), Words.Get("Type"), Words.Get("Size (bytes)"), Words.Get("Last change"), Words.Get("Path"));
+        }
+
+        internal static int WriteHistory(List<Views.LogEntry> entries, string kind, string file, CancellationToken stop) =>
+            WriteList(file, stop, entries.Count, (row, i) => row.History(entries[i]),
+                kind, Words.Get("Items"), Words.Get("When"), Words.Get("Size (bytes)"), Words.Get("Time (seconds)"), Words.Get("Where"), Words.Get("Result"));
+
+        /// <summary>What failed: a line for each file, with its reason.</summary>
+        internal static int WriteErrors(List<Views.LogEntry> entries, string file, CancellationToken stop)
+        {
+            var lines = entries.SelectMany(entry => Enumerable.Range(0, Math.Max(1, ((Views.ErrorSource.Entry)entry).Error.Files.Length)).Select(at => (Entry: (Views.ErrorSource.Entry)entry, At: at))).ToArray();
+            return WriteList(file, stop, lines.Length, (row, i) => row.Error(lines[i].Entry, lines[i].At),
+                Words.Get("Tool"), Words.Get("When"), Words.Get("Error"), Words.Get("Path"), Words.Get("Reason"));
+        }
+
+        static int WriteList(string file, CancellationToken stop, int count, Action<CsvRowWriter, int> write, params string[] columns) =>
+            WriteSheet(file, stop, count, writer => WriteRows(writer, stop, count, write), columns);
+
+        static void WriteRows(StreamWriter writer, CancellationToken stop, int count, Action<CsvRowWriter, int> write)
+        {
+            var csv = new CsvBatch(writer, count, stop, write);
+            for (int i = 0; i < count; i++)
+            {
+                if ((i & 511) == 0) CheckWriting(stop);
+                csv.Add(i);
+            }
+            csv.Flush();
+        }
+
+        static int WriteSheet(string file, CancellationToken stop, int count, Action<StreamWriter> write, params string[] columns)
+        {
+            Views.ExploreView.WriteExport(file, temp =>
+            {
+                CheckWriting(stop);
+                using (var writer = OpenCsv(temp, count))
+                {
+                    writer.WriteLine(string.Join(",", Array.ConvertAll(columns, Quote)));
+                    write(writer);
+                }
+                CheckWriting(stop);   // Stop during the final row or flush must still preserve the old report.
+            });
+            return count;
+        }
+
+        // The parallel workers write their bytes directly. The outer writer normally
+        // only needs the header, and a large buffer would go on the large object heap.
+        static StreamWriter OpenCsv(string file, long rows) =>
+            new StreamWriter(file, false, new UTF8Encoding(true), rows < 256 || CsvBatch.ParallelRows(rows) ? 1024 : 16384);
+
+        static void CheckWriting(CancellationToken stop)
+        {
+            WorkPause.Point(stop);
+            stop.ThrowIfCancellationRequested();
+        }
+
         sealed class CsvRowWriter
         {
             // Categories are fixed labels. Some contain commas, so quote them once for all rows.
@@ -43,9 +119,73 @@ namespace Spacetide.UI
                 _date[start + 1] = (char)('0' + value % 10);
             }
 
-            void Date(long fileTime)
+            void Cell(string text)
             {
-                var d = Format.FromFileTime(fileTime);
+                _writer.Write(Quote(text));
+                _writer.Write(',');
+            }
+
+            internal void Panel(Views.FolderContents folder, int at, string prefix = null)
+            {
+                if (prefix != null) _writer.Write(prefix);
+                string name = folder.Name(at), quoted = Quote(name);
+                _writer.Write(quoted);
+                _writer.Write(',');
+                Cell(folder.Type(at));
+                long size = folder.Drive(at)?.TotalBytes ?? folder.Size(at);
+                if (size >= 0) Number(size);
+                _writer.Write(',');
+                Date(folder.Modified(at));
+                _writer.Write(',');
+                if (_prefix == null && folder.Folder != null)
+                {
+                    _prefix = FileTree.Join(folder.Folder, "");
+                    _plainPrefix = Quote(_prefix) == _prefix;
+                }
+                if (_plainPrefix && name == quoted)
+                {
+                    _writer.Write(_prefix);
+                    _writer.WriteLine(name);
+                }
+                else _writer.WriteLine(Quote(folder.Path(at)));
+            }
+
+            internal void History(Views.LogEntry entry)
+            {
+                Cell(entry.Title);
+                Cell(entry.What);
+                Date(entry.When);
+                _writer.Write(',');
+                long size = entry.Bytes;
+                if (size >= 0) Number(size);
+                _writer.Write(',');
+                Cell(entry.Took?.TotalSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+                Cell(entry.Where);
+                string result = entry.Note;
+                void Add(string text)
+                {
+                    if (!string.IsNullOrEmpty(text)) result = string.IsNullOrEmpty(result) ? text : result + " " + text;
+                }
+                Add(entry.Status);
+                Add(entry.Result);
+                _writer.WriteLine(Quote(result));
+            }
+
+            internal void Error(Views.ErrorSource.Entry entry, int at)
+            {
+                var (path, reason) = at < entry.Error.Files.Length ? entry.Error.Files[at] : ("", "");
+                Cell(entry.Title);
+                Date(entry.When);
+                _writer.Write(',');
+                Cell(entry.Error.Text);
+                Cell(path);
+                _writer.WriteLine(Quote(reason));
+            }
+
+            void Date(long fileTime) => Date(Format.FromFileTime(fileTime));
+
+            void Date(DateTime d)
+            {
                 if (d == DateTime.MinValue) return;
                 int year = d.Year;
                 Pair(0, year / 100);
@@ -140,9 +280,12 @@ namespace Spacetide.UI
         sealed class CsvBatch
         {
             const int RowsPerWorker = 512;
+            internal static bool ParallelRows(long rows) => rows >= 4096 && Environment.ProcessorCount >= 2;
             readonly FileTree _tree;
             readonly StreamWriter _output;
             readonly bool _report, _includeType;
+            readonly Action<CsvRowWriter, int> _list;
+            readonly CancellationToken _stop;
             readonly CsvRowWriter _single;
             readonly int[] _nodes;
             readonly Chunk[] _chunks;
@@ -150,7 +293,8 @@ namespace Spacetide.UI
 
             sealed class Chunk
             {
-                public readonly MemoryStream Bytes = new MemoryStream();
+                // Enough for 512 typical rows without growing a series of temporary arrays.
+                public readonly MemoryStream Bytes = new MemoryStream(64 * 1024);
                 public readonly StreamWriter Encoder;
                 public readonly CsvRowWriter Writer;
                 public int Next;
@@ -161,26 +305,34 @@ namespace Spacetide.UI
                     Writer = new CsvRowWriter(Encoder);
                 }
             }
-            internal CsvBatch(FileTree tree, StreamWriter output, bool report, bool includeType, long expected)
+            internal CsvBatch(StreamWriter output, long expected, CancellationToken stop, Action<CsvRowWriter, int> list = null,
+                FileTree tree = null, bool report = false, bool includeType = false)
             {
+                _list = list;
+                _stop = stop;
                 _tree = tree;
                 _output = output;
                 _report = report;
                 _includeType = includeType;
                 _single = new CsvRowWriter(output);
-                if (expected < 8192 || Environment.ProcessorCount < 2) return;
+                if (!ParallelRows(expected)) return;
                 int workers = (int)Math.Min(Math.Min(32, Environment.ProcessorCount), (expected + RowsPerWorker - 1) / RowsPerWorker);
                 _nodes = new int[workers * RowsPerWorker];
                 _chunks = new Chunk[workers];
                 output.Flush(); // emit the header and the one UTF-8 BOM before appending encoded blocks
-                for (int i = 0; i < workers; i++) _chunks[i] = new Chunk();
+            }
+
+            void Write(CsvRowWriter row, int node)
+            {
+                if (_list != null) _list(row, node);
+                else row.Row(_tree, node, _report, _includeType);
             }
 
             internal void Add(int node)
             {
                 if (_nodes == null)
                 {
-                    _single.Row(_tree, node, _report, _includeType);
+                    Write(_single, node);
                     return;
                 }
                 _nodes[_count++] = node;
@@ -194,20 +346,20 @@ namespace Spacetide.UI
                 int width = (_count + chunks - 1) / chunks;
                 Parallel.For(0, chunks, i =>
                 {
-                    var chunk = _chunks[i];
+                    var chunk = _chunks[i] ??= new Chunk();
                     chunk.Bytes.SetLength(0);
                     int end = Math.Min(_count, (i + 1) * width);
                     int next = i * width;
                     while (next < end && chunk.Bytes.Length < 192 * 1024)
                     {
-                        int n = _nodes[next++];
-                        chunk.Writer.Row(_tree, n, _report, _includeType);
+                        Write(chunk.Writer, _nodes[next++]);
                     }
                     chunk.Next = next;
                     chunk.Encoder.Flush();
                 });
                 for (int i = 0; i < chunks; i++)
                 {
+                    CheckWriting(_stop);
                     var chunk = _chunks[i];
                     chunk.Bytes.WriteTo(_output.BaseStream);
                     int end = Math.Min(_count, (i + 1) * width);
@@ -216,8 +368,8 @@ namespace Spacetide.UI
                     // before the next worker's bytes so export memory is independent of tree depth.
                     for (int j = chunk.Next; j < end; j++)
                     {
-                        int n = _nodes[j];
-                        _single.Row(_tree, n, _report, _includeType);
+                        if ((j & 127) == 0) CheckWriting(_stop);
+                        Write(_single, _nodes[j]);
                     }
                     _output.Flush();
                 }

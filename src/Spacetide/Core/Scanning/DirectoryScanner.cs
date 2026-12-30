@@ -156,7 +156,7 @@ namespace Spacetide.Core.Scanning
         }
 
         public static FileTree Scan(string rootPath, VolumeInfo vol, int threads, ScanProgress progress,
-            CancellationToken ct, SizeMetric metric, int recentDays, bool requireCompleteListing = false)
+            CancellationToken ct, SizeMetric metric, int recentDays, bool requireCompleteListing = false, bool look = false)
         {
             var sw = Stopwatch.StartNew();
             progress.Method = "Directory enumeration";
@@ -169,8 +169,8 @@ namespace Spacetide.Core.Scanning
             // Reading what the journal still holds also tells which files are being written right now: Windows will
             // record nothing more about those until they are closed, so a refresh has to look at their folders itself.
             // That reading (tens of megabytes on a busy drive) runs alongside the listing, as it does for Fast scan.
-            // A private Delete review is never refreshed from the change journal.
-            var journalAt = !requireCompleteListing && ntfs && vol.IsLocal ? UsnJournal.Query(vol.Root) : default(UsnJournal.Position);
+            // A private Delete review and a folder that is only looked at are never refreshed from the change journal.
+            var journalAt = !requireCompleteListing && !look && ntfs && vol.IsLocal ? UsnJournal.Query(vol.Root) : default(UsnJournal.Position);
             var history = journalAt.IsValid ? System.Threading.Tasks.Task.Run(() => UsnJournal.OpenFilesForScan(vol, journalAt)) : null;
             var b = new TreeBuilder(1 << 16, 1 << 21, trackFileIds: ntfs);
             try
@@ -201,7 +201,7 @@ namespace Spacetide.Core.Scanning
                 ct.ThrowIfCancellationRequested();
                 if (s._sourceLost) throw ScanUnavailableException.ForPath(rootPath);
                 if (requireCompleteListing && Volatile.Read(ref progress.Errors) != 0)
-                    throw new ScanException("The folder could not be read in full. Review an accessible subfolder instead.");
+                    throw new ScanException("The folder could not be read in full. Try a folder inside it that can be opened.");
 
                 progress.Phase = "Building tree";
                 long listMs = sw.ElapsedMilliseconds;
@@ -756,6 +756,22 @@ namespace Spacetide.Core.Scanning
             Native.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | Native.FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        /// <summary>The attributes a file has by what the scan keeps of them.  A link is one, a file that Windows packed is none.</summary>
+        internal static uint AttributesOf(NodeFlags f)
+        {
+            uint a = 0;
+            if ((f & NodeFlags.Directory) != 0) a |= Native.FILE_ATTRIBUTE_DIRECTORY;
+            if ((f & NodeFlags.Hidden) != 0) a |= Native.FILE_ATTRIBUTE_HIDDEN;
+            if ((f & NodeFlags.System) != 0) a |= Native.FILE_ATTRIBUTE_SYSTEM;
+            if ((f & NodeFlags.ReadOnly) != 0) a |= Native.FILE_ATTRIBUTE_READONLY;
+            if ((f & NodeFlags.Compressed) != 0) a |= Native.FILE_ATTRIBUTE_COMPRESSED;
+            if ((f & NodeFlags.Sparse) != 0) a |= Native.FILE_ATTRIBUTE_SPARSE_FILE;
+            if ((f & NodeFlags.Encrypted) != 0) a |= Native.FILE_ATTRIBUTE_ENCRYPTED;
+            if ((f & NodeFlags.Offline) != 0) a |= Native.FILE_ATTRIBUTE_OFFLINE;
+            if ((f & NodeFlags.Junction) != 0 || (f & (NodeFlags.Reparse | NodeFlags.Compressed | NodeFlags.Offline)) == NodeFlags.Reparse) a |= Native.FILE_ATTRIBUTE_REPARSE_POINT;
+            return a;
+        }
+
         internal static NodeFlags MapAttributes(uint a, uint tag)
         {
             if ((a & InterestingAttributes) == 0) return 0;
@@ -766,7 +782,7 @@ namespace Spacetide.Core.Scanning
             if ((a & Native.FILE_ATTRIBUTE_COMPRESSED) != 0) f |= NodeFlags.Compressed;
             if ((a & Native.FILE_ATTRIBUTE_SPARSE_FILE) != 0) f |= NodeFlags.Sparse;
             if ((a & Native.FILE_ATTRIBUTE_ENCRYPTED) != 0) f |= NodeFlags.Encrypted;
-            if ((a & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            if ((a & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !CloudFiles.IsTag(tag))
             {
                 f |= NodeFlags.Reparse;
                 if (tag == Native.IO_REPARSE_TAG_WOF) f |= NodeFlags.Compressed;

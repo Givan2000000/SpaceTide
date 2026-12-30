@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Spacetide.Core;
 using Spacetide.UI.Controls;
@@ -14,7 +15,9 @@ namespace Spacetide.UI.Views
         internal static void CheckEndpoints(Action<bool, string> check)
         {
             TideChart.CheckPointerSelection(check);
-            TideChart.CheckDayView(check);
+            TideChart.CheckSpan(check);
+            TideChart.CheckBars(check);
+            TideChart.CheckTicks(check);
             TideChart.CheckZoom(check);
             var view = new GrowthView(null);
             var start = new DateTime(2026, 1, 1);
@@ -23,7 +26,7 @@ namespace Spacetide.UI.Views
             {
                 DateTime taken = start.AddDays(i);
                 points.Add(new TideChart.Pt { Time = taken, IsNow = i == 5 });
-                if (i < 5) view._snaps.Add(new Snapshots.Info { Taken = taken });
+                if (i < 5) view._snaps.Add(new Snapshots.Moment { Time = taken });
             }
             view.Chart.SetPoints(points, 1, 5);
             view._calendar.SetScans(points.Select(point => new ScanCalendar.Scan { Time = point.Time }).ToList());
@@ -75,14 +78,24 @@ namespace Spacetide.UI.Views
             CheckCalendar(start, check);
 
             view.SpanButton(TideChart.DaySpan).IsChecked = true;
-            check(view.Chart.From == 4 && view.Chart.To == 5 && view.Context.Text.Contains("Only one scan on this day") &&
-                view.Context.Text.Contains("From is outside the chart range"),
-                "Day explains a single scan and an off-chart comparison while keeping the chosen endpoints");
+            check(view.Chart.From == 4 && view.Chart.To == 5 && view.Chart.IsPointVisible(4) && !view.Chart.IsPointVisible(3),
+                "Day shows and compares from the scan a day ago to the current one");
+            view.SetComparison(2, 3);
+            check(view.Context.Text.Contains("outside the chart range"), "Scans picked by hand stay picked, and the page says that the chart does not show them");
+            view.SpanButton(TideChart.DaySpan).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            check(view.Chart.From == 4 && view.Chart.To == 5 && view.Context.Text.Length == 0, "A click on the range that is chosen already goes back to all of it");
             view._calendar.FromEnd.IsChecked = true;
             view.PickHistoryPoint(3);
-            check(view.SpanButton(null).IsChecked == true && !view.Chart.VisibleDay.HasValue &&
+            var lookedBack = view.Spans.Children.Cast<RadioButton>().ToList();
+            bool AsFar(int point) => lookedBack.FindIndex(span => span.IsChecked == true) is var at && TideChart.StartOf(view.Chart.Points, (TimeSpan?)lookedBack[at].Tag) <= point &&
+                (at == 0 || TideChart.StartOf(view.Chart.Points, (TimeSpan?)lookedBack[at - 1].Tag) > point);
+            check(AsFar(3) && view.Chart.IsPointVisible(3) && view.Chart.IsPointVisible(5) &&
                 view.Chart.From == 3 && view.Chart.To == 5 && view.Context.Text.Length == 0,
-                "Picking an earlier calendar date in Scan history shows both ends on the chart");
+                "Picking an earlier calendar date in Scan history shows both ends on the chart, which looks back no further than that");
+            view.SpanButton(TideChart.DaySpan).IsChecked = true;
+            view.OnPointPicked(0, false);
+            check(AsFar(0) && view.Chart.IsPointVisible(0) && view.Chart.From == 0 && view.Chart.To == 5 && view.Context.Text.Length == 0,
+                "So does the first scan, picked in the menu of From");
         }
 
         /// <summary>The card a scan is picked in: its months, its days and the list beside them.</summary>
@@ -114,6 +127,9 @@ namespace Spacetide.UI.Views
             Click(bin);
             check(requested == 1 && picked == -1, "The delete button targets its exact scan without picking it as an endpoint");
             check(Buttons(card.Saved).Count(button => button.IsVisible || button.Visibility == Visibility.Visible) == 2, "The scan on screen has no delete button");
+            card.SetScans(new[] { new ScanCalendar.Scan { Time = start }, new ScanCalendar.Scan { Time = start.AddHours(1), Kept = false }, now });
+            Show(0, 1, true);
+            check(Buttons(card.Saved).Count(button => button.Visibility == Visibility.Visible) == 1, "A scan known from the drive around the folder is not deleted from the folder's history");
 
             var earlier = new DateTime(2024, 2, 29);
             card.SetScans(new[] { new ScanCalendar.Scan { Time = earlier }, new ScanCalendar.Scan { Time = start }, new ScanCalendar.Scan { Time = start.AddHours(1) }, now });
@@ -158,9 +174,120 @@ namespace Spacetide.UI.Views
             for (int i = 0; i < count; i++)
             {
                 string path = @"T:\Generated\folder-" + i.ToString("D4");
-                changes.Add(new Snapshots.Change { Path = path, Node = tree.FindByPath(path), Now = (count + 10 - i) * mb });
+                changes.Add(new Snapshots.Change { Path = path, Node = tree.FindByPath(path), Folder = true, Now = (count + 10 - i) * mb });
             }
             return tree;
+        }
+
+        /// <summary>The list of what was written recently: small files beside a huge one, thousands alike, and more than anyone reads.</summary>
+        internal static void CheckRecent(Action<bool, string> check)
+        {
+            FileTree Made(int count, long size, long large)
+            {
+                using var builder = new TreeBuilder(count + 4, 20 * count + 80, false);
+                int root = builder.AddNode(-1, "T:", NodeFlags.Directory), folder = builder.AddNode(root, "Added", NodeFlags.Directory);
+                void Add(int parent, string name, long bytes, DateTime written)
+                {
+                    int file = builder.AddNode(parent, name, NodeFlags.None);
+                    (builder.Size[file], builder.Alloc[file], builder.Modified[file]) = (bytes, bytes, written.ToFileTimeUtc());
+                }
+                if (large > 0) Add(root, "large.bin", large, DateTime.UtcNow);
+                Add(root, "old.bin", 1L << 30, DateTime.UtcNow.AddYears(-1));
+                for (int i = 0; i < count; i++) Add(folder, "file-" + i, size, DateTime.UtcNow);
+                var tree = FileTree.Build(builder, root, @"T:\");
+                tree.ComputeRecent(30);
+                return tree;
+            }
+            int Files(FileTree tree) => HotItems(tree, tree.Root).Count(node => !tree.IsDir(node));
+            check(Files(Made(3, 28 << 10, 100L << 30)) == 4, "Recently written names 28 KB files beside one of 100 GB, and leaves out what is old");
+            check(Files(Made(4000, 4096, 0)) == 4000, "Recently written lists every one of 4,000 small files of the same size");
+            check(Files(Made(250_000, 4096, 0)) is int many && many >= 5000 && many <= 100_000, "Of 250,000 files of the same size Recently written lists some, and not all");
+            check(Files(Made(0, 0, 0)) == 0, "Recently written is empty where only old files are");
+
+            var scoped = Made(3, 4096, 1048576);
+            int added = scoped.Children(scoped.Root).Single(scoped.IsDir);
+            int first = scoped.Children(added).First();
+            int large = scoped.Children(scoped.Root).Single(node => scoped.GetName(node) == "large.bin");
+            var here = RecentFiles(scoped, added, null, scoped.RecentCutoff, default).ToArray();
+            check(here.Length == 3 && here.All(node => scoped.Parent[node] == added), "The recent map of one folder leaves the other locations out");
+            var picked = RecentFiles(scoped, scoped.Root, new[] { first, large }, scoped.RecentCutoff, default);
+            check(picked.SequenceEqual(new[] { first, large }), "The recent map keeps the filtered files in order");
+            scoped.Remove(added);
+            check(RecentFiles(scoped, scoped.Root, null, scoped.RecentCutoff, default).SequenceEqual(new[] { large }) &&
+                !RecentFiles(scoped, scoped.Root, new[] { first, added }, scoped.RecentCutoff, default).Any(),
+                "Removing a folder also removes its children from the recent map");
+            bool stopped = false;
+            try { RecentFiles(scoped, scoped.Root, null, long.MaxValue, new System.Threading.CancellationToken(true)).Any(); }
+            catch (OperationCanceledException) { stopped = true; }
+            check(stopped, "A map with no recent matches can be stopped");
+
+            using (var deep = new TreeBuilder(320, 4096, false))
+            {
+                int top = deep.AddNode(-1, "T:", NodeFlags.Directory);
+                int parent = deep.AddNode(top, "test", NodeFlags.Directory), at = parent;
+                for (int i = 0; i < 270; i++) at = deep.AddNode(at, "a", NodeFlags.Directory);
+                int leaf = deep.AddNode(at, "deep.jpg", NodeFlags.None);
+                deep.Size[leaf] = deep.Alloc[leaf] = 4096;
+                var scan = FileTree.Build(deep, top, @"T:\");
+                var lit = MapPane.Gather(scan, parent, new[] { leaf });
+                check(lit.Kinds.Length == 1 && lit.Folders.Files(parent) == 1, "A file deeper than 256 folders still contributes its type to the map");
+            }
+            using (var crowd = new TreeBuilder(60010, 600000, false))
+            {
+                int top = crowd.AddNode(-1, "T:", NodeFlags.Directory);
+                for (int i = 0; i < 60000; i++)
+                {
+                    int small = crowd.AddNode(top, "s" + i + ".txt", NodeFlags.None);
+                    crowd.Size[small] = crowd.Alloc[small] = 1;
+                }
+                int film = crowd.AddNode(top, "film.mp4", NodeFlags.None);
+                crowd.Size[film] = crowd.Alloc[film] = 1 << 30;
+                var scan = FileTree.Build(crowd, top, @"T:\");
+                var files = Enumerable.Range(0, scan.Count).Where(id => !scan.IsDir(id)).OrderBy(id => scan.Size[id]).ToArray();
+                var lit = MapPane.Gather(scan, scan.Root, files);
+                check(files.Length == 60001 && lit.Kinds.Length == 2 && lit.Kinds[0] == FileCategory.Video, "The largest kind is named under the map when 60,000 smaller files are listed before it");
+            }
+
+            var tree = Made(4000, 4096, 0);
+            var view = new GrowthView(null) { _tree = tree, _scope = tree.Root, _target = tree.RootPath };
+            view.Chart.SetPoints(new List<TideChart.Pt> { new TideChart.Pt { Time = DateTime.Today, IsNow = true } }, -1, 0);
+            view.Panes.SideOpen = true;
+            view.Measure(new Size(1400, 850));
+            view.Arrange(new Rect(0, 0, 1400, 850));
+            view.UpdateLayout();
+            view.FindRecent();
+            view.ShowKind();
+            view.Refilter();
+            int[] original = view._hotItems.ToArray();
+            view.Search.Text = "file-13";
+            view.Refilter();
+            var matches = original.Where(id => tree.GetName(id).StartsWith("file-13", StringComparison.Ordinal)).ToArray();
+            check(matches.Length == 111 && view._hotItems.SequenceEqual(matches), "Recently written keeps all matches of equal size in order");
+            view.RecentList.SelectedIndex = 8;
+            int selected = view._hotItems[8];
+            var lighting = view.Map.Lighting;
+            view._recentSort.SortBy(view.RecentName);
+            check(view._hotItems.SequenceEqual(matches.OrderBy(tree.GetName, StringComparer.CurrentCultureIgnoreCase)) &&
+                view.RecentList.SelectedItem is WrittenItem row && row.Node == selected &&
+                view.Map.Tree == tree && view.Map.Lighting == lighting,
+                "Sorting the filtered list by name keeps its selected file and does not start the map again");
+            view.ChooseOnMap(tree.Parent[selected]);
+            view._recentSort.SortBy(view.RecentFolder);
+            check(view._hotItems.SequenceEqual(matches) && view.Picked().Single().Node == tree.Parent[selected],
+                "Files of one folder keep their order and sorting keeps a folder chosen only on the map");
+            view.Search.Text = "";
+            view._recentSort.Set("written", true);
+            view.Refilter();
+            check(view._hotItems.SequenceEqual(original), "Clearing the filter brings back the original rows in order");
+            view.Detach();
+
+            var set = FileTree.Combine(new[] { (tree, tree.Root, @"D:\Work\Zebra"), (tree, tree.Root, @"Z:\Work\Alpha") },
+                "Folders", SizeMetric.OnDisk, 30);
+            var roots = set.Children(set.Root).ToArray();
+            check(roots.Length == 2 &&
+                SortRecent(set, roots, "name", false).Select(i => set.GetPath(i)).SequenceEqual(new[] { @"Z:\Work\Alpha", @"D:\Work\Zebra" }) &&
+                SortRecent(set, roots, "folder", false).Select(i => set.GetPath(i)).SequenceEqual(new[] { @"D:\Work\Zebra", @"Z:\Work\Alpha" }),
+                "Name sorts the top folders of a set by the visible name and Folder by their actual parent");
         }
 
         internal static void CheckList(Action<bool, string> check)
@@ -171,18 +298,22 @@ namespace Spacetide.UI.Views
             view._scope = view._tree.Root;
             view._target = @"T:\";
             view.Chart.SetPoints(new List<TideChart.Pt> { new TideChart.Pt { Time = new DateTime(2026, 1, 1) }, new TideChart.Pt { Time = new DateTime(2026, 1, 2), IsNow = true } }, 0, 1);
-            view.LeastChoice(1L << 20).IsChecked = true;
+            view._filesSince = new DateTime(2026, 1, 2);
+            view.Refilter();
             string PathAt(int i) => @"T:\Generated\folder-" + i.ToString("D4");
-            ChangedFolder Row(int i) => (ChangedFolder)view.List.Items[i];
+            ChangedItem Row(int i) => (ChangedItem)view.List.Items[i];
             check(view.List.Items.Count == total && Row(0).Path == PathAt(0) && Row(total - 1).Path == PathAt(total - 1) && Row(0).Proportion == 1 &&
-                Math.Abs(Row(total - 1).Proportion - 11.0 / (total + 10)) < 0.001, "Changes lists every folder that changed, the largest change first, with bars for the whole comparison");
+                Math.Abs(Row(total - 1).Proportion - 11.0 / (total + 10)) < 0.001, "Disk changes lists every folder that changed, the largest change first, with bars for the whole comparison");
 
             view.Measure(new Size(1040, 640));
             view.Arrange(new Rect(0, 0, 1040, 640));
             view.UpdateLayout();
             var scroll = GridColumns.ScrollOf(view.List);
             double widths = ((GridView)view.List.View).Columns.Sum(c => c.ActualWidth);
-            check(scroll != null && scroll.ScrollableWidth == 0 && scroll.ScrollableHeight > total / 2 && scroll.ViewportWidth - widths >= 6 && scroll.ViewportWidth - widths < 7,   // (4 before the first column, 2 after the last)
+            // The active layout pads the first column. WPF adds two more pixels after the last.
+            double outside = (view.List.TryFindResource("RowPadding") is Thickness padding ? padding.Left : 4) + 2;
+            check(scroll != null && scroll.ScrollableWidth == 0 && scroll.ScrollableHeight > total / 2 &&
+                scroll.ViewportWidth - widths >= outside && scroll.ViewportWidth - widths < outside + 1,
                 $"The list of changes scrolls in its pane and fills its width (columns {widths:0} of {scroll?.ViewportWidth:0}, scrolls {scroll?.ScrollableHeight:0} down and {scroll?.ScrollableWidth:0} across)");
 
             view._sort.SortBy(view.NameColumn);
@@ -201,10 +332,11 @@ namespace Spacetide.UI.Views
             view.ShrankWay.IsChecked = true;
             check(view.List.Items.Count == 0 && view.Hint.Visibility == Visibility.Visible, "Shrank leaves out what grew and says that nothing is left");
             view.ActiveFilters.ShowAllForTest.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            view.LeastChoice(1L << 20).IsChecked = true;
             check(view.Search.Text.Length == 0 && view.ShrankWay.IsChecked == true && view.ActiveFilters.Visibility == Visibility.Collapsed && view.Hint.Heading == "No folder shrank by 1 MB or more.",
                 "Show all takes off every filter and stays in the open tab, which is none (" + view.Hint.Heading + ")");
             view.GrewWay.IsChecked = true;
+            check(view.List.Items.Count == 0 && view.Hint.Heading == "No folder grew by 1 MB or more.", "Grew leaves out what was not there before (" + view.Hint.Heading + ")");
+            view.NewWay.IsChecked = true;
             check(view.List.Items.Count == total && Row(0).Path == PathAt(0) && view.ActiveFilters.Visibility == Visibility.Collapsed, "A tab that holds everything lists everything");
             view.AllWays.IsChecked = true;
 
@@ -213,8 +345,10 @@ namespace Spacetide.UI.Views
                 "Nothing can be done with a folder of a scan that is not open any more");
             AppState.I.SetTree(view._tree);
             view.UpdateBar();
-            var commands = view.ChosenMenu().Items.OfType<MenuItem>().Where(item => item.IsEnabled).Select(item => item.Header).ToList();
-            check(commands.Contains(Words.Get("Show in Explore")) && commands.Contains(Words.Get("Move to Recycle Bin")),
+            var commands = view.ChosenMenu().Items.OfType<MenuItem>().Where(item => item.IsEnabled).ToList();
+            var deletion = commands.SingleOrDefault(item => Equals(item.Header, Words.Get("Delete")));
+            check(commands.Any(item => Equals(item.Header, Words.Get("Show in Disk usage"))) &&
+                deletion != null && deletion.Items.OfType<MenuItem>().Any(item => item.IsEnabled && Equals(item.Header, Words.Get("Move to Recycle Bin"))),
                 "A folder of the open scan can be shown in Explore and deleted from its right-click menu");
             AppState.I.SetTree(null);
             AppState.I.Forget(view._tree.Target);
@@ -224,76 +358,140 @@ namespace Spacetide.UI.Views
             CheckRoom(check);
         }
 
-        /// <summary>A page with one comparison of a made-up drive: a folder that grew, with one in it that shrank, some small changes and a folder that is gone.</summary>
+        /// <summary>A page with one comparison of a made-up drive: a folder with a file that grew, a small new one and a folder that
+        /// shrank in it, a file written again at the same size, and a folder that is gone.</summary>
         static GrowthView Compared()
         {
             const long mb = 1L << 20;
             using var builder = new TreeBuilder(20, 400, false);
             int root = builder.AddNode(-1, @"T:\", NodeFlags.Directory), work = builder.AddNode(root, "Work", NodeFlags.Directory);
-            void File(int folder, long size)
+            void File(int folder, long size, string name = "data.bin")
             {
-                int file = builder.AddNode(folder, "data.bin", NodeFlags.None);
-                builder.Size[file] = builder.Alloc[file] = size * mb;
+                int file = builder.AddNode(folder, name, NodeFlags.None);
+                builder.Size[file] = builder.Alloc[file] = size;
             }
-            File(work, 300);
+            File(work, 300 * mb);
+            File(work, 28 << 10, "note.txt");
             int middle = builder.AddNode(work, "Middle", NodeFlags.Directory);
-            File(builder.AddNode(middle, "Less", NodeFlags.Directory), 100);
-            File(builder.AddNode(root, "Small", NodeFlags.Directory), 50);
-            File(builder.AddNode(root, "Same", NodeFlags.Directory), 70);
+            File(builder.AddNode(middle, "Less", NodeFlags.Directory), 100 * mb);
+            File(builder.AddNode(root, "Small", NodeFlags.Directory), 50 * mb);
+            File(builder.AddNode(root, "Same", NodeFlags.Directory), 70 * mb);
             var view = new GrowthView(null);
             var tree = view._tree = FileTree.Build(builder, root, @"T:\");
             (view._scope, view._target) = (tree.Root, @"T:\");
             view.Chart.SetPoints(new List<TideChart.Pt> { new TideChart.Pt { Time = new DateTime(2026, 1, 1) }, new TideChart.Pt { Time = new DateTime(2026, 1, 2), IsNow = true } }, 0, 1);
-            void Changed(string path, long then, long now)
+            view._snaps.Add(new Snapshots.Moment { Time = new DateTime(2026, 1, 1) });
+            void Changed(string path, long then, long now, bool folder = false) => view._changes.Add(new Snapshots.Change
             {
-                int node = tree.FindByPath(path);
-                if (path != @"T:\Work\Middle") view._changes.Add(new Snapshots.Change { Path = path, Node = node, Then = then * mb, Now = now * mb });
-                if (node >= 0) view._byNode[node] = (then * mb, now * mb);
-            }
-            Changed(@"T:\Work", 340, 400);
-            Changed(@"T:\Work\Middle", 140, 100);   // (what changed in it is the folder below: it is no row)
-            Changed(@"T:\Work\Middle\Less", 140, 100);
-            Changed(@"T:\Gone", 20, 0);
-            Changed(@"T:\Small", 45, 50);
-            view.FitLeast(1L << 40);
+                Path = path, Then = then, Now = now, ThenSize = then, NowSize = now, Folder = folder, Exact = true, Before = then > 0, After = now > 0, When = new DateTime(2026, 1, 2),
+            });
+            Changed(@"T:\Work\data.bin", 200 * mb, 300 * mb);
+            Changed(@"T:\Work", 340 * mb, 400 * mb + (28 << 10), folder: true);
+            Changed(@"T:\Work\Middle\Less\data.bin", 140 * mb, 100 * mb);
+            Changed(@"T:\Gone\old.zip", 20 * mb, 0);
+            Changed(@"T:\Small\data.bin", 45 * mb, 50 * mb);
+            Changed(@"T:\Work\note.txt", 0, 28 << 10);
+            Changed(@"T:\Same\data.bin", 70 * mb, 70 * mb);
+            view.Measure(new Size(1300, 900));
+            view.Arrange(new Rect(0, 0, 1300, 900));
+            view.UpdateLayout();
             view.Refilter();
             return view;
         }
 
-        /// <summary>The list, its figures, the key and the map count the same changes, and those left out are told.</summary>
+        /// <summary>The list, its tabs and filters and the map tell of the same changes, and none is too small for them.</summary>
         static void CheckCounting(Action<bool, string> check)
         {
             const long mb = 1L << 20;
             var view = Compared();
             var tree = view._tree;
-            (long, long) Map(string path) => view.ChangeOf(tree.FindByPath(path));
-            Button all = view.ShowSmaller;
-            string told = all.Content + ": " + all.ToolTip;
-            check(view.List.Items.Count == 3 && all.Visibility == Visibility.Visible && told.StartsWith("Show 1 smaller change: ") && view.Counted.Text == "3 folders" && told.Contains("1 folder changed by less than 10 MB and is not listed.") && view.ActiveFilters.Visibility == Visibility.Collapsed,
-                $"On a large drive a line under the list tells the changes too small for it ({told})");
-            check(view._grew == 100 * mb && view._shrank == 60 * mb && Map(@"T:\Small") == (0, 50 * mb),
-                $"A folder that shrank inside one that grew counts by itself, as the map shows it (grew {view._grew / mb}, shrank {view._shrank / mb})");
-            check(Map(@"T:\Work") == (60 * mb, 400 * mb) && Map(@"T:\Work\Middle\Less") == (-40 * mb, 140 * mb) && Map(@"T:\Work\Middle") == (-40 * mb, 140 * mb),
-                "The map fills a folder by what is new of its size now, or by what is gone of its size before");
-            all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            check(view.List.Items.Count == 4 && all.Visibility == Visibility.Collapsed && view.Counted.Text == "4 folders" && view.ActiveFilters.Visibility == Visibility.Collapsed && view._grew == 105 * mb && Map(@"T:\Small") == (5 * mb, 50 * mb),
-                "One click lists them too, and nothing is said to be filtered");
-            view.LeastChoice(100L << 20).IsChecked = true;
-            check(view.List.Items.Count == 0 && view.ActiveFilters.Visibility == Visibility.Visible && all.Visibility == Visibility.Collapsed && view._grew == 0, "A larger limit chosen by hand is a filter");
-            view.ClearFilters();
-            view.ShrankWay.IsChecked = true;
-            check(view.ActiveFilters.Visibility == Visibility.Collapsed, "What a tab leaves out is not said to be filtered");
-            check(view.List.Items.Count == 2 && view._grew == 0 && view._shrank == 60 * mb && Map(@"T:\Work") == (-40 * mb, 440 * mb), "Only what shrank: the folder around it shows that part of its change");
-            view.AllWays.IsChecked = true;
-            view._ownLeast = false;
-            view.FitLeast(1L << 30);
+            string Listed() => string.Join(", ", view.List.Items.Cast<ChangedItem>().Select(row => row.Path.Substring(3)));
+            long Sum(ChangeTree.Kind kind) => view.Map.Changes.Sums[(int)kind];
+            check(view.List.Items.Count == 7 && view.Counted.Text == "7 items" && view.ActiveFilters.Visibility == Visibility.Collapsed &&
+                view.List.Items.Cast<ChangedItem>().Any(row => row.Path == @"T:\Work\note.txt" && row.ChangeText == "+28.0 KB" && row.BeforeText == "New" && row.Icon == ItemSymbol.For(tree, row.Node, row.Name)),
+                "Every file that changed is listed by itself, a new one of 28 KB too (" + Listed() + ")");
+            check(Sum(ChangeTree.Kind.Grew) == 105 * mb && Sum(ChangeTree.Kind.Shrank) == 40 * mb && Sum(ChangeTree.Kind.New) == 28 << 10 && Sum(ChangeTree.Kind.Deleted) == 20 * mb,
+                "The map counts each change once, a folder with nothing but what is listed in it not again");
+            var allRows = view.Map.Changes;
+            view.Search.Text = "*";
             view.Refilter();
-            check(view.List.Items.Count == 4 && all.Visibility == Visibility.Collapsed, "On a small drive or folder every change is listed from the start");
+            check(view.Map.Changes == allRows && view.List.Items.Count == 7 && view.Counted.Text == "7 items",
+                "a search matching all the same changes keeps their map and counts");
+            view.Search.Text = "note";
+            view.Refilter();
+            var single = view.Map.Changes;
+            view.Search.Text = "note.txt";
+            view.Refilter();
+            check(view.Map.Changes == single && Listed() == @"Work\note.txt" && Sum(ChangeTree.Kind.New) == 28 << 10,
+                "narrowing the words without changing the matching rows retains their map");
+            view.Search.Text = "old.zip";
+            view.Refilter();
+            check(view.Map.Changes != single && Listed() == @"Gone\old.zip" && Sum(ChangeTree.Kind.Deleted) == 20 * mb,
+                "another file with the same result count replaces the map");
+            var everyKind = view.Map.Changes;
+            view.GoneWay.IsChecked = true;
+            check(view.Map.Changes != everyKind && Listed() == @"Gone\old.zip", "a different tab recalculates folder changes even with identical rows");
+            view.AllWays.IsChecked = true;
+            view.Search.Text = "";
+            view.Refilter();
+            void Tab(RadioButton tab, string paths, string text)
+            {
+                tab.IsChecked = true;
+                var shown = view.List.Items.Cast<ChangedItem>().Select(row => row.Path).ToList();
+                var map = view.Map.Changes;
+                check(Listed() == paths && view.ActiveFilters.Visibility == Visibility.Collapsed && Equals(view.Directions.Label, tab.Content) &&
+                    shown.All(path => map.PathOf(map.NodeOf(path)) == path) && map.Counts.Sum() == shown.Count, $"{text} ({Listed()})");
+            }
+            Tab(view.NewWay, @"Work\note.txt", "New lists what was not there before, and the map only that");
+            Tab(view.GrewWay, @"Work\data.bin, Work, Small\data.bin", "Grew lists what was there and is larger");
+            Tab(view.ShrankWay, @"Work\Middle\Less\data.bin", "Shrank lists what is still there and is smaller");
+            Tab(view.GoneWay, @"Gone\old.zip", "Deleted lists what is not there any more, and the map keeps its place");
+            var gone = (ChangedItem)view.List.Items[0];
+            check(gone.Node == -1 && gone.AfterText == "Gone" && gone.ChangeText == "-20.0 MB", "What is gone says so, and is not looked for in the scan");
+            view.AllWays.IsChecked = true;
 
-            view.ChooseFolder(tree.FindByPath(@"T:\Same"));
-            check(view.List.SelectedItems.Count == 0 && view.PickedNodes().Single() == tree.FindByPath(@"T:\Same") && view.Chosen.Text.Contains("Same"), "A click on a folder of the map that did not change chooses that folder");
-            view.ChooseFolder(tree.FindByPath(@"T:\Small"));
-            check(view.List.SelectedItems.Count == 1 && view.PickedNodes().Single() == tree.FindByPath(@"T:\Small"), "A click on one that is listed chooses its row");
+            view.KindChoice(NameSearch.Kind.Folders).IsChecked = true;
+            check(Listed() == "Work" && view.Counted.Text == "1 folder" && view.ActiveFilters.Visibility == Visibility.Visible, "Folders alone are a filter, and it says so");
+            check(Sum(ChangeTree.Kind.Grew) == 60 * mb + (28 << 10), "A folder listed without its files stands on the map for all of its change");
+            view.KindChoice(NameSearch.Kind.Files).IsChecked = true;
+            check(view.List.Items.Count == 6 && view.Counted.Text == "6 files", "Files alone are listed without the folders around them");
+            view.LeastChoice(100L << 20).IsChecked = true;
+            check(Listed() == @"Work\data.bin" && view.ActiveFilters.Visibility == Visibility.Visible, "A smallest change leaves out what changed by less");
+            view.ClearFilters();
+            check(view.List.Items.Count == 7 && view.ActiveFilters.Visibility == Visibility.Collapsed, "Every change is back once the filters are off");
+
+            var part = ChangeTree.Of(new List<Snapshots.Change>
+            {
+                new Snapshots.Change { Path = @"T:\Work", Then = 340 * mb, Now = 400 * mb, Folder = true }, new Snapshots.Change { Path = @"T:\Work\Middle\Less", Then = 140 * mb, Now = 100 * mb, Folder = true },
+            }, tree, tree.Root, all: true, memory: false, default);
+            int work = part.NodeOf(@"T:\Work"), rest = Enumerable.Range(0, part.Tree.Count).Single(node => part.Tree.GetName(node) == "Everything else");
+            check(part.In(work) == (100 * mb, 40 * mb) && part.Says(work) == "+100 MB  -40.0 MB" && part.PathOf(rest) == @"T:\Work" && part.Sums[(int)ChangeTree.Kind.Grew] == 100 * mb,
+                "A folder that shrank inside one that grew counts by itself, and the rest of that one is a box of its own (" + part.Says(work) + ")");
+
+            var windows = new List<Snapshots.Change>
+            {
+                new Snapshots.Change { Path = @"T:\pagefile.sys", Then = 100 * mb, Now = 900 * mb }, new Snapshots.Change { Path = @"T:\hiberfil.sys", Then = 300 * mb, Now = 200 * mb },
+                new Snapshots.Change { Path = @"T:\Work\data.bin", Then = 10 * mb, Now = 30 * mb },
+            };
+            ChangeTree OfWindows(IReadOnlyList<Snapshots.Change> rows, bool memory) => ChangeTree.Of(rows, tree, tree.Root, all: true, memory, default);
+            var aside = OfWindows(windows, false);
+            var with = OfWindows(windows, true);
+            check(aside.Memory == 700 * mb && !aside.MemoryShown && aside.Tree.FindByPath(@"T:\pagefile.sys") < 0 && aside.Tree.FindByPath(@"T:\hiberfil.sys") < 0 && aside.Tree.FindByPath(@"T:\Work\data.bin") >= 0,
+                "The files Windows keeps memory in step aside on the map, and it says by how much they changed");
+            check(with.Memory == 700 * mb && with.MemoryShown && with.Tree.FindByPath(@"T:\pagefile.sys") >= 0 && with.Tree.FindByPath(@"T:\hiberfil.sys") >= 0, "Asked for, they are on it");
+            check(OfWindows(windows.Take(2).ToList(), false) is { Memory: null } alone && alone.Tree.FindByPath(@"T:\pagefile.sys") >= 0 && OfWindows(windows.Skip(2).ToList(), false).Memory == null,
+                "With nothing else to show they stay, and without them nothing is said");
+            check(FileTypes.IsMemoryFile(@"c:\PAGEFILE.SYS") && FileTypes.IsMemoryFile(@"D:\swapfile.sys") && !FileTypes.IsMemoryFile(@"C:\Old\pagefile.sys") && !FileTypes.IsMemoryFile(@"C:\pagefile.sys.bak") && !FileTypes.IsMemoryFile("pagefile.sys"),
+                "Only those at the top of a drive are the ones Windows uses");
+            check(GrowthView.FullIn(1) == Words.Get("at this pace full in a week") && GrowthView.FullIn(6.4) == string.Format(Words.Get("at this pace full in {0} weeks"), "6") && GrowthView.FullIn(105) == null && GrowthView.FullIn(double.PositiveInfinity) == null,
+                "When a drive is full is said up to two years ahead");
+
+            var changes = view.Map.Changes;
+            view.ChooseOnMap(changes.NodeOf(@"T:\Work\Middle"));
+            check(view.List.SelectedItems.Count == 0 && view.PickedNodes().Single() == tree.FindByPath(@"T:\Work\Middle") && view.Chosen.Text.Contains("Middle") && view.Chosen.Text.Contains("-40.0 MB"),
+                "A click on a folder that only holds what changed chooses that folder, with what it comes to (" + view.Chosen.Text + ")");
+            view.ChooseOnMap(changes.NodeOf(@"T:\Small\data.bin"));
+            check(view.List.SelectedItems.Count == 1 && view.PickedNodes().Single() == tree.FindByPath(@"T:\Small\data.bin"), "A click on a file that is listed chooses its row");
             view._snaps.Clear();
         }
 
@@ -310,7 +508,6 @@ namespace Spacetide.UI.Views
         static void CheckRoom(Action<bool, string> check)
         {
             var view = Compared();
-            view._snaps.Add(new Snapshots.Info { Taken = new DateTime(2026, 1, 1) });
             void Lay(double height)
             {
                 view.Measure(new Size(1040, height));
@@ -346,59 +543,152 @@ namespace Spacetide.UI.Controls
 {
     public sealed partial class TideChart
     {
-        internal static void CheckDayView(Action<bool, string> check)
+        static TideChart Sized(int width, int height)
         {
             if (Theme.Muted == null) Theme.Apply(Theme.Mode);
             var chart = new TideChart();
-            chart.Measure(new Size(1000, 200));
-            chart.Arrange(new Rect(0, 0, 1000, 200));
-            var date = new DateTime(2026, 12, 8);
-            var older = new Pt { Time = date.AddMinutes(-1), Value = 500L << 30 };
-            var current = new Pt { Time = date.AddMinutes(78), Value = 600L << 30, IsNow = true };
-            chart.SetSpan(DaySpan);
+            chart.Measure(new Size(width, height));
+            chart.Arrange(new Rect(0, 0, width, height));
+            return chart;
+        }
 
-            DrawingGroup Render()
+        DrawingGroup Drawn()
+        {
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen()) OnRender(dc);
+            return visual.Drawing;
+        }
+
+        static IEnumerable<string> Labels(Drawing drawing)
+        {
+            if (drawing is GlyphRunDrawing glyph) yield return new string(glyph.GlyphRun.Characters.ToArray());
+            else if (drawing is DrawingGroup group)
+                foreach (string label in group.Children.SelectMany(Labels)) yield return label;
+        }
+
+        /// <summary>The same with where they stand.</summary>
+        static IEnumerable<(string Text, Rect Box)> Dates(Drawing drawing)
+        {
+            if (drawing is GlyphRunDrawing glyph) yield return (new string(glyph.GlyphRun.Characters.ToArray()), glyph.Bounds);
+            else if (drawing is DrawingGroup group)
+                foreach (var label in group.Children.SelectMany(Dates)) yield return label;
+        }
+
+        /// <summary>A range begins with the scan nearest to it, and scans stand at their own times.</summary>
+        internal static void CheckSpan(Action<bool, string> check)
+        {
+            var now = new DateTime(2026, 12, 8, 13, 18, 0);
+            List<Pt> At(params double[] hoursAgo) => hoursAgo.Select(hours => new Pt { Time = now.AddHours(-hours), Value = 500L << 30, IsNow = hours == 0 }).ToList();
+            var day = DaySpan;
+            check(StartOf(At(0), day) == 0 && StartOf(At(50, 0), day) == 0 && StartOf(At(500, 400, 90, 0), day) == 2, "A range without a scan of its own goes back to the last one before it");
+            check(StartOf(At(30, 24.4, 23.6, 5, 0), day) == 1 && StartOf(At(30, 24.6, 23.6, 5, 0), day) == 2, "A range begins with the scan nearest to it");
+            check(StartOf(At(2000, 20, 5, 0), day) == 1, "One of long ago is not taken for the start of a day that has scans");
+            check(StartOf(At(12, 5, 0), day) == 0 && StartOf(At(90, 80, 0), null) == 0, "A history shorter than the range, and All, begin with the first scan");
+
+            var chart = Sized(1000, 200);
+            chart.SetPoints(At(24, 12, 0), 0, 2);
+            chart.Drawn();
+            check(chart._xy.Count == 3 && chart._xy[0].X == chart._plot.Left && Math.Abs((chart._xy[1].X - chart._plot.Left) / chart._plot.Width - 0.5) < 0.000001 &&
+                chart._xy[0].Y == chart._xy[2].Y, "Scans stand at their times, and unchanged ones are a flat line");
+            chart.SetPoints(At(1000, 0.02, 0.01, 0), 0, 3);
+            chart.Drawn();
+            check(chart._xy[3].X - chart._xy[2].X >= 7.9 && chart._xy[2].X - chart._xy[1].X >= 7.9 && chart._xy[3].X <= chart._plot.Right + 0.01, "Scans taken one right after another can still be told apart");
+        }
+
+        /// <summary>The bars: which scans are in which, what was added and what was freed, and one that is far higher than the others.</summary>
+        internal static void CheckBars(Action<bool, string> check)
+        {
+            const long gb = 1L << 30;
+            var start = new DateTime(2026, 12, 1);   // a Tuesday
+            TideChart Made(IEnumerable<double> hours, Func<int, long> folder, Func<int, long> rest)
             {
-                var visual = new DrawingVisual();
-                using (var dc = visual.RenderOpen()) chart.OnRender(dc);
-                return visual.Drawing;
+                var chart = Sized(1000, 260);
+                var times = hours.ToArray();
+                var points = times.Select((hour, i) => new Pt { Time = start.AddHours(hour), Value = folder(i) + rest(i), IsNow = i == times.Length - 1 }).ToList();
+                chart.Shape = TideShape.Changes;
+                chart.SetPoints(points, 0, points.Count - 1);
+                chart.SetLayers(new[]
+                {
+                    new Layer { Name = "Everything else", Node = -1, Sizes = points.Select((p, i) => rest(i)).ToArray() },
+                    new Layer { Name = "Videos", Path = "T:\\Videos", Sizes = points.Select((p, i) => folder(i)).ToArray() },
+                }, Array.Empty<Jump>());
+                chart.Drawn();
+                return chart;
             }
 
-            // what stands still is a drawing of its own, and what is compared a part of that
-            IEnumerable<GeometryDrawing> Shapes(Drawing drawing) => drawing is GeometryDrawing shape ? new[] { shape }
-                : drawing is DrawingGroup group ? group.Children.SelectMany(Shapes) : Enumerable.Empty<GeometryDrawing>();
+            // one folder grows 2 GB an hour and is emptied at noon, while something else grows a little
+            var day = Made(Enumerable.Range(0, 25).Select(i => (double)i), i => (i < 12 ? i * 2 : (i - 12) * 2) * gb, i => 100 * gb + i * (gb / 4));
+            var noon = day._slots.Single(slot => slot.AllFreed != 0);
+            check(day._slots.Count == 24 && day._slots.All(slot => slot.First == slot.Last && slot.End - slot.Start == TimeSpan.FromHours(1)) && noon.Freed[1] == -22 * gb && noon.Added[0] == gb / 4 && noon.Added[1] == 0,
+                $"A day of hourly scans has a bar for each hour, with what was added apart from what was freed ({day._slots.Count} bars)");
+            check(noon.Down.Top == noon.Up.Bottom && noon.Down.Height > noon.Up.Height * 10 && day._slots.All(slot => slot.Up.Left >= day._plot.Left && slot.Up.Right <= day._plot.Right), "Added goes up from the line and freed goes down, all of it inside the chart");
+            var (added, freed) = day.Flowed();
+            check(added == 11 * 2 * gb + 12 * 2 * gb + 6 * gb && freed == -22 * gb && added + freed == day._all[24].Value - day._all[0].Value, "What was added less what was freed is the change of the size");
 
-            IEnumerable<string> Labels(Drawing drawing)
+            var month = Made(Enumerable.Range(0, 30 * 24 + 1).Select(i => (double)i), i => i * gb / 24, i => 0);
+            check(month._slots.Count >= 30 && month._slots.Count <= 31 && month._slots.All(slot => slot.Start.TimeOfDay == TimeSpan.Zero && slot.End - slot.Start == TimeSpan.FromDays(1)) &&
+                month._slots.Zip(month._slots.Skip(1), (a, b) => b.First == a.Last + 1).All(ok => ok) && month._slots.Sum(slot => slot.AllAdded) == 30 * gb,
+                $"A month of hourly scans has a bar for each day, and no scan is left out or counted twice ({month._slots.Count} bars)");
+            // a week with a few scans, the last two of them minutes apart, and a week that goes on after the last scan
+            var week = Made(new[] { 0, 50.0, 98, 146, 170, 170.2 }, i => i * gb, i => 0);
+            check(week._slots.All(slot => slot.End - slot.Start == TimeSpan.FromDays(1)), $"A week has bars of a day, however seldom it was scanned ({string.Join(", ", week._slots.Select(slot => (slot.End - slot.Start).TotalDays + " d"))})");
+            var look = Settings.Current.Tide(TideShape.Changes);
+            var before = look.Bars;
+            look.Bars = TideBars.Week;
+            week.Reset();
+            var dates = Dates(week.Drawn()).Where(at => at.Box.Top > week._plot.Bottom).ToList();
+            look.Bars = before;
+            check(week._slots.Count == 2 && dates.Count == 2 && week._slots.Zip(dates, (slot, at) => Math.Abs(at.Box.X + at.Box.Width / 2 - slot.Up.X - slot.Up.Width / 2) < 3).All(ok => ok),
+                $"Each bar has its date under it, the last one too ({week._slots.Count} bars, {string.Join(", ", dates.Select(at => at.Text))})");
+            check(new[] { day, month, week }.All(chart => chart._slots.All(slot => chart._xy[slot.First - 1].X <= slot.Up.Left + 0.5 && chart._xy[slot.Last].X >= slot.Up.Right - 0.5)),
+                "What is compared begins before its first bar and ends after its last one");
+            var mixed = Labels(Made(new[] { 0, 30.0, 60 }, i => i * 13 * (gb / 4), i => i * 3 * (gb / 2)).Drawn()).ToList();
+            check(mixed.Contains(Format.SignedBytes(13 * (gb / 4))) && !mixed.Contains(Format.SignedBytes(19 * (gb / 4))), "A folder named at a bar has its own size there, not that of the whole bar");
+            var years = Made(Enumerable.Range(0, 3 * 365).Select(i => i * 24.0), i => i * gb, i => 0);
+            check(years._slots.All(slot => slot.Start.Day == 1) && years._slots.Count == 36, $"Three years have a bar for each month ({years._slots.Count} bars)");
+            var few = Made(new[] { 0, 90.0, 200, 700 }, i => i * gb, i => 0);
+            check(few._slots.Count == 3 && few._slots[1].Start == start.AddHours(90) && few._slots[1].End == start.AddHours(200), "Few scans have a bar between each of them and the one before");
+            var two = Made(new[] { 0, 90.0 }, i => i * gb, i => 0);
+            check(two._slots.Count == 1 && two._slots[0].Up.Width <= MostBar && Math.Abs(two._slots[0].Up.X + two._slots[0].Up.Width / 2 - (two._plot.X + two._plot.Width / 2)) < 2, "Two scans have one bar, between them");
+
+            int picked = -1, until = -1;
+            month.SlotPicked += (from, to) => (picked, until) = (from, to);
+            var tenth = month._slots[10];
+            check(month.SlotAt(tenth.Up.X + tenth.Up.Width / 2) == 10 && tenth.First - 1 == month._slots[9].Last, "The bar under the pointer is found, and begins where the one before it ends");
+
+            var spiky = Made(Enumerable.Range(0, 25).Select(i => (double)i), i => i * gb + (i > 5 ? 4000 * gb : 0), i => 0);
+            var highest = spiky._slots.OrderByDescending(slot => slot.AllAdded).First();
+            check(spiky.Reach() < 3 * gb && highest.Up.Top >= spiky._plot.Top && highest.Up.Height < spiky._plot.Height && spiky._slots[0].Up.Height > 20 && Labels(spiky.Drawn()).Any(text => text.Contains(Format.SignedBytes(4001 * gb))),
+                "One bar many times as high as the others is cut off with its number on it, so that the others can still be seen");
+            var still = Made(Enumerable.Range(0, 25).Select(i => (double)i), i => 5 * gb, i => 0);
+            check(still._slots.All(slot => slot.Up.IsEmpty && slot.Down.IsEmpty) && still.SlotAt(500) == -1, "Where nothing changed there are no bars");
+            var empty = Made(new[] { 0.0 }, i => gb, i => 0);
+            check(empty._slots.Count == 0, "A single scan has no bars");
+        }
+
+        /// <summary>The times under the chart are round ones, as many as have room.</summary>
+        internal static void CheckTicks(Action<bool, string> check)
+        {
+            string[] Ticks(int width, TimeSpan span, string region = "en-US") => Cli.RegionFixtures.In(region, () =>
             {
-                if (drawing is GlyphRunDrawing glyph) yield return new string(glyph.GlyphRun.Characters.ToArray());
-                else if (drawing is DrawingGroup group)
-                    foreach (string label in group.Children.SelectMany(Labels)) yield return label;
-            }
-
-            chart.SetPoints(new List<Pt> { new Pt { Time = date, Value = current.Value }, current }, 0, 1);
-            Render();
-            check(chart._xy.Count == 2 && chart._xy[0].X < chart._xy[1].X && chart._xy[0].Y == chart._xy[1].Y,
-                "two unchanged scans at different times draw a flat line");
-            chart.SetPoints(new List<Pt> { older, current }, 0, 1);
-            var single = Render();
-            check(chart.VisibleDay == date && chart._shown.SequenceEqual(new[] { 1 }) && chart._fromLabel.IsEmpty && !chart._toLabel.IsEmpty &&
-                Shapes(single).All(drawing => !(drawing.Geometry is StreamGeometry)),
-                "Day excludes the previous date and draws a lone scan as a dot with no line");
-            var ticks = Cli.RegionFixtures.In("de-DE", () => Labels(Render()).ToList());
-            var twelve = Cli.RegionFixtures.In("en-US", () => Labels(Render()).ToList());
-            check(new[] { "00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00", "23:59" }.All(ticks.Contains) &&
-                new[] { "12:00 AM", "3:00 AM", "6:00 AM", "9:00 AM", "12:00 PM", "3:00 PM", "6:00 PM", "9:00 PM", "11:59 PM" }.All(twelve.Contains),
-                "Day labels midnight, the three-hour marks and 23:59 with the region's clock (" + string.Join(", ", ticks) + "; " + string.Join(", ", twelve) + ")");
-
-            var midnight = new Pt { Time = date, Value = 550L << 30 };
-            var shortlyBefore = new Pt { Time = date.AddMinutes(74), Value = 575L << 30 };
-            chart.SetPoints(new List<Pt> { older, midnight, shortlyBefore, current }, 1, 3);
-            var sameDay = Render();
-            check(chart._shown.SequenceEqual(new[] { 1, 2, 3 }) && chart._xy[0].X == chart._plot.Left &&
-                Math.Abs((chart._xy[2].X - chart._plot.Left) / chart._plot.Width - 78.0 / 1440) < 0.000001 &&
-                Math.Abs((chart._xy[2].X - chart._xy[1].X) / chart._plot.Width - 4.0 / 1440) < 0.000001 &&
-                Shapes(sameDay).Any(drawing => drawing.Geometry is StreamGeometry) && !chart._fromLabel.IsEmpty,
-                "Midnight is included and the line connects only scans at their actual clock times");
+                var chart = Sized(width, 200);
+                var now = new DateTime(2026, 12, 8, 13, 18, 0);
+                chart.SetPoints(new List<Pt> { new Pt { Time = now - span, Value = 500L << 30 }, new Pt { Time = now, Value = 600L << 30, IsNow = true } }, -1, -1);
+                var levels = new HashSet<string>(Labels(chart.Drawn()).Where(text => text.Contains("B")));
+                return Labels(chart.Drawn()).Where(text => !levels.Contains(text) && text != "0").ToArray();
+            });
+            var day = Ticks(1000, TimeSpan.FromDays(1));
+            check(day.Contains("Dec 8") && day.Contains("6:00 PM") && day.Contains("8:00 AM") && day.All(text => text.EndsWith(":00 AM") || text.EndsWith(":00 PM") || text == "Dec 8"),
+                "A day has full hours, and the date at midnight (" + string.Join(", ", day) + ")");
+            var german = Ticks(1000, TimeSpan.FromDays(1), "de-DE");
+            check(german.Contains("18:00") && german.Contains("08:00"), "Hours are written as the region writes them (" + string.Join(", ", german) + ")");
+            var week = Ticks(1000, TimeSpan.FromDays(7));
+            check(week.Length == 7 && week.Contains("Mon Dec 7"), "A week has its days (" + string.Join(", ", week) + ")");
+            var month = Ticks(1000, TimeSpan.FromDays(31));
+            check(month.Length >= 4 && month.All(text => text.StartsWith("Nov ") || text.StartsWith("Dec ")), "A month has some of its days (" + string.Join(", ", month) + ")");
+            var years = Ticks(1000, TimeSpan.FromDays(5 * 365));
+            check(years.Length >= 5 && years.Length <= 12, "Years have a few months or years (" + string.Join(", ", years) + ")");
+            check(Ticks(300, TimeSpan.FromDays(1)).Length >= 2 && Ticks(300, TimeSpan.FromDays(1)).Length <= 4, "A narrow chart has fewer times (" + string.Join(", ", Ticks(300, TimeSpan.FromDays(1))) + ")");
         }
 
         /// <summary>The wheel shows fewer scans or more of them round the pointer, and a drag of the lit part moves both ends.</summary>

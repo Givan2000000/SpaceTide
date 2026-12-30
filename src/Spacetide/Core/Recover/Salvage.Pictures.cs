@@ -278,9 +278,9 @@ namespace Spacetide.Core.Recover
                 Kept = kept,
                 Of = rows,
                 Share = Percent(keptBytes, all),
-                What = kept == rows ? "PNG picture: the picture itself is all there; what is gone lay after it in the file (notes, or only the end mark)"
-                     : laced ? $"PNG picture: a coarser version of it - {Percent(keptBytes, all)}% of its picture data is there; the rest is left blank"
-                             : $"PNG picture: the top {Percent(kept, rows)}% of it ({kept:N0} of {rows:N0} rows); the rest is left blank",
+                What = kept == rows ? "PNG image: the image itself is complete; only data after it is missing (metadata or the end marker)"
+                     : laced ? $"PNG image: a lower-quality version: {Percent(keptBytes, all)}% of the image data is left; the rest is blank"
+                             : $"PNG image: the top {Percent(kept, rows)}% of the image ({kept:N0} of {rows:N0} rows); the rest is blank",
             };
         }
 
@@ -310,7 +310,7 @@ namespace Spacetide.Core.Recover
                     // Every unit came out, and nothing is left over: the picture itself is whole.  What is gone lay after it.
                     to.Copy(s, 0, j.Mark != 0 ? j.MarkAt : len);
                     to.Write(0xFF, 0xD9);
-                    return new Left { Kept = units, Of = units, Share = 100, What = "JPEG picture: the picture itself is all there; what is gone lay after it in the file (only its end mark, or what a camera adds behind it)" };
+                    return new Left { Kept = units, Of = units, Share = 100, What = "JPEG image: the image itself is complete; only data after it is missing (the end marker or camera data)" };
                 }
                 // It did not come out right.  What was written over by something else begins on a cluster boundary and
                 // is noticed within 4,096 bytes of it.  What was erased is not noticed at all where it lies: zeros
@@ -354,7 +354,7 @@ namespace Spacetide.Core.Recover
                     w.Align();
                     to.Write(0xFF, 0xD9);
                 }
-                return new Left { Kept = kept, Of = units, Share = Percent(kept, units), What = $"JPEG picture: the top {Percent(kept, units)}% of it; the rest is gray" };
+                return new Left { Kept = kept, Of = units, Share = Percent(kept, units), What = $"JPEG image: the top {Percent(kept, units)}% of the image; the rest is gray" };
             }
 
             // With restart marks: which stretches are whole, and which place in the picture each has.
@@ -477,7 +477,7 @@ namespace Spacetide.Core.Recover
                 Kept = whole,
                 Of = count,
                 Share = Percent(whole, count),
-                What = $"JPEG picture: {Percent(whole, count)}% of it, every part in its own place ({whole:N0} of the {count:N0} stretches between its restart marks); what is missing is gray",
+                What = $"JPEG image: {Percent(whole, count)}% of the image, every part in the right place ({whole:N0} of {count:N0} sections); missing parts are gray",
             };
         }
 

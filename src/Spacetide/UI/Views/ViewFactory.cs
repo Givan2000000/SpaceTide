@@ -16,6 +16,8 @@ namespace Spacetide.UI.Views
                 case "dupes": return new DuplicatesView(main);
                 case "delete": return new DeleteFilesView(main);
                 case "copy": return new CopyView(main);
+                case "commander": return new CommanderView(main);
+                case CompareView.Page: return new CompareView(main);
                 case "clean": return new CleanupView(main);
                 case "recover": return new RecoverView(main);
                 case "changes": return new GrowthView(main);
@@ -23,6 +25,8 @@ namespace Spacetide.UI.Views
                 case "about": return new AboutView(main);
                 case "log": return new LogView(main, new ActionSource());
                 case "scans": return new LogView(main, new ScanSource());
+                case "errors": return new LogView(main, new ErrorSource());
+                case "notifications": return new LogView(main, main.Notifications);
                 case "settings": return new SettingsView(main);
                 default:
                     return new TextBlock { Text = "Unknown page: " + key, Margin = new Thickness(32), Style = (Style)Application.Current.FindResource("Sub") };

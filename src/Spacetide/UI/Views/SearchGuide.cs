@@ -9,7 +9,7 @@ namespace Spacetide.UI.Views
     /// <summary>What can be asked in the search, with examples that a click puts into it.</summary>
     static class SearchGuide
     {
-        static readonly string[] Sorts = { "size", "date", "ext", "file|folder", "video|audio|pic|doc|zip|exe|code" };
+        static readonly string[] Sorts = { "size", "date", "ext", "file|folder", "video|audio|pic|doc|zip|exe|code|data|system|other" };
 
         /// <summary>What is typed, with this filter.  One of the same sort in it, another size or another kind, gives way to it: a file
         /// cannot be both.</summary>
@@ -26,7 +26,8 @@ namespace Spacetide.UI.Views
 
         /// <param name="use">Puts an example into the box.</param>
         /// <param name="add">Adds one more condition to what is typed there.</param>
-        internal static GuidePane Make(Action<string> use, Action<string> add)
+        /// <param name="folders">The search finds folders too.</param>
+        internal static GuidePane Make(Action<string> use, Action<string> add, bool folders = true)
         {
             var guide = new GuidePane(Words.Get("Search guide"));
             void Section(string title, string line = null, string note = null)
@@ -55,11 +56,14 @@ namespace Spacetide.UI.Views
 
             Section("Files and folders");
             Filter("file:", "Files only");
-            Filter("folder:", "Folders only");
+            if (folders) Filter("folder:", "Folders only");
             Filter("is:noext", "Files without an extension");
             Filter("ext:jpg;png", "JPG or PNG extensions");
             Filter("video:|audio:|pic:", "Videos, audio or images");
             Filter("doc:|zip:|exe:|code:", "Documents, archives, apps or source code");
+            Filter("data:", "Data");
+            Filter("system:", "System");
+            Filter("other:", "Other");
             Filter("path:projects", "Full path contains “projects”");
             Row(@"file: downloads\*.zip", "ZIP files directly inside Downloads");
 
@@ -88,7 +92,7 @@ namespace Spacetide.UI.Views
             Filter("is:system", "System files and folders");
             Filter("is:compressed", "Compressed by the file system");
             Filter("is:encrypted", "Encrypted by the file system");
-            Filter("is:offline", "Offline or online-only items");
+            Filter("is:offline", "Offline or cloud-only items");
             Filter("is:sparse", "Sparse files");
 
             Section("Regular expression", "Turn on .* or put the expression between slashes. Between slashes it can follow a size, a date or a kind.");

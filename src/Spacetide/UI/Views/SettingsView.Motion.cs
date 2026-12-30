@@ -20,7 +20,7 @@ namespace Spacetide.UI.Views
                     Toggle(S.MovingCharts, v => S.MovingCharts = v)),
                 Row("Cleanup", "Items are washed away as you get their space back.",
                     Toggle(S.WashAway, v => S.WashAway = v))));
-            page.Children.Add(Section("While something works",
+            page.Children.Add(Section("While a task is running",
                 Wide("Task animation", Tiles("taskanimation", 76, S.Animation, v =>
                 {
                     S.Animation = v;
@@ -29,7 +29,7 @@ namespace Spacetide.UI.Views
                 {
                     (Words.Get("Spinner"), TaskAnimation.Spinner), (Words.Get("Chomper"), TaskAnimation.Chomper), (Words.Get("Pulse"), TaskAnimation.Pulse), (Words.Get("Tide"), TaskAnimation.Tide),
                     (Words.Get("Orbit"), TaskAnimation.Orbit), (Words.Get("Bars"), TaskAnimation.Bars), (Words.Get("Still"), TaskAnimation.Still),
-                }.Select(o => (o.Item1, o.Item2, TaskSample(o.Item2)))), "Shown beside everything that is running."),
+                }.Select(o => (o.Item1, o.Item2, TaskSample(o.Item2)))), "Shown next to every running task."),
                 Wide("Progress bars", Tiles("progress", 112, S.ProgressStyle, v =>
                 {
                     S.ProgressStyle = v;
@@ -45,14 +45,14 @@ namespace Spacetide.UI.Views
         {
             var sample = new Control { Style = V.StyleOf("TaskIndicator"), Width = 20, Height = 20 };
             Loading.SetAnimation(sample, kind);
-            return sample;
+            return PreviewMotion.Show(sample);
         }
 
         static FrameworkElement BarSample(BarMotion kind)
         {
             var sample = new ProgressBar { Value = 62, Width = 92, VerticalAlignment = VerticalAlignment.Center };
             Loading.SetMotion(sample, kind != BarMotion.Automatic ? kind : S.Animation == TaskAnimation.Still ? BarMotion.Still : BarMotion.Sweep);
-            return sample;
+            return PreviewMotion.Show(sample);
         }
     }
 }

@@ -23,12 +23,26 @@ namespace Spacetide.UI
         /// <summary>The bar behind the row (RowBar): its length, the fainter one of the share of the folder, and the colour.</summary>
         public double BarShare => Settings.Current.CompareBars == BarComparison.Parent ? Fraction : TotalFraction;
         public double BarWithin => Settings.Current.CompareBars == BarComparison.Both ? Fraction : 0;
-        public Brush BarInk => !ShareBars.BehindRows ? null : IsDetail ? ShareBars.Row(Depth, FileCategory.Folder) : ShareBars.Row(Depth, Kind, Changed);
+        public Brush BarInk => !ShareBars.BehindRows ? null : IsDetail ? ShareBars.Row(Depth, FileCategory.Folder) : InChart is uint color ? ShareBars.RowIn(color) : ShareBars.Row(Depth, Kind, Changed);
+        /// <summary>The same for the bar in a column of its own; null for the color that goes with its kind.</summary>
+        public Brush BarFill => InChart is uint color ? ShareBars.FillIn(color) : null;
+        /// <summary>The colors the items have on the chart beside the list.</summary>
+        internal Func<int, uint?> Colors;
+        uint? InChart => _inked = Colors == null || IsDetail || Waiting || ShareBars.Coloring != BarColoring.Kinds ? null : Colors(Node);
+        uint? _inked;   // (as it was last shown)
+        internal void Recolor(Func<int, uint?> colors)
+        {
+            uint? was = _inked;
+            Colors = colors;
+            if (InChart != was) RefreshKind();
+            else Raise(nameof(Icon));   // icons follow the chart even when bars use another palette
+        }
         /// <summary>What fills the folders is known now, or shown differently.</summary>
         internal void RefreshKind()
         {
             Raise(nameof(Icon));
             Raise(nameof(BarInk));
+            Raise(nameof(BarFill));
             Raise(nameof(Kind));
         }
         internal int Position, ExpandedChildren;
@@ -46,7 +60,7 @@ namespace Spacetide.UI
         public string Name { get; private set; } = "";
         internal void RefreshWeight() => Raise(nameof(NameWeight));
         public FontWeight NameWeight => CanOpen && !Waiting ? Settings.Current.FolderWeight(TotalFraction) : FontWeights.Normal;
-        public Controls.ItemSymbol Icon => _symbol ?? Controls.ItemSymbol.For(_tree, Node, Name);
+        public Controls.ItemSymbol Icon => _symbol ?? Controls.ItemSymbol.In(Colors, Node, Controls.ItemSymbol.For(_tree, Node, Name));
         Controls.ItemSymbol _symbol;
         internal bool IsDetail => Node < 0;
         internal string Path => _tree.GetPath(Node);
@@ -114,7 +128,8 @@ namespace Spacetide.UI
         public string AccessibleName => ScanStatus == null ? Name : Name + ", " + Words.Get(ScanStatus);
         public override string ToString() => AccessibleName;
         public Visibility AppVisibility => AppName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        public string NameInk { get; private set; }
+        public string NameInk { get => _ink ?? Controls.FolderLines.Ink(Depth) ?? "Text"; private set => _ink = value; }
+        string _ink;
         public string Tip { get; private set; }
         bool _tagged;
         string _tag, _tagTip;
@@ -194,17 +209,17 @@ namespace Spacetide.UI
             _tree = t;
             _app = AppState.I.Apps.ForNode(id);
             AppName = _app != null ? _app.Name : "";
-            NameInk = (f & (NodeFlags.Metadata | NodeFlags.LinkDuplicate | NodeFlags.Junction)) != 0 ? "Text2" : "Text";
+            NameInk = (f & (NodeFlags.Metadata | NodeFlags.LinkDuplicate | NodeFlags.Junction)) != 0 ? "Text2" : null;
             _symbol = Settings.Current.TreeHardLinks && (f & (NodeFlags.HardLink | NodeFlags.LinkDuplicate)) != 0
                 ? (f & NodeFlags.LinkDuplicate) != 0 ? Controls.ItemSymbol.SharedName : Controls.ItemSymbol.HardLink : null;
 
             // what the item details said of it, now on the name: a line for each thing worth knowing
             string tip = id == t.Root ? t.IsSet || Name == t.RootPath ? null : t.RootPath : t.IsSet && Name != t.GetName(id) ? t.GetName(id) : null;
             void Note(string line) => tip = tip == null ? line : tip + Environment.NewLine + line;
-            if ((f & NodeFlags.Metadata) != 0) Note(Words.Get("NTFS file-system metadata (managed by Windows)."));
-            else if ((f & NodeFlags.Junction) != 0) Note(Words.Get("Junction / symbolic link: its target is counted where it really lives."));
+            if ((f & NodeFlags.Metadata) != 0) Note(Words.Get("Windows keeps its own records of this drive here."));
+            else if ((f & NodeFlags.Junction) != 0) Note(Words.Get("A link to another folder or file. Its space is counted there, not here."));
             else if ((f & NodeFlags.Denied) != 0) Note(Unread);
-            else if ((f & NodeFlags.LinkDuplicate) != 0) Note(Words.Get("Hard link: this file's space is counted at its other location."));
+            else if ((f & NodeFlags.LinkDuplicate) != 0) Note(Words.Get("This file has more than one name (hard links). Its space is counted once, at another of its names."));
             else if ((f & NodeFlags.Offline) != 0) Note(Words.Get("Cloud file, not stored on this PC."));
             else if ((f & NodeFlags.HardLink) != 0) Note(Words.Get("This file has more than one name (hard links). Its space is counted once, here."));
             if (dir && t.Size[id] > t.Alloc[id] * 2 && t.Size[id] - t.Alloc[id] > (1L << 30))
@@ -212,7 +227,7 @@ namespace Spacetide.UI
             string drive = DriveNote(t, id);
             if (drive != null) Note(drive);
             if (_diskBytes != t.Alloc[id])
-                Note(string.Format(Words.Get("The tree includes {0} of scanned files plus the drive space shown in Tree options."), Format.Bytes(t.Alloc[id])));
+                Note(string.Format(Words.Get("This is {0} of scanned files plus the free or unaccounted space turned on under Filters."), Format.Bytes(t.Alloc[id])));
             var apps = AppState.I.Apps;
             var owner = _app == null && apps.AttachedTo(t) ? apps.Containing(id) : null;
             if (owner != null) Note(string.Format(Words.Get("Part of the installed app {0}."), owner.Name));
@@ -228,7 +243,7 @@ namespace Spacetide.UI
                 int source = ShortcutTarget = ~Node;
                 bool shared = t.Has(source, NodeFlags.LinkDuplicate);
                 Name = t.GetName(source) + "   (" + t.GetPath(t.Parent[source]) + ")";
-                NameInk = shared ? "Text2" : "Text";
+                NameInk = shared ? "Text2" : null;
                 _symbol = shared ? Controls.ItemSymbol.SharedName : Controls.ItemSymbol.HardLink;
                 _diskBytes = t.Alloc[source];
                 SizeText = Settings.Current.ExploreMeasure != TreeMeasure.Bytes ? "" : shared ? Words.Get("Shared") : Format.Bytes(t.MetricOf(source));
@@ -240,7 +255,7 @@ namespace Spacetide.UI
             if (entry.Type == TreeDetails.Kind.Links)
             {
                 CanOpen = HasChildren = true;
-                NameInk = "Text";
+                NameInk = null;
                 _symbol = Controls.ItemSymbol.HardLink;
                 int names = details.LinkNames(Node).Length;
                 FilesText = Format.Count(names);
@@ -305,6 +320,8 @@ namespace Spacetide.UI
         /// <summary>What the shares of this location are of, as its row says it.</summary>
         internal long Whole(FileTree t, int root) => (t == _t ? _details : null)?.Bytes(root) ?? t.MetricOf(root);
         int _version;
+        /// <summary>The colors the rows have from the chart beside them; null for those of their kinds.</summary>
+        internal Func<int, uint?> Colors;
         internal int Root { get; private set; } = -1;
         readonly Dictionary<int, TreeRow> _locationRows = new Dictionary<int, TreeRow>();
 
@@ -473,7 +490,7 @@ namespace Spacetide.UI
 
         TreeRow MakeRow(int node, int depth)
         {
-            var r = new TreeRow { Node = node, Depth = depth };
+            var r = new TreeRow { Node = node, Depth = depth, Colors = Colors };
             r.Refresh(_t, Root, _details);
             if (r.ScanStatus != null)
                 _locationRows[node] = r;

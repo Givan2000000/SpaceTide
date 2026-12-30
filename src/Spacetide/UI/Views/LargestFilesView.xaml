@@ -20,21 +20,7 @@
                                 <c:SearchBox x:Name="Search" FilterChanged="Search_TextChanged" />
                             </c:ListTop.Box>
                             <c:OneLine x:Name="ListCommands">
-                                <c:FilterMenu x:Name="Filters">
-                                    <c:Picker x:Name="Categories" Caption="{ui:Tr 'Kind'}" ToolTip="{ui:Tr 'Show files that match any checked kind'}">
-                                        <RadioButton x:Name="AllKinds" Content="{ui:Tr 'All'}" IsChecked="True" Click="AllKinds_Click" />
-                                    </c:Picker>
-                                    <c:Picker x:Name="Ages" Caption="{ui:Tr 'Last change'}"
-                                              ToolTip="{ui:Tr 'For a custom date range, type date:2024-01..2024-06 in the box over the list.'}">
-                                        <RadioButton x:Name="AgeAny" GroupName="age" IsChecked="True" Content="{ui:Tr 'Any time'}" Checked="Filter_Changed" />
-                                        <RadioButton GroupName="age" Content="{ui:Tr 'Last 7 days'}" Tag="7days" Checked="Filter_Changed" />
-                                        <RadioButton GroupName="age" Content="{ui:Tr 'Last 30 days'}" Tag="30days" Checked="Filter_Changed" />
-                                        <RadioButton GroupName="age" Content="{ui:Tr 'Last 90 days'}" Tag="90days" Checked="Filter_Changed" />
-                                        <RadioButton GroupName="age" Content="{ui:Tr 'Older than 6 months'}" Tag="&lt;6months" Checked="Filter_Changed" />
-                                        <RadioButton x:Name="AgeYear" GroupName="age" Content="{ui:Tr 'Older than 1 year'}" Tag="&lt;1year" Checked="Filter_Changed" />
-                                        <RadioButton GroupName="age" Content="{ui:Tr 'Older than 3 years'}" Tag="&lt;3years" Checked="Filter_Changed" />
-                                    </c:Picker>
-                                </c:FilterMenu>
+                                <c:FilterMenu x:Name="Filters" />
                                 <Button x:Name="ColumnsButton" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
                                         ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
                                 <Button x:Name="MatchActions" HorizontalAlignment="Right" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcFiles}"
@@ -44,6 +30,7 @@
                         <c:ListFoot>
                             <c:OneLine>
                                 <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" />
+                                <c:Took x:Name="SearchTime" c:OneLine.Drop="1" Style="{StaticResource SearchDuration}" />
                             </c:OneLine>
                         </c:ListFoot>
                         <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />

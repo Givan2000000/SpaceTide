@@ -23,11 +23,26 @@ namespace Spacetide.UI.Views
             return protect.Files(path) is string why ? RenameView.Kept(why) : tree.Has(node, NodeFlags.System) ? Words.Get("Windows uses this file.") : null;
         }
 
+        /// <summary>The same for an item no scan needs to hold.</summary>
+        internal static string WhyNot(string path, bool dir, FolderEntry marks)
+        {
+            var protect = RenameView.Protect();
+            bool system = (marks.Attributes & Native.FILE_ATTRIBUTE_SYSTEM) != 0;
+            if (!dir) return protect.Files(path) is string why ? RenameView.Kept(why) : system ? Words.Get("Windows uses this file.") : null;
+            return RenameView.FolderRestriction(path, protect.Folders, marks.IsLink, marks.IsCloudOnly, system);
+        }
+
         internal static void Ask(MainWindow main, FileTree tree, int node)
         {
-            string path = tree.GetPath(node), old = tree.GetName(node), folder = FileTree.FolderOf(path), page = main.CurrentPage;
-            bool dir = tree.IsDir(node);
-            if (WhyNot(tree, node, path) is string kept) { main.Toast(kept); return; }
+            string path = tree.GetPath(node);
+            if (WhyNot(tree, node, path) is string kept) main.Toast(kept);
+            else Ask(main, path, tree.IsDir(node));
+        }
+
+        /// <param name="then">Told its new name, once it has it.</param>
+        internal static void Ask(MainWindow main, string path, bool dir, Action<string> then = null)
+        {
+            string old = FileTree.NameIn(path), folder = FileTree.FolderOf(path), page = main.CurrentPage;
             var protect = RenameView.Protect();
             // (the names beside it, from the disk: the scan may be older)
             RenameList Read(CancellationToken ct) => RenameView.Added(RenameList.Empty, new[] { path }, Array.Empty<string>(), false, protect.Files, ct, allowDirectories: true, protect.Folders);
@@ -42,8 +57,8 @@ namespace Spacetide.UI.Views
                 string to = box.Name.Text, bad = Organizer.BadName(to);
                 bool taken = bad == null && beside?.Count > 0 && RenamePlan.One(beside, to).State[0] == FileState.Taken;
                 string was = Ending(old), next = Ending(to);
-                if (bad != null) box.Say(RenameView.Sentence(CopyStatus.Reason(bad)), true);
-                else if (taken) box.Say(RenameView.Sentence(Words.Get("this name is taken")), true);
+                if (bad != null) box.Say(CopyStatus.Sentence(bad), true);
+                else if (taken) box.Say(Words.Sentence(Words.Get("this name is taken")), true);
                 else if (!dir && !string.Equals(was, next, StringComparison.OrdinalIgnoreCase))
                     box.Say(string.Format(Words.Get("The extension changes from {0} to {1}. The contents stay the same."), Said(was), Said(next)));
                 else box.Say(folder);
@@ -66,11 +81,12 @@ namespace Spacetide.UI.Views
                     });
                     box.Say(turn.Waiting ? Words.Get("Queued") : string.Format(Words.Get("Renaming {0}"), old));
                     if (!await turn.Ready) return;
+                    FolderWatch.LetGo(new[] { path });
                     (log, failed) = await Task.Run(() =>
                     {
                         var plan = RenamePlan.One(Read(stop.Token), to);
                         string made = RenameRun.Apply(plan, title, new OrganizeRun.Progress(), stop.Token, protect.Folders);
-                        return (made, plan.State[0] == FileState.Renamed ? null : plan.Note[0] ?? (plan.State[0] == FileState.Gone ? "it is no longer there" : Words.Get("Windows uses this file.")));
+                        return (made, plan.State[0] == FileState.Renamed ? null : plan.Note[0] ?? (plan.State[0] == FileState.Gone ? OrganizeRun.NoLonger(dir) : Words.Get("Windows uses this file.")));
                     });
                 }
                 catch (OperationCanceledException) { return; }
@@ -82,11 +98,12 @@ namespace Spacetide.UI.Views
                 if (failed == null)
                 {
                     if (box.Window.IsLoaded) box.Window.Close();
+                    then?.Invoke(to);
                     Done(main, page, path, Path.Combine(folder, to), to, log, title, dir);
                     return;
                 }
-                failed = RenameView.Sentence(string.Format(Words.Get("not renamed: {0}"), CopyStatus.Reason(failed)));
-                if (!box.Window.IsLoaded) { main.Toast(failed, kind: NoteKind.Problem); return; }
+                failed = Words.Sentence(string.Format(Words.Get("not renamed: {0}"), CopyStatus.Reason(failed)));
+                if (!box.Window.IsLoaded) { main.Toast(failed, kind: NoteKind.Failure); return; }
                 busy = false;
                 box.Name.IsEnabled = true;
                 Look();

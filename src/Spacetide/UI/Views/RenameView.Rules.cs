@@ -430,7 +430,7 @@ namespace Spacetide.UI.Views
                 case RuleKind.Number:
                     Place();
                     Line(Named(Words.Get("Start at"), Number(r.Start, "", 1, 9999999, v => r.Start = v)),
-                        Named(Words.Get("Digits"), Number(r.Digits, Words.Get("auto"), 0, 9, v => r.Digits = v, Words.Get("Enter 3 for 001. Leave blank to match the width of the last number."))),
+                        Named(Words.Get("Digits"), Number(r.Digits, Words.Alone(Words.Get("auto")), 0, 9, v => r.Digits = v, Words.Get("Enter 3 for 001. Leave blank to match the width of the last number."))),
                         Named(Words.Get("Separator"), Box(r.With, "", t => r.With = t, Words.Get("Text between the number and the name, such as a space or a dash."), 52)));
                     Line(Named(null, Tick(Words.Get("Start over in each folder"), r.PerFolder, v => r.PerFolder = v, Words.Get("Restart numbering in each folder"))));
                     break;
@@ -442,7 +442,7 @@ namespace Spacetide.UI.Views
                     }, (Words.Get("Modified"), DateOf.Changed), (Words.Get("Created"), DateOf.Made), (Words.Get("Date taken"), DateOf.Taken))));
                     Place();
                     Line(Named(Words.Get("Format"), Box(r.Text, "yyyy-MM-dd", t => r.Text = t, Words.Get("yyyy-MM-dd gives 2024-07-15. yyyyMMdd HH.mm.ss gives 20240715 14.32.07. " +
-                        "Taken uses the date recorded in a photo or video. Files without that date keep their names."), 132)),
+                        "Date taken uses the date recorded in a photo or video. Files without that date keep their names."), 132)),
                         Named(Words.Get("Separator"), Box(r.With, "", t => r.With = t, Words.Get("Text between the date and the name."), 52)));
                     break;
                 case RuleKind.Case:
@@ -454,7 +454,7 @@ namespace Spacetide.UI.Views
                     var target = Box(r.Text, Words.Get("e.g. jpg"), t => r.Text = t,
                         Words.Get("The new extension. This changes the filename only. It does not convert the file's contents."), 90);
                     void ShowFields() => rows.Children[1].Visibility = r.Case == CaseMode.Keep ? Visibility.Visible : Visibility.Collapsed;
-                    Line(Named(Words.Get("Change"), Choice(r.Case, v =>
+                    Line(Named(Words.Get("Extension"), Choice(r.Case, v =>
                     {
                         r.Case = v;
                         ShowFields();
@@ -471,7 +471,7 @@ namespace Spacetide.UI.Views
                     _template = Box(r.Text, Words.Get("Type text or insert a variable"), t => r.Text = t, Words.Get("Type text and insert variables where you want their values. File extensions stay."));
                     Line(Named(Words.Get("Name"), _template));
                     AutomationProperties.SetName(_template, Words.Get("New name with variables"));
-                    AutomationProperties.SetHelpText(_template, Words.Get("Select text to replace it or place the cursor where you want a variable. The extension stays."));
+                    AutomationProperties.SetHelpText(_template, Words.Get("Select text to replace it or place the cursor where you want a variable. The extension is kept."));
                     _template.CaretIndex = _template.Text.Length;
                     _suggestions = new VariableSuggestions(_template, () =>
                     {

@@ -128,8 +128,8 @@ namespace Spacetide.Core.Recover
                 Kept = kept.Count,
                 Of = Math.Max(of, of > 0 ? kept.Count : 0),
                 Share = of > 0 ? Percent(kept.Count, Math.Max(of, kept.Count)) : Percent(bytes, len),
-                What = of > 0 ? $"ZIP archive: {kept.Count:N0} of its {Math.Max(of, kept.Count):N0} entries are whole, each proven by its check sum"
-                              : $"ZIP archive: {kept.Count:N0} entries are whole, each proven by its check sum; its list of contents is gone, so how many it had is not known",
+                What = of > 0 ? $"ZIP archive: {kept.Count:N0} of its {Math.Max(of, kept.Count):N0} entries are intact and have the correct checksum"
+                              : $"ZIP archive: {kept.Count:N0} entries are intact and have the correct checksum; the file list is missing, so the original number is unknown",
             };
         }
 
@@ -194,7 +194,7 @@ namespace Spacetide.Core.Recover
                 e.End = data + used + form;
                 return e;
             }
-            if (e.Packed < 0 || data + e.Packed > len) return null;
+            if (e.Packed < 0 || e.Packed > len - data) return null;
             e.End = data + e.Packed;
             if (after)
             {
@@ -256,14 +256,14 @@ namespace Spacetide.Core.Recover
                 if (e < 20 || !(t[e - 20] == 'P' && t[e - 19] == 'K' && t[e - 18] == 6 && t[e - 17] == 7)) return null;
                 long bigAt = LE64(t, e - 12);
                 var big = new byte[56];
-                if (bigAt < 0 || bigAt + 56 > len) return null;
+                if (bigAt < 0 || bigAt > len - 56) return null;
                 s.Position = bigAt;
                 if (ReadUpTo(s, big, 56) < 56 || !(big[0] == 'P' && big[1] == 'K' && big[2] == 6 && big[3] == 6)) return null;
                 n = LE64(big, 32);
                 listSize = LE64(big, 40);
                 listAt = LE64(big, 48);
             }
-            if (listAt < 0 || listSize < 0 || listAt + listSize > len || listSize > 256L << 20) return null;
+            if (listAt < 0 || listSize < 0 || listAt > len - listSize || listSize > 256L << 20) return null;
             var list = new byte[listSize];
             s.Position = listAt;
             if (ReadUpTo(s, list, (int)listSize) < listSize) return null;

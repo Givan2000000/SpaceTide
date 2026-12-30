@@ -56,42 +56,45 @@
                         ToolTipService.ShowOnDisabled="True" ToolTip="{ui:Tr 'Find duplicates in the selected locations (Enter).'}" />
             </c:OneLine>
             <CheckBox x:Name="UseExistingScan" Content="{ui:Tr 'Use existing scan'}" />
+            <CheckBox x:Name="WholeContents" Content="{ui:Tr 'Compare full contents'}" IsChecked="True" />
             <CheckBox x:Name="SkipSystem" Content="{ui:Tr 'Skip system folders'}" IsChecked="True" />
         </Grid>
         <DockPanel x:Name="Main">
             <!-- the search at work: how far, what it reads, how long it has left -->
-            <c:Pane x:Name="ProgressPanel" DockPanel.Dock="Bottom" Margin="0,2,0,0" Visibility="Collapsed">
+            <c:Pane x:Name="ProgressPanel" DockPanel.Dock="Bottom" Visibility="Collapsed">
                 <DockPanel>
-                    <ProgressBar x:Name="Progress" DockPanel.Dock="Top" Maximum="1" AutomationProperties.Name="{ui:Tr 'Search progress'}" />
                     <c:LocationProgress x:Name="LocationDetails" DockPanel.Dock="Top" Margin="21,6,9,0" Visibility="Collapsed" />
-                    <DockPanel Height="54" Margin="21,0,9,0">
-                        <Button x:Name="StopBtn" DockPanel.Dock="Right" Content="{ui:Tr 'Stop'}" MinWidth="72" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <Button x:Name="PauseBtn" DockPanel.Dock="Right" Content="{ui:Tr 'Pause'}" MinWidth="72" VerticalAlignment="Center" Margin="14,0,0,0" Click="Pause_Click" />
-                        <TextBlock x:Name="TimeLeft" DockPanel.Dock="Right" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
-                        <StackPanel VerticalAlignment="Center">
-                            <c:OneLine>
-                                <TextBlock x:Name="ProgressPercent" FontWeight="SemiBold" Margin="0,0,12,0" />
-                                <TextBlock x:Name="StageText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
-                                <TextBlock x:Name="SearchingIn" c:OneLine.Drop="1" Foreground="{DynamicResource Text2}" Margin="14,0,0,0" />
-                            </c:OneLine>
-                            <DockPanel x:Name="SearchDetail" Margin="0,3,0,0">
-                                <TextBlock x:Name="ProgressText" FontSize="12.5" Margin="0,0,14,0" />
-                                <c:Took x:Name="SoFar" Margin="0,0,8,0" />
-                                <c:PathText x:Name="SearchPath" />
-                            </DockPanel>
-                        </StackPanel>
-                    </DockPanel>
+                    <Grid Height="{DynamicResource StripHeight}" x:Name="ProgressStrip">
+                        <ProgressBar x:Name="Progress" VerticalAlignment="Top" Maximum="1" AutomationProperties.Name="{ui:Tr 'Search progress'}" />
+                        <DockPanel Margin="21,2,9,0">
+                            <Button x:Name="StopBtn" DockPanel.Dock="Right" Style="{StaticResource TaskStopWord}" Content="{ui:Tr 'Stop'}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            <Button x:Name="PauseBtn" DockPanel.Dock="Right" Style="{StaticResource TaskPauseAction}" Content="{ui:Tr 'Pause'}" VerticalAlignment="Center" Margin="14,0,0,0" Click="Pause_Click" />
+                            <TextBlock x:Name="TimeLeft" DockPanel.Dock="Right" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                            <StackPanel VerticalAlignment="Center">
+                                <c:OneLine>
+                                    <TextBlock x:Name="ProgressPercent" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                    <TextBlock x:Name="StageText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                                    <TextBlock x:Name="SearchingIn" c:OneLine.Drop="1" Foreground="{DynamicResource Text2}" Margin="14,0,0,0" />
+                                </c:OneLine>
+                                <DockPanel x:Name="SearchDetail" Margin="0,3,0,0">
+                                    <TextBlock x:Name="ProgressText" FontSize="12.5" Margin="0,0,14,0" />
+                                    <c:Took x:Name="SoFar" Margin="0,0,8,0" />
+                                    <c:PathText x:Name="SearchPath" />
+                                </DockPanel>
+                            </StackPanel>
+                        </DockPanel>
+                    </Grid>
                 </DockPanel>
             </c:Pane>
             <!-- what is marked and what that gives back; what can be done with it -->
             <Border x:Name="Strip" DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
                 <DockPanel>
                     <Button x:Name="RemoveBtn" DockPanel.Dock="Right" Style="{StaticResource Danger}" ContentTemplate="{StaticResource MainMenu}" Content="{ui:Tr 'Delete copies'}" Click="Remove_Click" IsEnabled="False"
-                            VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" ToolTip="{ui:Tr 'Review marked copies before recycling or permanently deleting them. At least one copy in each set stays.'}" />
+                            VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" ToolTip="{ui:Tr 'Review marked copies before recycling or permanently deleting them. At least one copy in each set is kept.'}" />
                     <Grid x:Name="FileSearch" DockPanel.Dock="Right" Margin="0,0,10,0" />
                     <c:OverflowGroup DockPanel.Dock="Right" Strip="True" ReserveWidth="240" Label="{ui:Tr 'Actions'}" Margin="0,0,10,0">
-                        <Button x:Name="LinkBtn" Style="{StaticResource StripButton}" Content="{ui:Tr 'Replace with hard links…'}" Click="HardLink_Click" IsEnabled="False"
-                                ToolTipService.ShowOnDisabled="True" ToolTip="{ui:Tr 'Every path still opens the file, and it takes its space once. This works for copies on the drive of the copy that stays.'}" />
+                        <Button x:Name="LinkBtn" Style="{StaticResource StripAction}" Content="{ui:Tr 'Replace with hard links…'}" Click="HardLink_Click" IsEnabled="False"
+                                ToolTipService.ShowOnDisabled="True" ToolTip="{ui:Tr 'Every path still opens the file, but it uses disk space only once. This works only for copies on the same drive as the copy you keep.'}" />
                     </c:OverflowGroup>
                     <c:ChosenCard x:Name="Marked" Margin="0,0,12,0" />
                 </DockPanel>
@@ -100,7 +103,7 @@
             <Border x:Name="FolderStrip" DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}" Visibility="Collapsed">
                 <DockPanel>
                     <Button x:Name="CompareBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Compare 2 folders'}" VerticalAlignment="Center" Click="Compare_Click" ToolTip="{ui:Tr 'See the files of both side by side (Enter)'}" />
-                    <Button x:Name="FolderCheck" DockPanel.Dock="Right" Style="{StaticResource StripButton}" Content="{ui:Tr 'Check contents'}" Click="FolderCheck_Click" Margin="0,0,10,0" ToolTip="{ui:Tr 'Read the files that were compared only by name, size and last change'}" />
+                    <Button x:Name="FolderCheck" DockPanel.Dock="Right" Style="{StaticResource StripAction}" Content="{ui:Tr 'Check contents'}" Click="FolderCheck_Click" Margin="0,0,10,0" ToolTip="{ui:Tr 'Read the files that were compared only by name, size and last change'}" />
                     <Grid x:Name="FolderSearch" DockPanel.Dock="Right" Margin="0,0,10,0" />
                     <c:ChosenCard x:Name="FoldersSame" Margin="0,0,12,0" />
                 </DockPanel>
@@ -111,7 +114,7 @@
                     <DockPanel>
                         <c:ListTop x:Name="ResultHeader" DockPanel.Dock="Top">
                             <c:ListTop.Box>
-                                <c:SearchBox x:Name="FilterBox" Tag="{x:Static c:SearchBox.OfPaths}" FilterChanged="Filter_Changed" />
+                                <c:SearchBox x:Name="FilterBox" Tag="{x:Static c:SearchBox.OfFileTypes}" FilterChanged="Filter_Changed" />
                             </c:ListTop.Box>
                             <c:OneLine>
                                 <Button x:Name="BackToList" Style="{StaticResource BackToList}" Click="BackToList_Click" Visibility="Collapsed" />
@@ -122,7 +125,7 @@
                                         <RadioButton x:Name="FilesTab" Style="{StaticResource Segment}" Content="{ui:Tr 'Files'}" GroupName="dupes-of" IsChecked="True" Checked="Tab_Checked"
                                                      ToolTip="{ui:Tr 'Files with the same contents'}" />
                                         <RadioButton x:Name="FoldersTab" Style="{StaticResource Segment}" Content="{ui:Tr 'Folders'}" GroupName="dupes-of" Checked="Tab_Checked"
-                                                     ToolTip="{ui:Tr 'Folders that hold the same files, and how alike they are'}" />
+                                                     ToolTip="{ui:Tr 'Folders that contain the same files, and how similar they are'}" />
                                     </StackPanel>
                                 </Border>
                                 <!-- what the next search leaves out, said as the pickers say theirs -->
@@ -136,6 +139,11 @@
                                 </Button>
                                 <!-- how much of two folders has to be the same for them to be listed; its choices are those of FolderSets -->
                                 <c:Picker x:Name="Alike" c:OneLine.Drop="1" Caption="{ui:Tr 'Alike'}" Quiet="True" Tag="{DynamicResource IcCopy}" Visibility="Collapsed" />
+                                <c:FilterMenu x:Name="Filters" c:OneLine.Drop="1" Visibility="Collapsed">
+                                    <c:Picker x:Name="Kinds" Caption="{ui:Tr 'Kind'}" ToolTip="{ui:Tr 'Show files that match any checked kind'}">
+                                        <RadioButton x:Name="KindAll" Content="{ui:Tr 'All'}" IsChecked="True" Click="KindAll_Click" />
+                                    </c:Picker>
+                                </c:FilterMenu>
                                 <Button x:Name="SelectTools" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcCheck}" Content="{ui:Tr 'Mark extra copies'}"
                                         ToolTip="{ui:Tr 'Choose which copy to keep and mark the others. Program files are skipped.'}" />
                                 <Button x:Name="ColumnsButton" c:OneLine.Drop="3" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
@@ -147,8 +155,8 @@
                                 <TextBlock x:Name="ResultSummary" Style="{StaticResource ListFact}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                                 <TextBlock x:Name="SourceNote" c:OneLine.Drop="2" Style="{StaticResource ListFact}" />
                                 <c:Took x:Name="Spent" c:OneLine.Drop="1" VerticalAlignment="Center" />
-                                <Button x:Name="ClearList" Style="{StaticResource ClearList}" HorizontalAlignment="Right" Click="ClearList_Click" />
                                 <Button x:Name="ClearMarks" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Clear marks'}" Click="Clear_Click" Visibility="Collapsed" />
+                                <Button x:Name="ClearList" HorizontalAlignment="Right" Style="{StaticResource ClearList}" Click="ClearList_Click" Visibility="Collapsed" />
                                 <Button x:Name="SelectNone" HorizontalAlignment="Right" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Select none'}" Click="SelectNone_Click" Visibility="Collapsed" />
                             </c:OneLine>
                         </c:ListFoot>
@@ -181,13 +189,13 @@
                                                         <DataTemplate>
                                                             <DockPanel Margin="-26,0,0,0" HorizontalAlignment="Left">
                                                                 <c:ItemIcon Symbol="{Binding Icon, Mode=OneWay}" Margin="0,0,8,0" />
-                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding CopiesText, Mode=OneWay}" Style="{StaticResource Quiet}" Margin="8,0,0,0" />
-                                                                <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name, Mode=OneWay}" />
+                                                                <TextBlock Text="{Binding CopiesText, Mode=OneWay}" FontWeight="SemiBold" />
+                                                                <TextBlock Text="{Binding KindText, Mode=OneWay}" Style="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0" />
                                                             </DockPanel>
                                                         </DataTemplate>
                                                     </views:SetOrCopy.Set>
                                                     <views:SetOrCopy.Copy>
-                                                        <DataTemplate><c:PathText Path="{Binding Path, Mode=OneWay}" More="{Binding Tag, RelativeSource={RelativeSource AncestorType=c:RangeList}}" /></DataTemplate>
+                                                        <DataTemplate><c:PathText PreferParents="True" Path="{Binding Path, Mode=OneWay}" More="{Binding Tag, RelativeSource={RelativeSource AncestorType=c:RangeList}}" /></DataTemplate>
                                                     </views:SetOrCopy.Copy>
                                                 </views:SetOrCopy>
                                             </GridViewColumn.CellTemplateSelector>
@@ -200,6 +208,11 @@
                                         <GridViewColumn x:Name="EachColumn" Header="{ui:Tr 'Size each'}" ui:GridColumns.Right="True" Width="86">
                                             <GridViewColumn.CellTemplate>
                                                 <DataTemplate><TextBlock Text="{Binding Each, Mode=OneWay}" Style="{StaticResource Quiet}" HorizontalAlignment="Right" /></DataTemplate>
+                                            </GridViewColumn.CellTemplate>
+                                        </GridViewColumn>
+                                        <GridViewColumn x:Name="TypeColumn" Header="{ui:Tr 'Type'}" Width="88">
+                                            <GridViewColumn.CellTemplate>
+                                                <DataTemplate><TextBlock Text="{Binding TypeText, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTip="{Binding TypeText, Mode=OneWay}" /></DataTemplate>
                                             </GridViewColumn.CellTemplate>
                                         </GridViewColumn>
                                         <GridViewColumn x:Name="ModifiedColumn" Header="{ui:Tr 'Last change'}" Width="146">
@@ -218,7 +231,7 @@
                                                     <views:SetOrCopy.Set>
                                                         <DataTemplate>
                                                             <Grid>
-                                                                <Button Style="{StaticResource HeadMenu}" Content="{Binding Status, Mode=OneWay}" Focusable="False" Margin="-8,-3,0,-3" Padding="8,2,6,3"
+                                                                <Button Style="{StaticResource HeadMenu}" Content="{Binding Status, Mode=OneWay}" Focusable="False" MinHeight="0" Margin="-8,-2,0,-2" Padding="{DynamicResource RowChipPadding}"
                                                                         HorizontalAlignment="Left" Click="SetRule_Click" Visibility="{Binding RuleVisibility, Mode=OneWay}" ToolTip="{Binding StatusTip, Mode=OneWay}" />
                                                                 <TextBlock Text="{Binding Status, Mode=OneWay}" Style="{StaticResource Quiet}" Visibility="{Binding NoteVisibility, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusTip, Mode=OneWay}" />
                                                             </Grid>
@@ -237,17 +250,19 @@
                             </c:RangeList>
                             <ContentControl x:Name="FolderHost" Focusable="False" Visibility="Collapsed" />
                             <ContentControl x:Name="DoneHost" Focusable="False" />
-                            <c:EmptyState x:Name="EmptyHint" Margin="24,8" Visibility="Collapsed">
-                                <ContentControl Style="{StaticResource EmptySign}" Tag="{DynamicResource IcFiles}" />
-                                <TextBlock x:Name="EmptyTitle" Style="{StaticResource EmptyTitle}" />
-                                <TextBlock x:Name="EmptyText" Style="{StaticResource EmptyText}" />
-                                <Grid x:Name="StartSearch" HorizontalAlignment="Center" Margin="0,18,0,0">
-                                    <Button x:Name="ChooseBtn" Style="{StaticResource Primary}" Content="{ui:Tr 'Choose locations…'}" Click="ChangeScope_Click"
-                                            ToolTip="{ui:Tr 'Choose folders and drives'}" />
-                                </Grid>
-                                <Button x:Name="Smaller" HorizontalAlignment="Center" Margin="0,16,0,0" Visibility="Collapsed" Click="Smaller_Click" />
-                                <StackPanel x:Name="HowItWorks" Margin="0,26,0,0" />
-                            </c:EmptyState>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" VerticalContentAlignment="Center" Visibility="{Binding Visibility, ElementName=EmptyHint}">
+                                <c:EmptyState x:Name="EmptyHint" HorizontalAlignment="Stretch" Margin="24,8" Visibility="Collapsed">
+                                    <ContentControl Style="{StaticResource EmptySign}" Tag="{DynamicResource IcFiles}" />
+                                    <TextBlock x:Name="EmptyTitle" Style="{StaticResource EmptyTitle}" />
+                                    <TextBlock x:Name="EmptyText" Style="{StaticResource EmptyText}" />
+                                    <Grid x:Name="StartSearch" HorizontalAlignment="Center" Margin="0,18,0,0">
+                                        <Button x:Name="ChooseBtn" Style="{StaticResource Primary}" Content="{ui:Tr 'Choose locations…'}" Click="ChangeScope_Click"
+                                                ToolTip="{ui:Tr 'Choose folders and drives'}" />
+                                    </Grid>
+                                    <Button x:Name="Smaller" HorizontalAlignment="Center" Margin="0,16,0,0" Visibility="Collapsed" Click="Smaller_Click" />
+                                    <StackPanel x:Name="HowItWorks" Margin="0,26,0,0" />
+                                </c:EmptyState>
+                            </ScrollViewer>
                             <c:NoMatches x:Name="NoneListed" />
                         </Grid>
                     </DockPanel>

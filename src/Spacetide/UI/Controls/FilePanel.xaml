@@ -1,0 +1,196 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Controls.FilePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls"
+             AllowDrop="True">
+    <UserControl.Resources>
+        <DataTemplate x:Key="NameCell">
+            <DockPanel Opacity="{Binding Strength, Mode=OneTime}">
+                <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon, Mode=OneTime}" />
+                <c:LabelMark DockPanel.Dock="Right" Margin="6,0,0,0" Of="{Binding Mark, Mode=OneTime}" />
+                <c:NameText NameOfItem="{Binding Name, Mode=OneTime}" Ink="{Binding Ink, Mode=OneTime}" ToolTip="{Binding Path, Mode=OneTime}" HorizontalAlignment="Left" />
+            </DockPanel>
+        </DataTemplate>
+        <!-- what a search found: with what fits marked in its name -->
+        <DataTemplate x:Key="FoundCell">
+            <DockPanel Opacity="{Binding Strength, Mode=OneTime}">
+                <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon, Mode=OneTime}" />
+                <c:LabelMark DockPanel.Dock="Right" Margin="6,0,0,0" Of="{Binding Mark, Mode=OneTime}" />
+                <TextBlock c:DiffText.Line="{Binding Line, Mode=OneTime}" FlowDirection="LeftToRight" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path, Mode=OneTime}" />
+            </DockPanel>
+        </DataTemplate>
+        <!-- and where it is: there only while the list has what was found -->
+        <GridViewColumn x:Key="WhereColumn" Header="{ui:Tr 'Location'}" Width="180">
+            <GridViewColumn.CellTemplate>
+                <DataTemplate>
+                    <c:PathText Ink="Text2" Path="{Binding Where, Mode=OneTime}" ToolTip="{Binding Location, Mode=OneTime}" />
+                </DataTemplate>
+            </GridViewColumn.CellTemplate>
+        </GridViewColumn>
+        <DataTemplate x:Key="FactTile">
+            <DockPanel Opacity="{Binding Strength, Mode=OneTime}">
+                <c:TilePicture DockPanel.Dock="Left" Width="44" Margin="0,0,10,0" Symbol="{Binding Icon, Mode=OneTime}" Of="{Binding Mode=OneTime}" />
+                <c:LabelMark DockPanel.Dock="Right" Margin="6,0,0,0" Of="{Binding Mark, Mode=OneTime}" />
+                <StackPanel VerticalAlignment="Center">
+                    <c:NameText NameOfItem="{Binding Name, Mode=OneTime}" Ink="{Binding Ink, Mode=OneTime}" ToolTip="{Binding Path, Mode=OneTime}" HorizontalAlignment="Left" />
+                    <TextBlock x:Name="Facts" Text="{Binding Facts, Mode=OneWay}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="Facts" Property="TextBlock.Text" Value="">
+                    <Setter TargetName="Facts" Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="PictureTile">
+            <DockPanel Opacity="{Binding Strength, Mode=OneTime}" Background="Transparent" ToolTip="{Binding Path, Mode=OneTime}">
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding Name, Mode=OneTime}" ui:Visuals.Ink="{Binding Ink, Mode=OneTime}" FlowDirection="LeftToRight"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" Margin="0,6,0,0" />
+                <Grid>
+                    <c:TilePicture Symbol="{Binding Icon, Mode=OneTime}" Of="{Binding Mode=OneTime}" />
+                    <c:LabelMark Edged="True" Margin="0,0,4,4" Of="{Binding Mark, Mode=OneTime}" />
+                </Grid>
+            </DockPanel>
+        </DataTemplate>
+        <!-- the picture fills its square; the name stands over it, on a file without one or with the mouse on it -->
+        <DataTemplate x:Key="PhotoTile">
+            <Grid Opacity="{Binding Strength, Mode=OneTime}" Background="Transparent" ToolTip="{Binding Path, Mode=OneTime}">
+                <c:TilePicture x:Name="Picture" Fills="True" Symbol="{Binding Icon, Mode=OneTime}" Of="{Binding Mode=OneTime}" />
+                <Border x:Name="Said" VerticalAlignment="Bottom" Background="{DynamicResource Elevated}" Padding="8,4">
+                    <TextBlock Text="{Binding Name, Mode=OneTime}" ui:Visuals.Ink="{Binding Ink, Mode=OneTime}" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
+                </Border>
+                <c:LabelMark Edged="True" Margin="0,0,4,4" VerticalAlignment="Top" Of="{Binding Mark, Mode=OneTime}" />
+            </Grid>
+            <DataTemplate.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding HasPicture, ElementName=Picture}" Value="True" />
+                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="Said" Property="Visibility" Value="Collapsed" />
+                </MultiDataTrigger>
+                <DataTrigger Binding="{Binding (c:RangeItem.IsPicked), RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True">
+                    <Setter TargetName="Said" Property="Background" Value="{DynamicResource SelectionBg}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="PathRoom" TargetType="Grid">
+            <Setter Property="Background" Value="Transparent" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource HoverOverlay}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <!-- one panel of Commander: its tabs, the way to its folder, what is in it -->
+    <Grid><DockPanel Background="{DynamicResource CardBg}">
+        <!-- (taken hold of anywhere beside its buttons it moves the panel, by a tab that tab) -->
+        <DockPanel x:Name="Head" DockPanel.Dock="Top" Height="40" Background="Transparent" PreviewMouseLeftButtonDown="Head_Pressed" PreviewMouseMove="Head_Moved"
+                   PreviewMouseLeftButtonUp="Head_LetGo" LostMouseCapture="Head_Lost" MouseRightButtonUp="Head_RightClick">
+            <Border x:Name="Grip" DockPanel.Dock="Left" Width="20" Background="Transparent" Cursor="SizeAll" ToolTip="{ui:Tr 'Drag to move this panel'}">
+                <Path Data="M0,0h2v2h-2z M4,0h2v2h-2z M0,4h2v2h-2z M4,4h2v2h-2z M0,8h2v2h-2z M4,8h2v2h-2z" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,5,0">
+                    <Path.Style>
+                        <Style TargetType="Path">
+                            <Setter Property="Fill" Value="{DynamicResource Muted}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Grip}" Value="True"><Setter Property="Fill" Value="{DynamicResource Text}" /></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Path.Style>
+                </Path>
+            </Border>
+            <CheckBox x:Name="PanelChoice" DockPanel.Dock="Left" Padding="3,6,6,6" VerticalAlignment="Center" Visibility="Collapsed"
+                      Focusable="False" Click="PanelChoice_Click" />
+            <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{StaticResource CloseButton}" Margin="0,0,8,0" ToolTip="{ui:Tr 'Close panel'}" Focusable="False" Click="Close_Click"
+                    MouseEnter="Close_Over" MouseLeave="Close_Over" />
+            <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="4,0,4,0" VerticalAlignment="Center" ToolTip="{ui:Tr 'Add a panel beside this one'}" Focusable="False"
+                    Click="Add_Click" />
+            <c:TabStrip x:Name="Strip" />
+        </DockPanel>
+        <c:ListTop x:Name="Top" DockPanel.Dock="Top">
+            <DockPanel>
+                <Button x:Name="SearchButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" VerticalAlignment="Center" Margin="4,0,0,0" Click="Search_Click" />
+                <Button x:Name="ViewButton" DockPanel.Dock="Right" Style="{StaticResource HeadMenu}" Margin="4,0,0,0" Tag="{DynamicResource IcRows}"
+                        Content="{ui:Tr 'Options'}" ToolTip="{ui:Tr 'Options'}" AutomationProperties.Name="{ui:Tr 'Options'}" Focusable="False" />
+                <Button x:Name="PinButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" VerticalAlignment="Center" Margin="4,0,0,0" Focusable="False" Click="Pin_Click" />
+                <StackPanel x:Name="Steps" DockPanel.Dock="Left" Orientation="Horizontal" Margin="2,0,2,0" />
+                <c:LocationButton x:Name="Place" DockPanel.Dock="Left" Click="Place_Click" />
+                <Grid x:Name="WayRoom" Style="{StaticResource PathRoom}" Cursor="IBeam" ToolTip="{ui:Tr 'Enter a path…'}" MouseLeftButtonUp="WayRoom_Click">
+                    <c:PathTrail x:Name="Way" HorizontalAlignment="Left" Cursor="Arrow" />
+                    <TextBox x:Name="PathBox" Visibility="Collapsed" VerticalAlignment="Center" Margin="4,0,0,0" AutomationProperties.Name="{ui:Tr 'Path'}"
+                             PreviewKeyDown="PathBox_KeyDown" LostKeyboardFocus="PathBox_LostFocus" />
+                </Grid>
+            </DockPanel>
+        </c:ListTop>
+        <Decorator x:Name="AboveList" DockPanel.Dock="Top" />
+        <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
+        <c:ListFoot x:Name="Foot">
+            <c:OneLine>
+                <TextBlock x:Name="Status" Style="{StaticResource ListFact}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <Button x:Name="StopNow" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Stop'}" Click="Stop_Click" Visibility="Collapsed" />
+                <TextBlock x:Name="SizeNow" c:OneLine.Drop="1" Style="{StaticResource ListFact}" />
+                <Button x:Name="HiddenNow" c:OneLine.Drop="3" Style="{StaticResource StatusCommand}" ToolTip="{ui:Tr 'Show hidden items'}" Click="Hidden_Click" Visibility="Collapsed" />
+                <TextBlock x:Name="FreeNow" c:OneLine.Drop="2" Style="{StaticResource ListFact}" HorizontalAlignment="Right" />
+                <c:Took x:Name="SearchTime" c:OneLine.Drop="1" Style="{StaticResource SearchDuration}" />
+            </c:OneLine>
+        </c:ListFoot>
+        <c:Arrivals x:Name="Arrivals" DockPanel.Dock="Bottom" />
+        <Border x:Name="Linux" DockPanel.Dock="Bottom" Visibility="Collapsed" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="10,4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="88" Focusable="False">
+                <WrapPanel x:Name="LinuxPlaces">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,4,8,4">
+                        <TextBlock Text="{ui:Tr 'Linux (WSL)'}" Style="{StaticResource PaneTitle}" />
+                        <TextBlock Text="{ui:Tr 'Read-only'}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </WrapPanel>
+            </ScrollViewer>
+        </Border>
+        <Grid x:Name="Beside">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="0" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Into" Grid.Column="2" />
+            <c:RangeList x:Name="Files" Grid.Column="2" ItemContainerStyle="{StaticResource BarRow}" c:TypeAhead.On="True" PreviewKeyDown="Files_KeyDown"
+                         FocusVisualStyle="{x:Null}" PreviewTextInput="Files_TextInput" MouseDoubleClick="Files_DoubleClick" MouseDown="Files_MouseDown">
+                <c:RangeList.ContextMenu><ContextMenu /></c:RangeList.ContextMenu>
+                <c:RangeList.View>
+                    <GridView>
+                        <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240" CellTemplate="{StaticResource NameCell}" />
+                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Size, Mode=OneWay}" FontWeight="SemiBold" TextAlignment="Right" />
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn x:Name="ChangedColumn" Header="{ui:Tr 'Last change'}" Width="120">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <!-- the square says at a glance how long ago: in the colors the charts have for it -->
+                                    <DockPanel ToolTip="{Binding When, Mode=OneTime}">
+                                        <Rectangle DockPanel.Dock="Left" Width="8" Height="8" RadiusX="2" RadiusY="2" Margin="0,1,7,0" Fill="{Binding Age, Mode=OneTime}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Changed, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn x:Name="TypeColumn" Header="{ui:Tr 'Type'}" Width="90">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Type, Mode=OneTime}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                    </GridView>
+                </c:RangeList.View>
+            </c:RangeList>
+            <c:NoMatches x:Name="None" Grid.Column="2" Sign="{DynamicResource IcFolderOpen}" />
+        </Grid>
+    </DockPanel>
+        <!-- of several panels, the one in use -->
+        <Border x:Name="Outline" BorderBrush="{DynamicResource Accent}" BorderThickness="2" SnapsToDevicePixels="True" IsHitTestVisible="False" Visibility="Collapsed" />
+    </Grid>
+</UserControl>

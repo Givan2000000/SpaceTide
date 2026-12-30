@@ -34,6 +34,8 @@ namespace Spacetide.Core
             public string Text;
             /// <summary>The folder it is in; null: what comes before the name in <see cref="Text"/>.</summary>
             public string Folder;
+            /// <summary>The heading it stands under, from <see cref="Asked"/>: a word or a pattern may fit that as well. An expression is asked of the row alone.</summary>
+            public string Heading;
             public long Size, Modified;
             public bool IsFolder;
         }
@@ -43,9 +45,10 @@ namespace Spacetide.Core
 
         static readonly (string Filter, RowFacts Asks)[] KnownFilters =
         {
-            ("size:", RowFacts.Size), ("date:", RowFacts.Date), ("is:", RowFacts.Attributes), ("ext:", RowFacts.Name), ("path:", RowFacts.Path),
+            ("size:", RowFacts.Size), ("date:", RowFacts.Date), ("is:", RowFacts.Attributes), ("is:noext", RowFacts.Name), ("ext:", RowFacts.Name), ("path:", RowFacts.Path),
             ("file:", RowFacts.Folder), ("folder:", RowFacts.Folder), ("video:", RowFacts.Name), ("audio:", RowFacts.Name), ("pic:", RowFacts.Name),
-            ("doc:", RowFacts.Name), ("zip:", RowFacts.Name), ("exe:", RowFacts.Name), ("code:", RowFacts.Name)
+            ("doc:", RowFacts.Name), ("zip:", RowFacts.Name), ("exe:", RowFacts.Name), ("code:", RowFacts.Name),
+            ("data:", RowFacts.Name), ("system:", RowFacts.Name), ("other:", RowFacts.Name)
         };
 
         static RowFacts Asks(TermKind kind) => kind switch
@@ -66,6 +69,24 @@ namespace Spacetide.Core
             return string.Format(say == null ? english : say(english), name, string.Join(", ", KnownFilters.Where(f => (f.Asks & known) != 0).Select(f => f.Filter)));
         }
 
+        /// <summary>A heading for its rows, or null when nothing that is typed is in it: they cost no more than without one then.
+        /// Not for an expression: one that says what is not to be in a name would find every heading, and all that is under it.</summary>
+        internal static string Asked(Query q, string heading)
+        {
+            if (q.IsRegex || q.Problem != null) return null;
+            q = q.EveryForm;
+            var letters = new StringLetters(heading);
+            bool Has(string word) => IndexOf(letters, 0, heading.Length, word) >= 0;
+            bool Fits(string pattern) => Glob(letters, 0, heading.Length, pattern);
+            bool Term(Term term)
+            {
+                for (; term != null; term = term.Other)
+                    if (term.Kind == TermKind.Word ? Has(term.Text) : term.Kind == TermKind.Pattern && Fits(term.Text)) return true;
+                return false;
+            }
+            return q.Words.Any(Has) || q.Patterns.Any(Fits) || q.Extra?.Any(group => group.Any(Term)) == true ? heading : null;
+        }
+
         /// <summary>Whether a row matches.  Once an expression has taken too long the query says so (<see cref="Query.Problem"/>) and nothing matches it.</summary>
         internal static bool Matches(in Row row, Query q) => Matches(row, q, q.Regex);
 
@@ -73,8 +94,12 @@ namespace Spacetide.Core
         {
             if (q.Problem != null) return false;
             q = q.EveryForm;
-            string name = row.Name, text = row.Text ?? name ?? "";
-            bool path = name == null && (q.Known & RowFacts.Path) != 0, lines = row.Text != null && !path;
+            string name = row.Name, text = row.Text ?? name ?? "", heading = row.Heading;
+            if (heading == null && q.Extra == null && !q.IsRegex && (row.Text == null || q.Patterns.Length == 0))
+                return NameHolds(new StringLetters(text), 0, text.Length, q);
+            bool path = name == null && (q.Known & RowFacts.Path) != 0;
+            bool lines = row.Text != null && !path && (!ReferenceEquals(name, text) || text.IndexOf('\n') >= 0);
+            bool haveName = name != null || !lines;
             int at = 0;
             if (name == null)
             {
@@ -84,11 +109,14 @@ namespace Spacetide.Core
             }
             int length = name.Length - at;
             var letters = new StringLetters(text);
+            bool Above(string word) => heading != null && IndexOf(new StringLetters(heading), 0, heading.Length, word) >= 0;
             for (int i = 0; i < q.Words.Length; i++)
-                if ((i == 0 && q.Shifts != null ? SkipIndexOf(letters, 0, text.Length, q.Words[0], q.Shifts) : IndexOf(letters, 0, text.Length, q.Words[i])) < 0) return false;
+                if ((i == 0 && q.Shifts != null ? SkipIndexOf(letters, 0, text.Length, q.Words[0], q.Shifts) : IndexOf(letters, 0, text.Length, q.Words[i])) < 0 && !Above(q.Words[i])) return false;
             var own = new StringLetters(name);
+            bool Pattern(string pattern) => haveName && Glob(own, at, length, pattern) || lines && OnALine(text, pattern, null) ||
+                heading != null && Glob(new StringLetters(heading), 0, heading.Length, pattern);
             foreach (string pattern in q.Patterns)
-                if (!Glob(own, at, length, pattern) && !(lines && OnALine(text, pattern, null))) return false;
+                if (!Pattern(pattern)) return false;
             if (q.Extra != null)
             {
                 var entry = new Entry { Known = true, Size = row.Size, Modified = row.Modified, IsFolder = row.IsFolder,
@@ -98,15 +126,22 @@ namespace Spacetide.Core
                     bool any = false;
                     foreach (var term in group)
                     {
-                        bool holds = term.Kind == TermKind.Word ? IndexOf(letters, 0, text.Length, term.Text) >= 0
-                            : Holds(term, ref entry, own, at, length) || lines && term.Kind == TermKind.Pattern && OnALine(text, term.Text, null);
+                        bool holds = false;
+                        for (var form = term; form != null && !holds; form = form.Other)
+                            holds = form.Kind == TermKind.Word ? IndexOf(letters, 0, text.Length, form.Text) >= 0 || Above(form.Text)
+                                : form.Kind == TermKind.Pattern ? Pattern(form.Text) : Holds(form, ref entry, own, at, length);
                         if (any = holds != term.Not) break;
                     }
                     if (!any) return false;
                 }
             }
             if (!q.IsRegex) return true;
-            try { return regex.Match(name, at, length).Success || at > 0 && regex.IsMatch(text) || lines && OnALine(text, null, regex); }
+            try
+            {
+                // A name at the end of a path needs its own anchors. A whole string needs no Match object.
+                if (at > 0) return regex.Match(name, at, length).Success || regex.IsMatch(text);
+                return haveName && regex.IsMatch(name) || lines && OnALine(text, null, regex);
+            }
             catch (RegexMatchTimeoutException)
             {
                 q.TookTooLong();
@@ -121,7 +156,10 @@ namespace Spacetide.Core
             {
                 int end = text.IndexOf('\n', from);
                 if (end < 0) end = text.Length;
-                if (pattern != null ? Glob(new StringLetters(text), from, end - from, pattern) : regex.Match(text, from, end - from).Success) return true;
+                int length = end - from;
+                if (end < text.Length && length > 0 && text[end - 1] == '\r') length--;
+                if (pattern != null ? Glob(new StringLetters(text), from, length, pattern) :
+                    length == text.Length ? regex.IsMatch(text) : regex.Match(text, from, length).Success) return true;
                 from = end + 1;
             }
             return false;
@@ -141,12 +179,17 @@ namespace Spacetide.Core
         internal static int[] Matching(Query q, int count, Func<int, Regex, bool> matches, CancellationToken stop)
         {
             if (count == 0 || q.Problem != null) return Array.Empty<int>();
+            stop.ThrowIfCancellationRequested();
             // Each block writes where its rows begin, and the blocks are moved together at the end.
-            var found = new int[count];
+            // A long list used to leave a drive-sized scratch array on the managed heap for every key.
+            // Hand those pages back as soon as the result is known, including when the next key cancels it.
+            using var scratch = count > RowBlock ? NativeArena.Create((long)count * sizeof(int), preferFileBacked: false, trackGcPressure: false) : null;
+            var slots = scratch?.Slice<int>(0, count);
+            var found = slots == null ? new int[count] : null;
             var counts = new int[(count - 1) / RowBlock + 1];
             Regex Look(int block, Regex regex)
             {
-                int from = block * RowBlock, end = Math.Min(count, from + RowBlock), at = from;
+                int from = block * RowBlock, end = from + Math.Min(count - from, RowBlock), at = from;
                 for (int i = from; i < end; i++)
                 {
                     if ((i & 255) == 0)
@@ -154,7 +197,9 @@ namespace Spacetide.Core
                         stop.ThrowIfCancellationRequested();
                         if (q.Problem != null) return regex;
                     }
-                    if (matches(i, regex)) found[at++] = i;
+                    if (!matches(i, regex)) continue;
+                    if (slots == null) found[at++] = i;
+                    else slots[at++] = i;
                 }
                 counts[block] = at - from;
                 return regex;
@@ -165,14 +210,25 @@ namespace Spacetide.Core
                 Parallel.For(0, counts.Length, new ParallelOptions { CancellationToken = stop }, () => OwnRegex(q, CompileForScan(q, count)),
                     (block, state, regex) => Look(block, regex), regex => { });
             if (q.Problem != null) return Array.Empty<int>();
-            int total = counts[0];
-            for (int block = 1; block < counts.Length; block++)
+            int total = 0;
+            foreach (int n in counts) total += n;
+            if (total == 0) return Array.Empty<int>();
+            if (total == count)
             {
-                Array.Copy(found, block * RowBlock, found, total, counts[block]);
-                total += counts[block];
+                if (found != null) return found;
+                scratch.Dispose();
+                return ParallelSort.Positions(count);
             }
-            if (total < count) Array.Resize(ref found, total);
-            return found;
+            // Compact directly into the result. Resizing an already compacted array copies nearly every match twice.
+            var result = new int[total];
+            for (int block = 0, at = 0; block < counts.Length; block++)
+            {
+                if (counts[block] == 0) continue;
+                if (slots == null) Array.Copy(found, block * RowBlock, result, at, counts[block]);
+                else slots.CopyTo(block * RowBlock, result, at, counts[block]);
+                at += counts[block];
+            }
+            return result;
         }
     }
 }

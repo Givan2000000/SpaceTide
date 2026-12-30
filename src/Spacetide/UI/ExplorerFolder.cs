@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Spacetide.Core;
+using Spacetide.Core.Copy;
 
 namespace Spacetide.UI
 {
@@ -61,15 +63,34 @@ namespace Spacetide.UI
             return path != null && System.IO.Directory.Exists(path) ? new ExplorerFolder(path) : null;
         }
 
-        // The listener never elevates a worker. If the destination refuses new
-        // files, let the user explicitly choose Explorer's own permission prompt.
-        internal bool AccessDenied()
+        internal bool AccessDenied() => Denied(Path, CopyPlan.MakeFile);
+
+        static bool Denied(string path, uint right) => Elevation.Refuses(path, right, follow: true);
+
+        /// <summary>What only an administrator may change when this is copied or moved here, or null: this folder, or an item
+        /// to be moved. The rights are asked for then, for that one transfer. The program that asks never has them.</summary>
+        /// <param name="items">Asked for only when it matters what they are.</param>
+        internal string NeedsAdministrator(Func<string[]> items, bool move, Func<bool> foldersOnly = null)
         {
-            if (Path.Length < 3 || Path[1] != ':' || Native.GetDriveTypeW(Path.Substring(0, 3)) != 3) return false;
-            const uint addFile = 2;
-            using var folder = Native.CreateFileW(Path, addFile, Native.FILE_SHARE_ALL,
-                IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
-            return folder.IsInvalid && Marshal.GetLastWin32Error() == 5;
+            if (Elevation.IsAdministrator) return null;
+            // (a folder that is yet to be made is made in the one above it)
+            string at = Path;
+            while (!Directory.Exists(at) && System.IO.Path.GetDirectoryName(at) is { } above) at = above;
+            if (at != Path) { if (Denied(at, CopyPlan.MakeFolder)) return at; }
+            // (everyone may add folders to C:\, but no files)
+            else if (Denied(at, CopyPlan.MakeFile) && (Denied(at, CopyPlan.MakeFolder) ||
+                !(foldersOnly?.Invoke() ?? (items() is { } all && Array.TrueForAll(all, Directory.Exists))))) return at;
+            return move && items() is { } cut ? Locked(cut) : null;
+        }
+
+        /// <summary>The first of the items cut that only an administrator may take away from where it is, or null.  (A few of
+        /// them are asked: what is cut together lies in one folder.)</summary>
+        internal static string Locked(string[] cut)
+        {
+            const uint delete = 0x10000;
+            for (int i = 0; i < cut.Length && i < 32; i++)
+                if (Elevation.Refuses(cut[i], delete)) return cut[i];
+            return null;
         }
 
         static bool IsDesktop(IntPtr view)

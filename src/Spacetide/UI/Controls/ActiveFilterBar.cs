@@ -23,6 +23,7 @@ namespace Spacetide.UI.Controls
         readonly TextBlock _words = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(0, 4, 12, 5), TextWrapping = TextWrapping.Wrap };
         readonly DockPanel _head = new DockPanel { VerticalAlignment = VerticalAlignment.Center };   // the sign and the words
         readonly Button _all;
+        readonly System.Windows.Shapes.Path _sign;
         Action _clear;
 
         /// <summary>The first word: "Filtered:" unless the filters are paused or cannot be used.</summary>
@@ -36,6 +37,17 @@ namespace Spacetide.UI.Controls
             }
         }
         string _label;
+
+        internal bool IsSearch { get; private set; }
+
+        internal void Describe(bool search, bool clearFiltersOnly)
+        {
+            IsSearch = search;
+            _sign.Data = Visuals.Icon(search ? "IcSearch" : "IcFilter");
+            Title = search ? Words.Get("Found") + ":" : Words.Get("Filtered:");
+            _all.Content = Words.Get(clearFiltersOnly ? "Clear filters" : "Show all");
+            _all.ToolTip = search ? null : Words.Get("Remove all filters");
+        }
 
         /// <summary>What the filters do to this list: "5,413 files (187 GB) hidden".</summary>
         internal string Summary
@@ -81,16 +93,16 @@ namespace Spacetide.UI.Controls
             _words.Inlines.Add(_title);
             _words.Inlines.Add(_what);
             _words.SetResourceReference(TextBlock.ForegroundProperty, "OnPick");
-            var sign = V.Icon("IcFilter", 14, V.Res("OnPick"));
-            sign.Margin = V.Space(right: 8);
-            DockPanel.SetDock(sign, Dock.Left);
-            _head.Children.Add(sign);
+            _sign = V.Icon("IcFilter", 14, V.Res("OnPick"));
+            _sign.Margin = V.Space(right: 8);
+            DockPanel.SetDock(_sign, Dock.Left);
+            _head.Children.Add(_sign);
             _head.Children.Add(_words);
             _chips.Children.Add(_head);
             _chips.Children.Add(_all);
             _chips.Shorten = step =>
             {
-                bool usual = _label == Words.Get("Filtered:");   // (that they are paused is said in any width)
+                bool usual = IsSearch || _label == Words.Get("Filtered:");   // (that they are paused is said in any width)
                 string title = step > 0 && usual ? "" : _label + " ";
                 if (_title.Text != title) _title.Text = title;
                 _words.Visibility = step == 2 && usual && !_notice ? Visibility.Collapsed : Visibility.Visible;

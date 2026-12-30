@@ -72,11 +72,13 @@ namespace Spacetide.UI.Views
                 _searchDelay.Took(clock.ElapsedMilliseconds);
             });
             InitializeComponent();
-            Search.Answers = NameSearch.RowFacts.Name | NameSearch.RowFacts.Size | NameSearch.RowFacts.Date | NameSearch.RowFacts.Path;
+            Work.UseWords();
+            FileChecks.UseWords();
+            Search.Answers = NameSearch.RowFacts.File;
+            Search.Tag = SearchBox.OfFileTypes;
             Search.LeadsTo(List, () => _searchDelay.IsEnabled || _collecting);
             if (Elevation.IsAdministrator) Shield.Visibility = Visibility.Collapsed;
             _place = new PlacePick(Locations);
-            Searches.Leave = 210;   // room for the marked count before the extra search moves to Options
             foreach (var figure in new[] { _whole, _part, _open }) Figures.Children.Add(figure);
             _whole.LeadTo(null, () => ShowOnly(StateWhole));
             _part.LeadTo(null, () => ShowOnly(StatePart));
@@ -91,13 +93,15 @@ namespace Spacetide.UI.Views
                 .Add(SizeColumn, "size", min: 70, max: 120, texts: () => Texts(r => r.SizeText), semiBold: true)
                 .Add(StateColumn, "state", min: 128, max: 220, texts: () => Texts(r => r.StateText), semiBold: true, pad: 12 + 20)
                 .Add(WhenColumn, "when", min: 100, max: 190, texts: () => Texts(r => r.WhenText))
-                .Add(FolderColumn, "folder", min: 100, max: 260, texts: () => Texts(r => r.FolderText)).Fill(FolderColumn, NameColumn).Whole(NameColumn, 220).GiveWay(FolderColumn, WhenColumn);
+                .Add(TypeColumn, "type", min: 64, max: 150, texts: () => Texts(r => r.TypeText))
+                .Add(FolderColumn, "folder", min: 100, max: 260, texts: () => Texts(r => r.FolderText)).Fill(FolderColumn, NameColumn).Whole(NameColumn, 220).GiveWay(TypeColumn, FolderColumn, WhenColumn);
             ButtonMenu.Under(ColumnsButton, _columns.Menu);
             _sort = new HeaderSort(List, (key, descending) => Rebuild(live: true))
                 .Column(NameColumn, "name", descendingFirst: false)
                 .Column(SizeColumn, "size", descendingFirst: true)
                 .Column(StateColumn, "state", descendingFirst: false)
                 .Column(WhenColumn, "when", descendingFirst: true)
+                .Column(TypeColumn, "type", descendingFirst: false)
                 .Column(FolderColumn, "folder", descendingFirst: false);
             _sort.Set("when", true);
             _columns.Choose(_sort, NameColumn, column => true);
@@ -107,6 +111,7 @@ namespace Spacetide.UI.Views
             IsVisibleChanged += (s, e) => UpdateWriteHold();
             KindFilter.Fill(Kinds, Kind_Changed);
             LoadParts();
+            MainWindow.OnResetLayouts(this, () => { _scanHeight = 0; _scanFolded = null; PlaceScan(); });
             _ready = true;
             Rebuild();
             Task.Run(() => DropCopies(LeftBehind()));
@@ -140,7 +145,6 @@ namespace Spacetide.UI.Views
             CloseDetails();
             _listVersion++;
             _main.ShowToolActivity(this, "recover", null);
-            _main.ShowToolActivity(this, "recover", null, operation: "file-checks");
             _lifetime.Cancel();
             _writeHold?.Dispose();
             _writeHold = null;
@@ -186,13 +190,9 @@ namespace Spacetide.UI.Views
         public void FillMenu(PageMenu menu)
         {
             Panes.Offer(menu);
-            menu.Add(ScanTitle.Text, () => { _scanClosed = !_scanClosed; KeepParts(); PlaceScan(); }, on: _runs != null && !_scanClosed, enabled: _runs != null);
+            if (ShowDeleted.IsChecked == true && _runs != null)
+                menu.Add(ScanTitle.Text, () => ScanDetails_Click(null, null), on: !ScanFolded);
             menu.Line();
-            if (Searches.LeavesOut(LostBtn))
-            {
-                menu.Add(Words.Get("Search free space"), () => Lost_Click(LostBtn, null), "IcSearch", enabled: LostBtn.IsEnabled, tip: LostBtn.ToolTip as string);
-                menu.Line();
-            }
             menu.Add(Words.Get("Read the Recycle Bin again"), Refresh, "IcRefresh", keys: "F5", enabled: CanRefresh);
             menu.Add(Words.Get("Action log"), () => _main.ShowView("log"), "IcHistory", tip: Words.Get("File changes made by SpaceTide on this PC"));
         }
@@ -229,25 +229,31 @@ namespace Spacetide.UI.Views
         void ShowNotice()
         {
             bool deleted = ShowDeleted.IsChecked == true;
-            var sources = (_resultDrive == null ? _sources : _sources.Where(OnResultDrive)).ToArray();
-            string Roots(IEnumerable<RecoverySource> of) => string.Join(", ", of.Select(source => source.Volume.Root));
+            // A result filter never changes which drives might still hold wanted files.
+            if (!deleted || _runs == null && !HasSearch)
+            {
+                Notice.Show(null);
+                _place.Warn(null, null);
+                return;
+            }
+            var sources = _sources;
+            string Roots(IEnumerable<RecoverySource> of) => string.Join(", ", of.Select(source => source.Volume.Root).Distinct(StringComparer.OrdinalIgnoreCase));
             var erasing = sources.Where(source => source.ErasesDeleted == true).ToArray();
-            string first = null, text = null;
+            string first = string.Format(Words.Get("Avoid saving to {0} until you’ve recovered the files you want."), Roots(sources));
+            string text = null;
             if (sources.Length > 1)
             {
-                first = Words.Get("Save recovered files to a drive that is not searched.");
                 text = erasing.Length > 0 ? string.Format(Words.Get("Deleted data may already be erased on {0}."), Roots(erasing)) : Words.Get("Deleted files may still be recoverable until their space is reused.");
             }
             else if (sources.Length == 1)
             {
-                first = string.Format(Words.Get("Avoid saving anything to {0} until recovery is finished."), sources[0].Volume.Root);
                 text = Words.Get(erasing.Length > 0 ? "This drive can erase deleted files within seconds." : sources[0].ErasesDeleted == false ? "Deleted files may still be recoverable until their space is reused."
                     : "SpaceTide checks each file it finds to see what is left of it.");
             }
-            if (deleted && sources.Any(source => source.Search?.UnreadableIndexBlocks > 0)) text += " " + Words.Get("Parts of the drive's file index could not be read. Some names may be missing.");
+            if (sources.Any(source => source.Search?.UnreadableIndexBlocks > 0)) text += " " + Words.Get("Parts of the drive's file index could not be read. Some names may be missing.");
             long unreadable = sources.Sum(source => source.Free?.UnreadableClusters ?? 0);
-            if (deleted && unreadable > 0) text += " " + string.Format(Words.Get("Unreadable free clusters: {0}."), unreadable.ToString("N0"));
-            if (deleted && sources.Any(source => AppData.IsOnDrive(source.Volume.Root)))
+            if (unreadable > 0) text += " " + string.Format(Words.Get("Parts of the free space that could not be read: {0}."), unreadable.ToString("N0"));
+            if (sources.Any(source => AppData.IsOnDrive(source.Volume.Root)))
                 text += " " + Words.Get("SpaceTide keeps its own data on this drive, so from a search until you leave Recover it saves nothing there.");
             Notice.Show(text, first: first);
             _place.Warn(first, Notice.Silenced ? Notice.ShowAgain : null);
@@ -278,15 +284,15 @@ namespace Spacetide.UI.Views
             if (o.Proof == Proof.Partly) return Recovery.InPart(o, Words.Get);
             if (o.Proof == Proof.RestorePoint)
                 return o.What + "." + " " + (o.OnDrive.Length > 0 ? string.Format(Words.Get("(On the drive itself: {0}.)"), o.OnDrive)
-                                                                   : Words.Get("(The drive reused this file's record. Only the change journal still lists its name.)"));
+                                                                   : Words.Get("(The drive reused this file's record. Only Windows' record of changes still has its name.)"));
             if (o.Proof == Proof.NotRead && o.What.StartsWith("only its name", StringComparison.Ordinal)) return char.ToUpper(o.What[0]) + o.What.Substring(1) + ".";
             if (o.Proof == Proof.InRecord && o.What == Recovery.EmptyFile) return Words.Get("The file was empty. Restoring it brings back only its name.");
-            string how = o.Proof == Proof.EveryByte ? Words.Get("The entire file was read and its checksums matched.")
+            string how = o.Proof == Proof.EveryByte ? Words.Get("The entire file was read, and its own check data shows no damage.")
                        : o.Proof == Proof.InRecord ? Words.Get("The complete file fits inside its file record.")
                        : o.Proof == Proof.Structure ? Words.Get("Read in full, and it looks fine. Small damage can go unnoticed.")
                        : o.Proof == Proof.NoCheck ? Words.Get("Data remains, but the check could not confirm it belongs to this file.")
                        : "";
-            string older = o.Copy == null ? "" : " " + string.Format(Words.Get("An earlier state of it, as it was on {0}, is in a restore point."), Format.Day(Format.FromFileTime(o.Copy.From.Made)));
+            string older = o.Copy == null ? "" : " " + string.Format(Words.Get("A previous version from {0} is in a restore point."), Format.Day(Format.FromFileTime(o.Copy.From.Made)));
             return (how + " " + (o.What.Length > 0 ? char.ToUpper(o.What[0]) + o.What.Substring(1) + "." : "")).Trim() + older;
         }
 
@@ -424,13 +430,14 @@ namespace Spacetide.UI.Views
         {
             bool bin = ShowBin.IsChecked == true, checking = !_checkTask.IsCompleted;
             int checkedFiles = _sources.Sum(source => source.CheckedCount), total = _sources.Sum(source => source.Candidates.Count + source.Gone.Count);
-            if (!_detached)
+            if (_scanStop != null) UpdateRecoveryActivity();
+            else if (!_detached)
                 _main.ShowToolActivity(this, "recover", checking ? string.Format(Words.Get("Checking deleted files ({0} of {1} checked)"), checkedFiles.ToString("N0"), total.ToString("N0")) : null,
-                    PauseChecks, _checking?.IsCancellationRequested == true, operation: "file-checks",
+                    StopChecks, _checking?.IsCancellationRequested == true,
                     recoveryDrives: checking ? _sources.Count(s => !s.CheckTask.IsCompleted) : 0, stopLabel: Words.Get("Stop file checks"),
                     fraction: total == 0 ? -1 : checkedFiles / (double)total, pause: checking ? _checkPause : null);
-            bool resume = !_automaticChecks && _runs != null && (checkedFiles < total || _scanStop?.IsCancellationRequested == false);
-            ShowCheckProgress(checking, resume, checkedFiles, total);
+            bool stopped = !_automaticChecks && _runs != null && (checkedFiles < total || _scanStop?.IsCancellationRequested == false);
+            ShowCheckProgress(checking, stopped, checkedFiles, total);
             UpdateFreeSpaceButton();
             var files = new int[RecoverStates.Count];
             var bytes = new long[RecoverStates.Count];
@@ -473,7 +480,7 @@ namespace Spacetide.UI.Views
             long wholeBytes = 0;
             for (int s = 0; s < bytes.Length; s++) if (RecoverStates.Complete((RecoverState)s)) wholeBytes += bytes[s];
             string whole = N(Sum(files, RecoverStates.Complete)), partly = N(files[(int)RecoverState.Partly]), maybe = N(files[(int)RecoverState.CannotCheck]), gone = N(Sum(files, RecoverStates.Gone));
-            return string.Format(Words.Get("{0} deleted files could still be whole"), N(couldBeWhole)) +
+            return string.Format(Words.Get("{0} deleted files may still be complete"), N(couldBeWhole)) +
                 (lostPart > 0 ? ", " + string.Format(Words.Get("{0} have lost some data"), N(lostPart)) : "") +
                 (others > 0 ? ", " + string.Format(Words.Get("{0} may have copies in a restore point"), N(others)) : "") +
                 (sources.Any(s => s.Free != null) ? ", " + string.Format(Words.Get("{0} found in free space"), N(carved)) +
@@ -493,19 +500,19 @@ namespace Spacetide.UI.Views
         void ShowFigures(bool bin, int[] files)
         {
             int all = files.Sum(), whole = Sum(files, RecoverStates.Complete) + files[(int)RecoverState.Restored];
-            if (bin || all == 0)
+            if (bin)
             {
                 var items = VisibleSources.SelectMany(source => source.Bin.Items.Where(item => item.Present && source.Includes(item.Original))).ToList();
-                bool looked = BinRead, searched = Searched;
+                bool looked = BinRead;
                 _whole.Caption = Words.Get("In the Recycle Bin");
                 _whole.Show(looked ? ToolList.Count(items.Count, "item", "items") : Format.Unknown, items.Count > 0 ? Words.Get("ready to restore") : null, items.Count > 0 ? "Success" : "Text");
                 _whole.Picture.Clear();
                 _part.Caption = Words.Get("Size");
                 string drives = string.Join(", ", VisibleSources.Select(s => s.Volume.Root.TrimEnd('\\')));
-                _part.Show(looked ? Format.Bytes(items.Sum(item => item.Size)) : Format.Unknown, items.Count == 0 ? null : string.Format(Words.Get("of {0}, used until the bin is emptied"), drives) + "|" + drives);
-                _open.Caption = Words.Get("Permanently deleted");
-                int known = _sources.Sum(s => s.Candidates.Count + s.Gone.Count + (s.Free?.Count ?? 0));
-                _open.Show(searched ? ToolList.Count(known, "file", "files") : Format.Unknown, searched ? null : Words.Get(_runs == null && _scanStop == null ? "Not searched yet" : "look for deleted files to see them"));
+                _part.Show(looked ? Format.Bytes(items.Sum(item => item.Size)) : Format.Unknown, items.Count == 0 ? null : string.Format(Words.Get("of {0}, used until the Recycle Bin is emptied"), drives) + "|" + drives);
+                _open.Caption = Words.Get("Folders");
+                _open.Show(looked ? items.Count(item => item.IsFolder).ToString("N0") : Format.Unknown);
+                _open.Picture.Clear();
                 return;
             }
             int partial = Sum(files, RecoverStates.Partial), open = Sum(files, RecoverStates.Open), rest = all - whole - partial - open;
@@ -522,7 +529,9 @@ namespace Spacetide.UI.Views
 
         /// <summary>Why nothing can be restored right now; null: it can.</summary>
         string RestoreRefused() =>
-            _scanStop != null || Work.Running ? Words.Get("Restoring waits until this search ends") : _work.IsCompleted ? null : Words.Get("Files are being restored");
+            _scanStop != null || Work.Running ? Words.Get("Restoring waits until this search ends")
+            : !_checkTask.IsCompleted ? Words.Get("Wait for the deleted file checks to finish.")
+            : _work.IsCompleted ? null : Words.Get("Files are being restored");
 
         /// <summary>The line at the foot of the page: what is marked, and a button that says what it acts on.</summary>
         void ShowStrip(bool bin, int[] files)
@@ -561,11 +570,12 @@ namespace Spacetide.UI.Views
                 }
             }
             bool results = !bin && (HasSearch || _runs != null);
-            ClearList.Visibility = MarkComplete.Visibility = results ? Visibility.Visible : Visibility.Collapsed;
+            ClearList.Visibility = MarkComplete.Visibility = results && FoundCount > 0 ? Visibility.Visible : Visibility.Collapsed;
             MarkActions.Visibility = results || marked > 0 ? Visibility.Visible : Visibility.Collapsed;
-            MarkComplete.IsEnabled = markedComplete < complete;
-            ClearMarksBtn.IsEnabled = marked > 0;
-            MarkAll.IsEnabled = canMark > 0;
+            bool ready = _checkTask.IsCompleted && _scanStop == null && !Work.Running;
+            MarkComplete.IsEnabled = ready && markedComplete < complete;
+            ClearMarksBtn.IsEnabled = ready && marked > 0;
+            MarkAll.IsEnabled = ready && canMark > 0;
             MarkAll.IsChecked = listedMarks == 0 ? false : listedMarks == canMark ? true : (bool?)null;
             int open = Sum(files, RecoverStates.Open), hidden = marked - listedMarks;
             string later = hidden > 0 ? string.Format(Words.Get(hidden == 1 ? "1 of them is hidden by the filters" : "{0} of them are hidden by the filters"), N(hidden))
@@ -582,7 +592,6 @@ namespace Spacetide.UI.Views
                 : marked > 0 ? Counted("Restore 1 marked file…", "Restore {0} marked files…") : count == 0 ? Words.Get("Restore complete files…") : Counted("Restore 1 complete file…", "Restore all {0} complete files…");
             string refused = RestoreRefused();
             RestoreBtn.IsEnabled = refused == null && count > 0;
-            PlaceSearchButtons(marked);
             RestoreBtn.ToolTip = refused ?? (bin ? Words.Get("Restore to the original location. If the name is already in use, the item stays in the Recycle Bin.")
                 : onlyPartial ? string.Format(Words.Get("Save recoverable parts to \"{0}\" on another drive. A note lists what is missing from each file."), Recovery.NotCompleteFolder)
                 : string.Format(Words.Get("Choose a folder on another drive. SpaceTide reads back each copy and saves complete files in the destination. " +
@@ -598,8 +607,9 @@ namespace Spacetide.UI.Views
                 refused == null && later.Length > 0 ? later : where, new Fact(Format.Bytes(markedBytes), Words.Get("On disk")));
             else Marked.Show(null, _shown.Count == 0 ? null : Words.Get("Nothing marked"), where);
             RestoreBtn.Visibility = _shown.Count > 0 || marked > 0 ? Visibility.Visible : Visibility.Collapsed;
-            Strip.Visibility = files.Sum() > 0 || RestoreBtn.Visibility == Visibility.Visible ||
-                _sources.Length > 0 && InitialSearch.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+            Strip.Visibility = !Work.Running && _checkTask.IsCompleted &&
+                (results || RestoreBtn.Visibility == Visibility.Visible)
+                    ? Visibility.Visible : Visibility.Collapsed;
 
             int unchecked_ = bin ? 0 : List.SelectedItems.Cast<RecoverRow>().Count(r => r.State == RecoverState.NotChecked);
             bool checking = !_checkTask.IsCompleted;

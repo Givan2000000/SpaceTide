@@ -529,6 +529,8 @@ namespace Spacetide.Core.Scanning
                     c = Next(c);
                 }
             }
+            bytes = clusters * ClusterSize;
+            if (bytes > 256L << 20) throw new FatException("a folder larger than 256 MB");
             // a folder reached twice (two entries sharing clusters, or a loop through ".") would be counted twice
             for (uint i = 0; i < result.FirstCount; i++)
                 if (!seen.Add(result.FirstStart + i)) throw new FatException("two folders share a cluster");
@@ -536,8 +538,6 @@ namespace Spacetide.Core.Scanning
                 foreach (var r in result.Extra)
                     for (uint i = 0; i < r.Count; i++)
                         if (!seen.Add(r.Start + i)) throw new FatException("two folders share a cluster");
-            bytes = clusters * ClusterSize;
-            if (bytes > 256L << 20) throw new FatException("a folder larger than 256 MB");
             return result;
         }
 
@@ -679,7 +679,8 @@ namespace Spacetide.Core.Scanning
 
         static readonly Encoding Oem = OemEncoding();
 
-        static Encoding OemEncoding()
+        /// <summary>That of the regional format.  Some have none (Hindi and others): then the one of the first PCs.</summary>
+        internal static Encoding OemEncoding()
         {
             try { return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage); }
             catch { return Encoding.GetEncoding(437); }
@@ -848,7 +849,7 @@ namespace Spacetide.Core.Scanning
                 int flags = s[1];
                 uint cluster = *(uint*)(s + 20);
                 long dataLength = *(long*)(s + 24);
-                if (nameLength == 0 || (nameLength + 14) / 15 > secondaries - 1) { into.Damaged++; continue; }
+                if (dataLength < 0 || nameLength == 0 || (nameLength + 14) / 15 > secondaries - 1) { into.Damaged++; continue; }
                 int got = 0;
                 for (int k = 2; k <= secondaries && got < nameLength; k++)
                 {

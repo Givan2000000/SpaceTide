@@ -20,11 +20,15 @@ namespace Spacetide.Core
     [System.Security.SuppressUnmanagedCodeSecurity]
     public static unsafe partial class ScanCache
     {
-        const string Magic = "SCCACHE8";
+        const string Magic = "SCCACHE9";
+        /// <summary>The same with every number as it is in memory (<see cref="Form.Plain"/>): opened as the present one is.</summary>
+        const string PlainMagic = "SCCACHE8";
         /// <summary>Earlier one-byte-name format with sparse per-node arrays: still opened and upgraded on next save.</summary>
         const string LegacyOneByteMagic = "SCCACHE7";
         /// <summary>The format before names were kept one byte a letter: still opened (<see cref="FromTwoByteNames"/>).</summary>
         const string TwoByteMagic = "SCCACHE6";
+
+        static bool CanOpen(string magic) => magic == Magic || magic == PlainMagic || magic == LegacyOneByteMagic || magic == TwoByteMagic;
 
         /// <summary>Whether a saved scan's format mark is one this version replaced ("SCCACHE" with a lower number).</summary>
         static bool IsOlderFormat(string magic) =>
@@ -45,6 +49,9 @@ namespace Spacetide.Core
             internal long UsedBytes;
             public ulong JournalId;   // change-journal position the saved scan can be refreshed from (0 = none)
             public long JournalUsn;
+            internal DateTime Noted;
+            /// <summary>When it was last compared with the drive: a check does not always write it again (<see cref="SaveOrWait"/>).</summary>
+            internal DateTime CheckedAt => Noted > ScannedAt ? Noted : ScannedAt;
             /// <summary>A scan of several drives and folders (<see cref="ScanSet"/>).</summary>
             public bool IsSet => ScanSet.IsSet(RequestedPath);
             /// <summary>What the scan is of (see <see cref="FileTree.Target"/>).</summary>
@@ -89,7 +96,7 @@ namespace Spacetide.Core
                 {
                     var r = new BinaryReader(fs, Encoding.UTF8);
                     string magic = r.ReadString();
-                    if (magic != Magic && magic != LegacyOneByteMagic && magic != TwoByteMagic) return null;
+                    if (!CanOpen(magic)) return null;
                     return new Info { RootPath = r.ReadString(), RequestedPath = r.ReadString() }.Target;
                 }
             }
@@ -107,19 +114,25 @@ namespace Spacetide.Core
             catch { return null; }   // (as List: the folder of the saved scans cannot be made)
         }
 
-        internal static FileTree LoadComplete(string target, SizeMetric metric, int recentDays)
+        /// <param name="lacking">Also one that some of its drives are missing from.</param>
+        internal static FileTree LoadComplete(string target, SizeMetric metric, int recentDays, bool lacking = false)
         {
             try
             {
                 string file = FileFor(target);
                 if (!File.Exists(file)) return null;
                 var tree = Load(file, recentDays);
-                if (tree.MissingParts.Length != 0 || !string.Equals(tree.Target, target, StringComparison.OrdinalIgnoreCase)) return null;
+                if (tree.MissingParts.Length != 0 && !lacking || !string.Equals(tree.Target, target, StringComparison.OrdinalIgnoreCase)) return null;
                 if (tree.Metric != metric) tree.SortChildren(metric);
                 return tree;
             }
             catch (Exception ex) when (UnreadableCache(ex)) { return null; }
         }
+
+        /// <summary>The newest saved scan that has this folder, or null.</summary>
+        internal static FileTree LoadCovering(string folder, SizeMetric metric, int recentDays) => List(removeObsolete: false)
+            .Where(info => ScanSet.Parts(info.Target).Any(part => ScanSet.Contains(part, folder)))
+            .Select(info => LoadComplete(info.Target, metric, recentDays)).FirstOrDefault(tree => tree != null && tree.FindByPath(folder) >= 0);
 
         /// <summary>A saved scan could not be opened because of its file - damaged, gone or in use - and not of this version.</summary>
         internal static bool UnreadableCache(Exception error) =>
@@ -129,8 +142,8 @@ namespace Spacetide.Core
 
         // ------------------------------------------------------------------ raw array I/O
 
-        // Every array is stored as a run of independently compressed 2 MB blocks. That makes the file about a third of
-        // the raw size, and because the blocks are packed and unpacked on all cores at once, opening a saved scan
+        // Every array is stored as a run of independently compressed 2 MB blocks, its numbers laid out so that they
+        // pack well (ScanCache.Forms.cs). That makes the file about a quarter of the raw size, and because the blocks are packed and unpacked on all cores at once, opening a saved scan
         // takes about as long as reading the uncompressed arrays did.
         const int BlockBytes = 2 << 20;
         // 64 KB stays below the 85 KB LOH threshold and is recycled across all blocks of a save/load.
@@ -189,6 +202,9 @@ namespace Spacetide.Core
         {
             public string File, Target;
             public readonly List<SavedBlock[]> Arrays = new List<SavedBlock[]>();
+            public readonly List<Form> Forms = new List<Form>();
+            /// <summary>The forms are the best ones: not so in files from before there were any.</summary>
+            public bool Chosen;
         }
         static volatile SavedIndex _previous;
 
@@ -204,6 +220,8 @@ namespace Spacetide.Core
         sealed class PackWorker : IDisposable
         {
             public readonly byte[] Scratch = new byte[CopyBytes];
+            byte[] _laid;
+            public byte[] Laid => _laid ??= new byte[CopyBytes];
             public readonly FileStream Previous;
             public PackWorker(string previous)
             {
@@ -215,8 +233,10 @@ namespace Spacetide.Core
             public void Dispose() => Previous?.Dispose();
         }
 
-        static bool TryReuse(FileStream previous, SavedBlock known, byte* src, int len, ulong sample, byte[] scratch, out byte[] result)
+        static bool TryReuse(FileStream previous, SavedBlock known, Form form, byte* src, int len, ulong sample, PackWorker worker, out byte[] result)
         {
+            var scratch = worker.Scratch;
+            var laid = form == Form.Plain ? scratch : worker.Laid;
             result = null;
             if (known == null || known.Raw != len || known.Sample != sample) return false;
             try
@@ -225,14 +245,14 @@ namespace Spacetide.Core
                 previous.Position = known.Offset;
                 ReadExact(previous, encoded, encoded.Length);
                 using (var z = new DeflateStream(new MemoryStream(encoded), CompressionMode.Decompress))
-                fixed (byte* cmp = scratch)
+                fixed (byte* cmp = scratch, now = laid)
                 {
-                    int at = 0;
-                    while (at < len)
+                    for (int at = 0; at < len; at += CopyBytes)
                     {
-                        int n = z.Read(scratch, 0, Math.Min(scratch.Length, len - at));
-                        if (n <= 0 || !Copy.CopyNative.Same(src + at, cmp, n)) return false;
-                        at += n;
+                        int part = Math.Min(CopyBytes, len - at);
+                        if (Inflate(z, scratch, part) != part) return false;
+                        if (form != Form.Plain) Lay(form, src + at, now, part, at == 0);
+                        if (!Copy.CopyNative.Same(form == Form.Plain ? src + at : now, cmp, part)) return false;
                     }
                     if (z.ReadByte() != -1) return false;
                 }
@@ -243,6 +263,19 @@ namespace Spacetide.Core
             catch (InvalidDataException) { return false; }
         }
 
+        /// <summary>Unpacks a whole piece. Fewer bytes than that: there are no more.</summary>
+        static int Inflate(DeflateStream z, byte[] to, int count)
+        {
+            int got = 0;
+            while (got < count)
+            {
+                int read = z.Read(to, got, count - got);
+                if (read <= 0) break;
+                got += read;
+            }
+            return got;
+        }
+
         /// <summary>
         /// Workers read compressed blocks directly from the same read-only view. Only the header reader moves
         /// the stream position. If a view is unavailable, stage a bounded batch of blocks from the file instead.
@@ -251,6 +284,7 @@ namespace Spacetide.Core
         {
             readonly List<long> _src = new List<long>();
             readonly List<long> _bytes = new List<long>();
+            readonly List<int> _sizes = new List<int>();
             readonly List<UnpackItem> _ready = new List<UnpackItem>();
             byte[] _readScratch;
             int _largestRaw;
@@ -263,6 +297,7 @@ namespace Spacetide.Core
                 public NativeScratch<byte> Packed;
                 public long DestPtr;
                 public SavedBlock Entry;
+                public Form Form;
             }
 
             public readonly SavedIndex Index = new SavedIndex();
@@ -275,14 +310,48 @@ namespace Spacetide.Core
                 _ready.Clear();
             }
 
-            public void Add(void* array, long bytes)
+            /// <param name="size">How many bytes each number has; 1 also for what is saved as it is.</param>
+            public void Add(void* array, long bytes, int size = 1)
             {
                 _src.Add((long)array);
                 _bytes.Add(bytes);
+                _sizes.Add(size);
+            }
+
+            /// <summary>The form each array gets: the one it had, as long as some of its blocks may still be the same, else the best.</summary>
+            void ChooseForms(SavedIndex old)
+            {
+                var forms = new Form[_src.Count];
+                Parallel.For(0, forms.Length, a =>
+                {
+                    if (_sizes[a] == 1) return;
+#if TESTS
+                    if (SavePlainForTests) return;
+#endif
+                    if (old != null && old.Chosen && a < old.Forms.Count && old.Arrays[a].Length == (int)((_bytes[a] + BlockBytes - 1) / BlockBytes))
+                    {
+                        var blocks = old.Arrays[a];
+                        for (int k = 0; k < blocks.Length; k++)
+                        {
+                            long ofs = (long)k * BlockBytes;
+                            int raw = (int)Math.Min(BlockBytes, _bytes[a] - ofs);
+                            if (blocks[k].Raw != raw || blocks[k].Sample != Sample((byte*)_src[a] + ofs, raw)) continue;
+                            forms[a] = old.Forms[a];
+                            return;
+                        }
+                    }
+                    forms[a] = BestForm((byte*)_src[a], _bytes[a], _sizes[a]);
+                });
+                Index.Forms.AddRange(forms);
+                Index.Chosen = true;
+#if TESTS
+                Index.Chosen = !SavePlainForTests;
+#endif
             }
 
             public void WriteAll(Stream s, SavedIndex old, FileTree mapped = null)
             {
+                ChooseForms(old);
                 // flatten to blocks
                 var blockArray = new List<int>();
                 var blockOfs = new List<long>();
@@ -324,12 +393,13 @@ namespace Spacetide.Core
                         int len = (int)Math.Min(BlockBytes, _bytes[a] - ofs);
                         long src = _src[a] + ofs;
                         int blockNumber = (int)(ofs / BlockBytes);
-                        SavedBlock known = previous != null && a < old.Arrays.Count && blockNumber < old.Arrays[a].Length ? old.Arrays[a][blockNumber] : null;
+                        Form form = Index.Forms[a];
+                        SavedBlock known = previous != null && a < old.Arrays.Count && blockNumber < old.Arrays[a].Length && old.Forms[a] == form ? old.Arrays[a][blockNumber] : null;
                         var entry = Index.Arrays[a][blockNumber] = new SavedBlock { Sample = Sample((byte*)src, len), Raw = len };
                         if (len == BlockBytes && bySample != null)
                         {
-                            int representative = bySample.GetOrAdd(entry.Sample, k);
-                            if (representative != k)
+                            int representative = bySample.GetOrAdd(unchecked(entry.Sample * 31 + (ulong)form), k);
+                            if (representative != k && Index.Forms[blockArray[representative]] == form)
                             {
                                 long other = _src[blockArray[representative]] + blockOfs[representative];
                                 if (Copy.CopyNative.Same((byte*)src, (byte*)other, len))
@@ -340,7 +410,7 @@ namespace Spacetide.Core
                             }
                         }
                         int slot = k - from;
-                        if (known != null && TryReuse(previous, known, (byte*)src, len, entry.Sample, buffer, out var same))
+                        if (known != null && TryReuse(previous, known, form, (byte*)src, len, entry.Sample, worker, out var same))
                         {
                             packed[slot] = new MemoryStream(same, writable: false);
                             return worker;
@@ -363,7 +433,7 @@ namespace Spacetide.Core
                             for (int at = 0; at < len; at += buffer.Length)
                             {
                                 int part = Math.Min(buffer.Length, len - at);
-                                Buffer.MemoryCopy(data + at, dst, buffer.Length, part);
+                                Lay(form, data + at, dst, part, at == 0);
                                 z.Write(buffer, 0, part);
                             }
                         }
@@ -377,7 +447,7 @@ namespace Spacetide.Core
                 for (int a = 0; a < _src.Count; a++)
                 {
                     int blocks = (int)((_bytes[a] + BlockBytes - 1) / BlockBytes);
-                    WriteInt(s, blocks);
+                    WriteInt(s, blocks | (int)Index.Forms[a] << 24);
                     for (int k = 0; k < blocks; k++, block++)
                     {
                         if (block >= waveEnd)
@@ -436,9 +506,12 @@ namespace Spacetide.Core
             public void Read(Stream s, void* array, long bytes)
             {
                 int blocks = ReadInt(s);
-                if (blocks != (int)((bytes + BlockBytes - 1) / BlockBytes)) throw new InvalidDataException("The cached scan is damaged.");
+                var form = (Form)(blocks >> 24);   // (nothing there in files from before there were forms)
+                blocks &= 0xFFFFFF;
+                if (form > Form.Steps4 || blocks != (int)((bytes + BlockBytes - 1) / BlockBytes)) throw new InvalidDataException("The cached scan is damaged.");
                 var stored = new SavedBlock[blocks];
                 Index.Arrays.Add(stored);
+                Index.Forms.Add(form);
                 long dst = (long)array;
                 for (int k = 0; k < blocks; k++)
                 {
@@ -449,7 +522,7 @@ namespace Spacetide.Core
                         throw new InvalidDataException("The cached scan is damaged.");
                     if (len > s.Length - s.Position) throw new EndOfStreamException("The cached scan is truncated.");
                     var entry = stored[k] = new SavedBlock { Offset = s.Position, Packed = len, Raw = raw };
-                    var item = new UnpackItem { View = s as MemoryMappedViewStream, DestPtr = dst + ofs, Entry = entry };
+                    var item = new UnpackItem { View = s as MemoryMappedViewStream, DestPtr = dst + ofs, Entry = entry, Form = form };
                     if (item.View != null)
                     {
                         s.Position += len;
@@ -482,12 +555,11 @@ namespace Spacetide.Core
                 using (var z = new DeflateStream(input, CompressionMode.Decompress))
                 {
                     fixed (byte* src = buffer)
-                    while (got < want)
+                    for (int part; got < want; got += part)
                     {
-                        int read = z.Read(buffer, 0, Math.Min(buffer.Length, want - got));
-                        if (read <= 0) throw new InvalidDataException("The cached scan is damaged.");
-                        Buffer.MemoryCopy(src, (byte*)block.DestPtr + got, want - got, read);
-                        got += read;
+                        part = Math.Min(buffer.Length, want - got);   // (the pieces it was laid out in: a shorter buffer holds all of it)
+                        if (Inflate(z, buffer, part) != part) throw new InvalidDataException("The cached scan is damaged.");
+                        Restore(block.Form, src, (byte*)block.DestPtr + got, part, got == 0);
                     }
                 }
                 block.Entry.Sample = Sample((byte*)block.DestPtr, want);
@@ -519,18 +591,161 @@ namespace Spacetide.Core
             try { Save(t); } catch { }
         }
 
+        /// <summary>Saves what a scheduled check found, or leaves that for later (<see cref="CanWait"/>).  True when it was left.</summary>
+        internal static bool SaveOrWait(FileTree t)
+        {
+            try
+            {
+                if (t.LiveSession == null && CanWait(t)) return true;
+                Save(t);
+            }
+            catch { }
+            return false;
+        }
+
         public static void Save(FileTree t)
         {
             // nothing of SpaceTide's own goes on a drive while its deleted files are looked for (AppData.HoldWrites)
             if (t.LiveSession != null || AppData.WritesHeld) return;
             t = t.FullIndex;
             string file = FileFor(t.Target);
-            if (!MoveOn(t, file)) SaveFile(t, file);
+            if (!MoveOn(t, file))
+            {
+                if (t.IsSet) SaveFile(t, file);
+                else SaveOne(t, file);
+            }
+            if (ReadChecked(file) is var noted && noted.Time != default && noted.Time <= t.ScannedAt)
+                try { File.Delete(CheckedOf(file)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             // Only persist a component's full namespace if the user selected that whole drive.
-            if (t.RefreshDrives != null && t.Version == t.RefreshDrivesVersion)
+            // (one the scan has gone on from was saved with the scan it came with)
+            if (t.RefreshDrives is { } drives)
                 foreach (var path in t.Parts)
-                    if (t.RefreshDrives.TryGetValue(path, out var drive) && CanSaveMft(drive))
+                    if (t.MatchesDrive(path) && drives.TryGetValue(path, out var drive) && CanSaveMft(drive))
                         SaveFile(drive, DriveBaseline(path), rememberBlocks: false);
+        }
+
+        /// <summary>
+        /// One drive or folder.  What SpaceTide changes itself makes a scan without a place in Windows' record of changes, and that
+        /// one is saved in the file of the scan it was made from.  The file is kept under another name then, so that the next check
+        /// has where to start from (<see cref="FileTree.RefreshStart"/>) in a program started later, too.
+        /// </summary>
+        static void SaveOne(FileTree t, string file)
+        {
+            string beside = StartOf(file);
+            bool unopened = t.RefreshStartFile != null;   // (asked first, see FileTree.OpenRefreshStart)
+            var start = t.RefreshStart;
+            // (a drive without moving parts has its index read in full as quickly as a saved one is opened)
+            if (start?.Mft != null && !(CanSaveMft(start) && VolumeInfo.ForPath(start.VolumeRoot).SeekPenalty == true)) start = null;
+            bool there = start != null && IsSavedIn(start, file);
+            if (start != null && !there && !IsSavedIn(start, beside)) SaveFile(start, beside, rememberBlocks: false);
+            SaveFile(t, file, keepAs: there ? beside : null);
+            if (there) start.Saved.File = beside;
+            else if (start == null && !unopened)
+                try { File.Delete(beside); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// Leaves the saved scan as it is although <paramref name="t"/> is newer, and notes only when it was checked: written again at
+        /// every check of a frequent schedule, tens of megabytes would go on the drive each time for a few changes.  The history has
+        /// those already, and Windows' record of changes leads from the saved scan to the next check as well, as long as it reaches
+        /// back that far.  False when it has to be written.
+        /// </summary>
+        static bool CanWait(FileTree t)
+        {
+#if NATIVE_PASTE
+            return false;   // The transfer helper has no scan history to continue from.
+#else
+            t = t.FullIndex;
+            if (t.IsSet || t.Edits.Length > 0 || !Snapshots.Enabled || AppData.WritesHeld) return false;
+            string file = FileFor(t.Target);
+            // (what was read in full is saved: else the next check would start from the one before it, and be a full scan too)
+            if (ReadInfo(new FileInfo(file), removeObsolete: false) is not { } saved || !SameTarget(saved.Target, t.Target) || File.Exists(StartOf(file)) ||
+                t.FullScanAt > saved.ScannedAt || t.ScannedAt < saved.ScannedAt || t.ScannedAt - saved.ScannedAt >= LongestWait) return false;
+            var (id, now) = t.Mft != null ? (t.Mft.JournalId, t.Mft.JournalUsn) : (t.JournalId, t.JournalUsn);
+            if (id == 0 || !(Snapshots.List(t.Target).FirstOrDefault()?.Taken >= t.ScannedAt.AddSeconds(-1))) return false;
+            var known = ReadChecked(file);
+            long first = known.Id == id ? known.First : saved.JournalId == id ? saved.JournalUsn : now;
+            Scanning.UsnJournal.Query(t.VolumeRoot, out _, out long room);
+            return now - first < room / 3 && WriteChecked(file, id, first, t.ScannedAt);
+#endif
+        }
+
+        internal static readonly TimeSpan LongestWait = TimeSpan.FromHours(8);
+
+        static string CheckedOf(string file) => Path.ChangeExtension(file, ".checked");
+
+        /// <summary>When a saved scan was last checked without being written again, and where Windows' record of changes was the first time.</summary>
+        static (ulong Id, long First, DateTime Time) ReadChecked(string file)
+        {
+            try
+            {
+                string beside = CheckedOf(file);
+                if (!File.Exists(beside)) return default;
+                using var r = new BinaryReader(new FileStream(beside, FileMode.Open, FileAccess.Read, Others, 64));
+                return (r.ReadUInt64(), r.ReadInt64(), DateTime.FromBinary(r.ReadInt64()));
+            }
+            catch (Exception ex) when (UnreadableCache(ex)) { return default; }
+        }
+
+        static bool WriteChecked(string file, ulong id, long first, DateTime time)
+        {
+            try
+            {
+                using var w = new BinaryWriter(new FileStream(CheckedOf(file), FileMode.Create, FileAccess.Write, FileShare.Read, 64));
+                w.Write(id);
+                w.Write(first);
+                w.Write(time.ToBinary());
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>Every drive and folder of a saved scan of several was checked by itself: opened, this one takes in what they found.</summary>
+        internal static void NoteChecked(string target, DateTime time)
+        {
+            string file = FileFor(target);
+            if (File.Exists(file)) WriteChecked(file, 0, 0, time);
+        }
+
+        static string StartOf(string file) => Path.ChangeExtension(file, ".start");
+
+        static bool IsSavedIn(FileTree t, string file)
+        {
+            if (t.Saved is not { } saved || !string.Equals(saved.File, file, StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, Others, 8);
+                var r = new BinaryReader(fs);
+                long At(long offset) { fs.Position = offset; return r.ReadInt64(); }
+                return fs.Length == saved.Length && At(saved.TimeAt) == saved.Time && At(saved.JournalAt) == saved.Journal;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>The scan that a check of <paramref name="scan"/> starts from; null when its file cannot be used.</summary>
+        internal static FileTree LoadStart(string file, FileTree scan)
+        {
+            try
+            {
+                var t = LoadIndex(file, scan.RecentDays);
+                if (!t.HasPlaceInJournal || !SameTarget(t.Target, scan.Target)) return null;
+                if (t.Metric != scan.Metric) t.SortChildren(scan.Metric);
+                return t;
+            }
+            catch (Exception ex) when (UnreadableCache(ex)) { return null; }
+        }
+
+        /// <summary>Whether a check of this saved scan starts from another one, by listing what changed since.</summary>
+        internal static bool ListsFromStart(Info info) => !info.IsSet && Format.ScanName(info.Method) == "Standard scan" && File.Exists(StartOf(info.File));
+
+        /// <summary>The files of the scans that checks start from (headers only).</summary>
+        internal static List<Info> Starts()
+        {
+            try { return new DirectoryInfo(Dir).GetFiles("*.start").Select(f => ReadInfo(f, removeObsolete: true)).Where(info => info != null).ToList(); }
+            catch (IOException) { return new List<Info>(); }
+            catch (UnauthorizedAccessException) { return new List<Info>(); }
         }
 
         /// <summary>What the file says that a scan was last saved to or opened from, where that can change by itself.</summary>
@@ -538,7 +753,7 @@ namespace Spacetide.Core
         {
             public string File;
             public long Length, Time, TimeAt, Journal, JournalAt;
-            public int Version;
+            public int Version, Edits;
             public SizeMetric Metric;
             public Dictionary<long, long> OpenFiles;
         }
@@ -551,12 +766,12 @@ namespace Spacetide.Core
         static bool MoveOn(FileTree t, string file)
         {
 #if TESTS
-            if (SaveTwoBytesForTests) return false;
+            if (SaveTwoBytesForTests || SavePlainForTests) return false;
 #endif
             var saved = t.Saved;
             var open = t.OpenFiles;
             // (the index of a Fast scan has a checksum over the whole file)
-            if (saved == null || t.JournalId == 0 || t.Mft != null || t.Version != saved.Version || t.Metric != saved.Metric ||
+            if (saved == null || t.JournalId == 0 || t.Mft != null || t.Version != saved.Version || t.Edits.Length != saved.Edits || t.Metric != saved.Metric ||
                 !string.Equals(file, saved.File, StringComparison.OrdinalIgnoreCase) || open.Count != saved.OpenFiles.Count ||
                 !open.All(f => saved.OpenFiles.TryGetValue(f.Key, out long folder) && folder == f.Value)) return false;
             // each number whole in one sector of the drive: there is no half of one after a power cut
@@ -580,7 +795,8 @@ namespace Spacetide.Core
             return true;
         }
 
-        internal static void SaveFile(FileTree t, string file, bool rememberBlocks = true)
+        /// <param name="keepAs">The file that is replaced goes on under this name.</param>
+        internal static void SaveFile(FileTree t, string file, bool rememberBlocks = true, string keepAs = null)
         {
             // Keep the last complete set when a drive is missing. A first partial scan can still be reopened.
             bool firstOnly = t.MissingParts.Length > 0;
@@ -596,7 +812,7 @@ namespace Spacetide.Core
             try
             {
                 freshlyWritten = WriteCache(tmp, t, out copy);
-                if (!firstOnly && File.Exists(file)) File.Replace(tmp, file, null);
+                if (!firstOnly && File.Exists(file)) File.Replace(tmp, file, keepAs);
                 else
                 {
                     try { File.Move(tmp, file); }
@@ -625,6 +841,7 @@ namespace Spacetide.Core
             int n = t.Count;
             var state = CanSaveMft(t) ? t.Mft : null;
             int version = t.Version;
+            var edits = t.EditsSince(out var recorded);
             long journal = state?.JournalUsn ?? 0;
             // A growing folder can leave its old slice unused. Keep the existing cache
             // format by packing those gaps only when writing an oversized child column.
@@ -647,7 +864,7 @@ namespace Spacetide.Core
                 }
             }
             var openFiles = t.OpenFiles;
-            copy = new SavedCopy { Version = version, Metric = t.Metric, OpenFiles = openFiles, Time = t.ScannedAt.ToBinary(), Journal = t.JournalUsn };
+            copy = new SavedCopy { Version = version, Edits = edits.Length, Metric = t.Metric, OpenFiles = openFiles, Time = t.ScannedAt.ToBinary(), Journal = t.JournalUsn };
             // Each different name is written once; a Fast scan's further names (hard links) go into the same letters.
             int[] extraStart = null;
             ushort[] extraLen = null;
@@ -670,6 +887,7 @@ namespace Spacetide.Core
                 string magic = Magic;
                 char[] twoBytes = null;
 #if TESTS
+                if (SavePlainForTests) magic = PlainMagic;
                 if (SaveTwoBytesForTests)
                 {
                     twoBytes = AsTwoBytes(shared.Names.Ptr, shared.Names.Length, shared.Wide.Ptr, shared.Wide.Length, shared.Starts.Ptr, shared.Starts.Length);
@@ -786,27 +1004,27 @@ namespace Spacetide.Core
                         fixed (long* sizeHi = t.Size.Hi, allocHi = t.Alloc.Hi)
                         using (var set = new BlockSet())
                         {
-                            set.Add(t.Parent.Ptr, 4L * n);
-                            set.Add(t.Size.Lo, 4L * n);
+                            set.Add(t.Parent.Ptr, 4L * n, 4);
+                            set.Add(t.Size.Lo, 4L * n, 4);
                             if (sizeHiCount > 0) set.Add(sizeHi, 8L * sizeHiCount);
-                            set.Add(t.Alloc.Lo, 4L * n);
+                            set.Add(t.Alloc.Lo, 4L * n, 4);
                             if (allocHiCount > 0) set.Add(allocHi, 8L * allocHiCount);
                             set.Add(t.Modified.Ptr, 8L * n);
-                            set.Add(t.Flags.Lo, 2L * n);
-                            if (junc != null) set.Add(junc.Ptr, 4L * junc.Length);
-                            set.Add(shared.Starts.Ptr, 4L * n);
+                            set.Add(t.Flags.Lo, 2L * n, 2);
+                            if (junc != null) set.Add(junc.Ptr, 4L * junc.Length, 4);
+                            set.Add(shared.Starts.Ptr, 4L * n, 4);
                             set.Add(t.NameLen.Lo, n);
-                            set.Add(t._dirFiles.Ptr, 4L * dirCount);
-                            set.Add(t._dirDirs.Ptr, 4L * dirCount);
-                            set.Add(starts.Ptr, 4L * dirCount);
-                            set.Add(t._dirChildCount.Ptr, 4L * dirCount);
-                            set.Add(children.Ptr, 4L * length);
+                            set.Add(t._dirFiles.Ptr, 4L * dirCount, 4);
+                            set.Add(t._dirDirs.Ptr, 4L * dirCount, 4);
+                            set.Add(starts.Ptr, 4L * dirCount, 4);
+                            set.Add(t._dirChildCount.Ptr, 4L * dirCount, 4);
+                            set.Add(children.Ptr, 4L * length, 4);
                             set.Add(shared.Names.Ptr, names);
-                            set.Add(shared.Wide.Ptr, 2L * wide);
+                            set.Add(shared.Wide.Ptr, 2L * wide, 2);
                             if (t.FileId != null)
                             {
-                                set.Add(t.FileId.Lo, 4L * n);
-                                set.Add(t.FileId.Seq, 2L * n);
+                                set.Add(t.FileId.Lo, 4L * n, 4);
+                                set.Add(t.FileId.Seq, 2L * n, 2);
                             }
                             var old = _previous;
                             set.WriteAll(fs, old != null && string.Equals(t.Target, old.Target, StringComparison.OrdinalIgnoreCase) ? old : null, mapped ? t : null);
@@ -814,8 +1032,10 @@ namespace Spacetide.Core
                         }
                     }
                     w.Write(magic); // trailer: detects truncated files
-                    bool sources = t.FactsByDrive?.Count > 0 && t.MissingParts.Length == 0 && t.StoppedParts == null;
-                    if (t.DriveSpace != null || t.DriveTimes != null || sources || state != null)
+                    // (not of a set that shows a drive as it was before a stop: opened again it does not say which)
+                    bool drives = t.FactsByDrive?.Count > 0 && (t.StoppedParts == null || t.StoppedParts.All(path => t.MissingParts.Contains(path, StringComparer.OrdinalIgnoreCase))),
+                        sources = drives || t.PartTimes != null;
+                    if (t.DriveSpace != null || t.DriveTimes != null || sources || edits.Length > 0 || state != null)
                     {
                         w.Write(t.DriveSpace?.Count ?? 0);
                         if (t.DriveSpace != null)
@@ -827,7 +1047,7 @@ namespace Spacetide.Core
                             }
                         w.Write(magic);
                     }
-                    if (t.DriveTimes != null || sources || state != null)
+                    if (t.DriveTimes != null || sources || edits.Length > 0 || state != null)
                     {
                         w.Write(t.DriveTimes?.Length ?? 0);
                         if (t.DriveTimes != null)
@@ -838,7 +1058,8 @@ namespace Spacetide.Core
                             }
                         w.Write(magic);
                     }
-                    if (sources) WriteSources(w, t);
+                    if (sources) WriteSources(w, t, drives);
+                    if (edits.Length > 0) WriteEdits(w, recorded, edits);
                     // A scan changed while its lists were being copied is not one to keep, whatever made it: the save after
                     // the change writes it whole.
                     if (version != t.Version) throw new IOException("The scan changed while it was being saved.");
@@ -923,7 +1144,7 @@ namespace Spacetide.Core
                 bool twoBytes = magic == TwoByteMagic;
                 bool legacyOneByte = magic == LegacyOneByteMagic;
                 bool legacy = twoBytes || legacyOneByte;
-                if (magic != Magic && !legacy) throw new InvalidDataException("Not a SpaceTide scan cache.");
+                if (!CanOpen(magic)) throw new InvalidDataException("Not a SpaceTide scan cache.");
                 var t = new FileTree
                 {
                     RootPath = r.ReadString(),
@@ -934,7 +1155,7 @@ namespace Spacetide.Core
                 };
                 var copy = new SavedCopy { File = file, Length = fs.Length, TimeAt = fs.Position };
                 copy.Time = r.ReadInt64();
-                t.ScannedAt = DateTime.FromBinary(copy.Time);
+                t.ScannedAt = t.RecordedAt = DateTime.FromBinary(copy.Time);
                 t.Elapsed = TimeSpan.FromTicks(r.ReadInt64());
                 t.VolumeTotalBytes = r.ReadInt64();
                 t.VolumeFreeBytes = r.ReadInt64();
@@ -1077,6 +1298,7 @@ namespace Spacetide.Core
                         ReadTrailers(r, fs, magic, t, n);
                         set.UnpackAll();
                         freshlyRead = set.Index;
+                        freshlyRead.Chosen = magic == Magic;
                     }
                     // Validate compact overflow tags and build DirIndex in parallel so loading stays within ~1 ms overhead.
                     DirIndex dirIndex = null;
@@ -1272,10 +1494,12 @@ namespace Spacetide.Core
                 {
                     _previous = freshlyRead;
                     copy.Version = t.Version;
+                    copy.Edits = t.Edits.Length;
                     copy.Metric = t.Metric;
                     copy.OpenFiles = t.OpenFiles;
                     t.Saved = copy;
                 }
+                if (!t.IsSet && !t.HasPlaceInJournal && StartOf(file) is var start && File.Exists(start)) t.RefreshStartFile = start;
                 return t;
             }
         }
@@ -1312,6 +1536,7 @@ namespace Spacetide.Core
                 if (r.ReadString() != magic) throw new InvalidDataException("The cached scan is incomplete.");
             }
             ReadSources(r, t);
+            ReadEdits(r, t, n);
         }
 
         public static List<Info> List() => List(removeObsolete: true);
@@ -1337,7 +1562,7 @@ namespace Spacetide.Core
                 {
                     var r = new BinaryReader(fs, Encoding.UTF8);
                     string magic = r.ReadString();
-                    if (magic != Magic && magic != LegacyOneByteMagic && magic != TwoByteMagic)
+                    if (!CanOpen(magic))
                     {
                         // a saved scan from an earlier version of the format: it cannot be opened, so do not keep it.
                         // One from a newer SpaceTide (a newer copy beside this one) stays for that copy.
@@ -1358,15 +1583,17 @@ namespace Spacetide.Core
                     for (int i = 0; i < notes && i < 1000; i++) r.ReadString();
                     info.JournalId = r.ReadUInt64();
                     info.JournalUsn = r.ReadInt64();
+                    info.Noted = ReadChecked(f.FullName).Time;
                     return info;
                 }
             }
             catch { return null; }
         }
 
+        /// <summary>The files that checks start from: the drives of a scan of several, and single scans (<see cref="SaveOne"/>).</summary>
         static FileInfo[] DriveBaselines()
         {
-            try { return new DirectoryInfo(Dir).GetFiles("?_.drive"); }
+            try { return new DirectoryInfo(Dir).GetFiles("?_.drive").Concat(new DirectoryInfo(Dir).GetFiles("*.start")).ToArray(); }
             catch (IOException) { return Array.Empty<FileInfo>(); }
             catch (UnauthorizedAccessException) { return Array.Empty<FileInfo>(); }
         }
@@ -1384,7 +1611,7 @@ namespace Spacetide.Core
         public static void DeleteAll()
         {
             foreach (var i in List())
-                try { File.Delete(i.File); } catch { }
+                try { File.Delete(i.File); File.Delete(CheckedOf(i.File)); } catch { }
             foreach (var file in DriveBaselines())
                 try { file.Delete(); } catch { }
             foreach (var file in Staging())

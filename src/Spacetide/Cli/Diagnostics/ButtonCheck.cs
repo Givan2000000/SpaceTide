@@ -20,12 +20,13 @@ namespace Spacetide.UI
         /// <summary>
         /// On every page and in every section of the settings, in each shape of the buttons: what can be pressed on one line is equally
         /// high, nothing on it touches the next button, box or word (two commands without plates may stand close: each has room of its own), none stands closer to the end of its bar than the bar's own
-        /// margin, and every plate begins on a whole pixel.  What a dropdown says is read as well while its menu is open.  Writes <c>&lt;output&gt;.buttons.txt</c>, which ends with BUTTONS PASSED.
+        /// margin, and every plate begins on a whole pixel.  Each stands where it does in the first shape, as wide: a theme moves nothing.  What a dropdown says is read as well while its menu is open.  Writes <c>&lt;output&gt;.buttons.txt</c>, which ends with BUTTONS PASSED.
         /// </summary>
-        async Task CheckButtons(string output)
+        async Task<bool> CheckButtons(string output)
         {
             const double Least = 6, Edge = 6;
             var report = new List<string>();
+            var first = new Dictionary<string, Rect>();   // (where everything is in the first shape)
             bool passed = true;
             bool whole = VisualTreeHelper.GetDpi(this).PixelsPerDip == 1;
 
@@ -53,13 +54,25 @@ namespace Spacetide.UI
 
             bool Arrow(Path path) => path.Data != null && (path.Data == FindResource("IcChevronDown") || path.Data == FindResource("IcChevronUp"));
 
-            void Look(string where, FrameworkElement page)
+            void Look(ButtonShape shape, string place, FrameworkElement page)
             {
+                string where = $"{shape}, {place}";
                 var wrong = new List<string>();
                 var all = Descendants<FrameworkElement>(page).Where(part => part.IsVisible && part.ActualWidth > 1 && part.ActualHeight > 1 && part.Opacity > 0)
                     .Where(part => (Pressed(part) || Frame(part) || part is TextBlock { Text: { Length: > 0 } }) && !Inside(part))
                     .Select(part => (Part: part, Box: At(part))).Where(p => Seen(p.Part, p.Box))
                     .Select(p => (p.Part, p.Box, Text: p.Part is TextBlock)).ToList();
+                var times = new Dictionary<string, int>();
+                foreach (var a in all.Where(p => !Ancestry(p.Part).Any(up => up is MemoryReadout)))   // (its figure changes by itself)
+                {
+                    string name = place + " " + Named(a.Part);
+                    times.TryGetValue(name, out int time);
+                    times[name] = time + 1;
+                    name += " " + time;
+                    if (shape == ButtonShape.Plain) first[name] = a.Box;
+                    else if (first.TryGetValue(name, out var was) && (Math.Abs(was.Left - a.Box.Left) > .6 || Math.Abs(was.Top - a.Box.Top) > .6 || Math.Abs(was.Width - a.Box.Width) > .6))
+                        wrong.Add($"{Named(a.Part)} is at {a.Box.Left:0.#}, {a.Box.Top:0.#}, {a.Box.Width:0.#} wide; it was at {was.Left:0.#}, {was.Top:0.#}, {was.Width:0.#} wide");
+                }
                 foreach (var a in all.Where(p => !p.Text))
                 {
                     if (whole && a.Part is ButtonBase && (Math.Abs(a.Box.Left - Math.Round(a.Box.Left)) > .05 || Math.Abs(a.Box.Top - Math.Round(a.Box.Top)) > .05))
@@ -114,7 +127,7 @@ namespace Spacetide.UI
                 report.Add($"{(wrong.Count == 0 ? "PASS" : "FAIL")} {where}: {all.Count(p => !p.Text)} buttons and boxes" + string.Concat(wrong.Distinct().Select(w => "\r\n     " + w)));
             }
 
-            foreach (ButtonShape shape in Enum.GetValues(typeof(ButtonShape)))
+            foreach (ButtonShape shape in Enum.GetValues(typeof(ButtonShape)).Cast<ButtonShape>().Prepend(ButtonShape.Plain))   // (the first round opens the pages)
             {
                 Settings.Current.OwnShape = (int)shape;
                 if (Theme.Apply(Settings.Current.Theme)) Recolor();
@@ -127,12 +140,11 @@ namespace Spacetide.UI
                         if (section != null) GetView<SettingsView>(key).ShowCategory(section);
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                         UpdateLayout();
-                        Look($"{shape}, {key} {section}", _sheet == null ? RootGrid : SheetRoom);
+                        Look(shape, $"{key} {section}", _sheet == null ? RootGrid : SheetRoom);
                     }
                 }
             }
-            report.Add(passed ? "BUTTONS PASSED" : "BUTTONS FAILED");
-            File.WriteAllLines(output + ".buttons.txt", report);
+            return FinishCheck(output + ".buttons.txt", report, "BUTTONS", passed);
         }
     }
 }

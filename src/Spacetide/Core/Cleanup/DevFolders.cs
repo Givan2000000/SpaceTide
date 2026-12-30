@@ -99,6 +99,7 @@ namespace Spacetide.Core.Cleanup
                     int ch = t.ChildList[s + k];
                     var f = t.Flags[ch];
                     if ((f & NodeFlags.Directory) == 0 || (f & (NodeFlags.Junction | NodeFlags.Virtual | NodeFlags.Metadata | NodeFlags.Deleted)) != 0) continue;
+                    if (t.Alloc[ch] < minBytes) continue;   // (nothing in it can be larger)
                     if (excluded.Contains(ch) || (isAppFolder != null && isAppFolder(ch))) continue;
                     string kind = Match(t, ch, out string hint);
                     if (kind == null)

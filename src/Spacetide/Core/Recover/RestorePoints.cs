@@ -95,7 +95,7 @@ namespace Spacetide.Core.Recover
             var r = new RestorePoints();
             if (!Elevation.IsAdministrator) { r.Why = "restore points can be looked into only with administrator rights"; return r; }
             var name = new StringBuilder(64);
-            if (string.IsNullOrEmpty(volumeRoot) || !GetVolumeNameForVolumeMountPointW(volumeRoot.TrimEnd('\\') + "\\", name, 64)) { r.Why = "Windows does not name this drive"; return r; }
+            if (string.IsNullOrEmpty(volumeRoot) || !GetVolumeNameForVolumeMountPointW(volumeRoot.TrimEnd('\\') + "\\", name, 64)) { r.Why = "Windows did not return a name for this drive"; return r; }
             // (so that a file in a restore point can be read whoever it belonged to)
             Elevation.TryEnablePrivilege("SeBackupPrivilege");
             try
@@ -108,7 +108,7 @@ namespace Spacetide.Core.Recover
                 }
             }
             catch (Exception ex) when (Expected(ex)) { r.Why = "Windows did not list them (" + Reason(ex) + ")"; }
-            if (r.Points.Count == 0 && r.Why == null) r.Why = "Windows keeps none of this drive";
+            if (r.Points.Count == 0 && r.Why == null) r.Why = "Windows has no restore points for this drive";
             return r;
         }
 
@@ -224,7 +224,7 @@ namespace Spacetide.Core.Recover
         /// <summary>A time as WMI writes it ("20241126101530.123456+060": local time, and how many minutes it is ahead of UTC).</summary>
         internal static DateTime WmiTime(string text)
         {
-            if (text == null || text.Length < 25) throw new FormatException("a date Windows gave is not one");
+            if (text == null || text.Length < 25) throw new FormatException("Windows returned an invalid date");
             var local = DateTime.ParseExact(text.Substring(0, 14), "yyyyMMddHHmmss", CultureInfo.InvariantCulture);
             return DateTime.SpecifyKind(local.AddMinutes(-int.Parse(text.Substring(21, 4), CultureInfo.InvariantCulture)), DateTimeKind.Utc);
         }
@@ -249,7 +249,7 @@ namespace Spacetide.Core.Recover
                 object answer = Call(kind, "ExecMethod_", "Create", ask);
                 int code = Convert.ToInt32(Get(answer, "ReturnValue"), CultureInfo.InvariantCulture);
                 if (code == 0) return Get(answer, "ShadowID") as string;
-                why = "Windows answered " + code + (code == 1 ? " (access denied)" : code == 10 ? " (the drive cannot have restore points)" : code == 12 ? " (there is no room for one)" : "");
+                why = "Windows answered " + code + (code == 1 ? " (access denied)" : code == 10 ? " (the drive cannot have restore points)" : code == 12 ? " (there is not enough space for one)" : "");
             }
             catch (Exception ex) when (Expected(ex)) { why = Reason(ex); }
             return null;

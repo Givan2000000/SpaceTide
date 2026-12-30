@@ -81,7 +81,7 @@ namespace Spacetide.Core.Recover
                 {
                     if (frames > 0 && TagAt(r, pos, len)) break;
                     if (frames == 0 && !named) return Result.NoCheck;
-                    what = frames == 0 ? "sound (MP3 or AAC): no sound where it should begin" : $"{(aac ? "AAC" : "MP3")} sound: something else where frame {frames + 1:N0} should begin";
+                    what = frames == 0 ? "audio (MP3 or AAC): the audio data does not start where it should" : $"{(aac ? "AAC" : "MP3")} audio: invalid data where frame {frames + 1:N0} should begin";
                     return Result.Broken;
                 }
                 key = k;
@@ -89,9 +89,11 @@ namespace Spacetide.Core.Recover
                 pos += size;
             }
             if (frames == 0) return Result.NoCheck;
-            what = $"{(aac ? "AAC" : "MP3")} sound: all {frames:N0} frames follow one another to the end";
+            what = FramesWhole(aac, frames);
             return Result.Structure;
         }
+
+        internal static string FramesWhole(bool aac, long frames) => $"{(aac ? "AAC" : "MP3")} audio: all {frames:N0} frames are in sequence to the end";
 
         // ------------------------------------------------------------------ FLAC
 
@@ -247,21 +249,20 @@ namespace Spacetide.Core.Recover
             var r = new Reader(s, from + 4);
             var b = new byte[18];
             var next = new byte[16];
-            long unchecked_ = 0, samples = 0, each = 0;
+            long unchecked_ = 0, expected = 0;
             for (bool last = false, first = true; !last; first = false)
             {
                 r.Take(b, 0, 4);
                 int type = b[0] & 0x7F;
                 long size = b[1] << 16 | b[2] << 8 | b[3];
                 last = (b[0] & 0x80) != 0;
-                if (type == 127 || r.Position + size > len) { what = "FLAC sound: the blocks at its beginning do not add up"; return Result.Broken; }
+                if (type == 127 || r.Position + size > len) { what = "FLAC audio: the blocks at the start of the file are damaged"; return Result.Broken; }
                 if (type == 2 || type == 6) unchecked_ += size;         // a program's own data; a cover picture
                 if (first && type == 0 && size >= 18)
                 {
                     // the description of the sound: how many samples a frame holds (when all hold the same), and how many there are in all
                     r.Take(b, 0, 18);
-                    if (b[0] == b[2] && b[1] == b[3]) each = b[0] << 8 | b[1];
-                    samples = (long)(b[13] & 15) << 32 | BE32(b, 14);
+                    expected = FlacFrames(b);
                     size -= 18;
                 }
                 r.Skip(size);
@@ -276,7 +277,7 @@ namespace Spacetide.Core.Recover
                 r.Take(b, 0, n);
                 int header = FlacHeader(b, n, out long now);
                 bool counted = strategy < 0 || (b[1] == strategy && ((strategy & 1) != 0 ? now > number : now == number + 1));
-                if (header == 0 || !counted) { what = $"FLAC sound: something else where frame {frames + 1:N0} should begin"; return Result.Broken; }
+                if (header == 0 || !counted) { what = $"FLAC audio: invalid data where frame {frames + 1:N0} should begin"; return Result.Broken; }
                 strategy = b[1];
                 number = now;
                 r.Seek(start);
@@ -292,22 +293,35 @@ namespace Spacetide.Core.Recover
                     int m = (int)Math.Min(16, end - p);
                     if (r.Peek(next, m) && FlacHeader(next, m, out long then) > 0 && next[1] == strategy && ((strategy & 1) != 0 ? then > now : then == now + 1)) { ended = true; break; }
                 }
-                if (!ended) { what = $"FLAC sound: the check sum of frame {frames + 1:N0} is wrong"; return Result.Broken; }
+                if (!ended) { what = $"FLAC audio: frame {frames + 1:N0} has the wrong checksum"; return Result.Broken; }
                 frames++;
                 start = p;
             }
-            if (frames == 0) { what = "FLAC sound: no sound in it"; return Result.Broken; }
+            if (frames == 0) { what = "FLAC audio: contains no audio"; return Result.Broken; }
             // Frames that each number themselves, each with as many samples as the last: then the file's own count
             // of its samples says how many frames there must be.  Fewer: it stops before its sound does.
-            if (each > 0 && samples > 0 && (strategy & 1) == 0 && frames < (samples + each - 1) / each)
+            if ((strategy & 1) == 0 && frames < expected)
             {
-                what = $"FLAC sound: the check sum of its {frames:N0} frames is right, but it says it has {(samples + each - 1) / each:N0} - it is cut short";
+                what = $"FLAC audio: all {frames:N0} frames have the correct checksum, but there should be {expected:N0}: the file is incomplete";
                 return Result.Broken;
             }
-            what = unchecked_ == 0 ? $"FLAC sound: the check sum of all {frames:N0} frames is right"
-                                   : $"FLAC sound: the check sum of all {frames:N0} frames is right; the picture or notes in front of them have none";
-            return unchecked_ == 0 ? Result.EveryByte : Result.Structure;
+            (var result, string whole) = FlacWhole(frames, unchecked_);
+            what = whole;
+            return result;
         }
+
+        /// <summary>How many frames a FLAC file must have by its own description (the first 18 bytes of it): 0 when that does
+        /// not say, or when its frames differ in length.</summary>
+        internal static long FlacFrames(byte[] b)
+        {
+            long each = b[0] == b[2] && b[1] == b[3] ? b[0] << 8 | b[1] : 0, samples = (long)(b[13] & 15) << 32 | BE32(b, 14);
+            return each > 0 ? (samples + each - 1) / each : 0;
+        }
+
+        /// <param name="unproven">How much is in front of the frames that has no check sum.</param>
+        internal static (Result, string) FlacWhole(long frames, long unproven) =>
+            unproven == 0 ? (Result.EveryByte, $"FLAC audio: all {frames:N0} frames have the correct checksum")
+                          : (Result.Structure, $"FLAC audio: all {frames:N0} frames have the correct checksum; the cover image or tags have no checksum");
 
         // ------------------------------------------------------------------ Ogg (Vorbis, Opus, Theora ...)
 
@@ -333,9 +347,9 @@ namespace Spacetide.Core.Recover
             long pages = 0;
             while (r.Position < len)
             {
-                if (len - r.Position < 27) { what = "Ogg sound or film: ends in the middle of a page"; return Result.Broken; }
+                if (len - r.Position < 27) { what = "Ogg audio or video: ends in the middle of a page"; return Result.Broken; }
                 r.Take(page, 0, 27);
-                if (!At(page, 27, 0, "OggS") || page[4] != 0) { what = $"Ogg sound or film: something else where page {pages + 1:N0} should begin"; return Result.Broken; }
+                if (!At(page, 27, 0, "OggS") || page[4] != 0) { what = $"Ogg audio or video: invalid data where page {pages + 1:N0} should begin"; return Result.Broken; }
                 int pieces = page[26], size = 27 + pieces;
                 r.Take(page, 27, pieces);
                 for (int i = 0; i < pieces; i++) size += page[27 + i];
@@ -343,12 +357,14 @@ namespace Spacetide.Core.Recover
                 uint sum = LE32(page, 22), crc = 0;
                 page[22] = page[23] = page[24] = page[25] = 0;
                 for (int i = 0; i < size; i++) crc = crc << 8 ^ OggTable[crc >> 24 ^ page[i]];
-                if (crc != sum) { what = $"Ogg sound or film: the check sum of page {pages + 1:N0} is wrong"; return Result.Broken; }
+                if (crc != sum) { what = $"Ogg audio or video: page {pages + 1:N0} has the wrong checksum"; return Result.Broken; }
                 pages++;
             }
-            what = $"Ogg sound or film: the check sum of all {pages:N0} pages is right";
+            what = OggWhole(pages);
             return Result.EveryByte;
         }
+
+        internal static string OggWhole(long pages) => $"Ogg audio or video: all {pages:N0} pages have the correct checksum";
 
         // ------------------------------------------------------------------ AIFF, MIDI
 
@@ -360,23 +376,23 @@ namespace Spacetide.Core.Recover
             s.Position = at;
             Need(s, b, 12);
             long end = at + 8 + (long)BE32(b, 4);
-            if (end > len) { what = "sound, picture or document (IFF): says it is longer than what is there"; return Result.Broken; }
+            if (end > len) { what = "audio, image or document (IFF): the file is shorter than its header says"; return Result.Broken; }
             for (long p = at + 12; p + 8 <= end;)
             {
                 s.Position = p;
                 Need(s, b, 8);
                 long size = BE32(b, 4);
                 p += 8 + size + (size & 1);
-                if (p > end + 1) { what = "sound, picture or document (IFF): its chunks do not add up"; return Result.Broken; }
+                if (p > end + 1) { what = "audio, image or document (IFF): the chunks do not match the file size"; return Result.Broken; }
             }
-            what = "sound, picture or document (IFF): its chunks add up to the length it says";
+            what = "audio, image or document (IFF): the chunks match the size in the header";
             return Result.Structure;
         }
 
         /// <summary>MIDI music: a header that says how many tracks follow, and each track says its length.</summary>
         static Result Midi(Stream s, byte[] h, int n, long len, out string what)
         {
-            what = "MIDI music: its tracks do not add up";
+            what = "MIDI music: the tracks do not match the file size";
             if (n < 14) return Result.Broken;
             long pos = 8 + (long)BE32(h, 4);
             int tracks = BE16(h, 10);
@@ -390,7 +406,7 @@ namespace Spacetide.Core.Recover
                 pos += 8 + (long)BE32(b, 4);
             }
             if (pos > len) return Result.Broken;
-            what = $"MIDI music: all {tracks:N0} tracks are there";
+            what = $"MIDI music: all {tracks:N0} tracks are complete";
             return Result.Structure;
         }
     }

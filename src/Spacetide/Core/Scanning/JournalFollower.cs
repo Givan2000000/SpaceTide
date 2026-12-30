@@ -223,7 +223,7 @@ namespace Spacetide.Core.Scanning
                         try
                         {
                             bool listedNow = saved == null || cycle % 6 == 0;
-                            if (listedNow) saved = ScanCache.List(); // which drives have a saved scan (headers only)
+                            if (listedNow) saved = ScanCache.List().Concat(ScanCache.Starts()).ToList(); // which drives have a saved scan (headers only)
                             var volumes = saved.Where(i => i.JournalId != 0 && i.VolumeRoot.Length >= 2).GroupBy(i => i.VolumeRoot, StringComparer.OrdinalIgnoreCase).ToList();
                             foreach (var g in volumes)
                             {
@@ -286,7 +286,8 @@ namespace Spacetide.Core.Scanning
         {
             const string suffix = "\" --follow";
             if (!command.StartsWith("\"", StringComparison.Ordinal) ||
-                !command.EndsWith("\\SpaceTide.exe" + suffix, StringComparison.OrdinalIgnoreCase)) return false;
+                !command.EndsWith("\\SpaceTide.exe" + suffix, StringComparison.OrdinalIgnoreCase) &&
+                !command.EndsWith("\\SpaceTide-Free.exe" + suffix, StringComparison.OrdinalIgnoreCase)) return false;
             string path = command.Substring(1, command.Length - suffix.Length - 1);
             return path.IndexOf(':', 2) < 0 && path.IndexOfAny(new[] { '*', '?' }) < 0 &&
                 ShellIntegration.TransferPath(path) == path;

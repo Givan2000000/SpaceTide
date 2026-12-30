@@ -23,7 +23,7 @@ namespace Spacetide.UI.Views
         LogItems _items;
         int[] _itemOrder;             // null while they are listed as they were recorded
         LazyRows<LogItemRow> _itemRows;
-        CancellationTokenSource _opening;
+        CancellationTokenSource _opening, _arranging;
 
         void PrepareDetails()
         {
@@ -40,7 +40,7 @@ namespace Spacetide.UI.Views
                 .Column(ItemSize, "size", descendingFirst: true).Column(ItemBecame, "became", descendingFirst: false)
                 .Column(ItemFolder, "folder", descendingFirst: false).Column(ItemNewFolder, "newfolder", descendingFirst: false);
             _itemColumns.Choose(_itemSort, ItemFolder, Usual);
-            PathCopy.Keys(Items, () => Items.PickedPlaces().Select(place => _itemRows[place].Path));
+            PathCopy.Keys(Items, () => FilesAt(Items.PickedPlaces()).Select(item => item.Path));
         }
 
         /// <summary>The columns that say something of this kind of action.</summary>
@@ -71,8 +71,7 @@ namespace Spacetide.UI.Views
             if (entry == _detailed && entry != null) return;
             CloseItems();
             _detailed = entry;
-            Facts.Children.Clear();
-            Facts.RowDefinitions.Clear();
+            if (entry == null) { Facts.Children.Clear(); Facts.RowDefinitions.Clear(); }
             DetailIcon.Visibility = entry == null ? Visibility.Collapsed : Visibility.Visible;
             KindsOfFiles.Visibility = ItemArea.Visibility = Visibility.Collapsed;
             string said = entry?.Said;
@@ -86,8 +85,15 @@ namespace Spacetide.UI.Views
             }
             DetailIcon.Symbol = entry.Icon;
             DetailTitle.Text = (entry.Title + " " + entry.What).Trim() + (entry.Bytes > 0 ? "   " + Format.Bytes(entry.Bytes) : "");
-            foreach (var (about, text, ink) in AllFacts(entry)) AddFact(Words.Get(about), text, ink);
+            ShowFacts(entry);
             OpenItems(entry);
+        }
+
+        void ShowFacts(LogEntry entry)
+        {
+            Facts.Children.Clear();
+            Facts.RowDefinitions.Clear();
+            foreach (var (about, text, ink) in AllFacts(entry)) AddFact(Words.Get(about), text, ink);
         }
 
         TextBlock AddFact(string about, string text, string ink)
@@ -112,7 +118,10 @@ namespace Spacetide.UI.Views
         void CloseItems()
         {
             _opening?.Cancel();
-            Items.ItemsSource = _itemRows = null;
+            _arranging?.Cancel();
+            Items.ItemsSource = null;
+            _itemRows?.LetGo();
+            _itemRows = null;
             _items?.Dispose();
             (_items, _itemOrder) = (null, null);
         }
@@ -143,14 +152,15 @@ namespace Spacetide.UI.Views
             _itemSort.UpdateHeaders();
             ItemArea.Visibility = Visibility.Visible;
             ArrangeItems();
-            if (entry is ActionSource.Entry { Action: { Removal: { Recycled: > 0 } run } } && run.Restored < run.Recycled) LookInBin(run, entry.When, stop);
+            if (entry is ActionSource.Entry { Action: { Removal: { Recycled: > 0 } run } } action && run.Restored < run.Recycled) LookInBin(action, stop);
         }
 
         async void ArrangeItems()
         {
             var items = _items;
             if (items == null) return;
-            var stop = _opening.Token;
+            _arranging?.Cancel();
+            var stop = (_arranging = new CancellationTokenSource()).Token;
             string key = _itemSort.Key;
             bool descending = _itemSort.Descending;
             int[] order = null;
@@ -169,17 +179,17 @@ namespace Spacetide.UI.Views
             }
             catch (OperationCanceledException) { return; }
             catch (ObjectDisposedException) { return; }   // another entry was chosen meanwhile
-            if (items != _items || key != _itemSort.Key || descending != _itemSort.Descending) return;
+            if (stop.IsCancellationRequested || items != _items || key != _itemSort.Key || descending != _itemSort.Descending) return;
+            var before = _itemRows;
             _itemOrder = order;
-            long largest = 1;
-            for (int i = 0; i < items.Count; i++) largest = Math.Max(largest, items.SizeOf(i));
-            if (!Usual(ItemSize)) largest = long.MaxValue;   // (no sizes there: no bars either)
+            long largest = Usual(ItemSize) ? items.Largest : long.MaxValue;
             _itemRows = new LazyRows<LogItemRow>(items.Count, place =>
             {
-                var item = items[_itemOrder?[place] ?? place];
+                var item = items[order?[place] ?? place];
                 return new LogItemRow(item, items.IsBack(item), largest, place);
             }, row => row.Place);
             Items.ItemsSource = _itemRows;
+            before?.LetGo();
             _itemColumns.ContentChanged();
         }
 
@@ -210,9 +220,27 @@ namespace Spacetide.UI.Views
 
         // ------------------------------------------------------------------ its files
 
+        // A displayed path is only good for a command while the record still says the same thing.
+        IEnumerable<LogItems.Item> FilesAt(IEnumerable<int> places)
+        {
+            int previous = -1;
+            foreach (int place in places)
+            {
+                if (_itemRows == null || (uint)place >= (uint)_itemRows.Count) continue;
+                int index = _itemOrder?[place] ?? place;
+                var item = _items.ReadAt(index, previous);
+                previous = index;
+                var row = _itemRows.Made(place);
+                if (item.Path.Length != 0 && (row == null || row.Path == item.Path && row.Other == item.Other))
+                    yield return item;
+            }
+        }
+
         void Items_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            if (ItemsControl.ContainerFromElement(Items, (DependencyObject)e.OriginalSource) is RangeItem { Content: LogItemRow row }) Actions.ShowInExplorer(row.Path, row.Other);
+            if (ItemsControl.ContainerFromElement(Items, (DependencyObject)e.OriginalSource) is RangeItem { Content: LogItemRow row }
+                && _itemRows?.Made(row.Place) == row && FilesAt(new[] { row.Place }).Any())
+                Actions.ShowInExplorer(row.Path, row.Other);
         }
 
 #if TESTS
@@ -221,7 +249,7 @@ namespace Spacetide.UI.Views
 
         void Items_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
-            var rows = Items.PickedPlaces().Take(10_000).Select(place => _itemRows[place]).ToList();
+            var rows = FilesAt(Items.PickedPlaces().Take(10_000)).ToList();
             var menu = Items.ContextMenu;
             menu.Items.Clear();
             if (rows.Count == 0)
@@ -259,9 +287,9 @@ namespace Spacetide.UI.Views
                 string paths = await Task.Run(() =>
                 {
                     using var items = entry.OpenItems(CancellationToken.None);
-                    return items == null ? null : string.Join(Environment.NewLine, Enumerable.Range(0, items.Count).Select(i => items[i].Path));
+                    return items == null ? null : PathCopy.Format(Enumerable.Range(0, items.Count).Select(i => items.ReadAt(i, i - 1).Path), PathCopy.Form.Full);
                 });
-                if (paths != null) Actions.CopyPath(paths, _main);
+                if (!string.IsNullOrEmpty(paths)) Actions.CopyPath(paths, _main);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { _main.Toast(ex.Message, kind: NoteKind.Problem); }
         }

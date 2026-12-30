@@ -144,13 +144,13 @@ namespace Spacetide.UI.Controls
             if (picked.Length == 0) return;
             var menu = new ContextMenu();
             var items = new PageMenu(menu.Items);
-            items.Add(Words.Get("Start now"), () => { foreach (var task in picked) task.Start(); }, enabled: picked.Any(task => task.Startable));
-            items.Add(Words.Get("Do next"), Next, enabled: NextButton.IsEnabled);
-            items.Add(Words.Get("Move up"), () => Put(picked, Math.Max(0, _waiting.IndexOf(picked[0]) - 1)), keys: "Alt+Up", enabled: NextButton.IsEnabled);
-            items.Add(Words.Get("Move down"), () => Put(picked, _waiting.IndexOf(picked[picked.Length - 1]) + 2), keys: "Alt+Down",
+            items.Add(Words.Get("Start now"), () => { foreach (var task in picked) task.Start(); }, "IcTaskPlay", enabled: picked.Any(task => task.Startable));
+            items.Add(Words.Get("Do next"), Next, "IcArrowUp", enabled: NextButton.IsEnabled);
+            items.Add(Words.Get("Move up"), () => Put(picked, Math.Max(0, _waiting.IndexOf(picked[0]) - 1)), "IcArrowUp", keys: "Alt+Up", enabled: NextButton.IsEnabled);
+            items.Add(Words.Get("Move down"), () => Put(picked, _waiting.IndexOf(picked[picked.Length - 1]) + 2), "IcArrowDown", keys: "Alt+Down",
                 enabled: !picked.SequenceEqual(_waiting.Skip(_waiting.Count - picked.Length)));
             items.Line();
-            items.Add(Words.Get("Remove from queue"), Remove, keys: "Del");
+            items.Add(Words.Get("Remove from queue"), Remove, "IcTaskRemove", keys: "Del");
             menu.PlacementTarget = Rows;
             menu.IsOpen = true;
         }

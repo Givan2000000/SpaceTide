@@ -23,6 +23,7 @@ namespace Spacetide.UI.Views
         // can then be delivered in a known order while the window keeps accepting input.
         async Task<bool> CheckLiveDrives(string folder, List<string> report)
         {
+            FixtureWorkspace.IsolateDriveHolds();
             var labels = new[] { "System", "Projects", "Archive", "Photos", "Backup" };
             var locations = "HIJKL".Select((letter, index) =>
             {
@@ -65,7 +66,7 @@ namespace Spacetide.UI.Views
                 bool preview = !ClearList.IsEnabled && !_work.IsCompleted && !HasSearch && Rows().All(r => r.State == RecoverState.FoundRecord) &&
                     DriveProgress.RowDefinitions.Count == 5 && DriveHeadings.IsVisible && ScanPanel.IsVisible && List.IsEnabled && !CheckBtn.IsEnabled &&
                     Work.IsVisible && Work.Running && StopOfWork.IsEnabled && !FindBtn.IsEnabled &&
-                    !BinHint.IsVisible && FindBtn.Parent == Searches && ScanTitle.Text == Words.Get("Drives searched");
+                    !FindBtn.IsVisible && !LostBtn.IsVisible && ScanTitle.Text == Words.Get("Drives searched");
                 DateFilter.PickForTest("Custom range");
                 DateFrom.SelectedDate = DateTime.Today.AddYears(5);
                 preview &= _shown.Count == 0;
@@ -78,14 +79,15 @@ namespace Spacetide.UI.Views
                 {
                     Settings.Current.TasksAtOnce = 1;
                     _main.ApplyWorkMode();
+                    using var behind = _main.ScheduleWork("about", "Wait for recovery");
                     gates[0].Set();
                     await Until(() => _shown.Count > 0 && _shown[0].File >= 0);
-                    footer &= _main.TaskSummary == "1 recovery task across 4 active drives, 1 queued";
+                    footer &= behind.Waiting && _main.TaskSummary == "1 recovery task across 5 active drives, 1 queued";
                 }
                 finally { Settings.Current.TasksAtOnce = atOnce; _main.ApplyWorkMode(); }
-                await Until(() => _main.TaskSummary == "2 recovery tasks across 5 active drives");
+                await Until(() => _main.TaskSummary == "1 recovery task across 5 active drives");
                 using (var other = _main.ShowBusy("about", "Reading file details", holdsResults: false))
-                    footer &= _main.TaskSummary == "2 recovery tasks across 5 active drives, 1 other running";
+                    footer &= _main.TaskSummary == "1 recovery task across 5 active drives, 1 other running";
                 await _main.Capture(Path.Combine(folder, "live-five-drives.png"));
                 await _main.Capture(Path.Combine(folder, "drive-progress.png"), ScanPanel);
                 ScanDetails.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -101,7 +103,23 @@ namespace Spacetide.UI.Views
                 List.SelectedItem = _shown[Top() + 2];
                 var picked = Identity((RecoverRow)List.SelectedItem);
                 bool startedOnReady = !_work.IsCompleted && !_sources[0].CheckTask.IsCompleted;
-                CheckPauseBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var job = _checkTask;
+                var checks = _main.ToolActivities.Children.OfType<Controls.ToolActivity>().Single(r => r.Key == "recover");
+                var hold = MainWindow.Descendants<ToggleButton>(Work).Single();
+                hold.IsChecked = true;
+                hold.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await Until(() => checks.Paused && Equals(hold.Content, "Resume"));
+                footer &= _checkTask == job && !job.IsCompleted && !_checking.IsCancellationRequested &&
+                    _main.ToolActivities.Children.Contains(checks) && _searchPause.Paused && _checkPause == _searchPause && StopOfWork.IsVisible && !FindBtn.IsVisible && !LostBtn.IsVisible;
+                checks.PauseToggle.IsChecked = false;
+                await Until(() => Equals(hold.Content, "Pause"));
+                checks.PauseToggle.IsChecked = true;
+                await Until(() => Equals(hold.Content, "Resume"));
+                hold.IsChecked = false;
+                hold.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                footer &= !checks.Paused && !job.IsCompleted && _checkTask == job && !_checking.IsCancellationRequested;
+                report.Add($"Pausing and resuming from each end keeps a single task for searches and file checks: {footer}.");
+                StopChecks();   // isolate priority checks below, exercise both combined stop commands in CheckCombinedStop
                 await _checkTask;
                 _checkSlots.Release(held);
                 held = 0;
@@ -111,6 +129,10 @@ namespace Spacetide.UI.Views
                 bool stayed = Identity(_shown[Top()]) == anchor &&
                     List.SelectedItem is RecoverRow still && Identity(still) == picked;
                 _runs[0].DriveButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                string warning = string.Join(" ", MainWindow.Descendants<System.Windows.Controls.TextBlock>(Notice).Select(t => t.Text));
+                UpdateLayout();
+                footer &= locations.All(s => warning.Contains(s.Volume.Root)) && Notice.IsVisible &&
+                    Notice.TranslatePoint(new Point(0, Notice.ActualHeight), this).Y <= Work.TranslatePoint(new Point(), this).Y;
                 bool paused = _sources.Take(2).All(s => s.CheckedCount == 0 && s.CheckTask.IsCompleted);
                 footer &= _main.TaskSummary == "1 recovery task across 3 active drives";
                 var run = _runs[0];
@@ -147,7 +169,9 @@ namespace Spacetide.UI.Views
                         priorityPosition = requested.Source.CheckedCount;
                 };
                 while (held < CheckSlots) { await _checkSlots.WaitAsync(); held++; }
-                CheckPauseBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                // Arrange an active queue with all readers held, to test the selected file's priority.
+                _automaticChecks = true;
+                foreach (var source in _sources) if (source.Search != null) StartSourceChecks(source);
                 List.SelectedItem = requested;
                 Check_Click(CheckBtn, null);
                 _checkSlots.Release(held);
@@ -178,18 +202,39 @@ namespace Spacetide.UI.Views
                 await _work;
                 footer &= _main.ActivityTotal.Visibility == Visibility.Collapsed;
                 ChooseResultDrive(locations[0].Volume.Root);
+                if (Panes.SideShown && Panes.ActualWidth > Panes.LeastList + Panes.LeastSide + 90)
+                {
+                    var splitter = Panes.Children.OfType<System.Windows.Controls.GridSplitter>().Single();
+                    UpdateLayout();
+                    double width = Panes.ListColumn.ActualWidth;
+                    double move = width < Panes.ActualWidth / 2 ? 52 : -52;
+                    var middle = new Point(splitter.ActualWidth / 2, splitter.ActualHeight / 2);
+                    bool Hit(double x) => V.Above<System.Windows.Controls.GridSplitter>(
+                        V.Seen(InputHitTest(splitter.TranslatePoint(new Point(x, middle.Y), this)))) == splitter;
+                    bool grab = Hit(middle.X) && Hit(1) && Hit(splitter.ActualWidth - 1);
+                    splitter.RaiseEvent(new DragStartedEventArgs(0, 0));
+                    splitter.RaiseEvent(new DragDeltaEventArgs(move, 0));
+                    UpdateLayout();
+                    UpdateBar();
+                    UpdateLayout();
+                    splitter.RaiseEvent(new DragCompletedEventArgs(move, 0, false));
+                    UpdateLayout();
+                    bool resized = Math.Abs(Panes.ListColumn.ActualWidth - width - move) <= 1;
+                    report.Add($"Recover divider hit at center and edges {grab}, dragged from {width} to {Panes.ListColumn.ActualWidth}: {resized}.");
+                    footer &= grab && resized;
+                }
                 bool kept = count == _shown.Count && ReferenceEquals(firstSearch, _sources[0].Search) &&
                     _runs.Count(r => r.Source.Search != null) == 2 && _runs.Count(r => r.Error != null) == 1 &&
-                    _runs.All(r => r.Done) && stopInPlace && FindBtn.IsEnabled && !Work.IsVisible &&
+                    _runs.All(r => r.Done) && stopInPlace && ClearList.IsEnabled && FindBtn.IsVisible && FindBtn.IsEnabled && !Work.IsVisible &&
                     Rows().All(r => r.State == RecoverState.Whole);
                 ChooseResultDrive(null);
                 bool all = Rows().Any(r => r.Source.Volume.Letter == 'I') && Rows().All(r => r.File >= 0);
-                SetSearchLocations(locations[1].Volume.Root, new[] { locations[1] });
-                bool retainedOnChange = _resultDrive == locations[1].Volume.Root && _shown.Count == _sources[1].Candidates.Count + _sources[1].Gone.Count &&
+                ChooseResultDrive(locations[1].Volume.Root);
+                bool retainedOnFilter = _resultDrive == locations[1].Volume.Root && _shown.Count == _sources[1].Candidates.Count + _sources[1].Gone.Count &&
                     _sources.Length == 5 && ReferenceEquals(_sources[0].Search, firstSearch) &&
-                    Before.IsVisible && MainWindow.Descendants<System.Windows.Controls.TextBlock>(Before).Any(text => text.Text.Contains("Previous search")) && Equals(Before.ToolTip, ScanSet.Describe(_searchedTarget));
+                    ScanActions.IsVisible && FindBtn.IsVisible;
                 ChooseResultDrive(null);
-                retainedOnChange &= Rows().Any(r => r.Source.Volume.Letter == 'H');
+                retainedOnFilter &= Rows().Any(r => r.Source.Volume.Letter == 'H');
                 var bar = scroll.Template.FindName("PART_VerticalScrollBar", scroll) as ScrollBar;
                 var track = bar?.Track;
                 bool positions = track != null;
@@ -203,7 +248,7 @@ namespace Spacetide.UI.Views
                     positions &= Math.Abs(y - distance * fraction) < 1 && track.Thumb.ActualHeight >= 24;
                 }
                 report.Add($"Five live drives: early records {preview}, details collapse {folded}, selection and scroll anchor kept {stayed}, drive filter {filter}, " +
-                    $"checked before completion {checkedWhileSearching}, search location change retained results {retainedOnChange}, completed drives retained after failure and cancellation {kept}, all drives restored by the filter {all}, scrollbar top/middle/end {positions}.");
+                    $"checked before completion {checkedWhileSearching}, drive filter retained results {retainedOnFilter}, completed drives retained after failure and cancellation {kept}, all drives restored by the filter {all}, scrollbar top/middle/end {positions}.");
                 report.Add($"Recovery footer counts searching and checking drives across queueing, pausing, a failed drive, concurrent work and cancellation: {footer}.");
                 // The merged results of all drives are one list, newest first, each file once.
                 var merged = Rows();
@@ -211,11 +256,70 @@ namespace Spacetide.UI.Views
                 for (int i = 1; i < merged.Count; i++) pages &= merged[i - 1].When >= merged[i].When;
                 report.Add($"{merged.Count:N0} results of two drives in one list, newest first, each once: {pages}.");
                 bool cleared = await CheckClearResults(report);
+                // A whole-drive free-space request can begin without an earlier search.
+                // Use only the generated drive, even for its allocation map and raw bytes.
+                _openDrive = (VolumeInfo volume, CancellationToken token, out string why, DeletedSearchProgress progress) =>
+                {
+                    why = null;
+                    var disk = RestoreFixtures.SampleDrive(out _);
+                    disk.Files.Root = volume.Root.TrimEnd('\\');
+                    return DeletedSearch.From(disk);
+                };
+                var drive = locations[0].Volume;
+                SetSearchLocations(drive.Root, new[] { new RecoverySource(drive, new[] { drive.Root }) });
+                await (_work = FindFiles());
+                await Until(() => !_collecting && _checkTask.IsCompleted);
+                UpdateBar();
+                bool unmarked = FoundCount > 0 && AllMarked().Files == 0 && ClearList.IsEnabled;
+                var oldOutcomes = _sources[0].Outcomes;
+                bool hadChecks = oldOutcomes.Count > 0;
+                ClearList.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await _work;
+                unmarked &= !HasSearch && FoundCount == 0 && _target == drive.Root &&
+                    (!hadChecks || !ReferenceEquals(oldOutcomes, _sources[0].Outcomes));
+                report.Add($"Unmarked results clear immediately and release check storage: {unmarked}.");
+                cleared &= unmarked;
+                var sub = drive.Root + "No such folder";
+                // This folder has no records, even though the drive does.
+                SetSearchLocations(sub, new[] { new RecoverySource(drive, new[] { sub }) });
+                bool folderOnly = !CanStartFree && !LostBtn.IsVisible && FindBtn.IsEnabled;
+                await (_work = FindFiles());
+                await Until(() => !_collecting && _checkTask.IsCompleted);
+                UpdateBar();
+                var emptyRun = _runs.Single();
+                ClearList.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                folderOnly &= HasSearch && _target == sub && FoundCount == 0 && !ClearList.IsVisible && !ClearList.IsEnabled &&
+                    !MarkComplete.IsVisible && FindBtn.IsEnabled && ScanLabel.Text == "Rescan for deleted files" &&
+                    emptyRun.Phase.Text == "No matching files" && !MainWindow.Descendants<System.Windows.Controls.ProgressBar>(DriveProgress).Any(p => p.IsVisible);
+                report.Add($"No files in the selected folder: retained search and rescan, no empty progress or Clear list: {folderOnly}.");
+                await ClearResults();
+                SetSearchLocations(drive.Root, new[] { new RecoverySource(drive, new[] { drive.Root }) });
+                bool firstChoice = folderOnly && LostBtn.IsEnabled && FindBtn.IsEnabled && !HasSearch && !Notice.IsVisible;
+                LostBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await _work;
+                await Until(() => _freeStop == null);
+                firstChoice &= _sources[0].Free?.Count == 1 && !Work.Running && _checkTask.IsCompleted && ClearList.IsEnabled && FindBtn.IsVisible && FindBtn.IsEnabled;
+                // Use the actual confirmation, not the renderer's static picture of a dialog.
+                var picture = Dialogs.PictureIn;
+                Dialogs.PictureIn = null;
+                try
+                {
+                    var decline = DeleteFilesPageCheck.AnswerLocationChange(_main, false);
+                    firstChoice &= !await ResetForLocations() && await decline && _sources[0].Free?.Count == 1;
+                    firstChoice &= LostBtn.IsEnabled && LostBtn.IsVisible;
+                    var accept = DeleteFilesPageCheck.AnswerLocationChange(_main, true);
+                    if (!await ResetForLocations() || !await accept) throw new InvalidOperationException("The new location was not confirmed");
+                }
+                finally { Dialogs.PictureIn = picture; }
+                SetSearchLocations(sub, new[] { new RecoverySource(drive, new[] { sub }) });
+                firstChoice &= !HasSearch && _runs == null && FindBtn.IsVisible && !ClearList.IsVisible && !LostBtn.IsVisible;
+                report.Add($"Direct free-space search on a whole drive, unavailable for a folder: {firstChoice}.");
+                cleared &= firstChoice;
                 var pair = locations.Take(2).ToArray();
                 bool slow = await CheckSlowDrive(pair, folder, report);
                 bool stopActive = await CheckCombinedStop(pair, false, report);
                 bool stopQueued = await CheckCombinedStop(pair, true, report);
-                return step && checkingNames && pages && cleared && footer && priority && slow && stopActive && stopQueued && startedOnReady && paused && exhausted && preview && folded && stayed && filter && kept && all && positions && checkedWhileSearching && retainedOnChange;
+                return step && checkingNames && pages && cleared && footer && priority && slow && stopActive && stopQueued && startedOnReady && paused && exhausted && preview && folded && stayed && filter && kept && all && positions && checkedWhileSearching && retainedOnFilter;
             }
             finally
             {
@@ -266,8 +370,8 @@ namespace Spacetide.UI.Views
             bool hidden = marked > 0 && _shown.Count == 0 && ClearList.IsEnabled;
             bool cancel = ClickClear(false) && HasSearch && AllMarked().Files == marked;
             bool clear = ClickClear(true) && !HasSearch && _runs == null && _shown.Count == 0 && AllMarked().Files == 0 &&
-                _target == target && _sources == locations && _writeHold == held && !Before.IsVisible &&
-                !ClearList.IsVisible && !MarkActions.IsVisible && !RestoreBtn.IsVisible && !CheckPauseBtn.IsVisible &&
+                _target == target && _sources == locations && _writeHold == held && !ScanPanel.IsVisible &&
+                !ClearList.IsVisible && !MarkActions.IsVisible && !RestoreBtn.IsVisible && FindBtn.IsVisible && LostBtn.IsVisible == CanStartFree &&
                 Search.Text.Length == 0 && FindBtn.Parent == InitialSearch && FindBtn.IsEnabled;
             ShowBin.IsChecked = true;
             bool bin = Rows().Any(row => row.BinItem.Original == item.Original && row.BinItem.Present) && !ClearList.IsVisible;
@@ -285,6 +389,7 @@ namespace Spacetide.UI.Views
 
         async Task<bool> CheckCombinedStop(RecoverySource[] locations, bool queuedChecks, List<string> report)
         {
+            int heldSlots = 0;
             using var reading = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             _openDrive = (VolumeInfo volume, CancellationToken token, out string why, DeletedSearchProgress progress) =>
@@ -306,15 +411,17 @@ namespace Spacetide.UI.Views
             try
             {
                 Settings.Current.TasksAtOnce = queuedChecks ? 1 : 0;
+                if (queuedChecks) while (heldSlots < CheckSlots) { await _checkSlots.WaitAsync(); heldSlots++; }
                 _main.ApplyWorkMode();
                 _locations = locations;
                 _work = FindFiles();
-                await Until(() => _runs[0].Done && !_sources[0].CheckTask.IsCompleted && (queuedChecks ? _checkTurn.Waiting : reading.IsSet));
+                await Until(() => _runs[0].Done && !_sources[0].CheckTask.IsCompleted && (queuedChecks ? _checkSlots.CurrentCount == 0 && !reading.IsSet : reading.IsSet));
                 var found = _sources[0].Search;
                 int checkedBefore = _sources[0].CheckedCount;
                 var checkToken = _checking.Token;
                 bool controls = StopOfWork.IsEnabled && !FindBtn.IsEnabled &&
-                    CheckPauseBtn.IsVisible && Equals(CheckPauseBtn.Content, "Pause file checks");
+                    !FindBtn.IsVisible && !LostBtn.IsVisible && StopOfWork.IsVisible && _checkPause == _searchPause &&
+                    _main.ToolActivities.Children.OfType<Controls.ToolActivity>().Count(r => r.Page == "recover") == 1;
                 if (queuedChecks)
                 {
                     _main.ShowView("about");
@@ -332,19 +439,21 @@ namespace Spacetide.UI.Views
                 if (!queuedChecks) cancelled &= !_work.IsCompleted && !FindBtn.IsEnabled;
                 release.Set();
                 await Until(() => _work.IsCompleted && _checkTask.IsCompleted);
+                if (heldSlots > 0) { _checkSlots.Release(heldSlots); heldSlots = 0; }
                 _main.ShowView("recover");
-                await Until(() => CheckPauseBtn.IsEnabled && Equals(CheckPauseBtn.Content, "Resume file checks"));
+                await Until(() => ClearList.IsEnabled && FindBtn.IsVisible && FindBtn.IsEnabled && !_automaticChecks);
                 bool retained = _sources[0].Search == found && _sources[1].Search == null && _sources[0].CheckedCount >= checkedBefore &&
                     _sources[0].CheckedCount < _sources[0].Candidates.Count && _sources[0].Checking.Count == 0 &&
                     _main.ActivityTotal.Visibility == Visibility.Collapsed;
-                CheckPauseBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                StartCheck(Rows().Where(row => row.State == RecoverState.NotChecked).ToList());
                 await _checkTask;
                 bool resumed = _sources[0].Candidates.All(_sources[0].HasOutcome) && _sources[1].Search == null;
-                report.Add($"Stop search and checks from the {(queuedChecks ? "footer with queued checks" : "pane during a file read")}: controls {controls}, both stages stopped {cancelled}, partial results retained {retained}, remaining files checked on resume {resumed}.");
+                report.Add($"Stop search and checks from the {(queuedChecks ? "footer with queued checks" : "pane during a file read")}: controls {controls}, both stages stopped {cancelled}, partial results retained {retained}, remaining files checked on explicit request {resumed}.");
                 return controls && cancelled && retained && resumed;
             }
             finally
             {
+                if (heldSlots > 0) _checkSlots.Release(heldSlots);
                 release.Set();
                 await _work;
                 await _checkTask;
@@ -426,24 +535,76 @@ namespace Spacetide.UI.Views
                     CheckProgress.IsVisible && !CheckProgress.IsIndeterminate &&
                     CheckCounts.Text.Contains($"{done:N0} of {total:N0}") && CheckProgress.Value == done / (double)total;
                 await _main.Capture(Path.Combine(folder, "checking-folded.png"));
-                CheckPauseBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var job = _checkTask;
+                var task = _main.ToolActivities.Children.OfType<Controls.ToolActivity>().Single(r => r.Key == "recover");
+                if (Panes.SideShown && Panes.ActualWidth > Panes.LeastList + Panes.LeastSide + 180)
+                {
+                    var grip = Panes.Children.OfType<System.Windows.Controls.GridSplitter>().Single();
+                    var down = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                        Environment.TickCount, System.Windows.Input.MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                    double before = Panes.ListColumn.ActualWidth;
+                    grip.RaiseEvent(down);
+                    bool held = down.Handled && grip.IsMouseCaptured && Panes.DragForTest(-100, false);
+                    UpdateLayout();
+                    double left = Panes.ListColumn.ActualWidth;
+                    RefreshChecks();
+                    UpdateLayout();
+                    bool stable = Panes.ListColumn.ActualWidth == left;
+                    bool moved = Panes.DragForTest(80, true);
+                    UpdateLayout();
+                    double right = Panes.ListColumn.ActualWidth;
+                    bool drag = held && stable && moved && !grip.IsMouseCaptured && left < before - 20 && right > before + 20;
+                    report.Add($"During file checks the grip captures, moves both ways and survives refresh: {drag} ({before}, {left}, {right}).");
+                    progress &= drag;
+                }
+                _main.ActivityButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await _main.Capture(Path.Combine(folder, "checking-task.png"));
+                double Middle(FrameworkElement part) => part.TranslatePoint(new Point(0, part.ActualHeight / 2), task).Y;
+                var message = MainWindow.Descendants<System.Windows.Controls.TextBlock>(task).First(line => line.Text.StartsWith("Checking deleted files"));
+                bool aligned = task.IsVisible && Math.Abs(Middle(message) - Middle(task.StopButton)) < 2 &&
+                    Math.Abs(Middle(message) - Middle(task.PauseToggle)) < 2;
+                report.Add($"File check message and task buttons line up: {aligned} ({Middle(message)}, {Middle(task.StopButton)}).");
+                progress &= aligned;
+                _main.ActivityButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var hold = MainWindow.Descendants<ToggleButton>(FileChecks).Single();
+                var stop = MainWindow.Descendants<System.Windows.Controls.Button>(FileChecks).Single();
+                progress &= FileChecks.IsVisible && hold.IsVisible && stop.IsVisible && stop.IsEnabled && !Strip.IsVisible &&
+                    !FindBtn.IsEnabled && !RestoreBtn.IsEnabled && !Locations.IsEnabled && !ClearList.IsEnabled;
+                hold.IsChecked = true;
+                hold.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await Until(() => task.Paused && CheckCounts.Text.StartsWith("File checks paused"));
+                progress &= _checkTask == job && !job.IsCompleted && !_checking.IsCancellationRequested && task.StopButton.IsEnabled;
+                task.PauseToggle.IsChecked = false;
+                await Until(() => hold.IsChecked == false);
+                task.PauseToggle.IsChecked = true;
+                await Until(() => hold.IsChecked == true);
+                progress &= _checkTask == job && _main.ToolActivities.Children.Contains(task) && !Strip.IsVisible;
+                progress &= Notice.IsVisible && Notice.TranslatePoint(new Point(0, Notice.ActualHeight), this).Y <=
+                    FileChecks.TranslatePoint(new Point(), this).Y;
+                double checkHeight = FileChecks.ActualHeight;
+                await _main.Capture(Path.Combine(folder, "checks-paused.png"));
+                task.StopButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                progress &= _checking.IsCancellationRequested && !stop.IsEnabled && !hold.IsEnabled;
                 release.Set();
                 await _checkTask;
                 bool stopped = !first.HasOutcome(large) && first.Checking.Count == 0;
                 ChooseResultDrive(first.Volume.Root);
-                progress &= !CheckProgress.IsVisible && CheckCounts.Text.StartsWith("File checks paused") && CheckPauseBtn.IsEnabled;
+                UpdateLayout();
+                progress &= checkHeight == Strip.ActualHeight && !CheckProgress.IsVisible && CheckCounts.Text.StartsWith("Stopped") && ClearList.IsEnabled &&
+                    !FileChecks.IsVisible && Strip.IsVisible && FindBtn.IsVisible && FindBtn.IsEnabled && !_main.ToolActivities.Children.Contains(task);
                 StateOpen.IsChecked = true;
                 bool visibleBeforeResume = Rows().Any(row => row.File == large);
-                CheckPauseBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                StartCheck(Rows().Where(row => row.State == RecoverState.NotChecked).ToList());
                 await _checkTask;
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 bool liveFilter = visibleBeforeResume && _shown.Count == 0;
                 StateAll.IsChecked = true;
                 bool resumed = first.ListedOutcome(large)?.Proof == Proof.Erased &&
                     first.CheckedCount == first.Candidates.Count + first.Gone.Count;
-                progress &= !CheckProgress.IsVisible && !CheckPauseBtn.IsVisible && CheckCounts.Text == "All files checked";
+                progress &= !CheckProgress.IsVisible && FindBtn.IsVisible && LostBtn.IsVisible == CanStartFree && CheckCounts.Text == "All files checked";
                 report.Add($"Check progress: global count and bar with drive details folded, paused and complete states: {progress}.");
-                report.Add($"Slow drive: the later drive finished automatically, including its journal-only file, while the first drive was reading {independent}. Stop interrupted the pending read {stopped}. Resume checked the file larger than 2 GiB and every remaining record {resumed}. The unchecked filter emptied automatically {liveFilter}.");
+                report.Add($"Slow drive: the later drive finished automatically, including its journal-only file, while the first drive was reading {independent}. Stop interrupted the pending read {stopped}. An explicit check read the file larger than 2 GiB and every remaining record {resumed}. The unchecked filter emptied automatically {liveFilter}.");
                 return names && independent && stopped && resumed && liveFilter && progress;
             }
             finally
@@ -456,6 +617,7 @@ namespace Spacetide.UI.Views
 
         internal async Task<bool> CheckManyDriveLayout(string[] paths, string image)
         {
+            FixtureWorkspace.IsolateDriveHolds();
             _madeUp = true;
             _demo = false;
             ShowDeleted.IsChecked = true;
@@ -493,14 +655,20 @@ namespace Spacetide.UI.Views
                 UpdateLayout();
                 var last = _runs.Last().DriveButton;
                 double lastBottom = last.TranslatePoint(new Point(0, last.ActualHeight), DriveScroll).Y;
-                double panelBottom = last.TranslatePoint(new Point(0, last.ActualHeight), SideParts).Y;
-                bool bounded = ScanPanel.ActualHeight <= SideParts.ActualHeight * 0.76 && DriveScroll.ScrollableHeight > 0 &&
-                    panelBottom >= last.ActualHeight && panelBottom <= SideParts.ActualHeight + 1 &&
-                    lastBottom > 0 && lastBottom <= DriveScroll.ActualHeight + 1 && List.ActualHeight >= 75;
+                double panelBottom = last.TranslatePoint(new Point(0, last.ActualHeight), ResultsArea).Y;
+                bool bounded = ScanPanel.ActualWidth >= Panes.ActualWidth - 1 && ScanPanel.ActualHeight <= ResultsArea.ActualHeight * 0.76 && DriveScroll.ScrollableHeight > 0 &&
+                    panelBottom >= last.ActualHeight && panelBottom <= ResultsArea.ActualHeight + 1 &&
+                    lastBottom >= last.ActualHeight && lastBottom <= DriveScroll.ActualHeight + 1 && List.ActualHeight >= 75;
+                bool identified = _runs.All(run =>
+                    MainWindow.Descendants<System.Windows.Controls.TextBlock>(run.DriveButton).Any(text =>
+                        text.IsVisible && text.Text.Contains(run.Source.Volume.Letter + ":") &&
+                        MainWindow.Area(text, run.DriveButton).Top >= -1 &&
+                        MainWindow.Area(text, run.DriveButton).Right <= run.DriveButton.ActualWidth + 1)) &&
+                    MainWindow.Descendants<System.Windows.Controls.ProgressBar>(DriveProgress).Count(bar => bar.IsVisible && bar.ActualWidth >= 24) == _runs.Length;
                 await Task.Delay(180);
                 await _main.Capture(image);
                 last.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                return compact && bounded && _resultDrive == paths.Last();
+                return compact && bounded && identified && _resultDrive == paths.Last();
             }
             finally
             {

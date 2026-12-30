@@ -19,11 +19,11 @@
         </Border>
         <StackPanel x:Name="Months" Orientation="Horizontal" VerticalAlignment="Top" />
         <Border BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Margin="14,0,0,0">
-            <ListView x:Name="Saved" Width="372" Height="268" MouseLeftButtonUp="Saved_Click" KeyDown="Saved_KeyDown" SelectionMode="Single"
+            <ListView x:Name="Saved" Width="406" Height="268" MouseLeftButtonUp="Saved_Click" KeyDown="Saved_KeyDown" SelectionMode="Single"
                       AutomationProperties.Name="{ui:Tr 'Saved scans'}">
                 <ListView.View>
                     <GridView>
-                        <GridViewColumn Header="{ui:Tr 'Saved scan'}" Width="176">
+                        <GridViewColumn Header="{ui:Tr 'Saved scan'}" Width="202">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding When}" ToolTip="{Binding Moment}" Opacity="{Binding Ink}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -47,10 +47,16 @@
                         <GridViewColumn Width="32">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <Button Style="{StaticResource IconButton}" Padding="0" Width="22" Height="22" Click="Delete_Click" Visibility="{Binding Bin}"
-                                            ToolTip="{Binding DeleteText}" AutomationProperties.Name="{Binding DeleteText}">
-                                        <Path Data="{StaticResource IcTrash}" Width="12" Height="12" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListViewItem}}" />
-                                    </Button>
+                                    <Grid>
+                                        <Button Style="{StaticResource IconButton}" Padding="0" Width="22" Height="22" Click="Delete_Click" Visibility="{Binding Bin}"
+                                                ToolTip="{Binding DeleteText}" AutomationProperties.Name="{Binding DeleteText}">
+                                            <Path Data="{StaticResource IcTrash}" Width="12" Height="12" Stretch="Uniform" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListViewItem}}" />
+                                        </Button>
+                                        <Border Background="Transparent" Width="22" Height="22" Visibility="{Binding Indirect}"
+                                                ToolTip="{ui:Tr 'Based on other scans. There is no separate scan to delete.'}" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+                                            <Path Data="{StaticResource IcInfo}" Width="12" Height="12" Stretch="Uniform" Fill="{DynamicResource Text2}" />
+                                        </Border>
+                                    </Grid>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>

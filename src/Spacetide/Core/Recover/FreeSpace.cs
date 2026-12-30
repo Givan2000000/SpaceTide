@@ -311,7 +311,7 @@ namespace Spacetide.Core.Recover
             Bytes[k] = bytes; Type[k] = type; Proof[k] = proof; _sure[k] = sure;
             Title[k] = from.Title; Made[k] = from.Made;
             _open[k] = !sure && (type == "mp3" || type == "aac");
-            What[k] = Pieces[k] > 1 ? $"{what}; it lay in {Pieces[k]} pieces" : what;
+            What[k] = Pieces[k] > 1 ? $"{what}; reassembled from {Pieces[k]} fragments" : what;
             _tell?.Invoke(Cluster[k], bytes, type, Pieces[k]);
         }
 
@@ -1465,21 +1465,16 @@ namespace Spacetide.Core.Recover
             bool whole = false;
             try
             {
-                length = Ends.Of(kind, new Slice(free, Math.Min(Most(kind), free.Length)), _clusterSize, out type, out bool held, out long blocks);
+                length = Ends.Of(kind, new Slice(free, Math.Min(Most(kind), free.Length)), _clusterSize, out type, out bool held, out var checked_);
                 if (length > 0 && free.ClusterAt(length - 1) == _end) length = 0;
-                if (length > 0 && kind == "jpeg" && held)
+                if (length > 0)
                 {
-                    // (a JPEG of one pass: finding its end was unpacking every block of it up to its end mark, which is
-                    // all its check does - done twice, that was most of the time a drive full of pictures took)
-                    whole = true;
-                    proof = Recover.Proof.Structure;
-                    what = $"JPEG picture: every part in place, and all {blocks:N0} {Unpacked}";
-                    sure = true;
-                }
-                else if (length > 0)
-                {
+                    // (finding the end of a JPEG of one pass, of sound or of a GZIP file is going through all of it, as its
+                    // check does - done twice, that was most of the time a drive full of pictures took)
                     ct.ThrowIfCancellationRequested();
-                    var result = Check("found." + type, new Slice(free, length), out what, out _);
+                    var result = checked_.Result;
+                    what = checked_.What;
+                    if (what == null) result = Check("found." + type, new Slice(free, length), out what, out _);
                     whole = result == Result.Structure || result == Result.EveryByte;
                     proof = result == Result.EveryByte ? Recover.Proof.EveryByte : Recover.Proof.Structure;
                     sure = result == Result.EveryByte || held;
@@ -1507,18 +1502,24 @@ namespace Spacetide.Core.Recover
             /// they do not add up to a file.  <paramref name="type"/>: the type its name would have had.
             /// <paramref name="held"/>: its end is held in place - every part was gone through, or a part behind its
             /// bulk was found exactly where it must be; false for a file that says its length in front and has
-            /// nothing behind its bulk to bear that out.</summary>
-            public static long Of(string kind, Stream s, int cluster, out string type, out bool held, out long blocks)
+            /// nothing behind its bulk to bear that out.
+            /// <paramref name="checked_"/>: what its check would say, when all that it looks at was gone through on the
+            /// way to the end already; nothing in it: the file is still to be checked.</summary>
+            public static long Of(string kind, Stream s, int cluster, out string type, out bool held, out (Result Result, string What) checked_)
             {
                 type = kind;
                 held = true;
-                blocks = 0;     // (of a JPEG: how many blocks of picture were unpacked on the way to its end)
+                checked_ = default;
                 try
                 {
                     switch (kind)
                     {
                         case "png": return Png(s);
-                        case "jpeg": type = "jpg"; return Jpeg(s, out held, out blocks);
+                        case "jpeg":
+                            type = "jpg";
+                            long end = Jpeg(s, out held, out long blocks);
+                            if (held) checked_ = (Result.Structure, $"JPEG image: the structure is intact, and all {blocks:N0} {Unpacked}");
+                            return end;
                         case "gif": return Gif(s);
                         case "bmff": return Boxes(s, out type, out held);
                         case "riff": return Riff(s, out type, out held);
@@ -1527,11 +1528,11 @@ namespace Spacetide.Core.Recover
                         case "zip": return Zip(s, out type);
                         case "pdf": return Pdf(s, cluster);
                         case "7z": return SevenZip(s);
-                        case "gzip": type = "gz"; return Gzip(s);
-                        case "flac": return Flac(s);
-                        case "ogg": return Ogg(s, out type);
+                        case "gzip": type = "gz"; return Gzip(s, out checked_);
+                        case "flac": return Flac(s, out checked_);
+                        case "ogg": return Ogg(s, out type, out checked_);
                         case "mkv": return Matroska(s, out type);
-                        case "frames": return Frames(s, out type, out held);
+                        case "frames": return Frames(s, out type, out held, out checked_);
                     }
                 }
                 catch (EndOfStreamException) { }
@@ -1954,7 +1955,7 @@ namespace Spacetide.Core.Recover
                     else if (b[2] == 6 && b[3] == 6)
                     {
                         long record = LE64(b, 4);
-                        if (record < 0) return 0;       // (a length that leads back: followed, it never ends)
+                        if (record < 0 || record > s.Length - pos - 12) return 0;       // (a length that leads back: followed, it never ends)
                         pos += 12 + record;
                     }
                     else if (b[2] == 6 && b[3] == 7) pos += 20;
@@ -1996,7 +1997,7 @@ namespace Spacetide.Core.Recover
                         r.Seek(record - 20);
                         r.Take(z, 0, 20);
                         long big = LE64(z, 8);
-                        bool pointer = z[0] == 'P' && z[1] == 'K' && z[2] == 6 && z[3] == 7 && big >= 0 && big + 56 <= record;
+                        bool pointer = z[0] == 'P' && z[1] == 'K' && z[2] == 6 && z[3] == 7 && big >= 0 && big <= record - 56;
                         if (pointer)
                         {
                             r.Seek(big);
@@ -2102,8 +2103,9 @@ namespace Spacetide.Core.Recover
                 return at < 0 || size < 0 || (size == 0 && at != 0) || at > s.Length - 32 || size > s.Length - 32 - at ? 0 : 32 + at + size;
             }
 
-            static long Gzip(Stream s)
+            static long Gzip(Stream s, out (Result, string) checked_)
             {
+                checked_ = default;
                 var r = new Reader(s, 0);
                 var h = new byte[10];
                 r.Take(h, 0, 10);
@@ -2114,18 +2116,23 @@ namespace Spacetide.Core.Recover
                 if ((flags & 16) != 0) while (r.Next() != 0) { }
                 if ((flags & 2) != 0) r.Skip(2);
                 long data = r.Position;
-                if (!Inflate.Run(() => r.Position < s.Length ? r.Next() : -1, (o, at, n) => { }, out long used, out _)) return 0;
-                return data + used + 8 <= s.Length ? data + used + 8 : 0;
+                uint crc = 0xFFFFFFFF;
+                if (!Inflate.Run(() => r.Position < s.Length ? r.Next() : -1, (o, at, n) => crc = Crc(crc, o, at, n), out long used, out long written)) return 0;
+                if (!Have(r, data + used, h, 8)) return 0;
+                if (~crc == LE32(h, 0) && (uint)written == LE32(h, 4)) checked_ = (Result.EveryByte, GzipWhole);
+                return data + used + 8;
             }
 
             /// <summary>FLAC: the blocks at its beginning, then frames for as long as each is followed by the next.
             /// (The last frame has none after it: where it ends is found by going through it, as a player does.)</summary>
-            static long Flac(Stream s)
+            static long Flac(Stream s, out (Result, string) checked_)
             {
+                checked_ = default;
                 var r = new Reader(s, 4);
                 var b = new byte[16];
-                var next = new byte[16];
+                var next = new byte[18];
                 int streamBits = 0;
+                long unproven = 0, expected = -1;       // bytes in front that have no check sum; how many frames there must be (0: it does not say)
                 for (bool last = false, first = true; !last; first = false)
                 {
                     r.Take(b, 0, 4);
@@ -2135,10 +2142,12 @@ namespace Spacetide.Core.Recover
                     if (first && (b[0] & 0x7F) == 0 && size == 34)
                     {
                         // (the description of the sound: among it, how many bits a sample has)
-                        r.Take(next, 0, 14);
+                        r.Take(next, 0, 18);
                         streamBits = ((next[12] & 1) << 4 | next[13] >> 4) + 1;
-                        size -= 14;
+                        expected = FlacFrames(next);
+                        size -= 18;
                     }
+                    else if ((b[0] & 0x7F) == 2 || (b[0] & 0x7F) == 6) unproven += size;
                     r.Skip(size);
                 }
                 long pos = r.Position, frames = 0, number = -1;
@@ -2178,18 +2187,19 @@ namespace Spacetide.Core.Recover
                     frames++;
                     pos = end;
                 }
+                if (expected == 0 || expected > 0 && ((strategy & 1) != 0 || frames >= expected)) checked_ = FlacWhole(frames, unproven);
                 return frames >= 4 ? pos : 0;
             }
 
             /// <summary>Ogg: pages with the right check sum, from the first of a stream to the page that says it is the last.</summary>
-            static long Ogg(Stream s, out string type)
+            static long Ogg(Stream s, out string type, out (Result, string) checked_)
             {
                 type = "ogg";
                 var r = new Reader(s, 0);
                 var page = new byte[27 + 255 + 255 * 255];
-                long pos = 0;
+                long pos = 0, pages = 0;
                 bool ended = false;
-                for (long pages = 0; Have(r, pos, page, 27); pages++)
+                for (; Have(r, pos, page, 27); pages++)
                 {
                     if (!At(page, 27, 0, "OggS") || page[4] != 0) break;
                     int pieces = page[26], size = 27 + pieces;
@@ -2205,6 +2215,7 @@ namespace Spacetide.Core.Recover
                     pos += size;
                     ended = last;
                 }
+                checked_ = ended ? (Result.EveryByte, OggWhole(pages)) : default;
                 return ended ? pos : 0;
             }
 
@@ -2225,15 +2236,16 @@ namespace Spacetide.Core.Recover
             }
 
             /// <summary>MP3 and AAC: the tag in front, when there is one, then frames for as long as they follow one another.</summary>
-            static long Frames(Stream s, out string type, out bool held)
+            static long Frames(Stream s, out string type, out bool held, out (Result, string) checked_)
             {
                 type = "mp3";
                 held = false;
+                checked_ = default;
                 var r = new Reader(s, 0);
                 var b = new byte[10];
                 r.Take(b, 0, 10);
                 long pos = 0;
-                bool tagged = b[0] == 'I';
+                bool tagged = b[0] == 'I', known = !tagged || b[3] >= 2 && b[3] <= 4 && b[4] == 0;     // (a tag of a later kind is not one to the check)
                 if (tagged)
                 {
                     if ((b[6] | b[7] | b[8] | b[9]) >= 0x80) return 0;
@@ -2254,6 +2266,7 @@ namespace Spacetide.Core.Recover
                 if (aac) type = "aac";
                 // (without a tag in front, two bytes are all that says "sound begins here": many frames in a row must bear it out)
                 if (frames < (tagged ? 8 : 64)) return 0;
+                if (known) checked_ = (Result.Structure, FramesWhole(aac, frames));
                 // what music programs put behind the sound (title, lyrics, cover): up to three tags, in this order
                 var tag = new byte[512];
                 long sound = pos;

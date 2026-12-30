@@ -17,10 +17,16 @@ Extract the entire ZIP and keep SpaceTide.exe together with its libraries and co
 
 File Explorer (optional)
 ------------------------
-Copying in File Explorer stays as Windows does it until you turn it on: Settings > Copy / Move >
-Copy and move in File Explorer. Paste and Ctrl+V then use SpaceTide, and a small helper starts when
-you sign in. Turn the same check box off to get the Windows way back at once.
-The right-click entry SpaceTide... has its own switch in Settings > General > File Explorer.
+Setup offers to open files and folders with SpaceTide from the right-click menu. You can change this
+later in Settings > File Explorer. On Windows 11, look under Show more options for SpaceTide...
+
+The full installer asks separately about Copy and move in File Explorer. If you turn it on, Paste and
+Ctrl+V use SpaceTide, and a small helper starts when you sign in. Turn it off in Settings > File Explorer
+to use Windows again.
+
+The full installer can also add Empty with SpaceTide... to the Recycle Bin's menu for everyone on the PC.
+This asks before permanently emptying your own bin. Windows keeps its usual command. Both editions also
+offer this review in Cleanup > Recycle Bin > Empty...
 
 If you already copy with SpaceTide in File Explorer, close any open question about a copy and keep
 the previous program in place. Open the newer package (1.5.0 or later) on a fixed local drive so it can check
@@ -56,6 +62,6 @@ It must print the same SHA-256 (in capital letters).
 
 License
 -------
-SpaceTide uses the Functional Source License (FSL-1.1-MIT) in LICENSE.txt. You may use it at home or at work,
-but not sell it or offer it in a competing commercial product. Each release becomes MIT-licensed two years after
-it comes out. See THIRD-PARTY-NOTICES.txt for notices covering the icon, hashing code and .NET runtime.
+SpaceTide is open source under the GNU General Public License (GPL-3.0) in LICENSE.txt. Its source code is at
+https://github.com/zitahdev/SpaceTide. Whoever passes SpaceTide on, changed or not, has to offer its source code
+under the same license. See THIRD-PARTY-NOTICES.txt for notices covering the icon, hashing code and .NET runtime.

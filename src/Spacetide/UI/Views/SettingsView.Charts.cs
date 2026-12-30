@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
@@ -12,34 +13,18 @@ namespace Spacetide.UI.Views
     {
         void AddCharts(Panel page)
         {
-            page.Children.Add(Section("Explore charts",
-                Row("Classic treemap", "A shaded treemap below the list, with a color for each file extension.",
-                    V.Button(Words.Get("Use classic treemap"), (s, e) =>
-                    {
-                        _main.GetView<ExploreView>("explore").UseClassicTreemap();
-                        _editingChart = ChartKind.Treemap;
-                        Build();
-                    })),
-                Row("Chart shortcuts", "The four charts that are one click away in Explore.",
+            var (colors, light, shows) = ChartEditor();
+            page.Children.Add(Section("Customize a chart", colors));
+            if (light.Count > 0) page.Children.Add(Section("Shading and light", light));
+            if (shows.Count > 0) page.Children.Add(Section("What it shows", shows));
+            // (beside the charts of another page they would only be in the way)
+            if (!_searched && _shownEditor < 0) return;
+            page.Children.Add(Section("Charts in Disk usage",
+                Row("Chart shortcuts", "The four charts that are one click away in Disk usage.",
                     V.Button(Words.Get("Arrange chart shortcuts…"), (s, e) =>
                     {
                         if (_main.GetView<ExploreView>("explore").ArrangeChartShortcuts(_main)) Build();
                     }))));
-            page.Children.Add(Section("Customize a chart", ChartEditor()));
-        }
-
-        /// <summary>The chart being edited, beside its settings.</summary>
-        ChartPreview _besideChart;
-
-        FrameworkElement ShowChart(bool small)
-        {
-            var info = Charts.Of(_shownEditor);
-            _besideChart = new ChartPreview(_shownEditor) { Height = small ? double.NaN : 360 };
-            var scene = Scene(info.Name, _besideChart);
-            if (small) return scene;
-            var about = V.Text(info.About, "Caption");
-            about.TextWrapping = TextWrapping.Wrap;
-            return new StackPanel { Children = { scene, about } };
         }
 
         internal void EditChart(ChartKind kind)
@@ -52,6 +37,7 @@ namespace Spacetide.UI.Views
         ChartKind _shownEditor;
         Action _refreshChartEditor;
 
+        /// <summary>The one on the page now, or the one that what is searched for is about.</summary>
         ChartKind EditorKind() => EditorFor(_search.Text, _editingChart ?? S.Chart);
 
         static readonly string[] TreemapTerms = { "gradient", "light", "bright", "cushion", "tile height", "grid", "outline" };
@@ -67,37 +53,58 @@ namespace Spacetide.UI.Views
                 return false;
             }
             // The longer name wins where one includes another, for instance 3D pie.
-            bool spaced = Words.Code is not ("zh" or "ja" or "th" or "ko");
-            int longest = 0;
-            foreach (var info in Charts.All)
+            bool spaced = Words.Code is not ("zh" or "zh-Hant" or "ja" or "th" or "ko");
+            T Longest<T>(IEnumerable<T> all, Func<T, string> name) => all.Where(one => Mentions(name(one), spaced)).OrderByDescending(one => name(one).Length).FirstOrDefault();
+            // a chart of Disk usage; a page with charts of its own, and then which one; or one of these by its name alone
+            string page = Longest(PageCharts.Pages, PageCharts.NameOfPage);
+            if (page != null && !Charts.All.Any(chart => string.Equals(chart.Name, PageCharts.NameOfPage(page), StringComparison.OrdinalIgnoreCase)))
             {
-                string name = info.Name;
-                if (name.Length <= longest || !Mentions(name, spaced)) continue;
-                longest = name.Length;
-                fallback = info.Kind;
+                var on = PageCharts.On(page);
+                var kind = Longest(on.Select(one => (ChartKind?)one), one => PageCharts.NameOf(one.Value));
+                return kind ?? (on.Contains(fallback) ? fallback : page == "explore" ? S.Chart : on[0]);
             }
-            if (longest == 0)
-                foreach (string word in TreemapTerms)
-                    if (Mentions(word)) return ChartKind.Treemap;
+            if (Longest(Charts.All, chart => chart.Name) is { } info) return info.Kind;
+            if (Longest(PageCharts.All.Where(chart => !chart.Map && chart.Name != null), chart => Words.Get(chart.Name)) is { } other) return other.Kind;
+            if (TreemapTerms.Any(word => Mentions(word)) && PageCharts.Of(fallback)?.Map != true) return ChartKind.Treemap;
             return fallback;
         }
 
-        FrameworkElement[] ChartEditor()
+        /// <summary>The rows of the chart being edited: its colors, how it is lit, and what else can be chosen for it.</summary>
+        (List<FrameworkElement> Colors, List<FrameworkElement> Light, List<FrameworkElement> Shows) ChartEditor()
         {
             var kind = _shownEditor = EditorKind();
-            var info = Charts.Of(kind);
-            var picker = Picker.Of("", "settings-edit-chart", kind, value =>
+            string name = PageCharts.NameOf(kind), on = PageCharts.PageOf(kind);
+            void Edit(ChartKind value, string selector)
             {
                 _editingChart = value;
                 // An explicit choice takes precedence over a chart name in the search box.
-                if (_searched && EditorKind() != value) _search.Text = Charts.Of(value).Name;
-                else Build();
-            }, S.ChartOrder.Select(k => (Charts.Of(k).Name, k)).ToArray());
-            var rows = new List<FrameworkElement>
+                if (_searched && EditorKind() != value) _search.Text = PageCharts.NameOf(value);
+                else SetSearchMode();
+
+                // The open picker was replaced. Give the keyboard to the new one after the popup closes.
+                ShowAllGroups();
+                var title = Words.Get(selector);
+                var control = RowWith(row => row.TitleText == title)?.Control;
+                int build = _builds;
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                {
+                    if (build != _builds || !IsVisible) return;
+                    if (control?.IsVisible == true) FirstFocusable(control)?.Focus();
+                    else if (_searched) _search.Focus();
+                }));
+            }
+            // every page that draws something, and its charts where it has several
+            var charts = PageCharts.On(on);
+            var colors = new List<FrameworkElement>
             {
-                Row("Chart to customize", null, picker),
+                Row("Page", null, Picker.Of("", "settings-chart-page", on, page => Edit(page == "explore" ? S.Chart : PageCharts.On(page)[0], "Page"),
+                    PageCharts.Pages.Select(page => (PageCharts.NameOfPage(page), page)).ToArray())),
+                charts.Length < 2 ? null : Row("Chart to customize", null, Picker.Of("", "settings-edit-chart", kind, value => Edit(value, "Chart to customize"), charts.Select(k => (PageCharts.NameOf(k), k)).ToArray())),
             };
-            AddPaletteRows(kind, rows);
+            // A search for colors must still show which page and chart the palette changes.
+            foreach (var selector in colors.OfType<SettingRow>()) selector.Keys += " colors " + Words.Get("Colors");
+            var (light, rows) = (new List<FrameworkElement>(), new List<FrameworkElement>());
+            AddPaletteRows(kind, colors, light, rows);
             if (kind == ChartKind.FolderMap)
             {
                 rows.Add(Row("Folder map levels", "How deep into your folders the map goes.",
@@ -113,18 +120,18 @@ namespace Spacetide.UI.Views
                         _main.GetView<ExploreView>("explore").FolderMapAppearanceChanged();
                     })));
             }
-            else if (kind != ChartKind.Treemap)
+            else if (kind > ChartKind.Treemap || kind >= 0 && kind != ChartKind.Treemap)
             {
                 var option = DetailOptions(kind);
                 var appearance = S.Appearance(kind);
-                rows.Add(Row(string.Format(Words.Get("{0} " + option.Name), info.Name), option.Description,
+                rows.Add(Row(string.Format(Words.Get("{0} " + option.Name), name), option.Description,
                     Choice("chart-detail", appearance.Detail, value =>
                     {
                         appearance.Detail = value;
                         _main.GetView<ExploreView>("explore").ChartAppearanceChanged(kind);
                     }, (Words.Get(option.Low), 0), (Words.Get(option.Normal), 1), (Words.Get(option.High), 2))));
             }
-            return rows.ToArray();
+            return (colors, light, rows);
         }
 
         static (string Name, string Description, string Low, string Normal, string High) DetailOptions(ChartKind kind)

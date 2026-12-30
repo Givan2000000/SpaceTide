@@ -83,10 +83,14 @@ namespace Spacetide.Core.Copy
                 string file = OrganizeRun.NewLogFile(DateTime.Now);
                 Directory.CreateDirectory(OrganizeRun.LogFolder);
                 int count = 0;
-                using (var stream = new FileStream(file + ".tmp", FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                // Buffer file writes separately. The encoder reserves up to 18 bytes
+                // per character for unusual Windows names, even for a single folder.
+                string pending = file + ".tmp";
+                int buffer = moved <= 8 ? 4096 : 32768;
+                using (var stream = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer))
                 {
-                    temp = file + ".tmp";
-                    using var log = new StreamWriter(stream, UndoLog.Utf8, 32768);
+                    temp = pending;
+                    using var log = new StreamWriter(stream, UndoLog.Utf8, moved <= 8 ? 1024 : moved <= 128 ? 4096 : 8192);
                     char[] num = new char[24];
                     void WriteUnsigned(ulong value)
                     {
@@ -156,8 +160,13 @@ namespace Spacetide.Core.Copy
                         }
                         // A folder this run made there goes when it is empty again, and gives the one it was its looks and dates back.
                         if (_dated[d] && _targetFolderIds[d] is (_, ulong id, _))
-                            log.WriteLine(FormattableString.Invariant(
-                                $"folder\t{to}\t{_targetSerial}\t{unchecked((long)id)}\t{_plan.FolderCreated[d]}\t{from}\t{source.Serial}\t{_plan.FolderAttributes[d] & Settable}\t{_plan.FolderModified[d]}"));
+                        {
+                            log.Write("folder\t"); log.Write(to); log.Write('\t'); WriteUnsigned(_targetSerial);
+                            log.Write('\t'); WriteLong(unchecked((long)id)); log.Write('\t'); WriteLong(_plan.FolderCreated[d]);
+                            log.Write('\t'); log.Write(from); log.Write('\t'); WriteUnsigned(source.Serial);
+                            log.Write('\t'); WriteUnsigned(_plan.FolderAttributes[d] & Settable);
+                            log.Write('\t'); WriteLong(_plan.FolderModified[d]); log.WriteLine();
+                        }
                         int p = _plan.PartOf[d];
                         if (_plan.Count[d] == 0) continue;
                         from = CopyPlan.Join(from, "");
@@ -167,8 +176,8 @@ namespace Spacetide.Core.Copy
                         for (int i = _plan.First[d], end = i + _plan.Count[d]; i < end; i++)
                         {
                             if (part.Result[i] != CopyPlan.Moved ||
-                                ((part.Flags[i] & CopyPlan.There) != 0 && ClashFor(part, i) != CopyClash.KeepBoth)) continue;
-                            Record(from, to, _undo[p][i], source.Serial, kind, part, i, PublishedName(d, part, i));
+                                ((part.Flags[i] & (CopyPlan.There | CopyPlan.Mine)) == CopyPlan.There && ClashFor(part, i) != CopyClash.KeepBoth)) continue;
+                            Record(from, to, _undo[p][i], source.Serial, kind, part, i, _plan.NameThere(_plan.PartOf[d], i));
                         }
                     }
                 }

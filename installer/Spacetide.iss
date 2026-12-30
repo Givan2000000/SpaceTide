@@ -64,7 +64,7 @@ AppPublisher=Zitah LLC
 AppPublisherURL=https://www.spacetide.app
 AppSupportURL=https://www.spacetide.app
 AppUpdatesURL=https://www.spacetide.app
-AppCopyright=Copyright (c) 2026 Zitah LLC. FSL-1.1-MIT License.
+AppCopyright=Copyright (c) 2026 Zitah LLC. GPL-3.0 License.
 VersionInfoVersion={#GetVersionNumbersString(SourceExe)}
 VersionInfoProductName={#AppName}
 VersionInfoProductTextVersion={#AppVersion}
@@ -99,7 +99,7 @@ CloseApplications=yes
 CloseApplicationsFilterExcludes=SpaceTide.Explorer.dll
 RestartApplications=no
 ChangesAssociations=yes
-; in the language of Windows; asks only where that is none of these
+; in the language of Windows; asks only where that is none of these, and SpaceTide then starts in what was picked (ChosenLanguage)
 ShowLanguageDialog=auto
 
 ; Every language SpaceTide has. Inno Setup brings most of them, the folder Languages the others; Words.iss has what
@@ -137,11 +137,36 @@ ShowLanguageDialog=auto
 {#Ours("ur", "Urdu")}
 {#Ours("vi", "Vietnamese")}
 {#Ours("zh", "ChineseSimplified")}
+{#Theirs("bg", "Bulgarian")}
+{#Theirs("da", "Danish")}
+{#Ours("el", "Greek")}
+{#Theirs("fi", "Finnish")}
+{#Theirs("he", "Hebrew")}
+{#Theirs("hu", "Hungarian")}
+{#Theirs("nb", "Norwegian")}
+{#Ours("ro", "Romanian")}
+{#Theirs("sk", "Slovak")}
+{#Ours("sr", "Serbian")}
+{#Ours("hr", "Croatian")}
+{#Ours("zh_Hant", "ChineseTraditional")}
 
 #include "Words.iss"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "explorermenu"; Description: "{cm:MenuTask}"; GroupDescription: "{cm:MenuGroup}"; Flags: unchecked; Check: MenuIsOff
+#ifdef SourceLauncher
+Name: "recyclebin"; Description: "{cm:BinTask}"; GroupDescription: "{cm:MenuGroup}"; Flags: unchecked; Check: BinMenuIsOff
+
+; The Recycle Bin is a system shell folder. Add a separate verb, never change its default or Windows' Empty command.
+#define BinKey "Software\Classes\CLSID\{{645FF040-5081-101B-9F08-00AA002F954E}\shell\SpaceTide.Empty"
+#define BinArg "--review-recycle-bin"
+[Registry]
+Root: HKLM; Subkey: "{#BinKey}"; ValueType: string; ValueName: ""; ValueData: "{cm:BinVerb}"; Tasks: recyclebin; Flags: createvalueifdoesntexist
+Root: HKLM; Subkey: "{#BinKey}"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\SpaceTide.exe"",0"; Tasks: recyclebin; Flags: createvalueifdoesntexist
+Root: HKLM; Subkey: "{#BinKey}"; ValueType: string; ValueName: "NeverDefault"; ValueData: ""; Tasks: recyclebin; Flags: createvalueifdoesntexist
+Root: HKLM; Subkey: "{#BinKey}\command"; ValueType: string; ValueName: ""; ValueData: """{app}\SpaceTide.exe"" {#BinArg}"; Tasks: recyclebin; Flags: createvalueifdoesntexist
+#endif
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "SpaceTide.exe"; Flags: ignoreversion
@@ -173,11 +198,14 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\SpaceTide.exe"; Tasks: deskto
 #ifdef SourceLauncher
 ; Paste in File Explorer is the user's own choice, asked for once (PastePage): a yes stays on with every later install,
 ; also a silent one, and a no stays a no. Both commands recheck the original user's choice and exit before the next step.
-Filename: "{app}\SpaceTide.exe"; Parameters: "--repair-explorer-paste"; Flags: runasoriginaluser
+; The first one also takes over the language chosen for Setup and reads the app's language ahead (UI\SetupLanguage.cs).
+Filename: "{app}\SpaceTide.exe"; Parameters: "--repair-explorer-paste{code:ChosenLanguage}"; Flags: runasoriginaluser
 Filename: "{app}\SpaceTide.exe"; Parameters: "--enable-explorer-paste"; Flags: runasoriginaluser; Check: WantsPaste
 #else
 Filename: "{app}\SpaceTide.exe"; Parameters: "--explorer-paste-keys"; Flags: nowait runasoriginaluser; Check: ResumePaste
+Filename: "{app}\SpaceTide.exe"; Parameters: "--setup-language{code:ChosenLanguage}"; Flags: runasoriginaluser; Check: LanguageChosen
 #endif
+Filename: "{app}\SpaceTide.exe"; Parameters: "--enable-explorer-menu"; Flags: runasoriginaluser; Tasks: explorermenu
 Filename: "{app}\SpaceTide.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -191,6 +219,8 @@ function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): T
   external 'OpenProcess@kernel32.dll stdcall';
 function QueryFullProcessImageName(Process: THandle; Flags: Cardinal; Path: String; var Size: Cardinal): Boolean;
   external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function FindTitled(Parent: Integer; After: HWND; WindowClass: Integer; Title: String): HWND;
+  external 'FindWindowExW@user32.dll stdcall';
 function SendMessageTimeout(Window: HWND; Msg, WParam, LParam, Flags, Timeout: Cardinal; var Reply: Cardinal): Integer;
   external 'SendMessageTimeoutW@user32.dll stdcall';
 function WaitForSingleObject(Process: THandle; Timeout: Cardinal): Cardinal;
@@ -201,6 +231,20 @@ function CloseHandle(Handle: THandle): Boolean;
 function MoveFileExAtRestart(Existing: String; NoNewName: Cardinal; Flags: Cardinal): Boolean;
   external 'MoveFileExW@kernel32.dll stdcall';
 
+procedure DeleteFound(const Pattern: String);
+var
+  Found: TFindRec;
+begin
+  if not FindFirst(Pattern, Found) then Exit;
+  try
+    repeat
+      DeleteFile(ExtractFilePath(Pattern) + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 // File Explorer, and every program that shows its menu or a file dialog, keeps SpaceTide.Explorer.dll loaded, and a
 // loaded file can be renamed but not replaced or deleted. So the one in use is moved aside under a name of its own,
 // which Windows deletes at the next restart: the new one takes its place at once, and nothing asks for a restart.
@@ -209,18 +253,10 @@ function MoveFileExAtRestart(Existing: String; NoNewName: Cardinal; Flags: Cardi
 function MoveExplorerAside: Boolean;
 var
   Path, Aside: String;
-  Found: TFindRec;
 begin
   Result := False;
   Path := ExpandConstant('{app}\SpaceTide.Explorer.dll');
-  if FindFirst(Path + '.*.old', Found) then
-  try
-    repeat
-      DeleteFile(ExpandConstant('{app}\') + Found.Name);
-    until not FindNext(Found);
-  finally
-    FindClose(Found);
-  end;
+  DeleteFound(Path + '.*.old');
   if not FileExists(Path) or DeleteFile(Path) then Exit;
   Aside := Path + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old';
   if not RenameFile(Path, Aside) then Exit;   // (then the file is replaced at the restart, as Setup asks)
@@ -231,6 +267,14 @@ end;
 procedure SetExplorerAside;
 begin
   MoveExplorerAside;
+end;
+
+// An earlier Setup may have left its file as is-*.tmp for Windows to put in place at the restart. Without a restart
+// since then that would put the older file over the new one, so it is deleted: Windows skips a file that is gone.
+// Only before anything is installed: from then on this Setup has files of its own under such names.
+procedure DeleteWaiting;
+begin
+  DeleteFound(ExpandConstant('{app}\is-*.tmp'));
 end;
 
 const
@@ -259,7 +303,7 @@ end;
 #ifdef SourceLauncher
 var
   PastePage: TWizardPage;   // nil: answered before, or nobody there to ask
-  PasteYes: TNewRadioButton;
+  PasteYes, PasteNo: TNewRadioButton;
   PasteAsked: Boolean;
 
 function PasteText(const Words: String; const Left, Top: Integer): TNewStaticText;
@@ -310,12 +354,41 @@ begin
   Words.Font.Color := $B9ACA0;
 end;
 
+// SpaceTide Free is what this install replaces: the same id, under another name in Apps & Features.
+function ReplacesFree: Boolean;
+var
+  Entry, Installed: String;
+begin
+  Entry := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + ExpandConstant('{#AppId}') + '_is1';
+  Result := (RegQueryStringValue(HKA, Entry, 'DisplayName', Installed) or RegQueryStringValue(HKCU, Entry, 'DisplayName', Installed)) and
+    (CompareText(Installed, '{#AppName}') <> 0);
+end;
+
+// Next waits until one of the two is picked. Until then the keyboard can reach them without picking one: Windows
+// picks a radio button that gets the focus unless told not to (BM_SETDONTCLICK).
+procedure WaitForPaste(Sender: TObject);
+var
+  Picked: Boolean;
+begin
+  Picked := PasteYes.Checked or PasteNo.Checked;
+  SendMessage(PasteYes.Handle, $F8, Ord(not Picked), 0);
+  SendMessage(PasteNo.Handle, $F8, Ord(not Picked), 0);
+  PasteYes.TabStop := not PasteNo.Checked;
+  PasteNo.TabStop := not PasteYes.Checked;
+  WizardForm.NextButton.Enabled := Picked;
+end;
+
+<event('CurPageChanged')>
+procedure ShowPaste(CurPageID: Integer);
+begin
+  if (PastePage <> nil) and (CurPageID = PastePage.ID) then WaitForPaste(nil);
+end;
+
 <event('InitializeWizard')>
 procedure AskAboutPaste;
 var
   Top: Integer;
   Said: TNewStaticText;
-  No: TNewRadioButton;
 begin
   PasteAsked := GetPreviousData('PasteAsked', '') <> '';
   // Any existing value, even one owned by a different copy, is a choice to keep. So is an earlier no.
@@ -335,14 +408,22 @@ begin
   Said := PasteText(CustomMessage('PasteSafer'), 0, Said.Top + Said.Height + ScaleY(8));
   PasteYes := PasteChoice(CustomMessage('PasteYes'), Said.Top + Said.Height + ScaleY(8));
   Said := PasteText(CustomMessage('PasteYesMore'), ScaleX(18), PasteYes.Top + PasteYes.Height);
-  No := PasteChoice(CustomMessage('PasteNo'), Said.Top + Said.Height + ScaleY(4));
-  No.Checked := True;
-  PasteText(CustomMessage('PasteNoMore'), ScaleX(18), No.Top + No.Height);
+  PasteNo := PasteChoice(CustomMessage('PasteNo'), Said.Top + Said.Height + ScaleY(4));
+  PasteText(CustomMessage('PasteNoMore'), ScaleX(18), PasteNo.Top + PasteNo.Height);
+  // Free does not have this, so whoever comes from it picks one. For everyone else it starts with No.
+  PasteNo.Checked := not ReplacesFree;
+  PasteYes.OnClick := @WaitForPaste;
+  PasteNo.OnClick := @WaitForPaste;
 end;
 
 function WantsPaste: Boolean;
 begin
   Result := (PastePage <> nil) and PasteYes.Checked;
+end;
+
+function BinMenuIsOff: Boolean;
+begin
+  Result := not WizardSilent and not RegKeyExists(HKLM, ExpandConstant('{#BinKey}'));
 end;
 #else
 var
@@ -353,6 +434,81 @@ begin
   Result := PasteStopped;
 end;
 #endif
+
+// "SpaceTide…" in File Explorer's menu is offered while it is off, and never by an update that asks nothing.
+function MenuIsOff: Boolean;
+begin
+  Result := not WizardSilent and not RegKeyExists(HKCU, 'Software\Classes\Directory\shell\Spacetide');
+end;
+
+function LocaleNameToLCID(Name: String; Flags: Integer): Integer;
+  external 'LocaleNameToLCID@kernel32.dll stdcall';
+
+var
+  InstalledBefore: Boolean;
+
+// (at the start: when [Run] comes, this install has an entry of its own)
+<event('InitializeWizard')>
+procedure LookForInstall;
+var
+  Entry: String;
+begin
+  Entry := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + ExpandConstant('{#AppId}') + '_is1';
+  InstalledBefore := RegKeyExists(HKA, Entry) or RegKeyExists(HKCU, Entry);
+end;
+
+// The language someone chose for Setup at a first install, as SpaceTide calls it and after a space, or ''. By itself
+// Setup only finds the language of Windows, so another one was picked when it asked, or given with /LANG=.
+function ChosenLanguage(Param: String): String;
+begin
+  Result := ActiveLanguage;
+  StringChangeEx(Result, '_', '-', True);
+  if InstalledBefore or ((CompareText(ExpandConstant('{param:LANG|}'), ActiveLanguage) <> 0) and
+    ((LocaleNameToLCID(Result, 0) and $3FF) = (GetUILanguage and $3FF))) then
+    Result := ''
+  else
+    Result := ' ' + Result;
+end;
+
+#ifndef SourceLauncher
+function LanguageChosen: Boolean;
+begin
+  Result := ChosenLanguage('') <> '';
+end;
+#endif
+
+var
+  MenuOffered: Boolean;
+
+// A tick kept from an earlier install is no yes for this one: it may have been turned off in Settings since.
+<event('CurPageChanged')>
+procedure OfferMenu(CurPageID: Integer);
+begin
+  if (CurPageID <> wpSelectTasks) or MenuOffered then Exit;
+  MenuOffered := True;
+#ifdef SourceLauncher
+  WizardSelectTasks('!explorermenu,!recyclebin');
+#else
+  WizardSelectTasks('!explorermenu');
+#endif
+end;
+
+// The groups of options stand right below each other: an empty line above the second one's name keeps them apart.
+<event('CurPageChanged')>
+procedure SpaceGroups(CurPageID: Integer);
+var
+  I: Integer;
+begin
+  if CurPageID <> wpSelectTasks then Exit;
+  with WizardForm.TasksList do
+    for I := 1 to Items.Count - 1 do
+      if ItemCaption[I] = CustomMessage('MenuGroup') then ItemCaption[I] := #13#10 + ItemCaption[I];
+#ifdef SourceLauncher
+  // The Recycle Bin comes last, and why one wants it stands below it.
+  with WizardForm.TasksList do
+    if (Items.Count > 0) and (ItemCaption[Items.Count - 1] = CustomMessage('BinTask')) then AddGroup(CustomMessage('BinWhy'), '', 2, nil);
+#endif
+end;
 
 function StopPaste: String;
 var
@@ -389,6 +545,39 @@ begin
   end;
 end;
 
+// One more window of SpaceTide says when it is asked whether it works on something (SingleInstance.AnswerWork). Setup
+// would close it in the middle of that, so it asks to let it finish.
+function WindowWorking: String;
+var
+  Window: HWND;
+  Process: THandle;
+  ProcessId, Size, Reply: Cardinal;
+  Path: String;
+begin
+  Result := '';
+  Window := 0;
+  while True do
+  begin
+    Window := FindTitled(-3, Window, 0, 'SpaceTide.Window.1');
+    if Window = 0 then Exit;
+    if GetWindowThreadProcessId(Window, ProcessId) = 0 then Continue;
+    Process := OpenProcess($1000, False, ProcessId); // query limited information
+    if Process = 0 then Continue;
+    try
+      Size := 32768;
+      SetLength(Path, Size);
+      if not QueryFullProcessImageName(Process, 0, Path, Size) then Continue;
+      if CompareText(Copy(Path, 1, Size), ExpandConstant('{app}\SpaceTide.exe')) <> 0 then Continue;
+      Reply := 1;
+      if (SendMessageTimeout(Window, $8002, 0, 0, 2, 2000, Reply) <> 0) and (Reply = 2) then Continue;
+      Result := CustomMessage('CopyBusy');
+      Exit;
+    finally
+      CloseHandle(Process);
+    end;
+  end;
+end;
+
 // A copy or move that this copy of SpaceTide runs for File Explorer has a window, shown or waiting its turn,
 // that carries these marks. Its program can be neither replaced nor removed while it works, and closing it
 // would leave the transfer half done: setup asks to let it finish. A question that has not started and a
@@ -404,7 +593,8 @@ var
   Stage: Integer;
   Path: String;
 begin
-  Result := '';
+  Result := WindowWorking;
+  if Result <> '' then Exit;
   Window := 0;
   while True do
   begin
@@ -509,11 +699,29 @@ begin
 #endif
 end;
 
+#ifdef SourceLauncher
+var
+  BinAdded: Boolean;
+
+{ Setup was cancelled while it copied: the entry it had just added would open a program that is not there. }
+procedure DeinitializeSetup;
+begin
+  if BinAdded then RegDeleteKeyIncludingSubkeys(HKLM, ExpandConstant('{#BinKey}'));
+end;
+#endif
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Old: String;
 begin
+#ifdef SourceLauncher
+  if CurStep = ssPostInstall then BinAdded := False;
+#endif
   if CurStep <> ssInstall then Exit;
+#ifdef SourceLauncher
+  BinAdded := WizardIsTaskSelected('recyclebin') and not RegKeyExists(HKLM, ExpandConstant('{#BinKey}'));
+#endif
+  DeleteWaiting;
   Old := GetPreviousData('ShortcutName', '');
   if (Old = '') or (CompareText(Old, '{#AppName}') = 0) or (Pos('\', Old) > 0) or (Pos('/', Old) > 0) or (Pos(':', Old) > 0) then Exit;
   DeleteFile(ExpandConstant('{autoprograms}\') + Old + '.lnk');
@@ -619,6 +827,23 @@ begin
   RemoveMenu(Root, User, 'Software\Classes\Directory\Background\shell\Spacetide');
 end;
 
+#ifdef SourceLauncher
+procedure RemoveBinMenu;
+var
+  Key, Command: String;
+begin
+  Key := ExpandConstant('{#BinKey}');
+  if not RegQueryStringValue(HKLM, Key + '\command', '', Command) or
+    (CompareText(Command, ExpandConstant('"{app}\SpaceTide.exe" {#BinArg}')) <> 0) then Exit;
+  RegDeleteValue(HKLM, Key + '\command', '');
+  RegDeleteKeyIfEmpty(HKLM, Key + '\command');
+  RegDeleteValue(HKLM, Key, 'NeverDefault');
+  RegDeleteValue(HKLM, Key, 'Icon');
+  RegDeleteValue(HKLM, Key, '');
+  RegDeleteKeyIfEmpty(HKLM, Key);
+end;
+#endif
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Problem: String;
@@ -633,8 +858,12 @@ begin
     SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
     Abort;
   end;
+  DeleteWaiting;
   // (the folder, empty by then, goes at the restart too)
   if MoveExplorerAside then MoveFileExAtRestart(ExpandConstant('{app}'), 0, 4);
+#ifdef SourceLauncher
+  RemoveBinMenu;
+#endif
   RemoveFor(HKCU, '');
   // An administrator's name and password given at the prompt make the uninstaller run as that administrator,
   // whose own registry holds none of this. So the same goes for each person who is signed in: their accounts

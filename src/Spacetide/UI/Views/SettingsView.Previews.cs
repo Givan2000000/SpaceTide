@@ -40,7 +40,7 @@ namespace Spacetide.UI.Views
                 DockPanel.SetDock(head, Dock.Top);
                 parts.Children.Add(head);
             }
-            content.IsHitTestVisible = false;
+            content.IsHitTestVisible = content is LookPreview;   // (its tabs are clicked)
             KeyboardNavigation.SetTabNavigation(content, KeyboardNavigationMode.None);
             var frame = new SceneFrame { Background = V.Res("Bg"), BorderThickness = new Thickness(1), Child = new Decorator { Child = content } };
             frame.SetResourceReference(Border.BorderBrushProperty, "WindowEdge");
@@ -78,7 +78,7 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>A few rows of a list: a sign and a name, and figures at the end. Without a sign: the names of the columns.</summary>
-        static Grid Table(IEnumerable<(ItemSymbol Symbol, string Name, string[] Figures)> rows)
+        static Grid Table(IEnumerable<(ItemSymbol Symbol, string Name, string[] Figures)> rows, bool compact = false)
         {
             var grid = new Grid { Margin = V.Space(14, 4, 14, 6) };
             grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -105,7 +105,7 @@ namespace Spacetide.UI.Views
                     var figure = V.Text(figures[i], symbol == null ? "Caption" : "Sub");
                     if (symbol == null) figure.MaxWidth = 170;
                     figure.HorizontalAlignment = HorizontalAlignment.Right;
-                    figure.Margin = V.Space(left: 18);
+                    figure.Margin = V.Space(left: compact ? 7 : 18);
                     Cell(figure, i + 1);
                 }
             }
@@ -127,9 +127,9 @@ namespace Spacetide.UI.Views
             name.Margin = V.Space(left: 10);
             var end = V.Text(waits ? Words.Get("Waiting") : done > 0 ? Format.Percent(done / 100, 0) : "", brush: V.Res("Text2"));
             DockPanel.SetDock(end, Dock.Right);
-            var sign = waits ? (FrameworkElement)V.Icon("IcClock", 16, V.Res("Muted")) : new Control { Style = V.StyleOf("TaskIndicator") };
+            var sign = waits ? (FrameworkElement)V.Icon("IcClock", 16, V.Res("Muted")) : PreviewMotion.Show(new Control { Style = V.StyleOf("TaskIndicator") });
             sign.Width = sign.Height = 18;
-            var bar = new ProgressBar { Value = done, IsIndeterminate = done == 0 && !waits, Margin = V.Space(top: 8) };
+            var bar = PreviewMotion.Show(new ProgressBar { Value = done, IsIndeterminate = done == 0 && !waits, Margin = V.Space(top: 8) });
             AutomationProperties.SetName(bar, Words.Get("Progress bar preview"));
             return new Border { Padding = V.Space(14, 9, 14, 11), Child = new StackPanel { Children = { new DockPanel { Children = { sign, end, name } }, bar } } };
         }
@@ -145,33 +145,36 @@ namespace Spacetide.UI.Views
             var region = V.Text(Region.InText(CultureInfo.CurrentCulture.NativeName), "Caption");
             var written = new StackPanel { Margin = V.Space(14, 10, 14, 10), Children = { day, figures, region } };
             var tasks = new StackPanel { Children = { TaskCard("Copying", 62), TaskCard("Scanning", 0, waits: S.TasksAtOnce == 1) } };
-            return Scenes(small, Scene("Regional format", written), Scene("Background work", tasks), Scene("System tray and alerts", TrayCorner(now, small)),
-                small || _scanShortcuts != ShellIntegration.MenuState.On ? null : Scene("File Explorer", RightClickMenu()));
+            return Scenes(small, Scene("Regional format", written), Scene("Background work", tasks), Scene("System tray and alerts", TrayCorner(now, small)));
         }
 
-        /// <summary>The corner of the screen with the clock, SpaceTide's icon beside it while it stays there, and what it would say.</summary>
+        /// <summary>The corner of the screen with the clock, SpaceTide's icon beside it, and the card that comes up there.</summary>
         FrameworkElement TrayCorner(DateTime now, bool small)
         {
             var corner = new StackPanel();
-            // (by the settings, of a made-up drive that just fell under the limit)
-            string says = !S.TrayMode || small ? null : BackgroundSchedule.Alert("D:", 1L << 39, (1L << 40) - ((1L << 40) / 100 * S.LowSpacePercent) + (1L << 30), 1L << 40, 0,
-                TimeSpan.FromHours(6), S.LowSpacePercent, Words.Get);
-            if (says != null)
+            if (S.SpaceAlerts && !small)
             {
-                var words = V.Text(says);
-                words.TextWrapping = TextWrapping.Wrap;
-                words.Margin = V.Space(left: 10);
+                // (by the settings, of a made-up drive that just fell under the limit)
+                const long total = 1L << 40;
+                long free = S.LowSpaceOf(total) / 10 * 9;
+                var share = V.Text(Format.Percent(1 - free / (double)total, 0), weight: FontWeights.SemiBold);
+                (share.HorizontalAlignment, share.VerticalAlignment) = (HorizontalAlignment.Center, VerticalAlignment.Center);
+                var says = V.Text(Format.Naming(Words.Get("{0} is almost full"), "D:"), weight: FontWeights.SemiBold);
+                says.TextWrapping = TextWrapping.Wrap;
+                var room = V.Text(string.Format(Words.Get("{0} free of {1}"), Format.Bytes(free), Format.Bytes(total)), brush: V.Res("Text2"));
+                (room.TextWrapping, room.Margin) = (TextWrapping.Wrap, V.Space(top: 2));
+                var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 12), Children = { says, room } };
                 corner.Children.Add(new LayoutBorder(6)
                 {
-                    Background = V.Res("Elevated"), Padding = V.Space(12, 9, 14, 10), Margin = V.Space(14, 12, 14, 12), HorizontalAlignment = HorizontalAlignment.Right,
-                    Child = new DockPanel { Children = { V.Icon("IcLogo", 16, V.Res("Accent")), words } }
+                    Background = V.Res("Elevated"), Padding = V.Space(12, 11, 16, 11), Margin = V.Space(14, 12, 14, 12), HorizontalAlignment = HorizontalAlignment.Right,
+                    Child = new DockPanel { Children = { new WaterGauge('D', 1 - free / (double)total, share) { Width = 48, Height = 48 }, words } }
                 });
             }
             var clock = V.Text(Format.Clock(now) + "\n" + Format.Day(now), size: 11.5);
             clock.TextAlignment = TextAlignment.Right;
             clock.Margin = V.Space(left: 12);
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { V.Icon("IcChevronUp", 9, V.Res("Text2")) } };
-            if (S.TrayMode)
+            if (S.TrayMode || S.ShowTrayIcon)
             {
                 var icon = V.Icon("IcLogo", 17, V.Res("Accent"));
                 icon.Margin = V.Space(left: 12);
@@ -197,10 +200,10 @@ namespace Spacetide.UI.Views
             return menu;
         }
 
-        // ------------------------------------------------------------------ Copy / Move
+        // ------------------------------------------------------------------ File Explorer
 
-        /// <summary>The window of a paste in File Explorer in its theme and with its bar, and what happens to each file on the way.</summary>
-        FrameworkElement TransfersPreview(bool small)
+        /// <summary>The window of a paste in File Explorer in its theme and with its bar, and the command in the menu there.</summary>
+        FrameworkElement ExplorerPreview(bool small)
         {
             var look = S.PasteTheme == TransferTheme.App ? Theme.Look : Theme.Looks(!S.DarkTransfer)[0];
             Brush Ink(uint color) => new SolidColorBrush(Visuals.FromArgb(color));
@@ -212,7 +215,7 @@ namespace Spacetide.UI.Views
             DockPanel.SetDock(speed, Dock.Right);
             var title = Say(string.Format(Words.Get("To {0}"), @"D:\Archive"), look.Text, 13.5, true);
             title.Margin = V.Space(left: 9);
-            var bar = new ProgressBar { Value = 62, Height = 9, Margin = V.Space(top: 7, bottom: small ? 8 : 12) };
+            var bar = PreviewMotion.Show(new ProgressBar { Value = 62, Height = 9, Margin = V.Space(top: 7, bottom: small ? 8 : 12) });
             Loading.SetMotion(bar, S.ShownBar switch { TransferBar.Blocks => BarMotion.Blocks, TransferBar.Chomper => BarMotion.Chomper, TransferBar.Still or TransferBar.System => BarMotion.Still, _ => BarMotion.Sweep });
             bool windows = S.ShownBar == TransferBar.System;   // (the system's own bar is green and has no round ends)
             bar.Foreground = windows ? Ink(0xFF06B025) : new LinearGradientBrush(Visuals.FromArgb(look.PrimaryA), Visuals.FromArgb(look.PrimaryB), 0);
@@ -239,6 +242,14 @@ namespace Spacetide.UI.Views
                     }
                 }
             };
+            return Scenes(small, Scene("Copy window", window), _scanShortcuts != ShellIntegration.MenuState.On ? null : Scene("Right-click menu", RightClickMenu()));
+        }
+
+        // ------------------------------------------------------------------ Copy / Move
+
+        /// <summary>What happens to each file on the way, and how many are on it at once.</summary>
+        FrameworkElement TransfersPreview(bool small)
+        {
             FrameworkElement Way(string name, bool check, bool delete)
             {
                 var way = new StackPanel { Orientation = Orientation.Horizontal };
@@ -268,9 +279,27 @@ namespace Spacetide.UI.Views
                 var steps = new Viewbox { Child = way, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left, Margin = V.Space(top: 5) };
                 return new StackPanel { Margin = V.Space(14, 7, 14, 8), Children = { V.Text(Words.Get(name), weight: FontWeights.SemiBold), steps } };
             }
-            return Scenes(small, Scene("File Explorer", window),
-                Scene("Checking copies", new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Way("Copy", S.PasteVerify, false), Way("Move", S.VerifyMoves, true) } }));
+            return Scenes(small, Scene("Checking copies", new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Way("Copy", S.PasteVerify, false), Way("Move", S.VerifyMoves, true) } }),
+                Scene("Files copied at once", CopyLanes(small)));
         }
+
+        /// <summary>A bar for each file on its way at once, as far along as files of different sizes are.</summary>
+        static FrameworkElement CopyLanes(bool small)
+        {
+            int lanes = S.CopyThreads > 0 ? S.CopyThreads : 8, across = lanes > 8 ? 4 : lanes > 2 ? 2 : 1;
+            if (small) lanes = Math.Min(lanes, across * 4);
+            var bars = new UniformGrid { Columns = across, Margin = V.Space(8, 10, 8, 10), VerticalAlignment = VerticalAlignment.Center };
+            for (int i = 0; i < lanes; i++)
+            {
+                var kind = LaneKinds[i % LaneKinds.Length];
+                var bar = PreviewMotion.Show(new ProgressBar { Value = 12 + i * 37 % 83, Height = 5, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8), Foreground = V.Res("ItemInk" + kind) });
+                Loading.SetMotion(bar, BarMotion.Still);
+                bars.Children.Add(new DockPanel { Height = 22, Margin = V.Space(left: 7, right: 7), Children = { new ItemIcon { Symbol = ItemSymbol.File(kind) }, bar } });
+            }
+            return bars;
+        }
+
+        static readonly FileCategory[] LaneKinds = { FileCategory.Images, FileCategory.Video, FileCategory.Documents, FileCategory.Archives, FileCategory.Audio, FileCategory.Code };
 
         // ------------------------------------------------------------------ Layout
 
@@ -365,7 +394,7 @@ namespace Spacetide.UI.Views
             var play = V.Button(Words.Get("Play"), (s, e) => note.Play(), "Chip", "IcPlay");
             play.IsEnabled = time > 0;
             var animation = Scene("Animations", note, play);
-            var work = Scene("While something works", tasks, besideAction: true);
+            var work = Scene("While a task is running", tasks, besideAction: true);
             if (above)
             {
                 bands.Width = 280;
@@ -393,6 +422,9 @@ namespace Spacetide.UI.Views
             grid.SizeChanged += (s, e) =>
             {
                 bool pair = e.NewSize.Height < 710;
+                // (whole pixels: half of an odd width would cut the last line of the second one)
+                double fine = VisualTreeHelper.GetDpi(grid).DpiScaleX;
+                grid.ColumnDefinitions[0].Width = new GridLength(Math.Floor(e.NewSize.Width / 2 * fine) / fine);
                 Grid.SetColumnSpan(animation, pair ? 1 : 2);
                 animation.Margin = V.Space(right: pair ? 7 : 0, bottom: 6);
                 Grid.SetColumn(work, pair ? 1 : 0);
@@ -432,15 +464,20 @@ namespace Spacetide.UI.Views
                 content.SetResourceReference(StyleProperty, "ToastContent");
                 _note = new Plate
                 {
-                    Style = V.StyleOf("ToastPlate"), Padding = V.Space(14, 6, 8, 7), Margin = V.Space(bottom: 16),   // (with its shadow)
+                    Style = V.StyleOf("ToastPlate"), Padding = V.Space(14, 6, 8, 7), Margin = V.Space(12, 0, 12, 16),   // (with its shadow)
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, RenderTransform = _slide,
                     Child = content
                 };
                 RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 RowDefinitions.Add(new RowDefinition());
-                SetRow(_note, 1);
+                var example = new Viewbox
+                {
+                    Child = _note, StretchDirection = StretchDirection.DownOnly,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+                };
+                SetRow(example, 1);
                 Children.Add(_rows);
-                Children.Add(_note);
+                Children.Add(example);
             }
 
             protected override AutomationPeer OnCreateAutomationPeer() => new PicturePeer(this);
@@ -490,7 +527,7 @@ namespace Spacetide.UI.Views
             if (S.TreeUnaccounted) drive.Add(Line(ItemSymbol.Unaccounted, Words.Get("Unaccounted space"), other));
             if (S.TreeFreeSpace) drive.Add(Line(ItemSymbol.FreeSpace, Words.Get("Free space"), free));
             drive.Add(Line(S.TreeHardLinks ? ItemSymbol.HardLink : ItemSymbol.File(FileCategory.System), "library.dll", 6 * gb / 1024));
-            return Scenes(small, Scene("Folder list", FolderSample(small)), Scene("Drive details", Table(drive)));
+            return Scenes(small, Scene(Charts.Of(S.Chart).Name, new ChartPreview(S.Chart) { Height = small ? double.NaN : 220 }), Scene("Folder list", FolderSample(small)), Scene("Drive details", Table(drive, small)));
         }
 
         /// <summary>Folders in each other with their bars, compared and marked as chosen, and an empty one where those are listed.</summary>
@@ -504,13 +541,13 @@ namespace Spacetide.UI.Views
             string[] Figures(string ofParent, string ofLocation) => new[] { parents ? ofParent : null, locations ? ofLocation : null }.Where(figure => figure != null).ToArray();
             double Parent(int i) => i == 0 ? 1 : folders[i].Share / folders[i - 1].Share;
             var grid = Table(folders.Select((folder, i) => (ItemSymbol.FolderFilledWith(folder.Share == 0 ? FileCategory.Folder : FileCategory.Images), folder.Name,
-                Figures(i == 0 ? Format.Unknown : Format.Percent(Parent(i)), Format.Percent(folder.Share)))).Prepend((null, Words.Get("Example folders"), Figures(Words.Get("Of parent"), Words.Get("Of location")))));
+                Figures(i == 0 ? Format.Unknown : Format.Percent(Parent(i)), Format.Percent(folder.Share)))).Prepend((null, Words.Get("Example folders"), Figures(Words.Get("Of parent"), Words.Get("Of location")))), small);
             bool behind = ShareBars.BehindRows;
             for (int i = 0; i < folders.Count; i++)
             {
                 double share = folders[i].Share, parent = Parent(i);
                 var name = grid.Children.OfType<DockPanel>().ElementAt(i);
-                name.Margin = V.Space(left: (share == 0 ? 1 : i) * 14);
+                name.Margin = V.Space(left: (share == 0 ? 1 : i) * (small ? 7 : 14));
                 ((TextBlock)name.Children[1]).FontWeight = S.FolderWeight(share);
                 FrameworkElement bar = behind
                     ? new RowBar { Share = S.CompareBars == BarComparison.Parent ? parent : share, Within = S.CompareBars == BarComparison.Both ? parent : 0, Ink = ShareBars.Row(i, FileCategory.Images, ShareBars.Example(i)), Margin = V.Space(left: -14, right: -14) }
@@ -570,11 +607,12 @@ namespace Spacetide.UI.Views
             {
                 _at = at;
                 _ink = ink;
-                Width = Height = 34;
+                Width = Height = 28;
                 FlowDirection = FlowDirection.LeftToRight;
             }
             protected override void OnRender(DrawingContext dc)
             {
+                dc.PushTransform(new ScaleTransform(Width / 34, Height / 34));
                 var center = new Point(17, 17);
                 Point At(double turns, double radius) => center + new Vector(Math.Sin(turns * 2 * Math.PI) * radius,
                     -Math.Cos(turns * 2 * Math.PI) * radius);
@@ -588,6 +626,7 @@ namespace Spacetide.UI.Views
                 dc.DrawLine(hand, center, At(_at.TimeOfDay.TotalHours / 12, 6.5));
                 dc.DrawLine(hand, center, At(_at.Minute / 60.0, 10));
                 dc.DrawEllipse(_ink, null, center, 2, 2);
+                dc.Pop();
             }
         }
 
@@ -596,22 +635,34 @@ namespace Spacetide.UI.Views
             var schedule = S.Schedule;
             DateTime now = DateTime.Now;
             var first = schedule.NextDue(now, now);
-            if (first == null)
-            {
-                var none = Quiet(Words.Get(schedule.IsOff ? "Off" : "Choose at least one day."));
-                none.VerticalAlignment = VerticalAlignment.Center;
-                return Scenes(small, Scene("Next three scheduled times", new DockPanel { Margin = V.Space(14, 8, 0, 8), Children = { new ScanDial(DateTime.Today, V.Res("Text2")), none } }));
-            }
+            bool saved = !S.ScheduleSelected && !S.ScheduleAllDrives;
             var content = new Border { MinHeight = 60 };
-            Fill(null);
-            // each location has a clock of its own then, and which there are is read from the saved scans and the drives
-            if (schedule.Kind == ScheduleKind.Every && !Settings.Disabled) FillFromScans();
-            return Scenes(small, Scene("Next three scheduled times", content));
-
-            async void FillFromScans() => Fill(await Task.Run(BackgroundTasks.Watched));
-
-            void Fill(List<ScanCache.Info> watched)
+            if (first == null) SayNone(schedule.IsOff ? "Off" : "Choose at least one day.");
+            else if (S.SchedulesNothing) SayNone("Choose at least one location.");
+            else
             {
+                Fill(null);
+                // each location has a clock of its own then, and which there are is read from the saved scans and the drives
+                if ((schedule.Kind == ScheduleKind.Every || saved) && BackgroundTasks.HasPlan) FillFromPlan();
+            }
+            return Scenes(small, Scene("Disk changes", RecordSample(small)), Scene("Next three scheduled times", content));
+
+            void SayNone(string why)
+            {
+                var none = Quiet(Words.Get(why));
+                none.VerticalAlignment = VerticalAlignment.Center;
+                content.Child = new DockPanel { Margin = V.Space(14, 8, 0, 8), Children = { new ScanDial(DateTime.Today, V.Res("Text2")), none } };
+            }
+
+            async void FillFromPlan() => Fill(await BackgroundTasks.Plan());
+
+            void Fill(List<BackgroundTasks.Planned> plan)
+            {
+                if (saved && plan?.Count == 0)
+                {
+                    SayNone("Nothing scanned yet");
+                    return;
+                }
                 DateTime[] Following(DateTime next)
                 {
                     var second = schedule.NextDue(next, next).Value;
@@ -619,30 +670,101 @@ namespace Spacetide.UI.Views
                 }
                 var panel = new StackPanel { Margin = V.Space(14, 8, 14, 10) };
                 var times = Following(first.Value);
-                if (watched != null)
+                if (plan != null && schedule.Kind == ScheduleKind.Every)
                 {
-                    var locations = watched.Select(i => (i.Target, Due: BackgroundTasks.NextCheck(i, now))).Where(item => item.Due.HasValue).OrderBy(item => item.Due).ToList();
+                    var locations = plan.Where(item => item.Due.HasValue).OrderBy(item => item.Due).ToList();
                     if (locations.Count > 0) times = locations.SelectMany(item => Following(item.Due.Value)).Distinct().OrderBy(time => time).Take(3).ToArray();
-                    foreach (var location in locations.Take(small ? 1 : 8))
+                    foreach (var location in S.ScheduleSelected ? Enumerable.Empty<BackgroundTasks.Planned>() : locations.Take(small ? 1 : 8))   // (the list of the selected ones says it)
                     {
-                        var next = V.Text(Words.Label(location.Target) + " - " + Format.Moment(location.Due.Value), "Sub");
-                        next.Margin = V.Space(top: 5);
-                        panel.Children.Add(next);
+                        var at = V.Text(BackgroundTasks.When(location.Due.Value, now), "Sub");
+                        at.Margin = V.Space(left: 10);
+                        DockPanel.SetDock(at, Dock.Right);
+                        var name = V.Text(Words.Label(location.Target), "Sub");
+                        name.TextTrimming = TextTrimming.CharacterEllipsis;
+                        panel.Children.Add(new DockPanel { Margin = V.Space(top: 5), Children = { at, name } });
                     }
                 }
-                var row = new UniformGrid { Rows = 1 };
+                // (under each other: a time and its day have room in every language)
                 for (int i = 0; i < times.Length; i++)
                 {
                     var ink = V.Res(i == 0 ? "Accent2" : "Text2");
                     var clock = new ScanDial(times[i], ink) { Margin = V.Space(right: 10) };
-                    var time = V.Text(schedule.Kind == ScheduleKind.Every ? Format.Clock(times[i]) : schedule.Clock, size: 19, brush: ink, weight: FontWeights.SemiBold);
-                    var day = V.Text(Format.ShortDay(times[i], weekday: true), "Caption");
+                    var day = V.Text(Format.ShortDay(times[i], weekday: true), "Sub");
                     day.TextWrapping = TextWrapping.Wrap;
-                    row.Children.Add(new DockPanel { Margin = V.Space(top: 4, bottom: 4, right: 6), Children = { clock, new StackPanel { Children = { time, day } } } });
+                    day.VerticalAlignment = VerticalAlignment.Center;
+                    day.Margin = V.Space(left: 10);
+                    DockPanel.SetDock(day, Dock.Right);
+                    var time = V.Text(schedule.Kind == ScheduleKind.Every ? Format.Clock(times[i]) : schedule.Clock, size: 16, brush: ink, weight: FontWeights.SemiBold);
+                    time.VerticalAlignment = VerticalAlignment.Center;
+                    panel.Children.Insert(i, new DockPanel { Margin = V.Space(top: 3, bottom: 3), Children = { clock, day, time } });
                 }
-                panel.Children.Insert(0, row);
                 content.Child = panel;
             }
+        }
+
+        FrameworkElement ChangesPreview(bool small) => Scenes(small, Scene("Disk changes", RecordSample(small)));
+
+        /// <summary>A made-up drive in Disk changes, drawn as it is chosen there, with a point for each of its scans, as far apart as they are now.</summary>
+        internal static FrameworkElement RecordSample(bool small, bool files = true, TideShape? shape = null)
+        {
+            const long gb = 1L << 30;
+            var schedule = S.Schedule;
+            var apart = schedule.Kind == ScheduleKind.Every ? TimeSpan.FromHours(schedule.Hours)
+                : TimeSpan.FromDays(schedule.Kind == ScheduleKind.Daily ? 1 : schedule.Kind == ScheduleKind.Monthly ? 30 : 7);
+            var form = shape ?? TideLook.Shape;
+            var look = S.Tide(form);
+            // (as far as bars of a day or a month need it, to be told apart)
+            if (form == TideShape.Changes && look.Bars != TideBars.Auto)
+            {
+                var third = TimeSpan.FromHours(look.Bars switch { TideBars.Hour => 0.34, TideBars.Day => 8, TideBars.Week => 56, _ => 243 });
+                if (apart < third) apart = third;
+            }
+            var colors = S.Appearance(PageCharts.Of(form)).ColoursFor(ChartColoring.FileTypes);
+            TideChart.Layer Folder(string name, FileCategory kind, params int[] sizes) => new TideChart.Layer
+            {
+                Name = name, Color = kind == FileCategory.Other ? ((SolidColorBrush)Theme.Muted).Color : Visuals.FromArgb(colors[ChartAppearance.Slot(kind)]), Sizes = Array.ConvertAll(sizes, size => size * gb),
+            };
+            var folders = new[]
+            {
+                Folder(Words.Get("Everything else"), FileCategory.Other, 44, 44, 44, 45, 45, 45, 45, 45, 46, 46, 46, 46),
+                Folder("Pictures", FileCategory.Images, 45, 45, 46, 46, 47, 48, 48, 49, 50, 50, 51, 52),
+                Folder("Videos", FileCategory.Video, 40, 40, 41, 44, 44, 45, 45, 46, 46, 47, 47, 47),
+                Folder("Downloads", FileCategory.Archives, 32, 34, 35, 37, 39, 42, 44, 47, 49, 53, 14, 15),
+                Folder("Games", FileCategory.Apps, 30, 30, 30, 30, 32, 32, 32, 32, 32, 33, 33, 33),
+                Folder("Music", FileCategory.Audio, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19),
+                Folder("Documents", FileCategory.Documents, 14, 14, 14, 14, 14, 14, 15, 15, 15, 15, 15, 15),
+                Folder("Projects", FileCategory.Code, 11, 11, 11, 12, 12, 12, 12, 12, 12, 13, 13, 13),
+                Folder("Mail", FileCategory.Data, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10),
+                Folder("Backups", FileCategory.System, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9),
+            };
+            // (the others are in the one for everything else)
+            var layers = folders.Take(1 + look.Folders).ToArray();
+            foreach (var other in folders.Skip(layers.Length))
+                for (int i = 0; i < other.Sizes.Length; i++) layers[0].Sizes[i] += other.Sizes[i];
+            int last = layers[0].Sizes.Length - 1;
+            var points = Enumerable.Range(0, last + 1).Select(i => new TideChart.Pt
+            {
+                Time = DateTime.Now - TimeSpan.FromTicks(apart.Ticks * (last - i)), Value = layers.Sum(layer => layer.Sizes[i]), IsNow = i == last
+            }).ToList();
+            TideChart.Jump Moved(TideChart.Layer layer, int at) => new TideChart.Jump { Point = at, Name = layer.Name, Change = layer.Sizes[at] - layer.Sizes[at - 1], Within = layer };
+            var (videos, downloads) = (Moved(layers[2], 3), Moved(layers[3], 10));
+            var chart = new TideChart { Margin = V.Space(4, 4, 8, 2), Shape = form, Sample = true };
+            chart.SetPoints(points, -1, -1);
+            chart.Room = 400 * gb;
+            chart.Ahead = new TideChart.Outlook { Full = chart.Room, When = DateTime.Now + TimeSpan.FromTicks(apart.Ticks * 7), Pace = "" };
+            chart.SetLayers(layers, new[] { videos, downloads });
+            if (small) return chart;
+            chart.Height = 190;
+            if (!files) return chart;
+            string When(int at) => Format.ShortDay(points[at].Time, weekday: true);
+            var list = Table(new (ItemSymbol, string, string[])[]
+            {
+                (null, Words.Get("Name"), new[] { Words.Get("Change"), Words.Get("When") }),
+                (ItemSymbol.File(FileCategory.Video), "Holiday.mp4", new[] { Format.SignedBytes(videos.Change), When(videos.Point) }),
+                (ItemSymbol.File(FileCategory.Archives), "Backup.zip", new[] { Format.SignedBytes(downloads.Change), When(downloads.Point) }),
+                (ItemSymbol.File(FileCategory.Images), "Coast.jpg", new[] { Words.Alone(Words.Get("new")), When(last) }),
+            });
+            return new StackPanel { Children = { chart, list } };
         }
     }
 }

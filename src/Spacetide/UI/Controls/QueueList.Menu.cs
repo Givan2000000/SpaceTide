@@ -13,6 +13,7 @@ namespace Spacetide.UI.Controls
     partial class QueueList
     {
         Button _action;
+        string _actionIcon;
         string _addCommand;
         IPickedItem[] _offered;   // what the menu was last opened for, all of it in this scan
         WeakReference _offeredIn;
@@ -46,7 +47,7 @@ namespace Spacetide.UI.Controls
 
         /// <summary>The page's action button, offered first when a row is right-clicked, in the button's own words. It is the
         /// button's own click, so whatever the button asks first is asked here too.</summary>
-        internal void OfferAction(Button action) => _action = action;
+        internal void OfferAction(Button action, string icon) => (_action, _actionIcon) = (action, icon);
 
         /// <summary>The menu of a listed item, where it was right-clicked in the page's picture.</summary>
         internal void OpenMenu(string path)
@@ -71,7 +72,7 @@ namespace Spacetide.UI.Controls
             _offeredIn = new WeakReference(AppState.I.Tree);
             if (_action is { IsVisible: true, Content: string words })
             {
-                var act = new MenuItem { Header = words, FontWeight = FontWeights.SemiBold, IsEnabled = _action.IsEnabled };
+                var act = new MenuItem { Header = words, FontWeight = FontWeights.SemiBold, IsEnabled = _action.IsEnabled, Icon = V.Icon(_actionIcon, 14, V.Res("Text2")) };
                 act.Click += (s, e) => { if (_action.IsEnabled && _action.IsVisible) _action.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, _action)); };
                 menu.Items.Insert(0, act);
             }
@@ -100,7 +101,7 @@ namespace Spacetide.UI.Controls
             items.Add(Words.Get("Add files or folders…"), () => AddRequested?.Invoke(), "IcPlus", keys: Total == 0 ? "Enter" : null, enabled: _canAdd());
             AddPaste(items);
             items.Line();
-            items.Add(Words.Get("Select all"), () => Files.Pick(0, _shown.Length - 1), keys: "Ctrl+A", enabled: _shown.Length > 0);
+            items.Add(Words.Get("Select all"), () => Files.Pick(0, _shown.Length - 1), "IcCheck", keys: "Ctrl+A", enabled: _shown.Length > 0);
             items.Add(Words.Get("Clear list"), () => ClearList_Click(null, null), "IcClose", enabled: Total > 0);
             menu.IsOpen = true;
         }

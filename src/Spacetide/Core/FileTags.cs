@@ -118,7 +118,7 @@ namespace Spacetide.Core
             return type == "pdf" || type == "png" ? Sources.Document : Sources.Audio;
         }
 
-        static bool TryOpenFast(string path, bool needAttributes, out IntPtr handle)
+        static bool TryOpenFast(string path, out IntPtr handle)
         {
             handle = IntPtr.Zero;
             int len = path.Length;
@@ -150,9 +150,7 @@ namespace Spacetide.Core
                 ObjectName = (IntPtr)(&us),
                 Attributes = Native.OBJ_CASE_INSENSITIVE
             };
-            uint access = needAttributes
-                ? (Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES | Native.SYNCHRONIZE)
-                : (Native.FILE_READ_DATA | Native.SYNCHRONIZE);
+            const uint access = Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES | Native.SYNCHRONIZE;
             // Omit FILE_SEQUENTIAL_ONLY: we only read small headers/tails and do not want Cache Manager read-ahead on the rest of the file.
             return Native.NtOpenFile(out handle, access, ref oa, out _, Native.FILE_SHARE_ALL,
                 Native.FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE) == 0;
@@ -273,12 +271,15 @@ namespace Spacetide.Core
             string type = TypeOf(path);
             if (type == null) return None;
             FileTags f;
-            bool needAttributes = type == "mp3" || type == "pdf" || type == "flac" || type == "mp4" || type == "mov" || type == "m4a" || type == "m4v" || type == "3gp";
             try
             {
-                if (TryOpenFast(path, needAttributes, out IntPtr h))
+                if (TryOpenFast(path, out IntPtr h))
                 {
-                    try { f = ReadHandle(h, type, size, out completePhoto); }
+                    try
+                    {
+                        if (CloudFiles.IsAway(h)) return None;     // (reading it would download it)
+                        f = ReadHandle(h, type, size, out completePhoto);
+                    }
                     finally { Native.NtClose(h); }
                 }
                 else
@@ -286,7 +287,7 @@ namespace Spacetide.Core
                     using (var safe = Native.CreateFileW(Organize.Organizer.Long(path), Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES,
                         Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero))
                     {
-                        if (safe.IsInvalid) return None;
+                        if (safe.IsInvalid || CloudFiles.IsAway(safe.DangerousGetHandle())) return None;
                         f = ReadHandle(safe.DangerousGetHandle(), type, size, out completePhoto);
                     }
                 }

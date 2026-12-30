@@ -15,6 +15,7 @@ namespace Spacetide.Core
     /// between its calls is on a drive that answers, and is left to finish what follows a stop, such as removing an
     /// unfinished copy.  Before the stop nothing of this runs.  (A disk's driver may ignore the request, or hold up who asks.)
     /// </summary>
+    [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     internal sealed unsafe class StuckCalls : IDisposable
     {
         // The first call gets its two seconds. A drive that let one pass without an answer gets less for the next.

@@ -264,7 +264,7 @@ namespace Spacetide.UI.Views
             string Of(bool game, int all, string count)
             {
                 int some = _all.Count(r => r.App.IsGame == game && (counted > 0 ? r.Measured : r.Bytes > 0));
-                return some == all || counted == 0 && some == 0 ? count : string.Format(Words.Get(counted > 0 ? "{0} of {1} measured" : "{0} of {1} sizes known"), some.ToString("N0"), counted > 0 ? count : all.ToString("N0"));
+                return some == all || counted == 0 && some == 0 ? count : string.Format(Words.Get(counted > 0 ? "{0} of {1} measured" : "{0} of {1} sizes known"), some.ToString("N0"), counted > 0 ? ToolList.Count(all, game ? "game" : "app", game ? "games" : "apps", of: true) : all.ToString("N0"));
             }
             var (green, blue) = (Theme.Live("ItemInk" + FileCategory.Data), Theme.Live("ItemInk" + FileCategory.Apps));
             _games.Show(Size(games, true), Of(true, gameCount, played));
@@ -420,7 +420,7 @@ namespace Spacetide.UI.Views
                 if (!stop.IsCancellationRequested) { _measuredTree = tree; Rebuild(); }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { _main.Toast(Words.Get("Could not measure install locations.") + " " + ScanException.Said(ex.Message, Words.Get), kind: NoteKind.Problem); }
+            catch (Exception ex) { _main.Toast(Words.Get("Could not measure install locations.") + " " + ScanException.Said(ex.Message, Words.Get), kind: NoteKind.Failure); }
             finally { _measure = null; Locations.IsEnabled = MeasureLocations.IsEnabled = MeasureHere.IsEnabled = true; }
         }
     }

@@ -25,6 +25,12 @@ namespace Spacetide.UI
         /// <summary>What is dragged out of this window at this moment, else null.</summary>
         internal static FilesData Own { get; private set; }
 
+        /// <summary>The list or chart it is dragged from.</summary>
+        internal static FrameworkElement From { get; private set; }
+
+        /// <summary>A button of the mouse is held: what is dragged was not dropped yet.</summary>
+        internal static bool Held => GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
+
         internal static DependencyObject Above(DependencyObject part) => part is Visual ? VisualTreeHelper.GetParent(part) : LogicalTreeHelper.GetParent(part);
 
         /// <summary>
@@ -32,11 +38,11 @@ namespace Spacetide.UI
         /// further, or a hand that slips in a quick click would drag a folder instead of opening it.
         /// </summary>
         /// <param name="held">For how many milliseconds.</param>
-        internal static bool Begins(Vector way, int held)
+        internal static bool Begins(Vector way, int held, bool right = false)
         {
             int least = held < 400 ? 3 : 1;
             return (Math.Abs(way.X) >= least * SystemParameters.MinimumHorizontalDragDistance || Math.Abs(way.Y) >= least * SystemParameters.MinimumVerticalDragDistance) &&
-                GetAsyncKeyState(GetSystemMetrics(23) != 0 ? 2 : 1) < 0;   // (the buttons may be swapped; what WPF says of them is as old as its last message)
+                GetAsyncKeyState(GetSystemMetrics(23) != 0 != right ? 2 : 1) < 0;   // (the buttons may be swapped; what WPF says of them is as old as its last message)
         }
 
         /// <summary>Where the pointer was when the message now at work was sent; WPF says where it is by now.</summary>
@@ -131,24 +137,32 @@ namespace Spacetide.UI
 
         /// <param name="paths">Asked for when the first program wants to know them.</param>
         /// <param name="movable">False for what is to stay where it is: it can only be copied.</param>
-        internal static void Start(FrameworkElement from, Func<IEnumerable<string>> paths, string name, ItemSymbol icon, bool movable)
+        /// <param name="zipped">What they are in a ZIP file: they are unpacked for the program that takes them.</param>
+        internal static void Start(FrameworkElement from, Func<IEnumerable<string>> paths, string name, ItemSymbol icon, bool movable, string[] zipped = null)
         {
             if (Own != null) return;
-            using var files = Own = new FilesData(paths);
+            using var files = Own = new FilesData(paths) { Zipped = zipped };
+            From = from;
             try
             {
                 Mouse.Capture(null);
                 Show(files, Picture(from, name, icon), VisualTreeHelper.GetDpi(from));
 #if TESTS
                 if (Dragged != null) { Dragged(files, movable); return; }
+                if (Cli.Walk.Alone) return;
 #endif
                 // (Windows' own source of a drag: it shows the picture with the pointer, and what the window under it says it would do)
                 const int canceled = 0x40101;
                 using (AdminDrop.Within(from))
                     if (SHDoDragDrop(((HwndSource)PresentationSource.FromVisual(from)).Handle, files, IntPtr.Zero,
-                        (int)(DragDropEffects.Copy | DragDropEffects.Link | (movable ? DragDropEffects.Move : 0)), out _) == canceled) return;
+                        (int)(DragDropEffects.Copy | DragDropEffects.Link | (movable ? DragDropEffects.Move : 0)), out int done) == canceled) return;
+                    else if (done != 0) files.Unpack();     // (a program that asked for the list before they were dropped)
             }
-            finally { Own = null; }
+            finally
+            {
+                Own = null;
+                From = null;
+            }
             // (File Explorer moves by itself and may say that nothing was done)
             if (movable && Window.GetWindow(from) is MainWindow main) MovedAway.Expect(main, files.Paths);
         }

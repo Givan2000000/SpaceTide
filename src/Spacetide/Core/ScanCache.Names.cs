@@ -296,6 +296,8 @@ namespace Spacetide.Core
 
         /// <summary>Tests: save in the format before names were one byte a letter (SCCACHE6), to check that it opens.</summary>
         internal static bool SaveTwoBytesForTests;
+        /// <summary>Tests: save every number as it is in memory, as the format before this one did (SCCACHE8).</summary>
+        internal static bool SavePlainForTests;
 
         /// <summary>Tests: the names as that format kept them - every letter two bytes, in one pool - with the starts of
         /// the names of the two-byte pool moved after the others.</summary>

@@ -31,7 +31,7 @@ namespace Spacetide.UI
         /// how far it is; and the list of tasks leaves the page's buttons free and closes with the page.  Writes <c>&lt;output&gt;.loading.txt</c>, which ends
         /// with LOADING PASSED, and pictures.
         /// </summary>
-        async Task CheckLoading(string output)
+        async Task<bool> CheckLoading(string output)
         {
             var report = new List<string>();
             void Check(bool ok, string what) => report.Add((ok ? "PASS  " : "FAIL  ") + what);
@@ -142,7 +142,7 @@ namespace Spacetide.UI
             Press(explore);
             await Glided();
             Check(TasksPane.IsVisible && _tasksOpen, "A click on the page behind it leaves the list open");
-            foreach (string page in new[] { "rename", "copy", "delete", "files", "clean", "dupes", "recover", "drives", "explore" })
+            foreach (string page in new[] { "rename", "copy", "commander", "delete", "files", "clean", "dupes", "recover", "drives", "explore" })
             {
                 ShowView(page);
                 await Glided();
@@ -189,7 +189,7 @@ namespace Spacetide.UI
             CloseTasks();
             await Glided();
             var counts = (OneLine)ActivityTotal.Parent;
-            StatusCommands.Width = 560;
+            StatusCommands.Width = 370;   // (Logs is one button beside the tasks)
             await Idle();
             Check(PeekPaused.IsVisible && PeekOpen.ActualWidth > 40 && ReceivesClick(PeekOpen) && ReceivesClick(PeekPause) &&
                 ReceivesClick(PeekStop) && ReceivesClick(ActivityButton), "A narrow footer keeps the paused task, Resume, Stop and Tasks clickable");
@@ -201,8 +201,7 @@ namespace Spacetide.UI
             finish();
             Settings.Current.KeepTasksOpen = docked;
 
-            report.Add(report.All(line => line.StartsWith("PASS", StringComparison.Ordinal)) ? "LOADING PASSED" : "LOADING FAILED");
-            File.WriteAllLines(output + ".loading.txt", report);
+            return FinishCheck(output + ".loading.txt", report, "LOADING", report.All(line => line.StartsWith("PASS", StringComparison.Ordinal)));
         }
     }
 }

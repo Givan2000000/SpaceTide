@@ -18,12 +18,13 @@ namespace Spacetide.UI.Controls
         readonly FrameworkElement _arrow;
         internal string Target { get; private set; }
 
-        // Only the complete set of ready local drives has this name. A single drive always keeps its own letter.
+        // Only the complete set of local drives has this name. A single drive always keeps its own letter.
+        /// <param name="drives">One that is still to answer belongs to this PC, and is called what it was.</param>
         internal static void NoteLocalDrives(List<VolumeInfo> drives)
         {
             _thisPc = ScanSet.Canonical(drives.Select(d => d.Root));
-            DriveLabels.Clear();
-            foreach (var drive in drives)
+            foreach (string gone in DriveLabels.Keys.Where(root => !drives.Exists(drive => drive.Waits && drive.Root == root)).ToList()) DriveLabels.Remove(gone);
+            foreach (var drive in drives.Where(drive => !drive.Waits))
             {
                 DriveLabels[drive.Root] = drive.DisplayLabelIn(Words.Get);
                 NoteUse(drive.Root, drive.TotalBytes, drive.FreeBytes);
@@ -70,24 +71,15 @@ namespace Spacetide.UI.Controls
         internal bool NamesThisPc => CoversThisPc(_place);
 
         internal static string Label(string target) =>
-            ScanSet.IsSet(target) && CoversThisPc(target) ? Words.Get("This PC") : Words.Label(target);
+            ScanSet.IsSet(target) && CoversThisPc(target) && Settings.Current.GroupName(target) == null ? Words.Get("This PC") : Words.Label(target);
 
         readonly TextBlock _where;
         readonly PathText _path = new PathText { Ink = "Text", NameWeight = FontWeights.SemiBold, IsHitTestVisible = false };   // in the header
         readonly System.Windows.Shapes.Path _icon;
         Tank _tank;   // instead of it for a drive in the header
 
-        /// <summary>Only its arrow, at the end of a path that names the place already.</summary>
-        public bool ArrowOnly
-        {
-            set
-            {
-                if (!value) return;
-                SetResourceReference(StyleProperty, "IconButton");
-                _icon.Visibility = _where.Visibility = Visibility.Collapsed;
-                _arrow.Margin = default;
-            }
-        }
+        /// <summary>In the header, the sign without the name, where the room is short.</summary>
+        internal bool Brief { set => _path.Visibility = value ? Visibility.Collapsed : Visibility.Visible; }
 
         /// <summary>The place in the header has another name: what stands before it may say the same now.</summary>
         internal Action Named;
@@ -140,7 +132,7 @@ namespace Spacetide.UI.Controls
         internal string Whole => _home == null ? null : ScanSet.IsSet(_place) || IsDrive(_place) ? _path.Path : ItemName(_place);
         internal void ShowWhole() => _home?.Invoke();
 
-        static string ItemName(string path) => System.IO.Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } name ? name : path;
+        static string ItemName(string path) => Core.ServerFolder.ServerOf(path) ?? (System.IO.Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } name ? name : path);
 
         PathTrail _trail;
 
@@ -258,7 +250,7 @@ namespace Spacetide.UI.Controls
         // "7 drives" until Home has been visited.
         async Task NameOnceDrivesAreRead(string target)
         {
-            _reading ??= Task.Run(ScanSet.LocalDrives);
+            _reading ??= Task.Run(DriveWatch.List);
             List<VolumeInfo> drives;
             try { drives = await _reading; }
             catch { return; }
@@ -266,7 +258,7 @@ namespace Spacetide.UI.Controls
             if (Target == target && CoversThisPc(target)) SetTarget(target);
         }
 
-        /// <summary>The open folder, which Explore, Largest files, File types and Changes share.</summary>
+        /// <summary>The open folder, which Explore, Largest files, File types and Disk changes share.</summary>
         internal void SetFolder(PathTrail wide = null)
         {
             var state = AppState.I;
@@ -301,7 +293,7 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>The folders above the one shown, up to the top of the scan, and what opens each.</summary>
-        internal System.Func<IEnumerable<(string Path, Action Open)>> Above { get; private set; } = () => NoParents;
+        internal System.Func<IEnumerable<(string Path, Action Open)>> Above { get; set; } = () => NoParents;
         static IEnumerable<(string, Action)> NoParents => Enumerable.Empty<(string, Action)>();
 
         static Action Opening(FileTree tree, int folder)

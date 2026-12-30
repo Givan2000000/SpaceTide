@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Spacetide.Core.Duplicates;
 using Spacetide.Core.Scanning;
 
@@ -20,40 +22,63 @@ namespace Spacetide.Core
         // Looking at the footer avoids unpacking large old-format caches merely to discover they lack one.
         internal static FileTree LoadDriveBaseline(string root, SizeMetric metric, int recentDays)
         {
-            string single, group;
+            string[] files;
             try
             {
-                single = FileFor(root);
-                group = Path.ChangeExtension(single, ".drive");
-                if (File.GetLastWriteTimeUtc(group) > File.GetLastWriteTimeUtc(single))
-                    (single, group) = (group, single);
+                string single = FileFor(root);
+                files = new[] { single, Path.ChangeExtension(single, ".drive"), StartOf(single) }.OrderByDescending(File.GetLastWriteTimeUtc).ToArray();
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
-            foreach (string path in new[] { single, group })
-            {
-                if (!File.Exists(path)) continue;
-                try
-                {
-                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, Others))
-                    using (var r = new BinaryReader(fs))
-                    {
-                        if (fs.Length < 16) continue;
-                        fs.Position = fs.Length - 8;
-                        ulong trailer = r.ReadUInt64();
-                        if (trailer != MftTrailer && trailer != MftTrailerV2) continue;
-                    }
-                    var t = LoadIndex(path, recentDays);
-                    if (NtfsMftScanner.WhyNotRefreshable(t) != null ||
-                        !string.Equals(t.RootPath, root, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (t.Metric != metric) t.SortChildren(metric);
-                    return t;
-                }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
-                    e is InvalidDataException || e is ArgumentException || e is FormatException ||
-                    e is OverflowException || e is AggregateException) { }
-            }
+            foreach (string path in files)
+                if (OpenBaseline(path, root, metric, recentDays) is { } tree) return tree;
             return null;
+        }
+
+        static FileTree OpenBaseline(string path, string root, SizeMetric metric, int recentDays)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, Others))
+                using (var r = new BinaryReader(fs))
+                {
+                    if (fs.Length < 16) return null;
+                    fs.Position = fs.Length - 8;
+                    ulong trailer = r.ReadUInt64();
+                    if (trailer != MftTrailer && trailer != MftTrailerV2) return null;
+                }
+                var t = LoadIndex(path, recentDays);
+                if (NtfsMftScanner.WhyNotRefreshable(t) != null ||
+                    !string.Equals(t.RootPath, root, StringComparison.OrdinalIgnoreCase)) return null;
+                if (t.Metric != metric) t.SortChildren(metric);
+                return t;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+                e is InvalidDataException || e is ArgumentException || e is FormatException ||
+                e is OverflowException || e is AggregateException) { return null; }
+        }
+
+        /// <summary>
+        /// Gives a scan of several drives that was opened from its file the trees of its drives again (<see cref="FileTree.RefreshDrives"/>),
+        /// those that were saved with this very scan. They take as long to open and as much memory as the scan, so only what
+        /// would read a whole hard disk without them asks for them.
+        /// </summary>
+        internal static void OpenDrives(FileTree set)
+        {
+            if (!set.IsSet || set.RefreshDrives != null) return;
+            int version = set.Version;
+            var drives = new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase);
+            foreach (string path in set.Parts)
+            {
+                if (!ScanSet.IsDriveRoot(path)) continue;
+                string file = DriveBaseline(path);
+                if (ReadInfo(new FileInfo(file), removeObsolete: false) is { } saved && saved.ScannedAt == set.ScannedAt &&
+                    OpenBaseline(file, path, set.Metric, set.RecentDays) is { } drive) drives[path] = drive;
+            }
+            if (drives.Count == 0) return;
+            set.RefreshDrivesVersion = version;
+            set.RefreshDrives = drives;
         }
 
         static ulong Checksum(Stream s, long length)
@@ -127,7 +152,7 @@ namespace Spacetide.Core
         {
             var fs = r.BaseStream;
             long start = fs.Position;
-            if (fs.Length - start < 16) return null;
+            if (fs.Length - start < 16) throw new EndOfStreamException("The cached scan is truncated.");   // (no part is this short)
             ulong tag = r.ReadUInt64();
             if (tag != MftTrailer && tag != MftTrailerV2) return null;
             bool v2 = tag == MftTrailerV2;
@@ -227,26 +252,26 @@ namespace Spacetide.Core
         {
             using (var blocks = new BlockSet())
             {
-                void Add(void* p, long size)
+                void Add(void* p, int size, long count)
                 {
-                    if (writing) blocks.Add(p, size);
-                    else blocks.Read(fs, p, size);
+                    if (writing) blocks.Add(p, size * count, size);
+                    else blocks.Read(fs, p, size * count);
                 }
                 int dirs = m.DirRec.Length, diffs = m.ParentDiffRec.Length;
                 fixed (long* dsHi = m.DirSize.Hi, daHi = m.DirAlloc.Hi)
                 {
-                    Add(m.Seq.Ptr, 2L * m.Records);
-                    Add(m.ParentSeq.Ptr, 2L * m.Records);
-                    Add(m.DirRec.Ptr, 4L * dirs);
-                    Add(m.DirSize.Lo, 4L * dirs);
-                    if (m.DirSize.HiCount > 0) Add(dsHi, 8L * m.DirSize.HiCount);
-                    Add(m.DirAlloc.Lo, 4L * dirs);
-                    if (m.DirAlloc.HiCount > 0) Add(daHi, 8L * m.DirAlloc.HiCount);
-                    Add(m.DirTime.Ptr, 8L * dirs);
+                    Add(m.Seq.Ptr, 2, m.Records);
+                    Add(m.ParentSeq.Ptr, 2, m.Records);
+                    Add(m.DirRec.Ptr, 4, dirs);
+                    Add(m.DirSize.Lo, 4, dirs);
+                    if (m.DirSize.HiCount > 0) Add(dsHi, 8, m.DirSize.HiCount);
+                    Add(m.DirAlloc.Lo, 4, dirs);
+                    if (m.DirAlloc.HiCount > 0) Add(daHi, 8, m.DirAlloc.HiCount);
+                    Add(m.DirTime.Ptr, 8, dirs);
                     if (diffs > 0)
                     {
-                        Add(m.ParentDiffRec.Ptr, 4L * diffs);
-                        Add(m.ParentDiffVal.Ptr, 4L * diffs);
+                        Add(m.ParentDiffRec.Ptr, 4, diffs);
+                        Add(m.ParentDiffVal.Ptr, 4, diffs);
                     }
                     if (writing) blocks.WriteAll(fs, null);
                     else blocks.UnpackAll();

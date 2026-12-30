@@ -24,14 +24,21 @@ namespace Spacetide.UI.Views
         internal async Task UseForTest(List<CleanupItem> items)
         {
             NothingRunningForScreenshots = false;
+            while (_measuring) await Task.Delay(20);   // (the page measures its own items once it is shown, and these would be left out)
             _items = items;
             _rows.Clear();
+            _ruled.Clear();
+            _shared.Clear();
             _rows.AddRange(items.Select(item => new CleanRow(item)));
             Measure(force: true);
             while (_measuring) await Task.Delay(20);
         }
 
         internal IEnumerable<CleanRow> RowsForTest => Everything();
+        internal long CleanableForTest => SumOf(Everything().Where(Counts).ToList());
+        internal long MarkedForTest => SumOf(Everything().Where(row => row.Wanted && row.Marked != false).ToList(), marked: true);
+        internal long HeadingForTest(string group) => _headings[group].Sum;
+        internal CleanRow SectionForTest(string group) => _headings[group];
         internal void FilterForTest(string text) => _filter.Text = text;
 #endif
 
@@ -52,14 +59,16 @@ namespace Spacetide.UI.Views
             FindBuilds(force: true);
         }
 
-        async void Measure(bool force)
+        /// <param name="listsOnly">Only what comes from cleaning lists: another one was turned on.</param>
+        async void Measure(bool force, bool listsOnly = false)
         {
+            _listsDue |= listsOnly && _measuring;   // (after the one that is going on)
             if (_measuring || _items == null || (_measurementStopped && !force)) return;
             _measurementStopped = false;
 #if TESTS
             if (NothingRunningForScreenshots)
             {
-                foreach (var row in _rows) Measured(row, row.Item.Id == "edge-cache");
+                foreach (var row in _rows) row.Measured(row.Item.Id == "edge-cache");
                 _took = TimeSpan.FromSeconds(1.4);
                 _measuredAt = DateTime.Now;
                 Refilter();
@@ -69,20 +78,18 @@ namespace Spacetide.UI.Views
             using var stop = new CancellationTokenSource();
             var pause = new WorkPause();
             var clock = new Stopwatch();
-            int measured = 0;
+            var rows = listsOnly ? new List<CleanRow>() : _rows;
+            int measured = 0, all = rows.Count + (ListsOn ? 1 : 0);
             using var turn = _main.ScheduleWork("clean", Words.Get("Measure cleanup items"), stop.Token, "clean");
-            void Report() => _main.ShowToolActivity(this, "clean", string.Format(Words.Get("Measuring cleanup items ({0} of {1})"), measured.ToString("N0"), _rows.Count.ToString("N0")), stop.Cancel,
+            void Report() => _main.ShowToolActivity(this, "clean", string.Format(Words.Get("Measuring cleanup items ({0} of {1})"), measured.ToString("N0"), all.ToString("N0")), stop.Cancel,
                 stop.IsCancellationRequested, pause: pause);
             using var stopping = stop.Token.Register(Report);
             using var button = new RunningButton(MeasureAgain, stop, Words.Get("Stop"));
             _measuring = true;
             _main.UpdateNavigation();
             _queued = turn.Waiting;
-            foreach (var row in _rows)
-            {
-                row.Measuring = true;
-                row.Changed();
-            }
+            foreach (var row in rows.Concat(_ruled)) row.Measure(keep: true);
+            Lists.Say(null, measuring: true);
             Refilter();
             using var history = new ScanHistory.BackgroundRun("Measure cleanup items", "This PC");
             async Task MeasureItem(CleanRow row)
@@ -94,9 +101,16 @@ namespace Spacetide.UI.Views
                     return row.Item.Blocked;
                 }), stop.Token);
                 measured++;
-                Measured(row, blocked);
+                row.Measured(blocked);
                 Later();
                 Report();
+            }
+            async Task MeasureLists()
+            {
+                bool listed = _ruled.Count > 0;
+                await FindRules(pause, stop.Token);
+                if (listed || _ruled.Count > 0) Refilter(still: true);
+                if (all > rows.Count) { measured++; Report(); }
             }
             try
             {
@@ -106,17 +120,20 @@ namespace Spacetide.UI.Views
                 clock.Start();
                 Report();
                 Later();
-                await Task.WhenAll(_rows.Select(MeasureItem));
-                _measuredAt = DateTime.Now;
-                _took = pause.Without(clock.Elapsed);
+                await Task.WhenAll(rows.Select(MeasureItem).Append(MeasureLists()));
+                if (!listsOnly)
+                {
+                    _measuredAt = DateTime.Now;
+                    _took = pause.Without(clock.Elapsed);
+                }
                 LastFound.Note(LastFound.Cleanup, SafeNow().Sum(item => item.Bytes));
                 await history.FinishAsync("Completed", $"{measured:N0} items");
             }
             catch (OperationCanceledException)
             {
                 _measurementStopped = true;
-                _took = null;
-                await history.FinishAsync("Stopped", $"{measured:N0} of {_rows.Count:N0} items");
+                if (!listsOnly) _took = null;
+                await history.FinishAsync("Stopped", $"{measured:N0} of {all:N0} items");
             }
             catch (Exception ex) { await history.FinishAsync("Failed", ex.Message); }
             finally
@@ -125,40 +142,44 @@ namespace Spacetide.UI.Views
                 _measuring = _queued = false;
                 MeasureAgain.IsEnabled = true;   // (Stop had switched it off)
                 _main.UpdateNavigation();
-                foreach (var row in _rows.Where(row => row.Measuring)) Measured(row, row.Blocked);
+                foreach (var row in Everything().Where(row => row.Measuring)) row.Measured(row.Blocked, stopped: true);
+                Lists.Say(null, measuring: false);
                 Refilter();
                 if (Panes.SideShown) ShowChosen();
             }
+            if (_listsDue && !_measurementStopped)
+            {
+                _listsDue = false;
+                Measure(force: true, listsOnly: true);
+                return;
+            }
+            // what was turned on is shown: its rows can be far down in a list that was there before
+            if (_turnedOn != null && !_measurementStopped && Panes.SideShown && _filter.Text.Length == 0) ShowGroup(_turnedOn);
+            _turnedOn = null;
+            _listsDue = false;
         }
 
         /// <summary>The scan, for the items whose size is in it.  The others do without: a Recycle Bin on a drive that does not answer
         /// for minutes kept the whole scan in memory, with the window long closed to the tray.</summary>
         static FileTree ScanFor(CleanRow row) => row.Item.TreeMeasure == null ? null : AppState.I.Tree;
 
-        static void Measured(CleanRow row, bool blocked)
-        {
-            row.Measuring = false;
-            row.Blocked = blocked;
-            row.Changed();
-        }
-
         /// <summary>What is left of these after a clean-up.</summary>
         async Task Remeasure(IEnumerable<CleanRow> some)
         {
             using var loading = Loading.Begin(this, Words.Get("Measuring remaining files"));
-            await Task.WhenAll(some.Select(async row =>
+            some = WithShared(some);
+            await Task.WhenAll(some.Where(row => row.Rule == null).Select(async row =>
             {
                 var tree = ScanFor(row);
                 row.Picked = null;   // (what was picked inside is what went)
-                row.Measuring = true;
-                row.Changed();
+                row.Measure(keep: false);
                 bool blocked = await Task.Run(() =>
                 {
                     CleanupCatalog.Measure(row.Item, tree, CancellationToken.None, Words.Get);
                     return row.Item.Blocked;
                 });
-                Measured(row, blocked);
-            }));
+                row.Measured(blocked);
+            }).Append(RemeasureRules(some.Where(row => row.Rule != null).ToList())));
             Refilter();
             if (Panes.SideShown) ShowChosen();
         }

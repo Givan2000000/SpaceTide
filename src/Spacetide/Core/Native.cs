@@ -60,6 +60,7 @@ namespace Spacetide.Core
         public const uint FSCTL_GET_NTFS_VOLUME_DATA = 0x00090064;
         public const uint FSCTL_GET_NTFS_FILE_RECORD = 0x00090068;
         public const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400;
+        public const uint IOCTL_STORAGE_GET_HOTPLUG_INFO = 0x002D0C14;
 
         // ---- NTSTATUS ----
         public const int STATUS_SUCCESS = 0;

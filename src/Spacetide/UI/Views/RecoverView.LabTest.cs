@@ -17,7 +17,7 @@ namespace Spacetide.UI.Views
     {
         List<RecoverRow> Rows() => _shown.Cast<RecoverRow>().ToList();
 
-        Button StopOfWork => MainWindow.Descendants<Button>(Work).Single(button => ReferenceEquals(button.Style, FindResource("TaskStopButton")));
+        Button StopOfWork => MainWindow.Descendants<Button>(Work).Single(button => ReferenceEquals(button.Style, FindResource("TaskStopWord")));
 
         /// <summary>
         /// --view recover --action "lab|&lt;an empty folder&gt;": the page's own steps on the made-up NTFS drive of the
@@ -45,44 +45,66 @@ namespace Spacetide.UI.Views
                 ShowBin.IsChecked = true;
                 Rebuild();
                 bool binEmpty = _shown.Count == 0 && EmptyNote.Visibility == Visibility.Visible && !RestoreBtn.IsEnabled &&
-                    FindBtn.IsVisible && FindBtn.Parent == InitialSearch && !Strip.IsVisible && FindBtn.Style == V.StyleOf("Primary");
+                    !FindBtn.IsVisible && !LostBtn.IsVisible && !ClearList.IsVisible && !Strip.IsVisible && !ScanPanel.IsVisible;
                 source.Bin.Items.Add(new RecycleBinList.Item { Original = @"X:\Old\letter.txt", Size = 12, Present = true });
                 source.Bin.Items.Add(new RecycleBinList.Item { Original = @"X:\Old\folder", Size = 30, Present = true, IsFolder = true });
                 Rebuild();
                 bool binItems = !ClearList.IsVisible && !MarkComplete.IsVisible && _shown.Count == 2 && Rows().All(r => r.BinItem.Present) && RestoreBtn.IsEnabled &&
                                 Summary.Text.Contains(Format.Bytes(42));
                 report.Add($"Recycle Bin: a leftover record alone shows an empty bin: {binEmpty}. With a file and folder present, both are listed and counted: {binItems}.");
-                bool FirstSearch() => BinHint.IsVisible && FindBtn.IsVisible && FindBtn.IsEnabled && FindBtn.Parent == BinAction &&
-                    !Searches.Children.Contains(FindBtn) && !LostBtn.IsVisible && Strip.IsAncestorOf(FindBtn) && ScanTitle.Text == Words.Get("Drives");
+                bool Listed(string text, int kinds, params string[] names)
+                {
+                    Search.Text = text;
+                    _searchDelay.Stop();
+                    SetKinds(kinds);
+                    return _shown.Count == names.Length && Rows().All(r => names.Contains(r.Name));
+                }
+                source.Bin.Items.Add(new RecycleBinList.Item { Original = @"X:\Old\album.png\", Present = true, IsFolder = true });
+                bool binFilters = Listed("folder:", 0, "folder", "album.png") && Listed("file:", 0, "letter.txt") &&
+                    Listed("ext:txt;mp4", 0, "letter.txt") && Listed("video:", 0) && Listed("is:noext", 0) && Listed("pic:", 0) && Listed("", KindFilter.Bit(FileCategory.Images));
+                source.Bin.Items.RemoveAt(source.Bin.Items.Count - 1);
+                binFilters &= Listed("", 0, "folder", "letter.txt");
+                report.Add($"Recycle Bin keeps folders out of file kind and extensionless file filters: {binFilters}.");
+                bool FirstSearch() => !FindBtn.IsVisible && !ClearList.IsVisible && !LostBtn.IsVisible && !ScanPanel.IsVisible && RestoreBtn.IsVisible;
                 bool binPrompt = FirstSearch();
+                List.SelectedIndex = 1;
+                string chosen = _shown[1].Name;
+                Rebuild(live: true);
+                binPrompt &= List.SelectedItem is RecoverRow selected && selected.Name == chosen;
                 List.SelectedIndex = 0;
                 binPrompt &= FirstSearch() && !HasSearch && _runs == null;
-                bool FreeSpaceButton(bool enabled) => LostBtn.Visibility == Visibility.Visible && LostBtn.IsEnabled == enabled;
-                bool OneSearchOnly() => LostBtn.Visibility == Visibility.Collapsed && !LostBtn.IsEnabled && FindBtn.Visibility == Visibility.Visible;
+                bool FreeSpaceButton(bool enabled) => LostBtn.IsVisible == enabled && LostBtn.IsEnabled == enabled;
+                bool FirstChoices() => CanStartFree && FreeSpaceButton(true) && LostBtn.Parent == InitialSearch && FindBtn.Visibility == Visibility.Visible;
                 ShowDeleted.IsChecked = true;
-                bool beforeSearch = OneSearchOnly() && !BinHint.IsVisible && FindBtn.Parent == InitialSearch && FindBtn.IsVisible && !HasSearch;
+                UpdateLayout();
+                bool beforeSearch = FirstChoices() && FindBtn.Style == V.StyleOf("Primary") && FindBtn.Parent == InitialSearch && FindBtn.IsVisible && !HasSearch &&
+                    !Notice.IsVisible && !Panes.SideUseful && !List.IsVisible && !ResultsFoot.IsVisible && !ScanPanel.IsVisible && !Strip.IsVisible &&
+                    SearchGuide.Children.Count == 3 && !_switching && _work.IsCompleted &&
+                    !MainWindow.Descendants<TextBlock>(SearchGuide).Any(t => t.Text.Contains("Recycle Bin"));
+                await _main.Capture(folder + ".ready.png");
                 ShowBin.IsChecked = true;
                 binPrompt &= FirstSearch();
                 ShowDeleted.IsChecked = true;
-                report.Add($"Recycle Bin explains the first search, also with a row selected and after switching tabs: {binPrompt}.");
+                report.Add($"Recycle Bin hides deleted file searches, also with a row selected and after switching tabs: {binPrompt}.");
                 source.Search = DeletedSearch.From(Spacetide.Cli.RestoreFixtures.SampleDrive(out _));
                 Rebuild();
-                bool afterSearch = FreeSpaceButton(true) && Strip.IsAncestorOf(FindBtn) && Strip.IsAncestorOf(LostBtn) && Strip.IsAncestorOf(RestoreBtn);
+                bool afterSearch = FreeSpaceButton(true) && FindBtn.IsVisible && ScanLabel.Text == "Rescan for deleted files" &&
+                    FindBtn.IsEnabled && Strip.IsAncestorOf(FindBtn) && Strip.IsAncestorOf(LostBtn) && Strip.IsAncestorOf(RestoreBtn);
                 ShowBin.IsChecked = true;
-                bool inBin = FreeSpaceButton(false) && !BinHint.IsVisible && FindBtn.Parent == Searches;
+                bool inBin = FreeSpaceButton(false) && FirstSearch();
                 ShowDeleted.IsChecked = true;
                 var finishCheck = new TaskCompletionSource<bool>();
                 _checkTask = finishCheck.Task;
                 UpdateBar();
-                bool duringCheck = FreeSpaceButton(false);
+                bool duringCheck = FreeSpaceButton(false) && !FindBtn.IsEnabled && !RestoreBtn.IsEnabled;
                 // A drive switch drops the current search even when its last checks are still finishing.
                 var dropped = DropSearch();
                 bool whileDropping = !dropped.IsCompleted && FreeSpaceButton(false);
                 finishCheck.SetResult(true);
                 await dropped;
                 Rebuild();
-                bool afterDrop = OneSearchOnly();
-                report.Add($"free space button with correct state: hidden before a search {beforeSearch}, after search {afterSearch}, in the bin {inBin}, during checks {duringCheck}, while dropping the search {whileDropping}, hidden after dropping it {afterDrop}");
+                bool afterDrop = FirstChoices();
+                report.Add($"free space button with correct state: available for a whole drive before a search {beforeSearch}, after search {afterSearch}, in the bin {inBin}, during checks {duringCheck}, while dropping the search {whileDropping}, available again after dropping it {afterDrop}");
 
                 var scan = Spacetide.Cli.RestoreFixtures.SampleDrive(out var original);
                 source.Search = DeletedSearch.From(scan);
@@ -104,6 +126,12 @@ namespace Spacetide.UI.Views
                 Rebuild();
                 report.Add($"listed: {_shown.Count} files, {source.CouldBeWhole} of which could be whole and {source.LostPart} lost part of its space, of {source.Search.Files.Count} deleted");
                 report.Add("restore points: " + PointsNote(source));
+                bool typeFilter = Listed("video:", 0, "clip.mp4") && Listed("ext:mp4;jpg", KindFilter.Bit(FileCategory.Images), "taken.jpg", "photo.jpg");
+                report.Add($"Permanently deleted files accept video and extension filters together with Kind: {typeFilter}.");
+                binFilters &= typeFilter;
+                Search.Clear();
+                _searchDelay.Stop();
+                SetKinds(0);
                 var png = Rows().Single(r => r.Name == "picture.png");
                 List.SelectedItem = png;
                 bool pending = PreviewHint.Visibility == Visibility.Visible && PreviewAction.IsEnabled && PartView.Content == null;
@@ -161,13 +189,21 @@ namespace Spacetide.UI.Views
                 StartCheck(Rows());
                 await _checkTask;
                 foreach (var r in Rows().OrderBy(r => r.Name)) report.Add($"checked: {r.Name,-22} {r.StateText}");
+                StateWhole.IsChecked = true;
+                binFilters &= Listed("ext:png", 0, "picture.png") && Rows().Single().TypeText == "PNG file";
+                StateAll.IsChecked = true;
+                Search.Clear();
+                _searchDelay.Stop();
+                Rebuild();
                 var all = Rows();
+                png = all.Single(r => r.Name == "picture.png");
+                report.Add($"Complete files can be narrowed by extension and show their type: {binFilters}.");
                 UpdateBar();
                 UpdateLayout();
                 bool footer = ClearList.IsVisible && ClearList.IsEnabled && MarkComplete.IsVisible && MarkComplete.IsEnabled &&
                     !ClearMarksBtn.IsEnabled && !Strip.IsAncestorOf(ClearMarksBtn) &&
                     MainWindow.Area(MarkComplete, this).Right < MainWindow.Area(ClearMarksBtn, this).Left &&
-                    MainWindow.Area(ClearMarksBtn, this).Right < MainWindow.Area(ClearList, this).Left;
+                    MainWindow.Area(FindBtn, this).Right < MainWindow.Area(RestoreBtn, this).Left && !Strip.IsAncestorOf(ClearList);
                 MarkComplete.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 footer &= !MarkComplete.IsEnabled && ClearMarksBtn.IsEnabled && all.Any(r => r.Marked) && all.All(r => r.Marked == RecoverStates.Complete(r.State));
                 ClearMarksBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -270,13 +306,13 @@ namespace Spacetide.UI.Views
                             noneYet && partly.Count == 2 && saved.InPart == 2 && inApart.Length == 3 && after == 12 && keptApart &&
                             said("taken.jpg") == "In a restore point" && said("clip.mp4").StartsWith("Version from ") && PointsNote(source).Contains("1 restore point");
                 pass &= beforeSearch && afterSearch && inBin && duringCheck && whileDropping && afterDrop;
-                pass &= binEmpty && binItems && binPrompt && footer && preview;
+                pass &= binEmpty && binItems && binFilters && binPrompt && footer && preview;
                 // and the long search: the drive's free space holds one picture that no record names any more
                 bool background;
                 Controls.ToolActivity row;
                 lock (scan) // hold the sample drive until the footer receives Stop
                 {
-                    LostBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    _ = RunFreeSpace();
                     row = _main.ToolActivities.Children.OfType<Controls.ToolActivity>().Single(a => a.Page == "recover");
                     background = List.IsEnabled && Search.IsEnabled && !LostBtn.IsEnabled && Work.Running && StopOfWork.IsEnabled && !Locations.IsEnabled &&
                         !FindBtn.IsEnabled && !RestoreBtn.IsEnabled && !_main.BusyOverlay.IsVisible;
@@ -297,15 +333,15 @@ namespace Spacetide.UI.Views
                 _main.ShowView("recover");
                 lock (scan)
                 {
-                    LostBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    _ = RunFreeSpace();
                     StopOfWork.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     background &= !LostBtn.IsEnabled && !StopOfWork.IsEnabled;
                 }
                 await _work;
-                background &= !Work.Running && LostBtn.IsEnabled;
-                LostBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                background &= !Work.Running && FindBtn.IsEnabled && FreeSpaceButton(true);
+                _ = RunFreeSpace();
                 await _work;
-                background &= LostBtn.IsEnabled && !(_main.ToolActivities.Children.OfType<Controls.ToolActivity>().Any(a => a.Page == "recover"));
+                background &= FindBtn.IsEnabled && FreeSpaceButton(true) && !(_main.ToolActivities.Children.OfType<Controls.ToolActivity>().Any(a => a.Page == "recover"));
                 report.Add($"Free-space search: browsed results, stopped from another page and from its own strip, then searched again: {background}");
                 pass &= background;
                 var lost = Rows().Where(r => r.Found >= 0).ToList();
@@ -336,6 +372,9 @@ namespace Spacetide.UI.Views
                 _sort.Set("size", true);
                 Rebuild();
                 ordered &= Rows().Select(r => r.Bytes).SequenceEqual(Rows().Select(r => r.Bytes).OrderByDescending(bytes => bytes)) && _shown.Count == 16;
+                _sort.Set("folder", false);
+                Rebuild();
+                ordered &= _shown.Count == 16 && Rows().Count(r => r.Found >= 0) == 1;
                 _sort.Set("when", true);
                 // a mark stays with its file while a filter hides it, and the button says so
                 Rebuild();

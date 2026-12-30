@@ -75,6 +75,11 @@ namespace Spacetide.UI
         internal static DragDropEffects Drop(IntPtr target, string[] paths, int x, int y, int keys, bool letGo = true)
         {
             using var files = new FilesData(() => paths);
+            return Drop(target, files, x, y, keys, letGo);
+        }
+
+        internal static DragDropEffects Drop(IntPtr target, Com.IDataObject files, int x, int y, int keys, bool letGo = true)
+        {
             IntPtr data = Marshal.GetComInterfaceForObject(files, typeof(Com.IDataObject));
             try
             {

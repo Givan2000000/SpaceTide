@@ -25,13 +25,15 @@ namespace Spacetide.UI.Views
         Row _hereRow;
         NameSearch.FolderScope _sized;    // the open folder's entries within the size filter, kept while a name is typed
         List<int> _hits;
-        List<PlaceFinder.Found> _found;   // locations or filter results without a scan
+        List<PlaceFinder.Found> _found;   // locations, or what was found without a scan
         PlaceFinder.Found[] _tops;        // the drives, or the parts of the location, once they were read
+        DriveWatch _drives;               // while they are listed
         NameSearch.Query _marks;          // what is marked in the names
         string _reveal;                   // a path to go to in the list that is being read
-        bool _byHeading;                  // a heading was clicked for what the filter found; until then the best match is first
+        bool _byHeading;                  // a heading was clicked for what was found; until then the best match is first
         int _total;                       // how much it found, also what is not listed
         long _largest;                    // the size of the largest item listed
+        bool _shared;                     // a further name of a file is listed: "Shared" stands there for its size
         int _version;
         bool _searching;
 
@@ -42,20 +44,10 @@ namespace Spacetide.UI.Views
             catch { return source; }
         }
 
-        // (By the text: Path.GetDirectoryName refuses names Linux wrote. Above a drive or a share there is nothing to open.)
-        static string ParentOf(string path)
-        {
-            string up = FileTree.Above(path.Length > 3 ? path.TrimEnd('\\') : path);
-            return up != null && up.StartsWith(@"\\", StringComparison.Ordinal) && up.IndexOf('\\', 2) < 0 ? null : up;
-        }
+        static string ParentOf(string path) => FolderContents.ParentOf(path);
 
         /// <summary>This folder, or while it is not there the next one above it, up to the top of the location.</summary>
-        static string Nearest(string at, string source, Func<string, bool> there)
-        {
-            string top = Top(source);
-            while (at != null && !(top != null && PlaceFinder.SamePath(at, top)) && !there(at)) at = ParentOf(at);
-            return at ?? top;
-        }
+        static string Nearest(string at, string source, Func<string, bool> there) => FolderContents.Nearest(at, Top(source), there);
 
         /// <summary>Opens the folder this is in and goes to its row, if it is in the location on show. Another location is not opened
         /// for it: what was pasted stands among the items to add either way.</summary>
@@ -79,16 +71,14 @@ namespace Spacetide.UI.Views
 
         void Up_Click(object sender, RoutedEventArgs e) => GoUp();
 
-        async void Locations_Click(object sender, RoutedEventArgs e)
-        {
-            string target = await ScanSetDialog.AskAsync(_window, Source, LocationUse.FindFiles);
-            if (target != null && !_closed && (_tree == null || !string.Equals(target, Source, StringComparison.OrdinalIgnoreCase))) Load(target);
-        }
-
         void AddHere_Click(object sender, RoutedEventArgs e)
         {
             if (_hereRow != null) Mark(new[] { _hereRow }, !_hereRow.Marked);
         }
+
+        /// <summary>The open folder by its name, or the location at its top.</summary>
+        string Here => _at != null ? ScanSet.IsDriveRoot(_at) ? LocationButton.DriveName(_at) : ScanSet.ShortName(_at) :
+            Source.Length == 0 ? Words.Get("This PC") : LocationButton.Label(Source);
 
         void ShowHere()
         {
@@ -109,6 +99,7 @@ namespace Spacetide.UI.Views
             if (ScanSet.IsSet(Source)) way.Add((LocationButton.Label(Source), ScanSet.Describe(Source), () => GoTo(null)));
             if (!LocationButton.CoversThisPc(Source)) way.Add((Words.Get("This PC"), null, () => Load("")));
             Crumbs.Show(way);
+            Whole.SearchedPlace = Here;
             UpdateRows();
         }
 
@@ -206,6 +197,8 @@ namespace Spacetide.UI.Views
             _hits = null;
             _found = null;
             _marks = null;
+            _drives?.Close();
+            _drives = null;
             Empty.Text = "";
             AddAll.Visibility = Visibility.Collapsed;
             _took.Show(null);
@@ -250,6 +243,7 @@ namespace Spacetide.UI.Views
             _byHeading &= searching;
             using var loading = Loading.Begin(_window, Words.Get(searching ? PlaceFinder.Of(kind, "Finding matching files…", "Finding matching folders…", "Finding matching items…") : "Opening the folder…"), report: false, delayBar: true);
             long largest = 0;
+            bool shared = false;
             try
             {
                 if (debounce) await _pace.Pause(edit.Token);
@@ -266,17 +260,23 @@ namespace Spacetide.UI.Views
                     }
                     if (at == null)
                     {
-                        var listed = await Task.Run(() => LocationsOf(source), edit.Token);
-                        if (edit.IsCancellationRequested || _closed) return;
-                        _tops = listed.ToArray();
-                        if (!searching)
+                        if (source.Length == 0)
                         {
-                            _found = listed;
-                            Show(listed.Count);
-                            return;
+                            // (one that comes, goes or wakes is listed anew for as long as this list is on show)
+                            var drives = _drives = new DriveWatch();
+                            drives.FollowLetters();
+                            await drives.Began;
+                            if (edit.IsCancellationRequested || _closed) return;
+                            drives.Changed += () => { if (_drives == drives && !_closed) List(); };
                         }
+                        List();
+                        if (!searching) return;
                     }
-                    var finder = new PlaceFinder(at != null ? new[] { at } : _tops.Select(top => top.Path), query, kind, min, max);
+                    var places = at != null ? new[] { at } : Array.ConvertAll(_tops, top => top.Path);
+                    // (what was typed is looked for again with what is new, as long as the keyboard is with it)
+                    await PlaceFinder.OpenSaved(places, () => { if (!_closed && _tree == null && Names.IsFocused && Names.Text.Trim().Length > 0) Filter(debounce: false); });
+                    edit.Token.ThrowIfCancellationRequested();
+                    var finder = new PlaceFinder(places, query, kind, min, max);
                     await finder.List(_byHeading ? order : null, descending, Status, _pace, (found, first) =>
                     {
                         if (!first) _found.AddRange(found);
@@ -293,7 +293,7 @@ namespace Spacetide.UI.Views
                     if (edit.IsCancellationRequested || _closed) return;
                     _took.Show(clock.Elapsed);   // (all of it, not only what the scans had)
                     if (_byHeading && finder.Unscanned.Count > 0) InOrder();
-                    if (_found.Count == 0) (Empty.Text, Status.Text) = (PlaceFinder.None(kind), "");
+                    if (_found.Count == 0) (Empty.Text, Status.Text) = (PlaceFinder.None(kind), finder.Dated);
                     return;
                 }
                 var sized = _sized;
@@ -305,7 +305,7 @@ namespace Spacetide.UI.Views
                         if (sized == null)
                         {
                             var within = folder >= 0 ? NameSearch.FolderScope.ForFolder(tree, folder) :
-                                roots.Length == 1 && roots[0] == tree.Root ? null : NameSearch.FolderScope.Below(tree, roots);
+                                NameSearch.FolderScope.ForFolder(tree, roots);
                             sized = ToolFileSource.BySize(tree, within, min, max, edit.Token);
                         }
                         list = NameSearch.FindIn(tree, sized, query, kind, int.MaxValue, out _, edit.Token, order switch
@@ -315,7 +315,11 @@ namespace Spacetide.UI.Views
                     }
                     else list = Contents(tree, folder, roots, order, descending, edit.Token);
                     if (searching && order == "files") list = PlaceFinder.ByFiles(tree, list, descending);
-                    foreach (int node in list) largest = Math.Max(largest, tree.MetricOf(node));
+                    foreach (int node in list)
+                    {
+                        largest = Math.Max(largest, tree.MetricOf(node));
+                        shared |= tree.Has(node, NodeFlags.LinkDuplicate);
+                    }
                     clock.Stop();
                     return list;
                 }, edit.Token);
@@ -327,6 +331,15 @@ namespace Spacetide.UI.Views
                 _hits = hits;
                 Show(hits.Count);
 
+                void List()
+                {
+                    var listed = LocationsOf(source, _drives?.All);
+                    _tops = listed.ToArray();
+                    if (searching) return;
+                    _found = listed;
+                    Show(listed.Count);
+                }
+
                 void Show(int count, bool grown = false, DiskContents disk = null)
                 {
                     if (tree != null || !searching) _took.Show(searching ? clock.Elapsed : null);
@@ -336,13 +349,15 @@ namespace Spacetide.UI.Views
                     _sort.Applies = tree != null || (searching ? _byHeading : at != null);
                     _sort.UpdateHeaders();
                     AddAll.Visibility = searching && tree != null && count > 0 ? Visibility.Visible : Visibility.Collapsed;
-                    // (how many files a folder holds only a scan says, and where it is only the filter's list has to)
+                    // (how many files a folder holds only a scan says, and where it is only the list of what was found has to)
                     var columns = new List<GridViewColumn> { MarkColumn, NameColumn, SizeColumn };
                     if (tree != null) columns.Add(FilesColumn);
                     if (searching) columns.Add(WhereColumn);
                     columns.Add(ChangedColumn);
                     columns.Add(StatusColumn);
-                    _widths.Show(columns, new[] { FilesColumn, ChangedColumn }.Intersect(columns), refit: false);
+                    bool refit = _shared != shared;
+                    _shared = shared;
+                    _widths.Show(columns, new[] { FilesColumn, ChangedColumn }.Intersect(columns), refit);
                     if (tree != null || !searching)
                     {
                         Status.Text = count == 0 ? "" : searching ? PlaceFinder.Counted(kind, count) : count == 1 ? Words.Get("1 item") : string.Format(Words.Get("{0} items"), count.ToString("N0"));
@@ -362,7 +377,7 @@ namespace Spacetide.UI.Views
                 }
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!edit.IsCancellationRequested) Empty.Text = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { if (!edit.IsCancellationRequested) Empty.Text = CopyStatus.Sentence(ex.Message); }
             finally
             {
                 if (_typing == edit) _typing = null;
@@ -378,10 +393,10 @@ namespace Spacetide.UI.Views
             if (tree == null || shown == null || _typing != null || _busy || shown.Count == 0) return;
             int version = _version;
             string name = Names.Text.Trim();
-            string what = string.Join(", ", new[] { name.Length == 0 ? null : "“" + name + "”",
+            string what = Words.Alone(string.Join(", ", new[] { name.Length == 0 ? null : "“" + name + "”",
                 _kind == NameSearch.Kind.Files ? Words.Get("files only") : _kind == NameSearch.Kind.Folders ? Words.Get("folders only") : null, Sizes.FilterLabel }
-                .Where(part => part != null));
-            string where = _at != null ? ScanSet.IsDriveRoot(_at) ? LocationButton.DriveName(_at) : ScanSet.ShortName(_at) : Source.Length == 0 ? Words.Get("This PC") : LocationButton.Label(Source);
+                .Where(part => part != null)));
+            string where = Here;
             Busy(true);
             try
             {
@@ -396,29 +411,8 @@ namespace Spacetide.UI.Views
                 BasketChanged();
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!_closed) Problem(CopyStatus.Reason(ex.Message)); }
+            catch (Exception ex) { if (!_closed) Problem(CopyStatus.Sentence(ex.Message)); }
             finally { Busy(false); }
-        }
-
-        /// <summary>The places of <paramref name="count"/> items in the order asked for. By name, folders come first and IMG2 before
-        /// IMG10, as in File Explorer; items alike in what is asked for follow each other by name. Null when already in order.</summary>
-        static int[] InOrder(int count, string key, bool descending, Func<int, string> name, Func<int, bool> folder, Func<int, long> value, CancellationToken token)
-        {
-            var names = new string[count];
-            var folders = new bool[count];
-            var values = key == "name" ? null : new long[count];
-            for (int i = 0; i < count; i++)
-            {
-                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                names[i] = name(i);
-                folders[i] = folder(i);
-                if (values != null) values[i] = value(i);
-            }
-            var logical = Organizer.LogicalComparer.Instance;
-            int way = descending ? -1 : 1, named = key == "name" ? way : 1;
-            int Compare(int a, int b) => values != null && values[a] != values[b] ? way * values[a].CompareTo(values[b])
-                : folders[a] != folders[b] ? (folders[a] ? -named : named) : named * logical.Compare(names[a], names[b]);
-            return ParallelSort.Order(count, Compare, token);
         }
 
         // What is directly in a scanned folder.
@@ -428,9 +422,17 @@ namespace Spacetide.UI.Views
             var nodes = new List<int>();
             foreach (int node in inside)
                 if (tree.IsAlive(node) && !tree.Has(node, NodeFlags.Virtual | NodeFlags.Metadata)) nodes.Add(node);
-            token.ThrowIfCancellationRequested();
-            var order = InOrder(nodes.Count, key, descending, i => tree.GetName(nodes[i]), i => tree.IsDir(nodes[i]),
-                i => key == "changed" ? tree.Modified[nodes[i]] : key == "files" ? tree.IsDir(nodes[i]) ? tree.Files[nodes[i]] : -1 : tree.MetricOf(nodes[i]), token);
+            var names = new string[nodes.Count];
+            var folders = new bool[nodes.Count];
+            var values = key == "name" ? null : new long[nodes.Count];
+            for (int i = 0; i < names.Length; i++)
+            {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                int node = nodes[i];
+                (names[i], folders[i]) = (tree.GetName(node), tree.IsDir(node));
+                if (values != null) values[i] = key == "changed" ? tree.Modified[node] : key == "files" ? folders[i] ? tree.Files[node] : -1 : tree.MetricOf(node);
+            }
+            var order = FolderContents.InOrder(names, folders, values, descending, token);
             token.ThrowIfCancellationRequested();
             if (order == null) return nodes;
             var sorted = new List<int>(order.Length);
@@ -438,67 +440,45 @@ namespace Spacetide.UI.Views
             return sorted;
         }
 
-        // The panel shows only a few rows of a large folder. Keep the listing and
-        // make paths and display objects only for those rows, as we do for a scan.
+        /// <summary>A folder as the disk has it, in the order of the list.</summary>
         sealed class DiskContents
         {
-            readonly string _folder;
-            readonly List<FolderEntry> _files;
+            readonly FolderContents _files;
             readonly int[] _order;
             internal int Count => _files.Count;
-            internal readonly long Largest;
+            internal long Largest => _files.Largest;
 
             internal DiskContents(string folder, string key, bool descending, CancellationToken token)
             {
-                _folder = folder;
-                var rules = IgnoredPaths.Current;
-                if (rules.Hides(folder)) { _files = new List<FolderEntry>(); return; }
-                _files = FolderListing.ListWithoutIds(folder, token);
-                if (_files == null) throw new IOException(Words.Get("Couldn’t open this folder. Choose a different location."));
-                if (rules.Active) _files.RemoveAll(item => rules.Hides(FileTree.Join(folder, item.Name)));
-                if (Count == 0) return;
-                Largest = -1;
-                foreach (var file in _files)
-                    if (!file.IsFolder && file.Size > Largest) Largest = file.Size;
-                // Folders have no size yet. They come first whichever way round.
-                _order = InOrder(Count, key is "where" or "files" ? "name" : key, descending, i => _files[i].Name, i => _files[i].IsFolder,
-                    i => key == "changed" ? _files[i].Modified : _files[i].IsFolder ? descending ? long.MaxValue : -1 : _files[i].Size, token);
+                _files = new FolderContents(folder, token);
+                _order = _files.Order(key, descending, token);
             }
-
-            FolderEntry At(int i) => _files[_order == null ? i : _order[i]];
 
             internal PlaceFinder.Found this[int i]
             {
                 get
                 {
-                    var file = At(i);
-                    return new PlaceFinder.Found { Name = file.Name, Path = FileTree.Join(_folder, file.Name), Size = file.IsFolder ? -1 : file.Size, Modified = file.Modified, Folder = file.IsFolder };
+                    int at = _order?[i] ?? i;
+                    return new PlaceFinder.Found { Name = _files.Name(at), Path = _files.Path(at), Size = _files.Size(at), Modified = _files.Modified(at), Folder = _files.IsFolder(at) };
                 }
             }
 
             internal int Find(string path)
             {
-                string name = FileTree.NameIn(path.TrimEnd('\\'));
-                for (int i = 0; i < Count; i++)
-                    if (string.Equals(At(i).Name, name, StringComparison.OrdinalIgnoreCase) && PlaceFinder.SamePath(this[i].Path, path)) return i;
-                return -1;
+                int at = PlaceFinder.SamePath(ParentOf(path) ?? "", _files.Folder) ? _files.Find(FileTree.NameIn(path.TrimEnd('\\'))) : -1;
+                return at < 0 || _order == null ? at : Array.IndexOf(_order, at);
             }
         }
 
-        static List<PlaceFinder.Found> LocationsOf(string source)
+        static List<PlaceFinder.Found> LocationsOf(string source, List<VolumeInfo> drives)
         {
             var items = new List<PlaceFinder.Found>();
             var rules = IgnoredPaths.Current;
             if (source.Length == 0)
             {
-#if TESTS
-                var drives = HomeView.FakeDrives ?? ScanSet.LocalDrives();
-#else
-                var drives = ScanSet.LocalDrives();
-#endif
-                Application.Current.Dispatcher.BeginInvoke(new Action(() => LocationButton.NoteLocalDrives(drives)));   // (what is ticked has the drive's name)
+                LocationButton.NoteLocalDrives(drives);   // (what is ticked has the drive's name)
                 foreach (var drive in drives)
-                    items.Add(new PlaceFinder.Found { Name = drive.DisplayNameIn(Words.Get), Path = drive.Root, Size = drive.FreeBytes, Folder = true, Drive = true });
+                    items.Add(new PlaceFinder.Found { Name = drive.DisplayNameIn(Words.Get), Path = drive.Root, Size = drive.Waits ? -1 : drive.FreeBytes, Folder = true, Drive = true });
             }
             else
             {
@@ -510,7 +490,7 @@ namespace Spacetide.UI.Views
         }
 
 #if TESTS
-        /// <summary>What the filter finds directly in a folder no scan has.</summary>
+        /// <summary>What a search finds directly in a folder no scan has.</summary>
         internal static string[] ListedNames(string folder, string query)
         {
             var names = new List<string>();

@@ -54,19 +54,19 @@ namespace Spacetide.Core.Recover
             _written = written;
             if (d.Data[i] == DeletedFiles.Resident)
             {
-                if (d.InlineStart[i] < 0) throw new IOException("the contents kept inside its record were not read");
+                if (d.InlineStart[i] < 0) throw new IOException("the contents stored in the file record could not be read");
             }
             else if (d.Data[i] == DeletedFiles.Clusters)
             {
                 int n = d.RunCount[i];
                 _before = new long[n + 1];
                 for (int k = 0; k < n; k++) _before[k + 1] = _before[k] + d.RunLen[d.RunStart[i] + k];
-                if (_before[n] * clusterSize < _written) throw new IOException("its record names fewer clusters than its length needs");
+                if (_before[n] * clusterSize < _written) throw new IOException("the file record lists fewer clusters than the file size requires");
                 // A short file only needs room for its own initialized clusters.
                 _chunk = (int)Math.Min(Math.Max(1, clusters), Math.Max(1, DeletedFiles.MaxRead / clusterSize));
                 _buf = _written <= 0 ? Array.Empty<byte>() : new byte[(long)_chunk * clusterSize];
             }
-            else if (_length > 0) throw new IOException("its record no longer says where its contents were");
+            else if (_length > 0) throw new IOException("the file record no longer says where the contents were");
         }
 
         public override bool CanRead => true;

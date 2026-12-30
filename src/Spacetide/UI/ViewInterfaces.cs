@@ -36,6 +36,17 @@ namespace Spacetide.UI
         void ThemeChanged();
     }
 
+    /// <summary>A page with folders of its own open: Back, Forward and Up lead through them, before they lead to other pages.</summary>
+    internal interface IBrowses
+    {
+        bool CanBack { get; }
+        bool CanForward { get; }
+        bool CanUp { get; }
+        void Back();
+        void Forward();
+        void Up();
+    }
+
     /// <summary>What a page puts into the row over it: after the place, and before the search box.  And the top of its list.</summary>
     public sealed class PageBar
     {
@@ -57,8 +68,8 @@ namespace Spacetide.UI
         }
     }
 
-    /// <summary>What a note is about: something to know, something done, something that did not work.</summary>
-    public enum NoteKind { Info, Done, Problem }
+    /// <summary>What a note is about: something to know, something done, something to look at, and what failed: that is in the error log, too.</summary>
+    public enum NoteKind { Info, Done, Problem, Failure }
 
     public interface IPageBar
     {

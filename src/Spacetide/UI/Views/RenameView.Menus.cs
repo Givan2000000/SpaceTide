@@ -18,8 +18,8 @@ namespace Spacetide.UI.Views
             AddPaste(menu);
             menu.Line();
             bool rules = Rules.Count > 0 && _done == null && !_running;
-            menu.Add(Words.Get("Save preset…"), () => SaveRules_Click(null, null), enabled: rules);
-            menu.Add(Words.Get("Clear rules"), () => ClearRules_Click(null, null), enabled: rules);
+            menu.Add(Words.Get("Save preset…"), () => SaveRules_Click(null, null), "IcTemplate", enabled: rules);
+            menu.Add(Words.Get("Clear rules"), () => ClearRules_Click(null, null), "IcClose", enabled: rules);
             menu.Line();
             menu.Add(Words.Get("Undo earlier runs…"), () => _main.ShowLog("log", (int)ActionSource.Did.Renamed), "IcUndo");
         }
@@ -77,7 +77,7 @@ namespace Spacetide.UI.Views
             menu.Add(Words.Get("Add files or folders…"), () => Add_Click(null, null), "IcPlus");
             AddPaste(menu);
             menu.Line();
-            menu.Add(Words.Get("Select all"), () => List.Pick(0, List.Items.Count - 1), keys: "Ctrl+A", enabled: CanPickNames);
+            menu.Add(Words.Get("Select all"), () => List.Pick(0, List.Items.Count - 1), "IcCheck", keys: "Ctrl+A", enabled: CanPickNames);
             menu.Add(Words.Get("Clear list"), () => Clear_Click(null, null), "IcClose", enabled: _list.Count > 0 || _list.Added.Length > 0);
         }
 
@@ -105,13 +105,13 @@ namespace Spacetide.UI.Views
         void FillRuleMenu(PageMenu page, int index)
         {
             int last = Rules.Count - 1;
-            page.Add(Words.Get("Move up"), () => MoveRule(index - 1), keys: "Alt+↑", enabled: index > 0);
-            page.Add(Words.Get("Move down"), () => MoveRule(index + 1), keys: "Alt+↓", enabled: index < last);
-            page.Add(Words.Get("Move to top"), () => MoveRule(0), enabled: index > 0);
-            page.Add(Words.Get("Move to bottom"), () => MoveRule(last), enabled: index < last);
+            page.Add(Words.Get("Move up"), () => MoveRule(index - 1), "IcArrowUp", keys: "Alt+↑", enabled: index > 0);
+            page.Add(Words.Get("Move down"), () => MoveRule(index + 1), "IcArrowDown", keys: "Alt+↓", enabled: index < last);
+            page.Add(Words.Get("Move to top"), () => MoveRule(0), "IcArrowUp", enabled: index > 0);
+            page.Add(Words.Get("Move to bottom"), () => MoveRule(last), "IcArrowDown", enabled: index < last);
             page.Line();
             page.Add(Words.Get("Duplicate"), () => CopyRule_Click(null, null), "IcCopy");
-            page.Add(Words.Get("Save preset…"), () => SaveRules_Click(null, null));
+            page.Add(Words.Get("Save preset…"), () => SaveRules_Click(null, null), "IcTemplate");
             page.Line();
             page.Add(Words.Get("Remove rule"), () => RemoveRule_Click(null, null), "IcClose");
         }

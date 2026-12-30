@@ -164,7 +164,7 @@ namespace Spacetide.Core.Rename
             Make(list, rules, clash, ct, included, (TagPreview)null, say);
 
         internal static RenamePlan Make(RenameList list, IList<Rule> rules, ClashMode clash, CancellationToken ct, int[] included, TagPreview preview,
-            Func<string, string> say = null)
+            Func<string, string> say = null, bool previewOnly = false)
         {
             ct.ThrowIfCancellationRequested();
 #if TESTS
@@ -173,12 +173,15 @@ namespace Spacetide.Core.Rename
             double tRules = 0, tSettle = 0;
 #endif
             int n = list.Count;
-            var plan = new RenamePlan { List = list, Edits = list.Edits, NewName = new string[n], State = new FileState[n], Note = new RareArray<string>(n), Order = new int[list.Folders.Length][] };
+            var plan = new RenamePlan { List = list, Edits = list.Edits, State = new FileState[n], Note = new RareArray<string>(n), Order = new int[list.Folders.Length][] };
             var set = plan.Rules = RuleSet.Compile(rules, say);
             plan.Problem = set.Problem;
             plan.ProblemRule = set.ProblemRule;
             plan.Numbers = set.Numbers || set.NumbersPerFolder;
             plan.IsEmpty = set.IsEmpty && set.Problem == null;
+            // Filtering a long list with no rules has no proposed names. Only the read-only preview can
+            // omit this array. A plan returned to a caller or used for renaming always has all its slots.
+            if (!previewOnly || !plan.IsEmpty) plan.NewName = new string[n];
 
             // which files can be renamed at all, and each one's place in the numbering (those that cannot leave no gap)
             var state = plan.State;
@@ -315,7 +318,7 @@ namespace Spacetide.Core.Rename
                     if ((row & 4095) == 0) ct.ThrowIfCancellationRequested();
                     int i = included == null ? row : included[row];
                     if (state[i] != FileState.Ready) continue;
-                    plan.ResolveFolders(clash, hashNew ?? place ?? placeInFolder ?? new int[n], ct);
+                    plan.ResolveFolders(clash, hashNew ?? place ?? placeInFolder ?? new int[n], included, ct);
                     break;
                 }
 #if TESTS
@@ -376,17 +379,40 @@ namespace Spacetide.Core.Rename
                 place, count, inFolder, folderCount, out example.Error, List.IsDirectory(index), example, List.Size[index]);
         }
 
-        void ResolveFolders(ClashMode clash, int[] hashNew, CancellationToken ct)
+        void ResolveFolders(ClashMode clash, int[] hashNew, int[] included, CancellationToken ct)
         {
             int n = List.Count;
             var (hashNow, first, next) = List.IndexNames(ct);
+            // A narrow filter can leave most folders untouched. Visit each affected folder once,
+            // still checking its changes against every original name there, including hidden rows.
+            int count = first.Length;
+            int[] affected = null;
+            if (included != null && included.Length <= n / 8 && count > 1)
+            {
+                affected = new int[Math.Min(count, included.Length)];
+                count = 0;
+                for (int row = 0; row < included.Length; row++)
+                {
+                    if ((row & 4095) == 0) ct.ThrowIfCancellationRequested();
+                    int i = included[row];
+                    if (State[i] != FileState.Ready) continue;
+                    int f = List.Folder[i];
+                    if (Order[f] != null) continue;
+                    Order[f] = Array.Empty<int>();   // Settle replaces this marker with the order or null.
+                    affected[count++] = f;
+                }
+            }
             // Only allocate the waiting rows if a move depends on another one.
             // A waiter is stored as its row plus one, zero when no one waits.
             var links = new Lazy<(int[], bool[])>(() => (new int[n], new bool[n]));
-            void Resolve(int f) => Settle(f, first[f], next, clash, links, hashNow, hashNew, ct);
-            if (first.Length < 8)
-                for (int f = 0; f < first.Length; f++) Resolve(f);
-            else Parallel.For(0, first.Length, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Threads }, Resolve);
+            void Resolve(int slot)
+            {
+                int f = affected == null ? slot : affected[slot];
+                Settle(f, first[f], next, clash, links, hashNow, hashNew, ct);
+            }
+            if (count < 8)
+                for (int slot = 0; slot < count; slot++) Resolve(slot);
+            else Parallel.For(0, count, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Threads }, Resolve);
         }
 
         // Positive entries name an original row (plus one). Negative entries name a new
@@ -394,11 +420,13 @@ namespace Spacetide.Core.Rename
         // cannot move, so a later claim sees its current state. No slot is ever erased.
         void Settle(int folder, int firstFile, int[] next, ClashMode clash, Lazy<(int[], bool[])> links, int[] hashNow, int[] hashNew, CancellationToken ct)
         {
+            // Rows outside the filter have no plan state. The list knows which of their names still exist.
+            var flags = List.Flags;
             int present = 0, left = 0, processed = 0, only = -1;
             for (int i = firstFile; i >= 0; i = next[i])
             {
                 if ((processed++ & 4095) == 0) ct.ThrowIfCancellationRequested();
-                if (State[i] != FileState.Gone) present++;
+                if ((flags[i] & FileFlags.Gone) == 0) present++;
                 if (State[i] == FileState.Ready) { left++; only = i; }
             }
             if (left == 0) return;
@@ -416,13 +444,20 @@ namespace Spacetide.Core.Rename
                     for (; i >= 0; i = next[i])
                     {
                         if ((processed++ & 4095) == 0) ct.ThrowIfCancellationRequested();
-                        if (hashNow[i] == want.Hash && i != only && State[i] != FileState.Gone && NameComparer.Instance.Equals(names[i], want.Name)) break;
+                        if (hashNow[i] == want.Hash && i != only && (flags[i] & FileFlags.Gone) == 0 && NameComparer.Instance.Equals(names[i], want.Name)) break;
                     }
                     if (i < 0)
                     {
                         Order[folder] = new[] { only };
                         return;
                     }
+                }
+                // Nothing else in this folder can release the name.
+                if (clash == ClashMode.Skip)
+                {
+                    State[only] = FileState.Taken;
+                    Order[folder] = null;
+                    return;
                 }
             }
             int[] waiter = null;
@@ -455,10 +490,22 @@ namespace Spacetide.Core.Rename
             for (int i = firstFile; i >= 0; i = next[i])
             {
                 if ((processed++ & 4095) == 0) ct.ThrowIfCancellationRequested();
-                if (State[i] != FileState.Gone) slots[Find(new NameKey(names[i], hashNow[i]))] = i + 1;
+                if ((flags[i] & FileFlags.Gone) == 0) slots[Find(new NameKey(names[i], hashNow[i]))] = i + 1;
             }
 
             Dictionary<NameKey, int> lastNumber = null;
+            // The row that waits for the name of this one, which stays taken, is asked again next: without
+            // recursion, even if the entire folder forms one chain.
+            int Displaced(int i)
+            {
+                int other = waiter == null ? -1 : waiter[i] - 1;
+                if (other >= 0)
+                {
+                    waiter[i] = 0;
+                    waits[other] = false;
+                }
+                return other;
+            }
             int Claim(int i)
             {
                 if ((processed++ & 1023) == 0) ct.ThrowIfCancellationRequested();
@@ -473,17 +520,18 @@ namespace Spacetide.Core.Rename
                         slots[at] = ~i;
                         return -1;
                     }
-                    // One claimant can wait for a name to be released. A case-only
-                    // change reserves its own name without depending on itself.
+                    // A case-only change reserves its own name without depending on itself.
+                    if (row == i + 1)
+                    {
+                        slots[at] = ~i;
+                        return Displaced(i);
+                    }
+                    // One claimant can wait for a name to be released.
                     if (row > 0 && WillRename(State[row - 1]) && (waiter == null || waiter[row - 1] == 0))
                     {
-                        if (row == i + 1) slots[at] = ~i;
-                        else
-                        {
-                            if (waiter == null) (waiter, waits) = links.Value;
-                            waiter[row - 1] = i + 1;
-                            waits[i] = true;
-                        }
+                        if (waiter == null) (waiter, waits) = links.Value;
+                        waiter[row - 1] = i + 1;
+                        waits[i] = true;
                         return -1;
                     }
                 }
@@ -509,17 +557,9 @@ namespace Spacetide.Core.Rename
                         return -1;
                     }
                 }
-                // Keeping this name displaces its sole waiter. Retry that row next,
-                // without recursion even if the entire folder forms one chain.
                 State[i] = FileState.Taken;
                 left--;
-                int other = waiter == null ? -1 : waiter[i] - 1;
-                if (other >= 0)
-                {
-                    waiter[i] = 0;
-                    waits[other] = false;
-                }
-                return other;
+                return Displaced(i);
             }
             for (int i = firstFile; i >= 0; i = next[i])
             {

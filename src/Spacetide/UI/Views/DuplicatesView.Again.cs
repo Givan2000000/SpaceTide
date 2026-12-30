@@ -42,6 +42,7 @@ namespace Spacetide.UI.Views
             _readAfter = _checking;
             if (_checking) return;
             var stop = _reading = new CancellationTokenSource();
+            _compare.TakeNext();
             var match = _compare.Match;
             using var working = Loading.Begin(this, Words.Get("Comparing folders…"), report: false, delayBar: true);
             _main.UpdateNavigation();
@@ -60,9 +61,8 @@ namespace Spacetide.UI.Views
                 while (match.Version != version);   // (they changed sides meanwhile)
                 if (now != null)
                 {
-                    match.Take(now);
                     _later.Add(match);
-                    _compare.ShowAgain(clock.Elapsed);
+                    _compare.ShowAgain(now, clock.Elapsed);
                 }
                 else if (asked) _main.Toast(Words.Get("Checked again. The list is up to date."), kind: NoteKind.Done);
             }
@@ -70,9 +70,9 @@ namespace Spacetide.UI.Views
             catch (Exception ex)
             {
                 if (_reading != stop) return;
-                string gone = folders.FirstOrDefault(folder => !Directory.Exists(Core.Organize.Organizer.Long(folder)));
+                string gone = folders.FirstOrDefault(folder => !Core.Wsl.ReadOnly(folder) && !Directory.Exists(Core.Organize.Organizer.Long(folder)));
                 if (gone != null) BackToFolders_Click(null, null);
-                _main.Toast(gone != null ? string.Format(Words.Get("{0} no longer exists."), gone) : CopyStatus.Reason(ex.Message), kind: NoteKind.Problem);
+                _main.Toast(gone != null ? string.Format(Words.Get("{0} no longer exists."), gone) : CopyStatus.Sentence(ex.Message), kind: gone != null ? NoteKind.Problem : NoteKind.Failure);
             }
             finally
             {
@@ -96,15 +96,17 @@ namespace Spacetide.UI.Views
             }
         }
 
-        static FolderMatch ReadFolders(FolderMatch match, string[] folders, CancellationToken stop)
+        /// <param name="match">What is known of them; null for nothing.</param>
+        internal static FolderMatch ReadFolders(FolderMatch match, string[] folders, CancellationToken stop, ScanProgress progress = null)
         {
-            var options = Settings.Current.ScanOptionsFor(ScanSet.Canonical(folders), ScanMethod.Enumerate);
+            // (whole drives as any scan reads them: Fast scan takes seconds where listing takes minutes)
+            var options = Settings.Current.ScanOptionsFor(ScanSet.Canonical(folders), folders.All(ScanSet.IsDriveRoot) ? (ScanMethod?)null : ScanMethod.Enumerate);
             options.HistoryName = null;
             options.KeepRefreshState = false;
-            var now = ScanEngine.Scan(options, new ScanProgress(), stop);
+            var now = ScanEngine.Scan(options, progress ?? new ScanProgress(), stop);
             int left = now.FindByPath(folders[0]), right = now.FindByPath(folders[1]);
             if (left < 0 || right < 0) throw new DirectoryNotFoundException();
-            return match.Again(now, left, right, stop);
+            return match?.Again(now, left, right, stop) ?? (match == null ? FolderMatch.Of(now, left, right, stop) : null);
         }
     }
 }

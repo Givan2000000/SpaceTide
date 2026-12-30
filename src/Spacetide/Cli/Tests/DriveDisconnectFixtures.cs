@@ -64,7 +64,10 @@ namespace Spacetide.Cli
                 BackgroundTasks.CheckWithoutWindow(info, CancellationToken.None, lowPriority: false, progress);
             try
             {
+                bool Listed() => BackgroundTasks.Drives().Any(d => d.Root == letter + @"\");
+                bool absent = !Listed();
                 Attach();
+                check(absent && Listed(), "the all-drives schedule sees a new drive before the next refresh");
                 var deviceError = new LiveScan(path);
                 deviceError.DirectoryStatusForTest = (node, status) => node == 0 ? status : unchecked((int)0xC000009D);
                 bool stopped = false;
@@ -92,6 +95,7 @@ namespace Spacetide.Cli
                     File.ReadAllBytes(one.File).SequenceEqual(saved) && Snapshots.List(path).Count == points &&
                     ScanHistory.Read(0, 50).Any(e => e.Target == path && e.Status == "Unavailable"),
                     "disconnecting during a scheduled read records Unavailable and preserves the last complete scan and growth history");
+                check(!Listed(), "the all-drives schedule drops a disconnected drive before the next refresh");
                 check(Scheduled(one) == null, "a scheduled check can run again with the drive still absent");
 
                 Attach();

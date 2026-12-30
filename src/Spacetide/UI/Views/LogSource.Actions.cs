@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -10,23 +11,24 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    /// <summary>What SpaceTide did to files: copies, moves, renames, what was removed and what was brought back.</summary>
+    /// <summary>What SpaceTide did to files: copies, moves, renames, what was removed, made, stored in another way and brought back.</summary>
     internal sealed class ActionSource : LogSource
     {
-        internal enum Did { Copied, Moved, Renamed, Recycled, Deleted, Linked, Restored, Emptied }
+        internal enum Did { Copied, Moved, Renamed, Recycled, Deleted, Linked, Restored, Emptied, Created, Compressed, Uninstalled }
 
         static readonly (string Name, string Ink, string Icon)[] All =
         {
             ("Copied", "ItemInkAudio", "IcCopy"), ("Moved", "ItemInkDocuments", "IcArrowRight"), ("Renamed", "ItemInkArchives", "IcLabel"),
             ("Recycled", "Warning", "IcTrash"), ("Deleted permanently", "DangerBrush", "IcTrash"), ("Replaced with links", "ItemInkImages", "IcLink"),
             ("Restored", "ItemInkData", "IcUndo"), ("Emptied Recycle Bin", "ItemInkSystem", "IcBroom"),
+            ("Created", "Success", "IcPlus"), ("Compressed", "ItemInkApps", "IcCompress"), ("Uninstalled", "ItemInkCode", "IcApps"),
         };
         static readonly ItemSymbol[] Signs = All.Select(kind => ItemSymbol.Sign(kind.Icon, kind.Ink)).ToArray();
         static readonly ItemSymbol NoRecord = ItemSymbol.Sign("IcAlert", "Warning");
 
         internal override string Key => "log";
         internal override string EmptyTitle => Words.Get("Nothing done yet");
-        internal override string EmptyText => Words.Get("Files you copy, move, rename, delete or restore with SpaceTide will appear here.");
+        internal override string EmptyText => Words.Get("What SpaceTide changes on your drives will appear here.");
         internal override (string, string)[] Kinds { get; } = All.Select(kind => (Words.Get(kind.Name), kind.Ink)).ToArray();
         internal override string KindCaption => Words.Get("Action");
         internal override string StateCaption => Words.Get("Undo");
@@ -35,13 +37,18 @@ namespace Spacetide.UI.Views
             (Words.Get("Can be undone"), entry => entry.Undo != null), (Words.Get("Already undone"), entry => ((Entry)entry).AllBack),
             (Words.Get("Cannot be undone"), entry => entry.Undo == null && !((Entry)entry).AllBack),
         };
-        internal override string[] Columns => new[] { "size", "undo" };
-        internal override string Count(int entries) => ToolList.Count(entries, "action", "actions");
+        internal override string[] Columns => new[] { "size", "undo", "took" };
+        internal override string Count(int entries, bool of = false) => ToolList.Count(entries, "action", "actions", of);
 
         internal override List<LogEntry> List() => ActionLog.All().ConvertAll(action => (LogEntry)new Entry(action));
 
-        internal override void Read(LogEntry entry, LogEntry known, CancellationToken stop) =>
-            ActionLog.Read(((Entry)entry).Action, ((Entry)known)?.Action, stop);
+        internal override void Read(LogEntry entry, LogEntry known, CancellationToken stop)
+        {
+            var row = (Entry)entry;
+            ActionLog.Read(row.Action, ((Entry)known)?.Action, stop);
+            if (known is Entry previous && row.Action.Removal != null && ReferenceEquals(row.Action.Removal, previous.Action.Removal))
+                row.MissingFromBin = previous.MissingFromBin;
+        }
 
         internal override NameSearch.RowFacts Answers => NameSearch.RowFacts.File;
         internal override bool Mentions(LogEntry entry, NameSearch.Query words, CancellationToken stop) => ActionLog.Mentions(((Entry)entry).Action, words, RowOf(entry), stop);
@@ -49,7 +56,7 @@ namespace Spacetide.UI.Views
         internal override string Total(IEnumerable<LogEntry> entries)
         {
             // (what was put back is not deleted)
-            long bytes = entries.Where(e => (Did)e.Kind is Did.Recycled or Did.Deleted or Did.Emptied && e.Bytes > 0 && !((Entry)e).AllBack)
+            long bytes = entries.Where(e => (Did)e.Kind is Did.Recycled or Did.Deleted or Did.Emptied or Did.Uninstalled && e.Bytes > 0 && !((Entry)e).AllBack)
                 .Sum(e => Math.Max(0, e.Bytes - (((Entry)e).Action.Removal?.RestoredBytes ?? 0)));
             return bytes == 0 ? null : string.Format(Words.Get("{0} deleted"), Format.Bytes(bytes));
         }
@@ -58,10 +65,22 @@ namespace Spacetide.UI.Views
         internal static string MovedTo(OrganizeRun.Run run) =>
             run.Title.StartsWith(OrganizeRun.MovedTo, StringComparison.Ordinal) ? run.Title.Substring(OrganizeRun.MovedTo.Length) : null;
 
-        internal sealed class Entry : LogEntry
+        internal sealed class Entry : LogEntry, INotifyPropertyChanged
         {
             internal readonly LoggedAction Action;
-            internal Entry(LoggedAction action) => (Action, When) = (action, action.When);
+            public event PropertyChangedEventHandler PropertyChanged;
+            bool _missing;
+            internal bool MissingFromBin
+            {
+                get => _missing;
+                set
+                {
+                    if (_missing == value) return;
+                    _missing = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Undo)));
+                }
+            }
+            internal Entry(LoggedAction action) => (Action, When) = (action, KnownDate(action.When));
 
             internal override string Id => Action.Record == null ? "copy " + Action.When.Ticks : Path.GetFileNameWithoutExtension(Action.Record);
 
@@ -69,7 +88,8 @@ namespace Spacetide.UI.Views
                 : Action.Run != null ? Action.Run.Kind == OrganizeRun.RunKind.Rename ? Did.Renamed : Did.Moved
                 : Action.Removal is not FileHistory.Removal run ? Did.Emptied
                 : run.Recovered > 0 ? Did.Restored
-                : run.Items == 0 ? Did.Emptied
+                : run.Items == 0 ? run.Entries > 0 ? Did.Deleted : run.App != null ? Did.Uninstalled : Did.Emptied
+                : run.Created > 0 ? Did.Created : run.Stored > 0 ? Did.Compressed
                 : run.Linked > run.Recycled + run.Deleted ? Did.Linked
                 : run.Deleted + run.Damaged > run.Recycled ? Did.Deleted : Did.Recycled;
 
@@ -85,7 +105,7 @@ namespace Spacetide.UI.Views
                     if (run.Unknown) return 0;
                     void Some(bool did, Did what) { if (did) kinds |= 1 << (int)what; }
                     Some(run.Recycled > 0, Did.Recycled);
-                    Some(run.Deleted + run.Damaged > 0, Did.Deleted);
+                    Some(run.Deleted + run.Damaged + run.Entries > 0, Did.Deleted);
                     Some(run.Linked > 0, Did.Linked);
                     Some(run.Emptied, Did.Emptied);
                     return kinds;
@@ -102,7 +122,7 @@ namespace Spacetide.UI.Views
             int Items => Action.Run != null ? Action.Run.Files + Action.Run.Folders : Action.Removal?.Items ?? 0;
 
             public override ItemSymbol Icon => Unknown ? NoRecord : Signs[Kind];
-            public override string Title => Words.Get(Unknown ? "File changes missing from log" : All[Kind].Name);
+            public override string Title => Words.Get(Unknown ? "File changes missing from log" : Done == Did.Compressed ? Action.Removal.Storage : All[Kind].Name);
 
             public override string What
             {
@@ -112,7 +132,10 @@ namespace Spacetide.UI.Views
                     if (Action.Copy is { } copy) return copy.Move ? ToolList.Items(copy.Files + copy.Folders, copy.Folders)
                         : copy.Files > 0 || copy.Folders == 0 ? ToolList.Count(copy.Files, "file", "files") : ToolList.Count(copy.Folders, "folder", "folders");
                     if (Action.Run != null) return Action.Run.Unavailable ? "" : Items == 0 ? Words.Get("Folder cleanup") : ToolList.Items(Items, Action.Run.Folders);
-                    return Items == 0 ? "" : ToolList.Count(Items - Action.Removal.Damaged, "item", "items");
+                    if (Action.Removal?.App is string app) return app;
+                    string items = Items == 0 ? Action.Removal?.EmptiedItems > 0 ? ToolList.Count(Action.Removal.EmptiedItems, "item", "items") : "" : ToolList.Count(Items - Action.Removal.Damaged, "item", "items");
+                    int entries = Action.Removal?.Entries ?? 0;
+                    return entries == 0 ? items : (items.Length > 0 ? items + ", " : "") + ToolList.Count(entries, "registry entry", "registry entries");
                 }
             }
 
@@ -123,22 +146,23 @@ namespace Spacetide.UI.Views
             internal bool AllBack => Action.Run?.Undone == true || Action.Removal is { Recycled: > 0, Emptied: false } run &&
                 run.Items == run.Recycled && run.Restored >= run.Recycled;
 
-            public override string Note => AllBack ? Words.Get("Undone") : Back > 0 ? string.Format(Words.Get("{0} put back"), Back.ToString("N0"))
+            public override string Note => AllBack ? Words.Get("Undone") : Back > 0 ? string.Format(Words.Get("{0} restored"), Back.ToString("N0"))
                 : Stopped ? Words.Get("Stopped") : Cut ? Words.Get("Incomplete") : Action.Run?.Unavailable == true || Unknown ? Words.Get("Record unavailable") : "";
             public override string NoteInk => !AllBack && Back == 0 && Cut ? "Warning" : "Text2";
 
             /// <summary>How many Undo would put back; -1 where that is not known, 0 where there is nothing to undo.</summary>
             internal int Undoable => Action.Run != null ? Action.Run.Undone || Action.Run.Unavailable ? 0 : Items == 0 ? -1 : Items - Back
-                : Action.Removal != null ? Math.Max(0, Action.Removal.Recycled - Back) : 0;
+                : Action.Removal != null && !MissingFromBin ? Math.Max(0, Action.Removal.Recycled - Back) : 0;
 
             public override string Undo => Undoable == 0 ? null : Back > 0 && Undoable > 0 ? string.Format(Words.Get("Undo {0} left…"), Undoable.ToString("N0")) : Words.Get("Undo…");
 
             internal override string UndoTip => Words.Get(
                 Undo != null ? Action.Run != null ? "Each item gets its original name and location back. SpaceTide reports any it skips."
                     : "Items return to their original locations. If a name is already in use, that item stays in the Recycle Bin."
+                : MissingFromBin ? "No longer in the Recycle Bin"
                 : AllBack ? "Everything is back where it was"
                 : Action.Run != null || Action.Copy?.Move == true || Unknown ? Action.Copy?.UndoDisabled == true ? "Undo was off" : "Undo record unavailable"
-                : Action.Removal is { } run && (run.Deleted + run.Damaged > 0 || run.Emptied) ? "Permanent deletion cannot be undone."
+                : Action.Removal is { } run && (run.Deleted + run.Damaged > 0 || run.Emptied && Items == 0) ? "Permanent deletion cannot be undone."
                 : "Undo is for what was moved, renamed or recycled.");
 
             internal override string Folder => Action.Copy?.Target ?? Action.Run?.ToFolder ?? Action.Removal?.Folder;
@@ -171,8 +195,9 @@ namespace Spacetide.UI.Views
                 string N(long n) => n.ToString("N0");
                 if (Action.Copy is Core.Copy.CopyHistory.Entry copy)
                 {
-                    yield return ("Done with", Words.Get(copy.Origin is "paste" or "explorer" ? "File Explorer" : copy.Origin == "handed" ? "File manager" : "Copy / Move"), null);
-                    yield return ("Source", copy.Items > 1 ? string.Format(Words.Get("{0} + {1} more"), copy.Source, N(copy.Items - 1)) : copy.Source, null);
+                    yield return ("Done with", Words.Get(copy.Origin switch { "paste" or "explorer" => "File Explorer", "handed" => "Another file manager", "explore" => "Disk usage",
+                        "commander" or Core.Copy.CopyHistory.Archive or Core.Copy.CopyHistory.Server => "File manager", _ => "Copy / Move" }), null);
+                    if (copy.Source.Length > 0) yield return ("Source", copy.Items > 1 ? string.Format(Words.Get("{0} + {1} more"), copy.Source, N(copy.Items - 1)) : copy.Source, null);
                     yield return ("Destination", copy.Target, null);
                     if (copy.Bytes > 0 && copy.Took.TotalSeconds >= 0.05) yield return ("Speed", Format.Bytes((long)(copy.Bytes / copy.Took.TotalSeconds)) + "/s", null);
                     if (copy.Files > 0 && copy.Folders > 0) yield return ("Folders", N(copy.Folders), null);
@@ -183,7 +208,8 @@ namespace Spacetide.UI.Views
                     if (copy.Stopped) yield return ("Result", Words.Get("Stopped before it was finished"), "Warning");
                     if (copy.Verified) yield return ("Checked", Words.Get("Each copy was read again and compared"), null);
                     if (copy.SkippedMoveFlush) yield return ("Checked", Words.Get("Without waiting for the drive to confirm each write"), null);
-                    if (copy.Move && Action.Run == null) yield return ("Undo", Words.Get(copy.UndoDisabled ? "Undo was off" : "Undo record unavailable"), null);
+                    if (!copy.Move) yield return ("Undo", Words.Get("Undo is for what was moved, renamed or recycled."), null);
+                    else if (Action.Run == null) yield return ("Undo", Words.Get(copy.UndoDisabled ? "Undo was off" : "Undo record unavailable"), null);
                 }
                 else if (Action.Run != null)
                 {
@@ -197,7 +223,7 @@ namespace Spacetide.UI.Views
                 }
                 else if (Action.Removal is FileHistory.Removal run)
                 {
-                    if (run.Source.Length > 0) yield return ("Done with", Words.Get(run.Source == "Files" ? "Explore" : run.Source), null);   // (the tool, as its page is called)
+                    if (run.Source.Length > 0) yield return ("Done with", Words.Get(run.Source switch { "Files" => "Disk usage", "commander" => "File manager", _ => run.Source }), null);   // (the tool, as its page is called)
                     if (run.Folder != null) yield return ("Where", run.Folder, null);
                     if (run.Recycled > 0 && run.Recycled != Items) yield return ("Recycled", ToolList.Count(run.Recycled, "item", "items"), null);
                     if (run.Deleted > 0) yield return ("Deleted", ToolList.Count(run.Deleted, "item", "items") + ". " + Words.Get("This cannot be undone."), "DangerText");
@@ -207,14 +233,18 @@ namespace Spacetide.UI.Views
                         if (run.Method.EndsWith(" verified", StringComparison.Ordinal)) yield return ("Checked", Words.Get("The final write is verified"), null);
                     }
                     if (run.Stopped) yield return ("Result", Words.Get("Stopped before it was finished"), "Warning");
-                    if (run.Left > 0) yield return (run.Recycled > run.Deleted ? "Not moved" : "Not deleted", ToolList.Count(run.Left, "file", "files"), "Warning");
+                    if (run.Left > 0) yield return (run.Stored > 0 ? "Left alone" : run.Recycled > run.Deleted ? "Not moved" : "Not deleted",
+                        Items == 0 ? ToolList.Count(run.Left, "item", "items") : ToolList.Count(run.Left, "file", "files"), "Warning");
+                    if (run.Freed != 0) yield return ("Size on disk", string.Format(Words.Get(run.Freed > 0 ? "{0} freed" : "{0} added"), Format.Bytes(Math.Abs(run.Freed))), null);
                     if (run.Damaged > 0) yield return ("Partly overwritten", run.Damaged > 1 ? string.Format(Words.Get("{0} + {1} more"), FileTree.NameIn(run.FirstDamaged), N(run.Damaged - 1)) : FileTree.NameIn(run.FirstDamaged), "DangerText");
                     if (run.Linked > 0 && run.Linked != Items) yield return ("Replaced with links", ToolList.Count(run.Linked, "file", "files"), null);
-                    if (run.Emptied && Items > 0) yield return ("Recycle Bin", Words.Get("Emptied"), null);
+                    if (run.Emptied && Items > 0) yield return ("Recycle Bin", Words.Get("Emptied") + (run.EmptiedItems > 0 ? ", " + ToolList.Count(run.EmptiedItems, "item", "items") : ""), null);
+                    if (run.Entries > 0) yield return ("Registry", ToolList.Count(run.Entries, "registry entry", "registry entries"), null);
+                    if (run.Backup != null) yield return ("Backup", run.Backup, null);
                 }
-                if (Undoable != 0 || Back > 0)
+                if (!MissingFromBin && (Undoable != 0 || Back > 0))
                     yield return ("Undo", AllBack ? Words.Get("Everything is back where it was") : Undoable == 0 ? Note : Back > 0
-                        ? string.Format(Words.Get("{0} put back, {1} left"), N(Back), N(Undoable)) : Words.Get("Puts everything back where it was"), AllBack ? "Success" : null);
+                        ? string.Format(Words.Get("{0} restored, {1} left"), N(Back), N(Undoable)) : Words.Get("Puts everything back where it was"), AllBack ? "Success" : null);
             }
 
             /// <summary>The method as Delete offers it, from its record ("Zero 3 verified").</summary>

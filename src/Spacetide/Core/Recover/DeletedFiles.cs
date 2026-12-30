@@ -789,9 +789,9 @@ namespace Spacetide.Core.Recover
         /// <summary>For the reports of the command line, which are the same in every region.</summary>
         public static string Day(long fileTime, bool minutes = false)
         {
-            if (fileTime <= 0) return minutes ? "?" : "          ";
-            try { return DateTime.FromFileTimeUtc(fileTime).ToLocalTime().ToString(minutes ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture); }
-            catch (ArgumentOutOfRangeException) { return minutes ? "?" : "          "; }
+            var date = Format.FromFileTime(fileTime);
+            return date == default ? minutes ? "?" : "          " :
+                date.ToString(minutes ? "yyyy-MM-dd HH:mm" : "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         }
     }
 }

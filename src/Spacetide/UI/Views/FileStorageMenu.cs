@@ -14,7 +14,7 @@ namespace Spacetide.UI.Views
             (Mode.Ntfs, Words.Get("Everyday files"), "LZNT1", Words.Get("Standard NTFS compression. Stays on as you edit.")),
             (Mode.Xpress4K, Words.Get("Fast access"), "XPRESS4K", Words.Get("For frequently opened files that rarely change.")),
             (Mode.Xpress8K, Words.Get("Balanced"), "XPRESS8K", Words.Get("A balance between read speed and space saved.")),
-            (Mode.Xpress16K, Words.Get("More space"), "XPRESS16K", Words.Get("Larger blocks for files you read less often.")),
+            (Mode.Xpress16K, Words.Get("More space"), "XPRESS16K", Words.Get("Saves more space, for files you read less often.")),
             (Mode.Lzx, Words.Get("Maximum"), "LZX", Words.Get("Slower compression for files you rarely open.")),
             (Mode.Remove, Words.Get("Remove compression"), Words.Get("None"), Words.Get("Restore uncompressed storage. Requires free space."))
         };
@@ -51,7 +51,7 @@ namespace Spacetide.UI.Views
             MenuItem Command(string title, string icon, string tip)
             {
                 var item = new MenuItem { Header = title, Icon = V.Icon(icon, 14, V.Res("Text2")),
-                    ToolTip = reason != null ? CopyStatus.Reason(reason) : tip, IsEnabled = reason == null };
+                    ToolTip = reason != null ? CopyStatus.Sentence(reason) : tip, IsEnabled = reason == null };
                 ToolTipService.SetShowOnDisabled(item, true);
                 return item;
             }
@@ -65,14 +65,33 @@ namespace Spacetide.UI.Views
                 compress.Items.Add(item);
             }
             compress.Items.Add(new Separator());
-            var sparse = Command(Words.Get("Sparsify…"), "IcDrive", Words.Get("Gives back the space of empty stretches inside files. What is in them stays the same."));
+            var sparse = Command(Words.Get("Sparsify…"), "IcDrive", Words.Get("Frees the space used by empty areas inside files. The contents of the files stay the same."));
             sparse.Click += (s, e) => Review(Mode.Sparse);
             compress.Items.Add(sparse);
             menu.Add(compress);
         }
 
+        // Above this many, a menu is not held up by looking for each.
+        const int MostLookedUp = 10000;
+
+        /// <summary>The scan on show where it holds all of these, and where they are in it; else null.</summary>
+        internal static FileTree Scanned(string[] paths, out int[] nodes)
+        {
+            var tree = AppState.I.Tree;
+            nodes = tree == null || paths.Length > MostLookedUp ? null : Array.ConvertAll(paths, tree.FindByPath);
+            if (nodes == null || nodes.Length == 0 || nodes.Any(node => node < 0 || !tree.IsAlive(node))) nodes = null;
+            return nodes == null ? null : tree;
+        }
+
+        /// <summary>For files told by their paths: with a scan that has them, as anywhere; else it is said what is missing.</summary>
+        internal static void Add(ItemCollection menu, MainWindow main, string[] paths)
+        {
+            if (Scanned(paths, out var nodes) is { } tree) Add(menu, main, tree, nodes);
+            else new PageMenu(menu).Add(Words.Get("Compress"), null, "IcCompress", tip: Words.Get("Show the folder in Disk usage first, so that it is scanned."), enabled: false);
+        }
+
         /// <summary>File Explorer's own menu for the same items, with what other programs put there.</summary>
-        internal static void AddExplorerMenu(ContextMenu menu, MainWindow main, FileTree tree, IList<int> nodes)
+        internal static void AddExplorerMenu(ContextMenu menu, MainWindow main, FileTree tree, IList<int> nodes, ItemsControl parentMenu = null)
         {
             if (!Applies(main, tree, nodes)) return;
             var sameScan = ScanGuard(tree);
@@ -84,7 +103,7 @@ namespace Spacetide.UI.Views
             }
             var shell = new MenuItem { Header = Words.Get("File Explorer menu…"), Icon = V.Icon("IcFolderOpen", 14, V.Res("Text2")),
                 ToolTip = Words.Get("Show the commands Windows and installed apps provide for this selection.") };
-            menu.Items.Add(shell);
+            (parentMenu ?? menu).Items.Add(shell);
             // The Windows menu opens where this one did: at the right-click, not where its item was clicked.
             (int X, int Y)? opened = null;
             menu.Opened += (s, e) => opened = ExplorerMenu.Where(menu);
@@ -105,7 +124,7 @@ namespace Spacetide.UI.Views
                 {
                     var paths = group.Select(tree.GetPath).ToArray();
                     string folder = FileTree.FolderOf(paths[0]);
-                    var item = new MenuItem { Header = folder.Replace("_", "__"), InputGestureText = Format.Count(paths.Length) };
+                    var item = new MenuItem { Header = folder.Replace("_", "__"), Icon = V.Icon("IcFolder", 14, V.Res("Text2")), InputGestureText = Format.Count(paths.Length) };
                     item.Click += (sender, args) => { if (Current()) ExplorerMenu.Show(main, paths, opened); };
                     shell.Items.Add(item);
                 }

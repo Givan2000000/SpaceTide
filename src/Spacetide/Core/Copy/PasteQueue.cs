@@ -64,6 +64,9 @@ namespace Spacetide.Core.Copy
             return Server(device, at < 0 ? device.Length : at + 1);
         }
 
+        /// <summary>The disk a path is on: two letters can be on the same one.</summary>
+        internal static string DiskOf(string path) => path.Length > 1 && path[1] == ':' ? Disk(char.ToUpperInvariant(path[0])) : Lane(path, new string[26]);
+
         static unsafe string Disk(char letter)
         {
             uint type = Native.GetDriveTypeW(letter + @":\");
@@ -103,14 +106,14 @@ namespace Spacetide.Core.Copy
             // even when the first one finishes before a window is needed.
             if (lanes.Count == 1)
             {
-                single = new Mutex(true, scope + lanes[0], out bool created);
+                single = Elevation.SharedLock(true, scope + lanes[0], out bool created);
                 if (created) held = 1;
                 return;
             }
             slots = new Mutex[lanes.Count];
             try
             {
-                for (int i = 0; i < slots.Length; i++) slots[i] = new Mutex(false, scope + lanes[i]);
+                for (int i = 0; i < slots.Length; i++) slots[i] = Elevation.SharedLock(false, scope + lanes[i], out _);
             }
             catch { Dispose(); throw; }
         }

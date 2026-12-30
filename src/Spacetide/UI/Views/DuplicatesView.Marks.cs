@@ -54,14 +54,21 @@ namespace Spacetide.UI.Views
             string folder = null;
             if (rule == KeepRule.Folder && (folder = FolderPicker.Pick(Window.GetWindow(this), Words.Get("Keep the copies in this folder"))) == null) return;
             int own = 0, without = 0, programs = 0;
+            bool linux = false;
             foreach (var group in sets)
                 if (!chosen && group.Kept == KeepRule.Own) own++;
-                else if (!Marks.Apply(group, rule, folder)) without++;
-                else programs += group.Files.Count(file => !file.Selected) - 1;   // (beside the one that stays, only these are not marked)
+                else if (!Marks.Apply(group, rule, folder, out var kept)) without++;
+                else foreach (var file in group.Files)
+                {
+                    if (file.Selected || file == kept) continue;
+                    if (file.ReadOnly) linux = true;
+                    else if (file.ProgramFile) programs++;
+                }
             MarksChanged();
             var left = new List<string>();
             if (without > 0) left.Add(string.Format(Words.Get(without == 1 ? "1 set has no copy in {1} and was not changed" : "{0} sets have no copy in {1} and were not changed"), without.ToString("N0"), folder));
             if (own > 0) left.Add(own == 1 ? Words.Get("The set you chose yourself was not changed") : string.Format(Words.Get("{0} sets you chose yourself were not changed"), own.ToString("N0")));
+            if (linux) left.Add(Words.Get(Wsl.ReadOnlyNote));
             if (programs > 0) left.Add(Copies(programs, "A program file was left unmarked", "{0} program files were left unmarked") + ". " + Words.Get("Apps may need their own copy. Mark it yourself if you are sure."));
             if (left.Count > 0) _main.Toast(string.Join(". ", left));
         }
@@ -87,7 +94,7 @@ namespace Spacetide.UI.Views
                     if (enabled) text += " (" + NameOf(fastest.Root) + ")";
                 }
                 menu.Add(text, () => apply(rule), on: now == rule, enabled: enabled,
-                    tip: rule == KeepRule.ShortestPath ? null : Words.Get(rule is KeepRule.Newest or KeepRule.Oldest ? "Of copies with the same date, the one with the shortest path stays." : "Of several there, the newest stays."));
+                    tip: rule == KeepRule.ShortestPath ? null : Words.Get(rule is KeepRule.Newest or KeepRule.Oldest ? "Of copies with the same date, the one with the shortest path is kept." : "If there are several, the newest one is kept."));
             }
         }
 
@@ -118,7 +125,7 @@ namespace Spacetide.UI.Views
             items.Heading(Words.Get("Keep in each set"));
             AddRules(items, rule => Apply(rule, Sets(), chosen: scope == Scope.Chosen));
             items.Line();
-            items.Add(Words.Get("Clear marks"), () => Clear(Sets()), enabled: Marks.Marked > 0);
+            items.Add(Words.Get("Clear marks"), () => Clear(Sets()), "IcClose", enabled: Marks.Marked > 0);
             return menu;
         }
 
@@ -142,7 +149,7 @@ namespace Spacetide.UI.Views
             items.Heading(Words.Get("Keep in this set"));
             AddRules(items, rule => Apply(rule, new[] { group }, chosen: true), group.Kept);
             items.Line();
-            items.Add(Words.Get("Clear marks in this set"), () => Clear(new[] { group }), enabled: group.Kept != KeepRule.None);
+            items.Add(Words.Get("Clear marks in this set"), () => Clear(new[] { group }), "IcClose", enabled: group.Kept != KeepRule.None);
         }
 
         void Results_ContextMenuOpening(object sender, ContextMenuEventArgs e)
@@ -170,7 +177,7 @@ namespace Spacetide.UI.Views
                 items.Heading(string.Format(Words.Get("Keep in the {0} chosen sets"), _chosen.Count.ToString("N0")));
                 AddRules(items, rule => Apply(rule, _chosen.ToList(), chosen: true));
                 items.Line();
-                items.Add(Words.Get("Clear marks in these sets"), () => Clear(_chosen.ToList()), enabled: _chosen.Any(g => g.Kept != KeepRule.None));
+                items.Add(Words.Get("Clear marks in these sets"), () => Clear(_chosen.ToList()), "IcClose", enabled: _chosen.Any(g => g.Kept != KeepRule.None));
             }
             items.Line();
             items.Add(one ? Words.Get("Remove this set from the list") : string.Format(Words.Get("Remove {0} sets from the list"), _chosen.Count.ToString("N0")), RemoveSets, "IcClose", enabled: !Searching);
@@ -190,9 +197,9 @@ namespace Spacetide.UI.Views
             {
                 Marks.KeepOnly(group, file);
                 MarksChanged(group);
-            });
-            items.Add(Words.Get(file.Selected ? "Clear the mark of this copy" : "Mark this copy"), () => MarkByHand(group, file, !file.Selected), enabled: CopyMarks.CanMark(group, file), keys: "Space");
-            AddSet(items.Sub(Words.Get("Keep in this set")), group);
+            }, "IcShield");
+            items.Add(Words.Get(file.Selected ? "Clear the mark of this copy" : "Mark this copy"), () => MarkByHand(group, file, !file.Selected), file.Selected ? "IcClose" : "IcCheck", enabled: CopyMarks.CanMark(group, file), keys: "Space");
+            AddSet(items.Sub(Words.Get("Keep in this set"), "IcShield"), group);
             items.Line();
             ItemMenu.AddWays(items, _main, file.Path, false);
         }
@@ -204,13 +211,19 @@ namespace Spacetide.UI.Views
         {
             var menu = new ContextMenu();
             var items = new PageMenu(menu.Items);
-            void Offer(CheckBox box, string tip) => items.Add((string)box.Content, () =>
+            void Offer(CheckBox box, string tip, Action<bool> keep = null) => items.Add((string)box.Content, () =>
             {
                 box.IsChecked = box.IsChecked != true;
+                keep?.Invoke(box.IsChecked == true);
                 ShowState();
             }, on: box.IsChecked == true, tip: tip);
             foreach (var choice in _size.Choices) items.Choice((string)choice.Content, choice.IsChecked == true, () => _size.Choose(choice));
             items.Line();
+            Offer(WholeContents, Words.Get("Off is much faster on a hard disk: files of 1 MB and more are listed when samples of them are the same. A copy is still compared in full before it is deleted."), on =>
+            {
+                Settings.Current.DuplicatesSamples = !on;
+                Settings.Current.Save();
+            });
             Offer(SkipSystem, Words.Get("Skips the folders of Windows and your apps, which may need their copies."));
             Offer(UseExistingScan, Words.Get("Uses the scans you already have. Files that are newer than those scans can be missed."));
             return menu;
@@ -221,7 +234,7 @@ namespace Spacetide.UI.Views
             if (!Comparing && Panes.SideUseful) Panes.Offer(menu);
             menu.Line();
             menu.Add(Words.Get("Choose locations…"), () => ChangeScope_Click(null, null), "IcFolderOpen", enabled: ScopeButton.IsEnabled);
-            menu.Add(Words.Get("Clear list"), () => ClearList_Click(null, null), "IcClose", enabled: _done == null && ClearList.IsEnabled && _groups.Count > 0);
+            menu.Add(Words.Get("Clear list"), () => ClearList_Click(null, null), "IcClose", enabled: _done == null && !Searching && _groups.Count > 0);
             menu.Line();
             menu.Add(Words.Get("Undo earlier runs…"), () => _main.ShowLog("log", (int)ActionSource.Did.Recycled), "IcUndo");
         }

@@ -27,7 +27,7 @@ namespace Spacetide.UI.Views
         }
 
         // --view rename --action "|rules-check" exercises the real list, editor and controls without touching disk.
-        async Task CheckRuleEditor()
+        async Task<bool> CheckRuleEditor()
         {
             bool passed = true;
             void Check(bool condition, string what)
@@ -67,7 +67,7 @@ namespace Spacetide.UI.Views
             await Layout();
             var offered = StartRules.Children.OfType<Button>().ToArray();
             Check(StartHint.IsVisible && !RuleCard.IsVisible && offered.Length == Kinds.Length &&
-                Kinds.All(k => offered.Count(o => Descend(o).OfType<TextBlock>().Any(s => s.Text == k.Name) && Descend(o).OfType<TextBlock>().Any(s => s.Text == k.Tip)) == 1),
+                Kinds.All(k => offered.Count(o => Descend(o).OfType<TextBlock>().Any(s => s.Text == Words.Get(k.Name)) && Descend(o).OfType<TextBlock>().Any(s => s.Text == Words.Get(k.Tip))) == 1),
                 "without rules each kind of rule is offered with what it does");
             Click(offered[3]);
             await Layout();
@@ -77,17 +77,21 @@ namespace Spacetide.UI.Views
             string Why(params Rule[] rules) => ExplainReads(RuleSet.Compile(rules));
             string date = Why(new Rule(RuleKind.Name) { Text = "{artist}", On = false }, new Rule(RuleKind.Name) { Text = "{taken:yyyy}" });
             string music = Why(new Rule(RuleKind.Name) { Text = "{artist} {album}" }, new Rule(RuleKind.Name) { Text = "{track}" });
-            Check(date.Contains("Rule 2") && date.Contains("photo EXIF") && date.Contains("video headers") &&
-                date.Contains("Windows date modified") && !date.Contains("artist") &&
+            string Taken(int rule) => string.Format(Words.Get("Rule {0} needs the date taken, which is stored inside each photo or video."), rule)
+                + " " + Words.Get("Windows date modified is available without opening files.");
+            Check(date == Taken(2) && !date.Contains("artist") &&
                 Why(new Rule(RuleKind.Name) { Text = "{{taken}} {date} {number}" }) == "" &&
-                Why(new Rule(RuleKind.Date) { Of = DateOf.Taken }).Contains("date taken") &&
-                music.Contains("Rules 1, 2") && music.Contains("artist, album, track number"),
+                Why(new Rule(RuleKind.Date) { Of = DateOf.Taken }) == Taken(1) &&
+                music == string.Format(Words.Get("Rules {0} need tags stored inside files ({1})."), "1, 2", "artist, album, track number")
+                    + " " + Words.Get("Windows doesn’t include these in the folder listing."),
                 "read explanations name the active rules, fields and sources, ignoring escaped braces and Windows dates");
+            double beforeGuide = ActualWidth;
             Click(RuleGuide);
             await Layout();
-            var guide = _main.PageArea.Side as GuidePane;
+            var guide = _main.GuideCard.Child as GuidePane;
+            Check(ActualWidth == beforeGuide && _main.GuideCard.ActualHeight < ActualHeight, "the guide floats over the page without changing its width");
             Check(guide?.IsVisible == true && RulesPane.IsVisible && RuleGuide.IsVisible && RuleGuide.IsChecked == true, "the guide opens in this window, beside the rules, and its button stays pressed");
-            Check(guide.Topics.Select(topic => (string)topic.Header).SequenceEqual(new[] { "Overview", "Rename rules", "Variables", "File dates" }), "the guide has its four topics");
+            Check(guide.Topics.Select(topic => (string)topic.Header).SequenceEqual(new[] { "Overview", "Rename rules", "Variables", "File dates" }.Select(name => Words.Get(name))), "the guide has its four topics");
             Check(guide.Topics.Select(topic => topic.IsExpanded).SequenceEqual(new[] { true, false, false, false }), "the first topic is open");
             foreach (var topic in guide.Topics)
             {
@@ -96,17 +100,18 @@ namespace Spacetide.UI.Views
                 Check(((FrameworkElement)topic.Content).IsVisible, "the guide opens " + topic.Header);
             }
             var words = Descend(guide).OfType<TextBlock>().Select(s => s.Text).ToArray();
-            Check(Kinds.All(k => words.Contains(k.Name)) && words.Contains("Trip {date modified} {number:3}") &&
+            Check(Kinds.All(k => words.Contains(Words.Get(k.Name))) && words.Contains("Trip {date modified} {number:3}") &&
                 Enum.GetValues(typeof(PartKind)).Cast<PartKind>().Where(k => k != PartKind.Literal).All(k => words.Contains("{" + Variable(k).Token + "}")),
                 "guide includes each rule, the template and every variable");
-            Button Use(string name) => Descend(guide).OfType<Button>().Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == name);
-            Click(Use("Insert {number}"));
-            Click(Use("Insert {folder}"));
+            Button Use(string action, string name) => Descend(guide).OfType<Button>().Single(b =>
+                System.Windows.Automation.AutomationProperties.GetName(b) == Words.Get(action) + " " + name);
+            Click(Use("Insert", "{number}"));
+            Click(Use("Insert", "{folder}"));
             await Layout();
             Check(Rules.Count == 1 && Rules[0].Kind == RuleKind.Name && Rules[0].Text == "{number}{folder}", "a variable clicked in the guide goes into the Build whole name rule, which is added when there is none");
-            Click(Use("Use Trip {date modified} {number:3}"));
+            Click(Use("Use", "Trip {date modified} {number:3}"));
             Check(Rules.Count == 1 && Rules[0].Text == "Trip {date modified} {number:3}", "the template clicked there becomes the whole new name");
-            Click(Use("Add Tidy up"));
+            Click(Use("Add", Words.Get("Tidy up")));
             Check(Rules.Count == 2 && Rules[1].Kind == RuleKind.Tidy, "a rule clicked in the guide is added");
             Click(ClearRules);
             Click(RuleGuide);
@@ -167,7 +172,7 @@ namespace Spacetide.UI.Views
             CheckBox Switch() => Descend(Selected()).OfType<CheckBox>().First(c => c.DataContext == RuleList.SelectedItem && c.Content == null);
             Switch().SetCurrentValue(ToggleButton.IsCheckedProperty, false);
             Click(Switch());
-            Check(!copy.On && ((RuleItem)RuleList.SelectedItem).Explanation == "Off", "the check box pauses a rule without losing its settings");
+            Check(!copy.On && ((RuleItem)RuleList.SelectedItem).Explanation == Words.Get("Off"), "the check box pauses a rule without losing its settings");
             MoveRule(0);
             await Layout();
             Check(InView() && !Earlier.IsEnabled && Later.IsEnabled && Rules[0] == copy &&
@@ -205,7 +210,7 @@ namespace Spacetide.UI.Views
             Click(ClearRules);
             await Layout();
             Check(RuleList.Items.Count == 0 && !RuleDetails.IsVisible && !ClearRules.IsVisible, "clear removes the editor and all rules");
-            var preset = PresetMenu(Presets).Items.OfType<MenuItem>().SelectMany(m => m.Items.OfType<MenuItem>()).Single(m => Equals(m.Header, "Web friendly"));
+            var preset = PresetMenu(Presets).Items.OfType<MenuItem>().SelectMany(m => m.Items.OfType<MenuItem>()).Single(m => Equals(m.Header, Words.Get("Web friendly")));
             preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Layout();
             Check(RuleList.Items.Count == 3 && RuleList.SelectedIndex == 0 && InView() && Rules[2].Kind == RuleKind.Extension,
@@ -214,17 +219,17 @@ namespace Spacetide.UI.Views
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    var prompt = owner.OwnedWindows.OfType<Window>().Single(w => w.Title == action + "?");
-                    Click(Descend(prompt).OfType<Button>().Single(b => Equals(b.Content, action)));
+                    var prompt = owner.OwnedWindows.OfType<Window>().Single(w => w.Title == Words.Get(action + "?"));
+                    Click(Descend(prompt).OfType<Button>().Single(b => Equals(b.Content, Words.Get(action))));
                 }), DispatcherPriority.ApplicationIdle);
             }
             void Save(string name, bool one)
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    var dialog = _main.OwnedWindows.OfType<Window>().Single(w => w.Title == "Save rename preset");
+                    var dialog = _main.OwnedWindows.OfType<Window>().Single(w => w.Title == Words.Get("Save rename preset"));
                     var field = Descend(dialog).OfType<TextBox>().Single();
-                    var save = Descend(dialog).OfType<Button>().Single(b => Equals(b.Content, "Save preset"));
+                    var save = Descend(dialog).OfType<Button>().Single(b => Equals(b.Content, Words.Get("Save preset")));
                     Check(!save.IsEnabled, "a preset needs a name");
                     field.Text = name;
                     if (one) Descend(dialog).OfType<RadioButton>().Last().IsChecked = true;
@@ -238,18 +243,18 @@ namespace Spacetide.UI.Views
             Save("Cleanup set", false);
             Save("One pattern", true);
             Click(ClearRules);
-            var single = RuleMenu().Items.OfType<MenuItem>().Single(m => Equals(m.Header, "My rules"));
+            var single = RuleMenu().Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("My rules")));
             single.Items.OfType<MenuItem>().Single().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Rules.Count == 1 && Rules[0].Pattern, "a custom rule is available from Add a rule");
             await Layout();
-            var saved = PresetMenu(Presets).Items.OfType<MenuItem>().Single(m => Equals(m.Header, "My presets"));
+            var saved = PresetMenu(Presets).Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("My presets")));
             saved.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Cleanup set")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Rules.Count == 4 && Rules[1] != Rules[0] && Rules[1].Text == Rules[0].Text && Rules[3].Kind == RuleKind.Extension,
                 "a saved sequence appends independent copies in order");
             Save("CLEANUP SET", false);
             Check(Settings.Current.RenamePresets.Count == 2 && Settings.Current.RenamePresets["Cleanup set"].Count == 4,
                 "confirming replacement updates one preset regardless of casing");
-            var remove = PresetMenu(Presets).Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Delete preset…"));
+            var remove = PresetMenu(Presets).Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Delete preset…")));
             foreach (var entry in remove.Items.OfType<MenuItem>().Where(m => (string)m.Header is "CLEANUP SET" or "One pattern"))
             {
                 Confirm(_main, "Delete preset");
@@ -264,14 +269,14 @@ namespace Spacetide.UI.Views
             // the sample photo has no track number: the rule does not match it, as any rule that finds nothing to change,
             // and the rules after it still run on its name
             var track = (RuleItem)RuleList.Items[0];
-            Check(!FixRule.IsVisible && !RuleProblem.IsVisible && track.Result.Note == "No change" && !track.Problem &&
-                track.Explanation.Contains("does not say its track") &&
-                ((RuleItem)RuleList.Items[2]).Explanation != null && !((RuleItem)RuleList.Items[2]).Explanation.Contains("rule 1") &&
-                ExampleName.Text != "Preview paused",
+            Check(!FixRule.IsVisible && !RuleProblem.IsVisible && track.Result.Note == Words.Get("No change") && !track.Problem &&
+                track.Explanation == string.Format(Words.Get("No change: {0}"), Words.Get("Missing track number")) &&
+                ((RuleItem)RuleList.Items[2]).Explanation != null && !((RuleItem)RuleList.Items[2]).Explanation.Contains(string.Format(Words.Get("Waits for rule {0}"), 1)) &&
+                ExampleName.Text != Words.Get("Preview paused"),
                 $"a missing tag is no error: that rule leaves the name as it is and the later rules run ({track.Explanation}; {((RuleItem)RuleList.Items[2]).Explanation})");
             SelectRule(0);
             await Layout();
-            var variables = Descend(EditorFields).OfType<Button>().Single(b => Equals(b.Content, "Insert variable"));
+            var variables = Descend(EditorFields).OfType<Button>().Single(b => Equals(b.Content, Words.Get("Insert variable")));
             Click(variables);
             var popup = variables.ContextMenu;
             Click(variables);
@@ -279,25 +284,25 @@ namespace Spacetide.UI.Views
             var template = FirstBox(EditorFields);
             template.Text = "{date} {n:3}";
             await Layout();
-            Check(VariableGuide.IsVisible && VariableGuide.Text.Contains("Windows date modified") &&
-                VariableGuide.Text.Contains("2024-07-15") && VariableGuide.Text.Contains("Number in list order") &&
+            Check(VariableGuide.IsVisible && VariableGuide.Text.Contains(Words.Get("Windows date modified")) &&
+                VariableGuide.Text.Contains("2024-07-15") && VariableGuide.Text.Contains(Words.Get("Number in list order")) &&
                 VariableGuide.Text.Contains("001"), "variable guide decodes the date source and actual formatted list number");
             template.Select(0, 6);
             Click(variables);
             var choices = variables.ContextMenu.Items.OfType<MenuItem>().ToList();
-            var created = choices.Single(x => Equals(x.Header, "Windows date created"));
-            var formats = choices.Single(x => Equals(x.Header, "Date, time and number formats"));
+            var created = choices.Single(x => Equals(x.Header, Words.Get("Windows date created")));
+            var formats = choices.Single(x => Equals(x.Header, Words.Get("Date, time and number formats")));
             Check(created.InputGestureText.Contains("{date created}") && created.InputGestureText.Contains("2024-07-16") &&
                 formats.Items.OfType<MenuItem>().Any(m => m.InputGestureText.Contains("{date taken:yyyy-MM-dd HH.mm.ss}")),
                 "picker shows sources and examples, including a ready-made date and time");
             variables.ContextMenu.IsOpen = false;
             created.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Layout();
-            Check(template.Text == "{date created} {n:3}" && template.CaretIndex == 14 && VariableGuide.Text.Contains("Windows date created"),
+            Check(template.Text == "{date created} {n:3}" && template.CaretIndex == 14 && VariableGuide.Text.Contains(Words.Get("Windows date created")),
                 "choosing a variable replaces the selected field and explains the new source");
             template.Text = "{taken:yyyy-MM-dd HH.mm.ss}";
             await Layout();
-            Check(VariableGuide.Text.Contains("EXIF date taken") && VariableGuide.Text.Contains("2024-07-15 14.32.07"),
+            Check(VariableGuide.Text.Contains(Words.Get("EXIF date taken (original)")) && VariableGuide.Text.Contains("2024-07-15 14.32.07"),
                 "the date taken example names EXIF and shows the time");
             async Task TypePrefix(string text, int caret = -1)
             {
@@ -353,13 +358,15 @@ namespace Spacetide.UI.Views
             Check(alignment.Count == 0, "rule and action alignment " + string.Join(", ", alignment));
             var divider = Panes.Children.OfType<GridSplitter>().Single();
             double start = RulesPane.ActualWidth;
+            double available = Panes.ActualWidth - DividerSizes.Room(divider.Width) - Panes.LeastList;
             divider.RaiseEvent(new DragStartedEventArgs(0, 0));
             divider.RaiseEvent(new DragDeltaEventArgs(-60, 0));
             await Layout();
             divider.RaiseEvent(new DragCompletedEventArgs(-60, 0, false));
             await Layout();
             double wide = RulesPane.ActualWidth;
-            Check(divider.IsVisible && Math.Abs(wide - start - 60) <= 2, $"the divider gives the rules more of the page ({start:F0} to {wide:F0})");
+            Check(divider.IsVisible && wide > start && Math.Abs(wide - Math.Min(start + 60, available)) <= 2,
+                $"the divider gives the rules more of the page up to the file list's minimum width ({start:F0} to {wide:F0})");
             Panes.SideOpen = false;
             await Layout();
             var edge = Panes.Children.OfType<PaneEdge>().Single();
@@ -388,7 +395,8 @@ namespace Spacetide.UI.Views
             var current = RuleList.SelectedItem;
             DragRulesToList(true, previewOnly: true);
             await Layout();
-            Check(_main.ArrangeHint.Text.Contains("swap") && Panes.Children.OfType<Canvas>().Any() && !RulesFirst(this), "the drag previews the swap while the live panes stay in place");
+            string swap = string.Format(Words.Get("Release to swap {0} and {1}"), Words.Get("Rename rules"), Words.Get("File list"));
+            Check(_main.ArrangeHint.Text == swap && Panes.Children.OfType<Canvas>().Any() && !RulesFirst(this), "the drag previews the swap while the live panes stay in place");
             Panes.Children.OfType<Thumb>().Single(t => Equals(t.Tag, Words.Get("Rename rules"))).RaiseEvent(new DragCompletedEventArgs(0, 0, true));
             await Layout();
             Check(!Panes.Children.OfType<Canvas>().Any() && _main.ArrangeHint.Text == MainWindow.ArrangeInstructions && !RulesFirst(this),
@@ -413,6 +421,7 @@ namespace Spacetide.UI.Views
             Button one = new Button { Content = "Stop" }, other = new Button { Content = "Rename the other 2 files…" };
             Check(Pressed(one, 1) && Pressed(one, 2) && Pressed(one, 1) && !Pressed(other, 2) && Pressed(other, 1), "a double click on a button does not press the one that took its place");
             RenderReport.Add(passed ? "RENAME RULES PASSED" : "RENAME RULES FAILED");
+            return passed;
         }
     }
 }

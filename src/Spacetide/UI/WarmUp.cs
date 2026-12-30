@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -16,6 +15,8 @@ namespace Spacetide.UI
     /// Once the first page is drawn, spare cores compile what opening each page runs (Openings.txt names it), and then the
     /// rest of the code behind the page that is open.  Compiling everything took ten times as long and held memory for tools
     /// that are never opened.
+    /// The program has the numbers of the methods the lists name (Build\Trim.cs): looking thousands up by name is slow, and
+    /// leaves the garbage collector much to do.
     /// </summary>
     static class WarmUp
     {
@@ -24,7 +25,8 @@ namespace Spacetide.UI
         const int AfterMs = 250;
         static readonly HashSet<Type> _behind = new HashSet<Type>();
         static Task _work = Task.CompletedTask;
-        static readonly Queue<MethodBase> _here = new Queue<MethodBase>();     // to be compiled on the window's thread
+        static readonly List<int> _here = new List<int>();     // to be compiled on the window's thread
+        static int _taken, _preparing;
         static long _nextBreak;
         static Dispatcher _dispatcher;
         static Stopwatch _clock;
@@ -37,43 +39,105 @@ namespace Spacetide.UI
         internal static long BusyMs => _clock?.ElapsedMilliseconds ?? 0;
 
         /// <summary>
-        /// What a start runs until its list is there, compiled on spare cores from the moment this is the copy that stays:
-        /// Starting.txt names it in the order it is needed.  start.jit does the same from the second start on, with one core.
-        /// More than four get in the way of the window's own thread.  To be called once .NET has a folder for such lists (see Start).
+        /// What a start runs until its first page is there, compiled on spare cores from the moment this is the copy that stays:
+        /// Starting.txt (with a place to open) and Overview.txt (without) name it in the order it is needed.  start.jit does the
+        /// same from the second start on, with one core.
+        /// To be called once .NET has a folder for such lists (see Start).
         /// </summary>
-        internal static void PrepareStart()
+        internal static void PrepareStart(bool withPlace)
         {
-            if (Environment.ProcessorCount < 4) return;
+            if (Environment.ProcessorCount < 4 || Interlocked.Exchange(ref _preparing, 1) != 0) return;
             Task.Run(() => RuntimeHelpers.RunClassConstructor(typeof(Core.Safety).TypeHandle));   // (it looks up many folders)
             Task.Run(() =>
             {
-                try
-                {
-                    var known = new ConcurrentDictionary<string, Lazy<ILookup<string, MethodBase>>>();
-                    Parallel.ForEach(Partitioner.Create(Listed("Starting"), EnumerablePartitionerOptions.NoBuffering),
-                        new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount - 2) }, line =>
-                        {
-                            foreach (var method in Named(line, known))
-                                if (Free(method)) Prepare(method);
-                        });
-                }
+                try { OnSpareCores(Listed(withPlace ? "Starting" : "Overview")[0]); }
                 catch { }   // compiled when it runs
             });
         }
 
-        static bool Prepare(MethodBase method)
+        /// <summary>The same from the program's first moment on, while .NET loads WPF, for the starts that are known to open a window:
+        /// a usual one, one from File Explorer, one more window, and what a restart adds to these.</summary>
+        internal static void PrepareAtOnce(string[] args)
+        {
+            if (Environment.ProcessorCount < 4) return;
+            bool again = args.Length > 2 && args[args.Length - 2] == Core.Elevation.AfterSwitch;
+            int asked = args.Length - (again ? 3 : 1);
+            bool more = asked == 2 && args[1] == "--window", withPlace = more || asked == 2 && (args[1] == "--scan" || args[1] == Core.ShellIntegration.FileArg);
+#if TESTS
+            if (Cli.OpeningsList.Begins()) return;
+            if (Array.IndexOf(args, "--reopen-test") >= 0) asked = 0;
+            else if (Array.IndexOf(args, "--scan-test") >= 0) withPlace = true;
+#endif
+            if (asked > 0 && !withPlace) return;
+            Task.Run(() =>
+            {
+                System.Runtime.ProfileOptimization.SetProfileRoot(Core.AppData.Dir);
+                if (!more && !again && SingleInstance.IsOpen) return;   // (an open copy shows its own window)
+                PrepareWindow();
+                PrepareStart(withPlace);
+            });
+        }
+
+        /// <summary>Compiles a method of this program by its number.</summary>
+        static bool Prepare(int method)
         {
             try
             {
-                RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                RuntimeHelpers.PrepareMethod(typeof(WarmUp).Module.ModuleHandle.GetRuntimeMethodHandleFromMetadataToken(0x06000000 | method));
                 return true;
             }
             catch { return false; }   // compiled when it runs, as before
         }
 
+        /// <summary>In the order given, each by the next core that is free.  More than four get in the way of the window's own
+        /// thread.  Returns how many were compiled.</summary>
+        static int OnSpareCores(int[] methods)
+        {
+            int next = -1, compiled = 0;
+            Parallel.For(0, Math.Min(4, Environment.ProcessorCount - 2), _ =>
+            {
+                for (int i; (i = Interlocked.Increment(ref next)) < methods.Length;)
+                    if (Prepare(methods[i])) Interlocked.Increment(ref compiled);
+            });
+            return compiled;
+        }
+
+        /// <summary>The numbers of the methods a list names (Build\Trim.cs wrote them): those any thread may compile, then those that
+        /// wait for the window's thread.  A Debug build has no lists.</summary>
+        internal static int[][] Listed(string list)
+        {
+            var parts = new[] { new int[0], new int[0] };
+            using (var from = typeof(WarmUp).Assembly.GetManifestResourceStream(list))
+            {
+                if (from == null) return parts;
+                int Next()
+                {
+                    int value = 0, shift = 0, part;
+                    do
+                    {
+                        part = from.ReadByte();
+                        value |= (part & 127) << shift;
+                        shift += 7;
+                    }
+                    while (part > 127);
+                    return value;
+                }
+                for (int p = 0; p < parts.Length; p++)
+                {
+                    parts[p] = new int[Next()];
+                    for (int i = 0, method = 0; i < parts[p].Length; i++)
+                    {
+                        int step = Next();
+                        parts[p][i] = method += (step & 1) == 0 ? step >> 1 : -(step >> 1);
+                    }
+                }
+            }
+            return parts;
+        }
+
         /// <summary>The static constructor of a method's own class still runs when the method is compiled: such a class waits for the
         /// window's thread.</summary>
-        static bool Free(MethodBase method) =>
+        internal static bool Free(MethodBase method) =>
             method.DeclaringType.TypeInitializer == null || (method.DeclaringType.Attributes & TypeAttributes.BeforeFieldInit) != 0;
 
         // The first visual waits about 50 ms while WPF's rendering system starts. Get that work under way while
@@ -97,19 +161,21 @@ namespace Spacetide.UI
 
         internal static void PrepareTransfer() => PrepareRendering(CompileTransfer);
 
-        /// <summary>The same for the main window; to be told when that is up.</summary>
+        /// <summary>The same for the main window, once; to be told when that is up.</summary>
         internal static ManualResetEventSlim PrepareWindow()
         {
             var up = new ManualResetEventSlim();
-            PrepareRendering(up.Wait);
-            return up;
+            var before = Interlocked.CompareExchange(ref _up, up, null);
+            if (before == null) PrepareRendering(up.Wait);
+            return before ?? up;
         }
+        static ManualResetEventSlim _up;
 
         static void CompileTransfer()
         {
             void Compile(Type type)
             {
-                foreach (var method in Methods(type)) Prepare(method);
+                foreach (var method in Methods(type)) Prepare(method.MetadataToken);
             }
             foreach (var engine in new[] { typeof(Core.Copy.CopyPlan), typeof(Core.Copy.CopyRun),
                 typeof(Core.Copy.CopyNative), typeof(Core.VolumeInfo), typeof(Core.AppData), typeof(CopyStatus),
@@ -132,10 +198,14 @@ namespace Spacetide.UI
                     // The list of what a start compiles (start.jit, App.OnStartup) ends with the start: it would otherwise
                     // take in all that is compiled here, and the next start would compile it all again, ahead of the window.
                     System.Runtime.ProfileOptimization.StartProfile(null);
+#if TESTS
+                    Cli.OpeningsList.Started();
+#endif
                     // With a folder for such lists .NET no longer runs the static fields of a class while it compiles
                     // something that uses them: they may make WPF objects, which belong to the window's thread.
                     System.Runtime.ProfileOptimization.SetProfileRoot(AppDomain.CurrentDomain.BaseDirectory);
-                    Compile(Openings());
+                    var listed = Listed("Openings");
+                    Compile(listed[0], listed[1]);
                 }
                 catch { }   // normal first use compiles it
             }, TaskScheduler.Default);
@@ -149,7 +219,11 @@ namespace Spacetide.UI
             var type = page.GetType();
             _work = Task.WhenAll(_work, Task.Delay(AfterMs)).ContinueWith(_ =>
             {
-                try { Compile(Core.Scanning.ScanWarmUp.WithNested(type).Concat(Tools(type)).SelectMany(Methods)); }
+                try
+                {
+                    var methods = Core.Scanning.ScanWarmUp.WithNested(type).Concat(Tools(type)).SelectMany(Methods).ToLookup(Free, method => method.MetadataToken);
+                    Compile(methods[true].ToArray(), methods[false].ToArray());
+                }
                 catch { }
             }, TaskScheduler.Default);
             _work.ContinueWith(_ => _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(Step)), TaskScheduler.Default);
@@ -169,17 +243,16 @@ namespace Spacetide.UI
             return tools.SelectMany(Core.Scanning.ScanWarmUp.WithNested);
         }
 
-        static void Compile(IEnumerable<MethodBase> methods)
+        static void Compile(int[] free, int[] waiting)
         {
             // (on a PC without cores to spare everything waits for the window's thread)
-            var all = methods.ToLookup(method => Environment.ProcessorCount >= 4 && Free(method));
-            lock (_here) foreach (var method in all[false]) _here.Enqueue(method);
-            int compiled = 0;
-            Parallel.ForEach(all[true], new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount - 2)) }, method =>
+            bool spare = Environment.ProcessorCount >= 4;
+            lock (_here)
             {
-                if (Prepare(method)) Interlocked.Increment(ref compiled);
-            });
-            Compiled += compiled;
+                if (!spare) _here.AddRange(free);
+                _here.AddRange(waiting);
+            }
+            if (spare) Compiled += OnSpareCores(free);
         }
 
         static void Step()
@@ -190,11 +263,11 @@ namespace Spacetide.UI
             {
                 while (true)
                 {
-                    MethodBase method;
+                    int method;
                     lock (_here)
                     {
-                        if (_here.Count == 0) break;
-                        method = _here.Dequeue();
+                        if (_taken == _here.Count) break;
+                        method = _here[_taken++];
                     }
                     if (Prepare(method)) Compiled++;
                     if (slice.ElapsedMilliseconds < SliceMs) continue;
@@ -233,64 +306,6 @@ namespace Spacetide.UI
         /// <summary>The longest one slice held the window.</summary>
         internal static long LongestSliceMs { get; private set; }
 #endif
-
-        /// <summary>The methods Openings.txt names: a class a line, then the names of its methods. What .NET makes of a
-        /// method's lambdas and waits has no lasting name of its own: it goes with the method.</summary>
-        internal static IEnumerable<MethodBase> Openings(string list = "Openings")
-        {
-            var known = new ConcurrentDictionary<string, Lazy<ILookup<string, MethodBase>>>();
-            return Listed(list).SelectMany(line => Named(line, known));
-        }
-
-        /// <summary>The methods one line names.  A class with many has several lines in Starting.txt: it is looked through once.</summary>
-        static IEnumerable<MethodBase> Named(string line, ConcurrentDictionary<string, Lazy<ILookup<string, MethodBase>>> known)
-        {
-            int colon = line.IndexOf(':');
-            if (colon < 0) return Enumerable.Empty<MethodBase>();
-            var of = known.GetOrAdd(line.Substring(0, colon), name => new Lazy<ILookup<string, MethodBase>>(() =>
-            {
-                var type = typeof(WarmUp).Assembly.GetType("Spacetide." + name, throwOnError: false);
-                return (type == null || type.ContainsGenericParameters ? Enumerable.Empty<MethodBase>() : Methods(type).Concat(Made(type))).ToLookup(Origin);
-            })).Value;
-            return line.Substring(colon + 1).Split(' ').SelectMany(method => of[method]);
-        }
-
-        internal static string[] Listed(string list = "Openings")
-        {
-            using var pack = typeof(WarmUp).Assembly.GetManifestResourceStream(list);
-            return Core.TextPack.Read(pack).Split('\n');
-        }
-
-        /// <summary>The classes .NET made for this one's lambdas and waits.</summary>
-        static IEnumerable<MethodBase> Made(Type type) => type.GetNestedTypes(BindingFlags.NonPublic).Where(t => IsMade(t) && !t.ContainsGenericParameters)
-            .SelectMany(made => Methods(made).Concat(Made(made)));
-
-        /// <summary>Whether .NET made this class and not a person: &lt;&gt;c, &lt;Open&gt;d__7.  In the build that people run (Build\Trim.cs)
-        /// &gt;Open, 2&gt;Open or c12_0, or named like the method it was made for, which no class of a person's can be.</summary>
-        internal static bool IsMade(Type type) => type.Name[0] == '<' || type.IsNested && (type.Name.IndexOf('>') >= 0 || type.Name.Length > 1 && type.Name[0] == 'c' && char.IsDigit(type.Name[1]) ||
-            type.DeclaringType.GetMember(type.Name, MemberTypes.Method, BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Length > 0);
-
-        /// <summary>The method a person wrote that this one is, or is a part of.</summary>
-        internal static string Origin(MethodBase method)
-        {
-            // <Open>b__3_0, <Open>d__7, <<Open>b__3_0>d; the class that holds lambdas is <>c and names none
-            string Named(string name)
-            {
-                string rest = name.TrimStart('<');
-                if (rest.Length < name.Length) return rest.IndexOf('>') is int end && end > 0 ? rest.Substring(0, end) : null;
-                // >Open, 2>Open, >Open.Ask; >ctor in a constructor
-                int mark = name.IndexOf('>');
-                if (mark < 0) return null;
-                rest = name.Substring(mark + 1).Split('.')[0];
-                return rest == "ctor" || rest == "cctor" ? "." + rest : rest;
-            }
-            string of = Named(method.Name);
-            var type = method.DeclaringType;
-            bool isMade = IsMade(type);
-            for (var made = type; of == null && made != null && IsMade(made); made = made.DeclaringType)
-                of = Named(made.Name) ?? (made.Name[0] == '<' || made.Name.Length > 1 && made.Name[0] == 'c' && char.IsDigit(made.Name[1]) ? null : made.Name);
-            return of ?? (isMade ? "" : method.Name);
-        }
 
         static IEnumerable<MethodBase> Methods(Type type) => Core.Scanning.ScanWarmUp.Methods(type);
     }

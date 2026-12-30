@@ -214,11 +214,12 @@ namespace Spacetide.UI.Views
 
         void Add_Click(object sender, RoutedEventArgs e) => AddItems();
 
-        internal void AddItems(string folder = null)
+        internal void AddItems(string folder = null, bool inside = false)
         {
             if (StillRunning()) return;
+            RefreshNames();
             var choice = ScanSetDialog.AddItems(_main, folder ?? SearchLocation, null, deleting: false, includeSubfolders: _deep, names: _list);
-            if (folder != null) choice.Search.IncludeFolder(folder);
+            if (folder != null) choice.Search.IncludeFolder(folder, inside && !ScanSet.IsDriveRoot(folder) ? FolderUse.Files : null);
             if (!choice.Show() || _running) return;
             if (choice.Search.Source.Length > 0) SearchLocation = choice.Search.Source;
             Take(choice.Search.Result);
@@ -293,7 +294,7 @@ namespace Spacetide.UI.Views
             }
             catch (Exception ex) when (!(ex is OutOfMemoryException))
             {
-                if (!_main.IsClosed) _main.Toast(string.Format(Words.Get("That could not be read: {0}"), ex.Message), kind: NoteKind.Problem);
+                if (!_main.IsClosed) _main.Toast(string.Format(Words.Get("The items could not be read: {0}"), ex.Message), kind: NoteKind.Failure);
                 return;
             }
             reading.Dispose();
@@ -317,12 +318,15 @@ namespace Spacetide.UI.Views
             ShowOnly(Only.All);
             bool large = _list.Count >= 100000;
             RenameList was = null;
+            bool preview = _previewAgain || _done?.Count > 0 && !LeftOthers;
             Change((list, ct) => { was = list; return RenameList.Empty; });
             var protect = Protect();
             _main.Toast(ToolList.Cleared, Words.Get("Undo"), () =>
             {
                 // (what was added since stays, after it)
-                if (!_running) Change((list, ct) => list.Count == 0 ? was : Added(was, Enumerable.Range(0, list.Count).Select(list.PathOf).ToArray(), Array.Empty<string>(), false, protect.Files, ct, true, protect.Folders));
+                if (_running) return;
+                _previewAgain |= preview;
+                Change((list, ct) => was.RestoreWith(list, protect.Files, protect.Folders, ct));
             }, gone: () =>
             {
                 was = null;   // (it holds the names, and nothing after it frees the memory of a drive's)
@@ -414,7 +418,7 @@ namespace Spacetide.UI.Views
                 build.Sorted |= sorted;
             }
             catch (OperationCanceledException) when (build?.Stop.IsCancellationRequested == true) { }
-            catch (Exception ex) { _main.Toast(string.Format(Words.Get("That could not be read: {0}"), ex.Message), kind: NoteKind.Problem); }
+            catch (Exception ex) { _main.Toast(string.Format(Words.Get("The items could not be read: {0}"), ex.Message), kind: NoteKind.Failure); }
             finally
             {
                 _changing--;
@@ -473,7 +477,8 @@ namespace Spacetide.UI.Views
             if (oldCount >= 100000 && list.Count == 0) _tidyAfterPreview = true;
             if (lead.Name == null) lead = Lead;
             _list = list;
-            if (_done != null && !_done.FinishedGone) RulesOff();
+            if (list.Count == 0) _previewAgain = false;
+            else if (_done != null) _previewAgain = _done.Count > 0 && !_done.FinishedGone;
             _done = null;
             if (NameFilter.Text.Trim().Length > 0 || _filtering || _included != null) FilterFiles(lead, changedList: true);
             else
@@ -490,6 +495,8 @@ namespace Spacetide.UI.Views
         (string Name, string Folder) Lead => List.SelectedItem is Row { Index: int i } && i >= 0 && i < _list.Count ? (_list.Name[i], _list.Folders[_list.Folder[i]].Path) : default;
 
         int[] _included;
+        /// <summary>The added folders without a name in the list that the filter finds: their headings stay too.</summary>
+        HashSet<int> _bare;
         bool _filtering;
         string _filterProblem;
         CancellationTokenSource _filterEdit;
@@ -499,7 +506,8 @@ namespace Spacetide.UI.Views
         /// <param name="changedList">Apply the existing filter to new rows without waiting for typing to stop.</param>
         async void FilterFiles((string Name, string Folder) lead = default, bool changedList = false)
         {
-            if (_running) return;
+            if (_running) { if (_quiet) _editedWhileChecking = true; return; }
+            if (_planHeld) { _filtering = true; return; }   // TakeOver will read the filter once the rows are ready.
             if (_done != null) { LeaveResult(); return; }   // (which comes here again with the list)
             _exampleVersion++;
             _planAgain = false;
@@ -516,18 +524,20 @@ namespace Spacetide.UI.Views
             try
             {
                 int[] matches = null;
-                if (filter.Problem != null || (text.Length > 0 && list.Count == 0)) matches = Array.Empty<int>();
+                HashSet<int> bare = null;
+                if (filter.Problem != null || (text.Length > 0 && list.Count == 0 && list.Added.Length == 0)) matches = Array.Empty<int>();
                 else if (text.Length > 0)
                 {
                     // Debounce keystrokes. A new list needs its rows straight away.
                     if (!changedList) await _filterPace.Pause(edit.Token);
                     using var filtering = Loading.Begin(this, Words.Get("Filtering renamed items"), delayBar: true);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    matches = await Task.Run(() => Matching(list, filter, edit.Token), edit.Token);
+                    var heads = Headings(list);
+                    (matches, bare) = await Task.Run(() => (Matching(list, heads, filter, edit.Token), Bare(list, heads, filter)), edit.Token);
                     _filterPace.Took(clock.ElapsedMilliseconds, finished: !edit.IsCancellationRequested);
                 }
                 if (edit.IsCancellationRequested || list != _list) return;
-                _included = matches;
+                (_included, _bare) = (matches, bare);
                 _filterProblem = filter.Problem;
                 _filtering = false;
                 ShowRows(sameFiles: false, lead);
@@ -537,14 +547,35 @@ namespace Spacetide.UI.Views
             finally { if (_filterEdit == edit) _filterEdit = null; }
         }
 
-        static int[] Matching(RenameList list, NameSearch.Query filter, CancellationToken stop)
+        /// <summary>What the headings are called, by the numbers of their folders; null for a list without. (A drive's name is known to the window's thread.)</summary>
+        internal static string[] Headings(RenameList list) => list.Added.Length == 0 ? null : Enumerable.Range(0, list.Added.Length + 1).Select(n => HeadingOf(list, n)).ToArray();
+
+        internal static int[] Matching(RenameList list, string[] headings, NameSearch.Query filter, CancellationToken stop)
         {
-            bool known = filter.HasFilters;
+            bool readKind = filter.ReadsSize || filter.ReadsKind;
+            // The name of an added folder finds all that came with it, also while a sorted list has no headings: another order is not to rename other files.
+            var asked = headings == null || list.AddedWith == null ? null : Array.ConvertAll(headings, heading => NameSearch.Asked(filter, heading));
+            if (asked != null && Array.TrueForAll(asked, heading => heading == null)) asked = null;
             return NameSearch.Matching(filter, list.Count, (int i, ref NameSearch.Row row) =>
             {
-                row.Name = list.Name[i];
-                if (known) (row.Size, row.Modified, row.IsFolder, row.Folder) = (list.IsDirectory(i) ? -1 : list.Size[i], list.Modified[i], list.IsDirectory(i), list.Folders[list.Folder[i]].Path);
+                row.Name = filter.ReadsName ? list.Name[i] : "";
+                if (readKind) row.IsFolder = list.IsDirectory(i);
+                if (filter.ReadsSize && !row.IsFolder) row.Size = list.Size[i];
+                if (filter.ReadsDate) row.Modified = list.Modified[i];
+                if (filter.LooksAtPaths) row.Folder = list.Folders[list.Folder[i]].Path;
+                if (asked != null) row.Heading = asked[list.AddedWith[i]];
             }, stop);
+        }
+
+        internal static HashSet<int> Bare(RenameList list, string[] headings, NameSearch.Query filter)
+        {
+            if (headings == null) return null;
+            var has = list.NamesByFolder();
+            HashSet<int> found = null;
+            for (int n = 1; n < has.Length; n++)
+                if (has[n] == 0 && NameSearch.Matches(new NameSearch.Row { Name = headings[n], Folder = System.IO.Path.GetDirectoryName(list.Added[n - 1].Path) ?? "", Size = -1, IsFolder = true }, filter))
+                    (found ??= new HashSet<int>()).Add(n);
+            return found;
         }
 
         /// <summary>Every folder read again. Needed only when a listed folder has its earlier name back: what is inside is found under it again.</summary>
@@ -613,7 +644,7 @@ namespace Spacetide.UI.Views
                 "changed" => (a, b) => list.Modified[a].CompareTo(list.Modified[b]),
                 "folder" => (a, b) => string.Compare(list.Folders[list.Folder[a]].Path, list.Folders[list.Folder[b]].Path, StringComparison.OrdinalIgnoreCase),
                 "kind" => (a, b) => list.IsDirectory(b).CompareTo(list.IsDirectory(a)),
-                "new" when plan != null => (a, b) => logical.Compare(plan.NewName[a] ?? list.Name[a], plan.NewName[b] ?? list.Name[b]),
+                "new" when plan != null => (a, b) => logical.Compare(plan.NewName?[a] ?? list.Name[a], plan.NewName?[b] ?? list.Name[b]),
                 "state" when plan != null => (a, b) => Rank(plan.State[a]).CompareTo(Rank(plan.State[b])),
                 _ => (a, b) => logical.Compare(list.Name[a], list.Name[b]),
             };
@@ -660,7 +691,7 @@ namespace Spacetide.UI.Views
 
         // An empty folder can have a heading row without a name. During a filter
         // the visible rows can still belong to the previous list.
-        bool CanPickNames => !_filtering && _list.Count > 0 && _rows?.Count > 0;
+        bool CanPickNames => !_filtering && (_view?.Length ?? _list.Count) > 0 && _rows?.Count > 0;
 
         IEnumerable<int> Picked() => !CanPickNames ? Enumerable.Empty<int>() : _view == null ? List.PickedPlaces() : List.PickedPlaces().Select(place => _view[place]);
 

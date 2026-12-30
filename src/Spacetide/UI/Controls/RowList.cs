@@ -21,6 +21,13 @@ namespace Spacetide.UI.Controls
 
         protected virtual ListViewItem NewRow() => new ListViewItem();
 
+        /// <summary>The rows are to look another way: those that were made are of no more use.</summary>
+        protected void DropRows()
+        {
+            _made.Clear();
+            _spare.Clear();
+        }
+
         /// <summary>Chooses these rows and no others, told of once.</summary>
         internal void SelectRows(System.Collections.IEnumerable rows) => SetSelectedItems(rows);
 

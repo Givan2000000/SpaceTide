@@ -22,7 +22,7 @@ namespace Spacetide.UI
         {
             const string target = @"T:\|U:\|V:\|X:\|Y:\";
             var parts = ScanSet.Parts(target);
-            var b = new TreeBuilder(32, 512, false);
+            var b = new TreeBuilder(48, 640, false);
             int root = b.AddNode(-1, ScanSet.Label(target), NodeFlags.Directory | NodeFlags.Virtual);
             var drives = parts.Select(path => b.AddNode(root, path, NodeFlags.Directory)).ToArray();
             void Add(int parent, string name, int size, NodeFlags flags = NodeFlags.None)
@@ -36,7 +36,8 @@ namespace Spacetide.UI
             Add(b.AddNode(drive, "Recovery", NodeFlags.Directory), "backup.wim", 45);
             int size = 40;
             foreach (string file in new[] { "Clip.mp4", "Song.flac", "Photo.JPG", "Notes.pdf", "Backup.zip", "Setup.exe",
-                "Main.cs", "Index.db", "pagefile.sys", "Readme", "Draft.txt" }) Add(drive, file, size--);
+                "Main.cs", "Index.db", "pagefile.sys", "Readme", "Draft.txt", "Letter.docx", "Form.PDF", "Book.xlsx", "Budget.XLSM",
+                "Accounts.xlsb", "Names.tsv", "Slides.pptx", "Deck.pps", "Show.PPSX" }) Add(drive, file, size--);
             Add(drive, "Shortcut", 0, NodeFlags.Directory | NodeFlags.Junction);
             Add(drive, "Unreadable", 0, NodeFlags.Directory | NodeFlags.Denied);
             var tree = FileTree.Build(b, root, ScanSet.Label(target));
@@ -52,14 +53,61 @@ namespace Spacetide.UI
             await Capture(Path.ChangeExtension(output, ".icons.png"), page.TreeList);
             var items = page.TreeList.Items.Cast<TreeRow>().ToDictionary(r => r.Name);
             var files = items.Values.Where(r => !r.CanOpen).ToArray();
+            // beside a chart the signs have its colors; without one those of the kinds, the same for each of a kind
+            var signs = files.Select(r => r.Icon.Shape).ToArray();
+            bool chart = page.ListColorsForTest != null;
+            page.ChartsForTest(false);
+            check(page.ListColorsForTest == null && files.Select(r => r.Icon.Shape).SequenceEqual(signs), "The colors of a chart change none of the symbols.");
             check(files.All(r => !r.Icon.Shape.IsEmpty() && r.Icon.Fill != null) &&
-                files.Select(r => r.Icon.Shape).Distinct().Count() == FileTypes.All.Length &&
-                items["Notes.pdf"].Icon == items["Draft.txt"].Icon && items["Readme"].Icon.Shape == Visuals.Icon("ItemOther"),
-                "Every file kind has a distinct symbol, shared across extensions, with a plain page for unknown types.");
+                files.Select(r => r.Icon.Shape).Distinct().Count() == FileTypes.All.Length + 3 &&
+                items["Letter.docx"].Icon == items["Draft.txt"].Icon && items["Readme"].Icon.Shape == Visuals.Icon("ItemOther"),
+                "Every file kind has a distinct symbol, with three extra document symbols and a plain page for unknown types.");
+            bool Paper(string icon, params string[] names) => names.All(name => FileTypes.OfName(name) == FileCategory.Documents &&
+                items[name].Icon == items[names[0]].Icon && items[name].Icon.Shape == Visuals.Icon(icon));
+            check(Paper("ItemPdf", "Notes.pdf", "Form.PDF") && Paper("ItemTable", "Book.xlsx", "Budget.XLSM", "Accounts.xlsb", "Names.tsv") &&
+                Paper("ItemSlides", "Slides.pptx", "Deck.pps", "Show.PPSX"), "PDFs, tables and slides share their symbols across extensions and letter cases.");
+            page.ChartsForTest(true);
+            check(page.ListColorsForTest != null == chart, "With the chart they have its colors again.");
             check(items["Pictures"].Icon.Shape == items["Recovery"].Icon.Shape && items["Pictures"].Icon.Shape == Visuals.Icon("ItemFolder") && items["Pictures"].Tag == null &&
                 items["Recovery"].Tag == "System" && items["Shortcut"].Icon.Shape == Visuals.Icon("ItemLink") &&
                 items["Unreadable"].Icon.Shape == Visuals.Icon("ItemAlert"),
                 "Protection leaves the folder symbol intact and link and unreadable markers remain distinct.");
+        }
+
+        /// <summary>The short menu of Disk usage, entry by entry; and File manager offers the same Tools for the same items, in the same words and order and
+        /// with the same icons, whether they are taken from the scan or told by their paths.</summary>
+        void CheckMenusAlike(ExploreView page, FileTree t, Action<bool, string> check)
+        {
+            string Said(ItemsControl menu) => string.Join("|", menu.Items.Cast<object>().Select(item => item is MenuItem entry ? (string)entry.Header : "-"));
+            void Is(ItemsControl menu, string of, string wanted) => check(Said(menu) == wanted, $"Disk usage's menu of {of}: {Said(menu)}");
+            int At(string path) => t.FindByPath(path);
+            ContextMenu Map(params string[] paths) => paths.Length == 1 ? page.MenuOf(At(paths[0]), keys: true)
+                : ItemMenu.For(this, t, Array.ConvertAll(paths, At), map: true);
+            Is(Map(@"T:\Tool"), "a folder", "Open in File manager|Show only this folder|Open in File Explorer|-|Copy path|Pin folder|Hide in Disk usage|-|Tools|-|Uninstall Tool Suite…|Move to Recycle Bin|Delete permanently…|-|Properties");
+            Is(Map(@"T:\notes.txt"), "a file", "Open in File manager|Open|Open in File Explorer|-|Copy path|Hide in Disk usage|-|Tools|-|Move to Recycle Bin|Delete permanently…|-|Properties");
+            Is(Map(@"T:\"), "a drive", "Open in File manager|Show only this drive|Open in File Explorer|-|Copy path|Pin drive|Add to ignore list|-|Tools|-|Move to Recycle Bin|Delete permanently…|-|Properties");
+            Is(Map(@"T:\notes.txt", @"T:\Tool"), "several items", "Open in File manager|Open in File Explorer|-|Copy 2 paths|Add to ignore list|-|Tools|-|Move 2 to Recycle Bin|Delete 2 permanently…");
+
+            var fileMenu = ItemMenu.For(this, t, new[] { At(@"T:\notes.txt") });
+            var top = fileMenu.Items.OfType<MenuItem>().ToList();
+            var more = top.Single(i => Equals(i.Header, "More"));
+            var deletion = top.Single(i => Equals(i.Header, "Delete"));
+            check(top.Count <= 15 && top.All(i => i.Icon != null) && top.Any(i => Equals(i.Header, "Cut") && i.InputGestureText == "Ctrl+X") &&
+                Said(deletion) == "Move to Recycle Bin|Delete permanently…" && more.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Copy as")) &&
+                ItemMenu.All(fileMenu).Count(i => Equals(i.Header, "Open")) == 1, "The scanned file menu keeps one Open, icons, clipboard keys and both delete choices: " + Said(fileMenu));
+
+            IEnumerable<string> Lines(ItemsControl menu) => menu.Items.Cast<object>().SelectMany(item => item is not MenuItem entry ? new[] { "-" } : Lines(entry)
+                .Prepend($"{entry.Header} [{entry.InputGestureText}] {(entry.IsEnabled ? "on" : "off")} {((entry.Icon as FrameworkElement)?.Tag ?? (entry.Icon as System.Windows.Shapes.Path)?.Data)}"));
+            foreach (var paths in new[] { new[] { @"T:\Tool" }, new[] { @"T:\notes.txt" }, new[] { @"T:\" }, new[] { @"T:\notes.txt", @"T:\Tool" }, new[] { @"T:\Tool", @"T:\Big" } })
+            {
+                var files = paths.Where(path => !t.IsDir(At(path))).ToArray();
+                var menu = new ContextMenu();
+                ItemMenu.AddTools(new PageMenu(menu.Items), this, paths, paths.Length - files.Length, () => files, keys: true);
+                var map = Lines(Map(paths).Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Tools"))).ToArray();
+                var panel = Lines((MenuItem)menu.Items[0]).ToArray();
+                check(map.Length > 5 && map.SequenceEqual(panel), $"Disk usage and File manager have the same Tools for {string.Join(" + ", paths)}: " +
+                    (map.SequenceEqual(panel) ? map.Length + " entries" : string.Join(" ; ", map.Except(panel).Select(line => "only in Disk usage: " + line).Concat(panel.Except(map).Select(line => "only in Files: " + line)))));
+            }
         }
 
         /// <summary>
@@ -106,7 +154,7 @@ namespace Spacetide.UI
             page.MetricDisk.IsChecked = true;
             var place = s.ExploreChartPosition;
             var bars = s.RowBars;
-            s.ExploreChartPosition = ChartPosition.Bottom;   // the list has the whole width, and with it all the usual columns
+            s.ExploreChartPosition = ChartPosition.Bottom;   // give the list the whole width
             s.RowBars = RowBars.Column;
             page.ApplyPaneLayout();
             page.ResetColumns();
@@ -117,9 +165,13 @@ namespace Spacetide.UI
             var list = page.TreeList;
             var cols = ((GridView)list.View).Columns;
             bool Has(GridViewColumn c) => cols.Contains(c);
+            bool Usual() => cols.SequenceEqual(new[] { page.NameColumn, page.BarColumn, page.SizeColumn, page.ParentShareColumn, page.FilesColumn, page.ChangedColumn });
+            check(Usual() && s.ExploreColumns == "", "A wide folder list starts with the five basic columns and the requested bar");
+            foreach (string extra in new[] { "logical", "totalPercent", "folders", "recent", "type", "app" }) page.ToggleColumn(extra);
+            await Settle();
             check(Has(page.NameColumn) && cols.All(c => !Equals(c.Header, "Protected")) && Has(page.BarColumn) &&
                 Has(page.SizeColumn) && Has(page.PercentColumn) && Has(page.FilesColumn) && Has(page.ChangedColumn) && Has(page.AppColumn) && !Has(page.DiskColumn) && Has(page.LogicalColumn) && Has(page.FoldersColumn) &&
-                Has(page.TypeColumn) && cols.IndexOf(page.LogicalColumn) == cols.IndexOf(page.SizeColumn) + 1, "The tree starts with its usual columns, and Installed app where the location has an app.");
+                Has(page.TypeColumn) && cols.IndexOf(page.LogicalColumn) == cols.IndexOf(page.SizeColumn) + 1, "The extra columns appear on request, including Installed app where the location has an app.");
 
             TreeRow Row(string path) => list.Items.OfType<TreeRow>().First(r => r.Node == t.FindByPath(path));
             double Left(GridViewColumn column) =>
@@ -193,9 +245,10 @@ namespace Spacetide.UI
             var uninstall = toolMenu.Items.OfType<MenuItem>().SingleOrDefault(i => Equals(i.Header, "Uninstall Tool Suite…"));
             check(uninstall != null && !uninstall.IsEnabled && uninstall.ToolTip is string why && why.Length > 0 && ToolTipService.GetShowOnDisabled(uninstall) &&
                 !toolMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Item details")) &&
-                new[] { "Open in File Explorer", "PowerShell here", "Copy path", "Pin folder", "Largest files in this folder", "Kinds of files in this folder", "Show only this folder", "Add to Rename…", "Add to Duplicates…", "Add to Recover…", "Move to Recycle Bin" }
+                new[] { "Open in File manager", "Open in File Explorer", "Copy path", "Pin folder", "Largest files in this folder", "Kinds of files in this folder", "Show only this folder", "Add to Rename…", "Add files to Rename…", "Add to Copy / Move…", "Add to Delete…", "Add to Duplicates…", "Add to Recover…", "Move to Recycle Bin" }
                     .All(name => ItemMenu.All(toolMenu).Any(i => Equals(i.Header, name))),
                 "A folder's menu has every action the item details had, and Uninstall greyed out with the reason where it cannot run.");
+            CheckMenusAlike(page, t, check);
             await Capture(Path.ChangeExtension(output, ".column-choice.png"), page.ListCard);
 
             page.MetricFiles.IsChecked = true;
@@ -251,9 +304,16 @@ namespace Spacetide.UI
                 $"In a narrow window the usual columns make room for the names, and nothing is out of sight ({string.Join(" ", cols.Select(c => c.ActualWidth.ToString("0")))}).");
             Width = 2300;
             await Settle();
-            check(s.ExploreColumns == "" && Has(page.FoldersColumn) && Has(page.TypeColumn) && Has(page.LogicalColumn) && Has(page.ParentShareColumn) &&
-                cols.IndexOf(page.FilesColumn) > cols.IndexOf(page.SizeColumn) && ColumnFit.Load("explore").Count == 0,
-                "Reset columns brings back the usual columns, in their order, at their own widths.");
+            check(s.ExploreColumns == "" && Usual() && ColumnFit.Load("explore").Count == 0,
+                "Reset columns restores the default widths and widening the pane does not add extra columns.");
+            s.RowBars = RowBars.Behind;
+            page.BarsMoved();
+            await Settle();
+            check(cols.SequenceEqual(new[] { page.NameColumn, page.SizeColumn, page.ParentShareColumn, page.FilesColumn, page.ChangedColumn }),
+                "With bars behind rows, even a wide pane shows just five columns");
+            s.RowBars = RowBars.Column;
+            page.BarsMoved();
+            await Settle();
             await CheckDefaultSort(page, big, tool, check, Settle, Item);
             s.ExploreChartPosition = place;
             s.RowBars = bars;

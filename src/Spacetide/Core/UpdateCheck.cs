@@ -189,8 +189,8 @@ namespace Spacetide.Core
         }
 
         /// <summary>The body of a GET of <paramref name="address"/> (https), or null: no network, no answer in time, not
-        /// 200 OK, empty or longer than <see cref="MaxBytes"/>.</summary>
-        internal static string Fetch(string address, int timeoutMs)
+        /// 200 OK, empty or longer than <paramref name="most"/>.</summary>
+        internal static string Fetch(string address, int timeoutMs, int most = MaxBytes)
         {
             if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) return null;
             bool secure = uri.Scheme == Uri.UriSchemeHttps;
@@ -220,6 +220,9 @@ namespace Spacetide.Core
                 if (connection == IntPtr.Zero) return null;
                 request = WinHttp.WinHttpOpenRequest(connection, "GET", uri.PathAndQuery, null, null, IntPtr.Zero, secure ? WinHttp.Secure : 0);
                 if (request == IntPtr.Zero) return null;
+                // a long text comes packed (Windows 8.1 and later)
+                uint packed = WinHttp.AnyPacking;
+                if (most > MaxBytes) WinHttp.WinHttpSetOption(request, WinHttp.Decompression, ref packed, 4);
                 uint noCookies = WinHttp.DisableCookies;
                 WinHttp.WinHttpSetOption(request, WinHttp.DisableFeature, ref noCookies, 4);
                 if (!WinHttp.WinHttpSendRequest(request, IntPtr.Zero, 0, IntPtr.Zero, 0, 0, IntPtr.Zero) ||
@@ -227,16 +230,7 @@ namespace Spacetide.Core
                 uint status = 0, size = 4;
                 if (!WinHttp.WinHttpQueryHeaders(request, WinHttp.StatusCode | WinHttp.AsNumber, IntPtr.Zero, ref status, ref size, IntPtr.Zero) ||
                     status != 200) return null;
-                var body = new MemoryStream();
-                var chunk = new byte[1024];
-                while (true)
-                {
-                    if (!WinHttp.WinHttpReadData(request, chunk, (uint)chunk.Length, out uint read)) return null;
-                    if (read == 0) break;
-                    body.Write(chunk, 0, (int)read);
-                    if (body.Length > MaxBytes) return null;
-                }
-                return body.Length == 0 ? null : new UTF8Encoding(false).GetString(body.GetBuffer(), 0, (int)body.Length);
+                return ReadBody(request, most);
             }
             catch { return null; }   // winhttp.dll missing or refused: the same as no network
             finally
@@ -247,6 +241,20 @@ namespace Spacetide.Core
             }
         }
 
+        internal static string ReadBody(IntPtr request, int most)
+        {
+            var body = new MemoryStream();
+            var chunk = new byte[most > MaxBytes ? 65536 : 1024];
+            while (true)
+            {
+                if (!WinHttp.WinHttpReadData(request, chunk, (uint)chunk.Length, out uint read)) return null;
+                if (read == 0) break;
+                body.Write(chunk, 0, (int)read);
+                if (body.Length > most) return null;
+            }
+            return body.Length == 0 ? null : new UTF8Encoding(false).GetString(body.GetBuffer(), 0, (int)body.Length);
+        }
+
         /// <summary>WinHTTP, as this and <see cref="UpdateDownload"/> use it.</summary>
         [SuppressUnmanagedCodeSecurity]
         internal static class WinHttp
@@ -255,6 +263,7 @@ namespace Spacetide.Core
             internal const uint Secure = 0x00800000;                          // WINHTTP_FLAG_SECURE
             internal const uint SecureProtocols = 84, Tls12 = 0x00000800, Tls13 = 0x00002000;
             internal const uint DisableFeature = 63, DisableCookies = 0x00000001, DisableRedirects = 0x00000002;
+            internal const uint Decompression = 118, AnyPacking = 3;          // WINHTTP_OPTION_DECOMPRESSION
             internal const uint StatusCode = 19, AsNumber = 0x20000000;       // WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
             internal const uint ContentLength = 5, Custom = 65535;            // WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CUSTOM
 

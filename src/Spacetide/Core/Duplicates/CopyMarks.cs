@@ -76,12 +76,17 @@ namespace Spacetide.Core.Duplicates
         /// <summary>What a set gives back: its marked copies, or all but one while none is marked.</summary>
         internal long Frees(DuplicateGroup group)
         {
-            var stays = Stays(group);
-            bool marked = group.Files.Any(f => f.Selected);
-            long bytes = 0;
+            long writable = 0, marked = 0;
+            bool any = false, readOnly = false;
             foreach (var file in group.Files)
-                if (file != stays && (file.Selected || !marked)) bytes += OnDisk(file);
-            return bytes;
+            {
+                if (file.ReadOnly) { readOnly = true; continue; }
+                long bytes = OnDisk(file);
+                writable += bytes;
+                if (file.Selected) { any = true; marked += bytes; }
+            }
+            // Read-only files always stay, so no writable copy has to be held back in a mixed set.
+            return any ? marked : readOnly ? writable : writable - OnDisk(group.Files[0]);
         }
 
         /// <summary>The first copy that is not marked stays; of a set with all of them marked the first one does.</summary>
@@ -94,7 +99,7 @@ namespace Spacetide.Core.Duplicates
         internal FileCategory KindOf(DuplicateGroup group)
         {
             var file = group.Files[0];
-            return _tree != null && file.Node >= 0 && file.Node < _tree.Count ? FileTypes.Of(_tree, file.Node) : FileTypes.OfName(FileTree.NameIn(file.Path));
+            return _tree != null && file.Node >= 0 && file.Node < _tree.Count ? FileTypes.Of(_tree, file.Node) : FileTypes.OfPath(file.Path);
         }
 
         /// <summary>A set the search has just found.</summary>
@@ -146,13 +151,14 @@ namespace Spacetide.Core.Duplicates
             return true;
         }
 
-        internal static bool CanMark(DuplicateGroup group, DupFile file) => file.Selected || group.Files.Count(f => !f.Selected) > 1;
+        internal static bool CanMark(DuplicateGroup group, DupFile file) => !file.ReadOnly && (file.Selected || group.Files.Count(f => !f.Selected) > 1);
 
         /// <summary>Keeps this copy and marks the others, program files too: they were pointed at one by one.</summary>
         internal void KeepOnly(DuplicateGroup group, DupFile stays) => Change(group, () =>
         {
-            foreach (var file in group.Files) file.Selected = file != stays;
-            group.Kept = KeepRule.Own;
+            bool any = false;
+            foreach (var file in group.Files) any |= file.Selected = file != stays && !file.ReadOnly;
+            group.Kept = any ? KeepRule.Own : KeepRule.None;
         });
 
         /// <summary>Marks the copies in folders that go and takes the mark off those in the folder that stays for them.  Program
@@ -188,6 +194,13 @@ namespace Spacetide.Core.Duplicates
             return changed;
         }
 
+        /// <summary>One copy always stays.  Samples can take two sets for one: marked against a copy that turned out to be in the
+        /// other set, all copies of this one would be marked.</summary>
+        internal void LeaveOne(DuplicateGroup group)
+        {
+            if (group.Files.TrueForAll(file => file.Selected)) Change(group, () => group.Files[0].Selected = false);
+        }
+
         internal void Clear(DuplicateGroup group)
         {
             if (group.Kept == KeepRule.None) return;
@@ -204,12 +217,17 @@ namespace Spacetide.Core.Duplicates
         /// </summary>
         internal bool Apply(DuplicateGroup group, KeepRule rule, string folder = null)
         {
-            var stays = Choose(group.Files, rule, folder);
+            return Apply(group, rule, folder, out _);
+        }
+
+        internal bool Apply(DuplicateGroup group, KeepRule rule, string folder, out DupFile kept)
+        {
+            var stays = kept = Choose(group.Files, rule, folder);
             if (stays == null) return false;
             Change(group, () =>
             {
                 bool any = false;
-                foreach (var file in group.Files) any |= file.Selected = file != stays && !file.ProgramFile;
+                foreach (var file in group.Files) any |= file.Selected = file != stays && !file.ProgramFile && !file.ReadOnly;
                 group.Kept = any ? rule : KeepRule.None;
             });
             return true;

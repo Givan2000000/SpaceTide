@@ -6,6 +6,7 @@ namespace Spacetide.Core.Copy
 {
     // One producer owns this ring. Split only complete, aligned pieces, so the writer and
     // verifier always see the same 4 MiB blocks as in the synchronous path.
+    [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     internal sealed unsafe class CopyReadRing : IDisposable
     {
         const string Api = "api-ms-win-core-ioring-l1-1-0.dll";

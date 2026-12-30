@@ -25,11 +25,12 @@ namespace Spacetide.UI.Views
             var said = new StackPanel();
             string bytes = Format.Bytes(plan.Sum(c => c.Bytes)), count = plan.Count.ToString("N0");
             said.Children.Add(Line(string.Format(Words.Get(plan.Count == 1
-                    ? permanent ? "1 copy ({1}) is deleted permanently. The copy shown beside it stays where it is." : "1 copy ({1}) is moved. The copy shown beside it stays where it is."
-                    : permanent ? "{0} copies ({1}) are deleted permanently. The copy shown beside each stays where it is." : "{0} copies ({1}) are moved. The copy shown beside each stays where it is."), count, bytes),
-                Words.Get("Each copy is compared with it byte for byte first.")));
+                    ? permanent ? "1 copy ({1}) is deleted permanently. The copy shown next to it is kept." : "1 copy ({1}) is moved. The copy shown next to it is kept."
+                    : permanent ? "{0} copies ({1}) are deleted permanently. The copy shown next to each one is kept." : "{0} copies ({1}) are moved. The copy shown next to each one is kept."), count, bytes),
+                HowCompared(plan)));
             if (permanent) said.Children.Add(Quiet(Words.Get("This cannot be undone.") + Actions.ErasedNote(plan.Select(p => p.Path)).Replace("\n\n", " ")));
             Warn(said, plan, links: false);
+            WarnCloud(said, plan);
             said.Children.Add(DriveLines(plan, permanent ? "{0} free now, {1} after" : "{0} free now, {1} when you empty the Recycle Bin"));
             return Ask(owner, permanent ? Copies(plan.Count, "Delete 1 copy permanently?", "Delete {0} copies permanently?") : Copies(plan.Count, "Move 1 marked copy to the Recycle Bin?", "Move {0} marked copies to the Recycle Bin?"),
                 said, plan, new TextBlock { Text = permanent ? "" : Words.Get("You can restore them until you empty the Recycle Bin") },
@@ -42,7 +43,8 @@ namespace Spacetide.UI.Views
             said.Children.Add(Quiet(Words.Get("A hard link is another name for the same file. Every path still opens it, and the space is used only once. When you change the file through one path, it changes at all of them."), "Text"));
             said.Children.Add(Quiet(Words.Get("Each copy is compared byte for byte first. There is no Undo for links: to have separate files again, copy one of them.")));
             Warn(said, plan, links: true);
-            said.Children.Add(Heading(Copies(plan.Count, "1 copy is on the same drive as the copy that stays", "{0} copies are on the same drive as the copy that stays")));
+            WarnCloud(said, elsewhere);
+            said.Children.Add(Heading(Copies(plan.Count, "1 copy is on the same drive as the copy you keep", "{0} copies are on the same drive as the copy you keep")));
             said.Children.Add(DriveLines(plan, "{0} free now, {1} after"));
             long here = plan.Sum(c => c.Bytes), there = elsewhere.Sum(c => c.Bytes);
             var chosen = Others.Leave;
@@ -68,7 +70,7 @@ namespace Spacetide.UI.Views
                     choice.Checked += (s, e) => { chosen = what; Said(); };
                     said.Children.Add(choice);
                 }
-                Offer(Others.Leave, "Leave them", Words.Get("They stay as they are and keep their marks."));
+                Offer(Others.Leave, "Leave them", Words.Get("They are not changed and keep their marks."));
                 Offer(Others.Recycle, "Move them to the Recycle Bin", more);
                 Offer(Others.Link, "Replace them with symbolic links", links ? more + " " + string.Format(Words.Get("A symbolic link stops working when {0} is not connected."), drives)
                     : Words.Get("Windows allows this only as administrator, or with its developer mode on."), links);
@@ -78,6 +80,14 @@ namespace Spacetide.UI.Views
                 Copies(plan.Count, "Replace 1 copy", "Replace {0} copies"), danger: false, out _, button => answer = button);
             others = chosen;
             return yes;
+        }
+
+        /// <summary>What is made sure of right before a copy goes.</summary>
+        static string HowCompared(List<GoingCopy> plan)
+        {
+            int online = plan.Count(c => c.Copy.Online || c.Keeper.Online);
+            string whole = Words.Get("Each copy is compared with it byte for byte first."), sum = Words.Get("In Google Drive the two are first compared by the fingerprint Google keeps of each, so they are not downloaded.");
+            return online == 0 ? whole : online == plan.Count ? sum : whole + " " + sum;
         }
 
         static bool DeveloperMode
@@ -136,6 +146,16 @@ namespace Spacetide.UI.Views
             said.Children.Add(line);
         }
 
+        /// <summary>What goes from a folder that is kept the same in the cloud goes there as well: that is not seen from this PC.</summary>
+        static void WarnCloud(StackPanel said, List<GoingCopy> going)
+        {
+            var folders = CloudFiles.Folders();
+            if (!going.Exists(c => c.Copy.Online || folders.Exists(folder => Safety.IsUnder(c.Path, folder)))) return;
+            var line = Quiet(Words.Get("Copies in OneDrive, Dropbox and other cloud folders also disappear from the cloud and your other devices."), "Text");
+            line.Margin = new Thickness(0, 6, 0, 0);
+            said.Children.Add(line);
+        }
+
         /// <summary>What each drive gets back, one line each: "Windows (C:)  frees 5.56 GB  464 GB free now, 470 GB after".</summary>
         FrameworkElement DriveLines(IEnumerable<GoingCopy> copies, string room)
         {
@@ -154,7 +174,7 @@ namespace Spacetide.UI.Views
                 }
                 Put(0, new ItemIcon { Symbol = ItemSymbol.ForPath(drive.Root, true), Margin = new Thickness(0, 0, 8, 0) });
                 Put(1, V.Text(NameOf(drive.Root)));
-                var frees = V.Text(string.Format(Words.Get("frees {0}"), Format.Bytes(drive.Bytes)), weight: FontWeights.SemiBold);
+                var frees = V.Text(Words.Alone(string.Format(Words.Get("frees {0}"), Format.Bytes(drive.Bytes))), weight: FontWeights.SemiBold);
                 frees.Margin = new Thickness(28, 0, 28, 0);
                 Put(2, frees);
                 var (now, after) = FreeOn(drive.Root) is long free ? Format.Apart(free, free + drive.Bytes) : default;

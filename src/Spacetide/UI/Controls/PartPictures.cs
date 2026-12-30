@@ -30,7 +30,7 @@ namespace Spacetide.UI.Controls
         {
             (_picture, _turn, _top) = (picture.Source, picture.Turn, top);
             FlowDirection = FlowDirection.LeftToRight;
-            if (top < 1 && !small && _turn == 0) (_bold, _rest) = (string.Format(Words.Get("The bottom {0} is gone"), Format.Percent(1 - top, 0)), Words.Get("It stays gray in the saved picture."));
+            if (top < 1 && !small && _turn == 0) (_bold, _rest) = (string.Format(Words.Get("The bottom {0} is missing"), Format.Percent(1 - top, 0)), Words.Get("It stays gray in the saved picture."));
             System.Windows.Automation.AutomationProperties.SetName(this, _bold ?? Words.Get("Picture of what can be recovered"));
         }
 

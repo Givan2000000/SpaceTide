@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -94,6 +95,10 @@ namespace Spacetide.UI.Controls
         int _root = -1;
         int _hover = -1;
         bool _listSays;   // the list says what is outlined
+        int[] _set = Array.Empty<int>();   // the boxes it outlines together, and the files they are for
+        int[] _setOf = Array.Empty<int>();
+        int _pointedAt = -1;               // the file or folder outlined for a list, not for the mouse
+        bool _setStrong;
         int _highlightNode = -1;
         bool _dirty = true;
         Size _paintSize = Size.Empty;
@@ -115,12 +120,13 @@ namespace Spacetide.UI.Controls
         }
         public Func<long, string> Amount { get; set; }
         // (free space and what the scan does not see are no part of the location's files)
-        string Said(Rc rc) => (rc.Node <= FreeSpace ? null : Amount?.Invoke(SizeOf(rc))) ?? Format.Bytes(SizeOf(rc));
+        string Said(Rc rc) => Own != null ? SaidOwn(rc) : (rc.Node <= FreeSpace ? null : Amount?.Invoke(SizeOf(rc))) ?? Format.Bytes(SizeOf(rc));
         uint Background => Theme.GroundArgb;   // what the chart sits on, in the current theme
 
         // A folder has its name over it from this size on, and shows the names of the folders in it from OpenArea on.
         const double HeadWidth = 60, HeadHeight = 60, OpenArea = 34000, BigMap = 330000;
-        const int BigHead = 31;
+        const byte SmallHead = 22, NormalHead = 26, BigHead = 31;
+        byte _topHead;
         bool _headings, _fade;
         Grouping _grouping;
         readonly List<(int Folder, int From)> _small = new List<(int, int)>();   // the folders with buckets, and from which entry on they are in them
@@ -171,7 +177,7 @@ namespace Spacetide.UI.Controls
             _tree = tree;
             _root = root;
             _pathNode = -1;
-            _hover = -1;
+            PointAtNothing();
             Refresh();
         }
 
@@ -204,6 +210,7 @@ namespace Spacetide.UI.Controls
                     _dirty = false;
                     _paintSize = RenderSize;
                     Layout();
+                    FindPointed();
                     LightNow();
                 }
                 _stale = false;
@@ -235,15 +242,19 @@ namespace Spacetide.UI.Controls
             _sole = false;
             _now = DateTime.UtcNow.ToFileTimeUtc();
             if (_tree == null || _root < 0 || ActualWidth < 10 || ActualHeight < 10) return;
-            _palette = Settings.Current.Treemap.ColoursFor(Coloring);
+            _palette = Look.ColoursFor(Coloring);
             _extensionLayout = ByExtension;
-            _showFreeSpace = FreeSpaceOverride ?? Settings.Current.TreemapFreeSpace;
-            _showOtherSpace = OtherSpaceOverride ?? Settings.Current.TreemapOtherSpace;
+            _showFreeSpace = FreeSpaceOverride ?? Look.FreeSpace;
+            _showOtherSpace = OtherSpaceOverride ?? Look.OtherSpace;
             if (_extensionLayout) ExtensionLegend(_tree, _root);
-            _grouping = new Grouping(_tree, Mode, _now, _extensionLayout ? _preferredSlots : null, _palette.Length);
-            _headings = Settings.Current.TreemapHeadings;
-            _fade = Settings.Current.Treemap.Gradient == TileGradient.Fade;
+            if (Painted) _ownColors = Own.Colors();
+            _grouping = new Grouping(_tree, Mode, _now, _extensionLayout ? _preferredSlots : null, _palette.Length, Own?.GroupOf);
+            _headings = Look.Headings;
+            _fade = Look.Gradient == TileGradient.Fade;
             var r = new Rect(RenderSize);
+            // In a small pane give the files more room, using the headings of the inner folders.
+            double area = r.Width * r.Height;
+            _topHead = area >= BigMap ? BigHead : area >= BigMap / 2 ? NormalHead : SmallHead;
             if (_headings && Zoomed && r.Width > 60 && r.Height > 60) r.Inflate(-7, -6);   // clear of the line round it
             else r.Inflate(-Rim, 0);
             if (_litOnly) TakeLitOnly();
@@ -428,8 +439,8 @@ namespace Spacetide.UI.Controls
             if (level.Placed.Length < nodes.Count) level.Placed = new Rect[nodes.Capacity];
             var placed = level.Placed;
             Squarify(areas, whole, placed);
-            var light = Settings.Current.TreemapLight;
-            double h = _fade || Settings.Current.Treemap.Gradient == TileGradient.Flat ? 0 : light.RidgeHeight * Math.Pow(light.RidgeFalloff, depth);
+            var light = Look.Light;
+            double h = _fade || Look.Gradient == TileGradient.Flat ? 0 : light.RidgeHeight * Math.Pow(light.RidgeFalloff, depth);
             for (int i = 0; i < nodes.Count; i++)
             {
                 int childIndex = nodes[i];
@@ -456,7 +467,7 @@ namespace Spacetide.UI.Controls
                 if (ch < 0)
                 {
                     int group = ~childIndex;
-                    uint tint = Mode == ColorMode.Folder && !_extensionLayout ? RestColor(depth, br) : GroupColour(group);
+                    uint tint = _grouping.ByBranch ? RestColor(depth, br) : GroupColour(group);
                     _rects.Add(new Rc { Node = -1, Parent = dir, X = r.X, Y = r.Y, W = r.Width, H = r.Height, Leaf = true, Color = tint, Count = small[group].Count, Bytes = small[group].Bytes, Tone = tone,
                         Small = smallAt, Group = (byte)group, S1x = c1x, S2x = c2x, S1y = c1y, S2y = c2y });
                     continue;
@@ -464,7 +475,7 @@ namespace Spacetide.UI.Controls
                 bool drive = drives && _tree.Capacity(ch).Total > 0;
                 bool isDir = drive || (_tree.IsDir(ch) && _tree.ChildCount[ch] > 0);
                 bool recurse = isDir && r.Width >= 3 && r.Height >= 3 && depth < MaxDepth;
-                uint color = recurse ? Theme.BucketArgb : Mode == ColorMode.Folder && !_extensionLayout ? _palette[br % _palette.Length] : GroupColour(ColourGroup(Stands(ch)));
+                uint color = recurse ? Theme.BucketArgb : _grouping.ByBranch ? _palette[br % _palette.Length] : GroupColour(ColourGroup(Stands(ch)));
                 long part = _alone == null ? 0 : Weight(ch);
                 if (!recurse)
                 {
@@ -480,7 +491,7 @@ namespace Spacetide.UI.Controls
                 var inside = new Block { Area = block.Open ? r : block.Area, Level = block.Level };
                 if (block.Open && r.Width >= HeadWidth && r.Height >= HeadHeight)
                 {
-                    folder.Head = (byte)(block.Level > 0 ? 22 : ActualWidth * ActualHeight >= BigMap ? BigHead : 26);
+                    folder.Head = block.Level > 0 ? SmallHead : _topHead;
                     folder.Color = Theme.MapBox(block.Level);
                     r = new Rect(r.X + Side, r.Y + folder.Head, r.Width - 2 * Side, r.Height - folder.Head - Side);
                     inside.Area = r;
@@ -547,10 +558,10 @@ namespace Spacetide.UI.Controls
             }
             var rc = new Rc { Node = kind, Parent = parent, X = tile.X, Y = tile.Y, W = tile.Width, H = tile.Height,
                 Leaf = true, Bytes = bytes };
-            if (Settings.Current.Treemap.ThemeFor(Coloring) == ChartTheme.Classic)
+            if (Look.ThemeFor(Coloring) == ChartTheme.Classic)
             {
                 rc.Color = kind == FreeSpace ? ChartAppearance.ClassicFree : ChartAppearance.ClassicOther;
-                double height = Settings.Current.TreemapLight.RidgeHeight;
+                double height = Look.Light.RidgeHeight;
                 AddRidge(tile.Left, tile.Right, height, ref rc.S1x, ref rc.S2x);
                 AddRidge(tile.Top, tile.Bottom, height, ref rc.S1y, ref rc.S2y);
             }
@@ -578,11 +589,11 @@ namespace Spacetide.UI.Controls
 
         internal uint BranchColour(int index)
         {
-            var colours = Settings.Current.Treemap.ColoursFor(Coloring);
+            var colours = Look.ColoursFor(Coloring);
             return colours[index % colours.Length];
         }
 
-        int Groups => _extensionLayout ? _palette.Length + 1 :
+        int Groups => Painted ? _ownColors.Length : _extensionLayout ? _palette.Length + 1 :
             Mode == ColorMode.Type ? (int)FileCategory.Folder + 1 : Mode == ColorMode.Age ? FileTypes.AgeBucketNames.Length : 1;
 
         int ColourGroup(int node)
@@ -594,8 +605,8 @@ namespace Spacetide.UI.Controls
         /// <summary>The kind of a file, or of the largest one in a folder.</summary>
         internal static FileCategory KindOf(FileTree tree, int node) => FileTypes.Of(tree, tree.IsDir(node) ? tree.LargestLeaf(node) : node);
 
-        uint GroupColour(int group) => _extensionLayout ? (group == _palette.Length ? Theme.BucketArgb : _palette[group]) :
-            Mode == ColorMode.Type ? Settings.Current.Treemap.TypeColour((FileCategory)group) : Settings.Current.Treemap.AgeColour(group);
+        uint GroupColour(int group) => Painted ? _ownColors[group] : _extensionLayout ? (group == _palette.Length ? Theme.BucketArgb : _palette[group]) :
+            Mode == ColorMode.Type ? Look.TypeColour((FileCategory)group) : Look.AgeColour(group);
 
         /// <summary>The one folder a folder holds when it holds nothing else that takes space; else -1.</summary>
         int OnlyFolder(int dir)
@@ -711,7 +722,7 @@ namespace Spacetide.UI.Controls
                 if (_tree == null) return;
                 if (_rects.Count == 0)
                 {
-                    var ft = Text(_files.Nothing(_tree, _root), 13, Visuals.FileBrush);
+                    var ft = Text(Own != null ? Words.Get("Nothing to show here") : _files.Nothing(_tree, _root), 13, Visuals.FileBrush);
                     dc.Write(ft, new Point((ActualWidth - ft.Width) / 2, (ActualHeight - ft.Height) / 2));
                     return;
                 }
@@ -829,7 +840,7 @@ namespace Spacetide.UI.Controls
         void DrawHeading(DrawingContext dc, Rc rc, Brush name, Brush size)
         {
             const double inset = 7;
-            double font = rc.Head == BigHead ? 17 : rc.Head == 26 ? 15 : 13, y = rc.Y + (rc.Head - font * 1.36) / 2, room = rc.W - 2 * inset;
+            double font = rc.Head == BigHead ? 17 : rc.Head == NormalHead ? 15 : 13, y = rc.Y + (rc.Head - font * 1.36) / 2, room = rc.W - 2 * inset;
             // (what fits is found by the letters' widths: to lay a text out is by far the most of the work, and each is once, as it is drawn)
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var strong = LetterWidths.Of(Reading.Strong, font, dip);
@@ -862,7 +873,7 @@ namespace Spacetide.UI.Controls
                 {
                     if (_headings && !Zoomed) goto Rest;   // all of the chart: the list says so, a line round everything says nothing
                     int inset = Zoomed ? 3 : 1;
-                    dc.DrawRectangle(null, Settings.Current.TreemapLight.SelectPen, new Rect(inset, inset, Math.Max(0, ActualWidth - 2 * inset), Math.Max(0, ActualHeight - 2 * inset)));
+                    dc.DrawRectangle(null, Look.Light.SelectPen, new Rect(inset, inset, Math.Max(0, ActualWidth - 2 * inset), Math.Max(0, ActualHeight - 2 * inset)));
                 }
                 else if (_highlightNode >= 0)
                 {
@@ -870,7 +881,7 @@ namespace Spacetide.UI.Controls
                     {
                         var rc = _rects[i];
                         if (!Shows(rc, _highlightNode)) continue;
-                        var pen = Settings.Current.TreemapLight.SelectPen;
+                        var pen = Look.Light.SelectPen;
                         if (rc.Head > 0)
                         {
                             dc.DrawRectangle(Theme.ChartPick, pen, new Rect(new Point(rc.X - 1, Math.Max(1, rc.Y)), new Point(rc.X + rc.W + 1, rc.Y + rc.Head - 1)));
@@ -885,24 +896,32 @@ namespace Spacetide.UI.Controls
                 }
             Rest:
                 if (Zoomed) dc.DrawRectangle(null, Theme.MapZoomPen, new Rect(1, 1, Math.Max(0, ActualWidth - 2), Math.Max(0, ActualHeight - 2)));
+                foreach (int i in _set)
+                {
+                    if (i == _hover || i >= _rects.Count) continue;
+                    var rc = _rects[i];
+                    var edge = _setStrong ? Theme.HoverStrong : Theme.HoverPen;
+                    double half = edge.Thickness / 2;
+                    dc.DrawRectangle(null, edge, new Rect(rc.X + half, rc.Y + half, Math.Max(0, rc.W - 2 * half), Math.Max(0, rc.H - 2 * half)));
+                }
                 if (_hover >= 0 && _hover < _rects.Count)
                 {
                     var rc = _rects[_hover];
                     var fill = Theme.FlatHover;
-                    var pen = Theme.HoverPen;
-                    dc.DrawRectangle(fill, pen, new Rect(rc.X + 0.75, rc.Y + 0.75, Math.Max(0, rc.W - 1.5), Math.Max(0, rc.H - 1.5)));
+                    var pen = _set.Length > 0 ? Theme.HoverStrong : Theme.HoverPen;
+                    dc.DrawRectangle(fill, pen, new Rect(rc.X + pen.Thickness / 2, rc.Y + pen.Thickness / 2, Math.Max(0, rc.W - pen.Thickness), Math.Max(0, rc.H - pen.Thickness)));
                     if (_listSays) return;
                     // tooltip-style label
                     string name = rc.Node >= 0 ? _tree.ShownName(rc.Node) : TileName(rc);
                     long bytes = SizeOf(rc);
-                    string text = name + "   " + Format.Bytes(bytes);
+                    string text = name + "   " + (Own != null ? Said(rc) : Format.Bytes(bytes));
                     var ft = Text(text, 12, Theme.TipText);
                     FormattedText path = null;
                     if (ExploreMode && rc.Node >= 0 && _tree.Parent[rc.Node] >= 0)
                     {
                         int parent = _tree.Parent[rc.Node];
                         if (_pathNode != parent) { _pathNode = parent; _hoverPath = _tree.GetPath(parent); }
-                        path = Text(_hoverPath, 12, Theme.TipText);
+                        path = Text(HoverPath.Say(_hoverPath, this), 12, Theme.TipText);
                         path.MaxTextWidth = Math.Max(1, ActualWidth - 24);
                         path.MaxLineCount = 1;
                         path.Trimming = TextTrimming.CharacterEllipsis;
@@ -957,6 +976,9 @@ namespace Spacetide.UI.Controls
 #if TESTS
         /// <summary>What a list has outlined here.</summary>
         internal int PointedForTest => _listSays && _hover >= 0 ? _rects[_hover].Node : -1;
+
+        /// <summary>The files and folders outlined together, and whether all of them are alike.</summary>
+        internal (int[] Nodes, bool Alike) SetForTest => (_set.Select(i => _rects[i].Node).ToArray(), _setStrong);
 
         internal Rect BoundsForTest(int node)
         {
@@ -1028,20 +1050,69 @@ namespace Spacetide.UI.Controls
             base.OnMouseMove(e);
             _mouse = e.GetPosition(this);
             int h = HitTest(_mouse);
+            PointAtNothing();
             _hover = h;
             _listSays = false;
             Cursor = h >= 0 && _rects[h].Node >= -1 ? Cursors.Hand : null;
             DrawOverlay();
         }
 
+        /// <summary>
+        /// Outlines several files together, as a list says: all of them alike, or the one of them that is pointed at and the others thinner.
+        /// Of one that is too small to be drawn it is the folder around it.
+        /// </summary>
+        /// <param name="one">-1 for none of them.</param>
+        internal void ShowSet(IEnumerable<int> nodes, int one)
+        {
+            if (_tree == null) return;
+            (_setOf, _pointedAt, _setStrong, _listSays) = (nodes.ToArray(), one, one < 0, true);
+            if (_dirty) return;   // (found once it is drawn)
+            FindPointed();
+            DrawOverlay();
+        }
+
+        void PointAtNothing()
+        {
+            (_hover, _pointedAt) = (-1, -1);
+            _set = _setOf = Array.Empty<int>();
+        }
+
+        /// <summary>The boxes of what is pointed at: they are others each time the map is laid out.</summary>
+        void FindPointed()
+        {
+            if (_setOf.Length == 0 && _pointedAt < 0)
+            {
+                if (_hover >= 0) _hover = HitTest(_mouse);
+                return;
+            }
+            var drawn = new Dictionary<int, int>(_rects.Count);
+            for (int i = 0; i < _rects.Count; i++)
+            {
+                var rc = _rects[i];
+                if (rc.Node < 0) continue;
+                drawn[rc.Node] = i;
+                if (rc.ChainEnd > 0)
+                    for (int v = rc.ChainEnd; v >= 0 && v != rc.Node; v = _tree.Parent[v]) drawn[v] = i;
+            }
+            int Box(int node)
+            {
+                for (int at = node; at >= 0 && at != _root; at = _tree.Parent[at])
+                    if (drawn.TryGetValue(at, out int i)) return i;
+                return -1;
+            }
+            _set = _setOf.Select(Box).Where(i => i >= 0).Distinct().ToArray();
+            _hover = _pointedAt < 0 ? -1 : Box(_pointedAt);
+        }
+
         public bool ShowHover(int node, bool fromList = false)
         {
             if (_dirty && fromList) return false;
             _listSays = fromList;
+            bool any = _hover >= 0 || _set.Length > 0;
+            PointAtNothing();
             if (node == -1)
             {
-                if (_hover == -1) return false;
-                _hover = -1;
+                if (!any) return false;
                 DrawOverlay();
                 return true;
             }
@@ -1050,7 +1121,7 @@ namespace Spacetide.UI.Controls
                 if (!Shows(_rects[i], node)) continue;
                 var rc = _rects[i];
                 _mouse = new Point(rc.X + rc.W / 2, rc.Y + rc.H / 2);
-                _hover = i;
+                (_hover, _pointedAt) = (i, node);
                 DrawOverlay();
                 return true;
             }
@@ -1060,7 +1131,7 @@ namespace Spacetide.UI.Controls
         protected override void OnMouseLeave(MouseEventArgs e)
         {
             base.OnMouseLeave(e);
-            _hover = -1;
+            PointAtNothing();
             DrawOverlay();
         }
 

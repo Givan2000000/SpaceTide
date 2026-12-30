@@ -42,7 +42,7 @@ namespace Spacetide.UI.Controls
 
         public SquareMap()
         {
-            _tip = new PartTip(this, i => i >= _count ? null : (_cells[i] & Cell.Lost) != 0 ? Words.Get("missing") : WordsAt?.Invoke(i * Unit));
+            _tip = new PartTip(this, i => i >= _count ? null : (_cells[i] & Cell.Lost) != 0 ? Words.Alone(Words.Get("missing")) : WordsAt?.Invoke(i * Unit));
             FlowDirection = FlowDirection.LeftToRight;
             SnapsToDevicePixels = true;
         }
@@ -121,7 +121,7 @@ namespace Spacetide.UI.Controls
         protected override void OnRender(DrawingContext dc)
         {
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
-            Brush lost = Theme.Live("Warning"), track = Theme.Track, read = Theme.Live("AccentSoft"), now = Theme.Live("Water"), found = Theme.Live("Text");
+            Brush lost = Theme.Live("RecoverLost"), track = Theme.Track, read = Theme.Live("AccentSoft"), now = Theme.Live("RecoverDone"), found = Theme.Live("Text");
             int at = _read < 0 ? 0 : (int)(_read * _count);
             for (int i = 0; i < _count; i++)
             {

@@ -18,7 +18,7 @@ namespace Spacetide.UI
 {
     public partial class MainWindow
     {
-        static readonly string[] EveryPage = { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "clean", "recover", "changes", "drives", "about", "settings", "log", "scans" };
+        static readonly string[] EveryPage = { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "commander", "clean", "recover", "changes", "drives", "about", "settings", "log", "scans", "errors", "notifications" };
 
         /// <summary>Puts something into the lists that are empty at first.</summary>
         async Task FillPages()
@@ -35,12 +35,14 @@ namespace Spacetide.UI
 
         /// <summary>
         /// Every text and sign can be read on what is really drawn behind it: on every page, with a row chosen in each list and
-        /// with several charts, in every look (or in the ones named, "readable-check|Mist|Dark").  The page is drawn without its
+        /// with several charts, in every look (or in the ones named, "readable-check|Mist|Dark", and on the pages named, "readable-check|commander").  The page is drawn without its
         /// words, and each word's color is held against the pixels in its place.  Writes <c>&lt;output&gt;.readable.txt</c>,
         /// which ends with READABLE PASSED, and a picture of each page with its lists filled.
         /// </summary>
-        async Task CheckReadable(string output, string[] only)
+        async Task<bool> CheckReadable(string output, string[] only)
         {
+            var pages = EveryPage.Any(only.Contains) ? EveryPage.Where(only.Contains).ToArray() : EveryPage;
+            only = only.Except(EveryPage).ToArray();
             const double Words = 4.5, Signs = 3, Off = 2.2;   // (Off: a control that cannot be used now)
             var faint = new Dictionary<string, (double Least, string Ink, List<string> Looks)>();
             var notes = new List<string>();   // (what the program said meanwhile: a note lies over the page for some seconds)
@@ -56,7 +58,8 @@ namespace Spacetide.UI
                 var strengths = parts.ToDictionary(p => p, p => Ancestry(p).Aggregate(1.0, (all, at) => all * at.Opacity));
                 foreach (var part in hidden) part.Opacity = 0;
                 int width = (int)RootGrid.ActualWidth, height = (int)RootGrid.ActualHeight;
-                var picture = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                double zoom = RootGrid.LayoutTransform?.Value.M11 ?? 1;   // (a larger window is drawn larger, and measured below as if it were not)
+                var picture = new RenderTargetBitmap(width, height, 96 / zoom, 96 / zoom, PixelFormats.Pbgra32);
                 picture.Render(RootGrid);
                 foreach (var part in hidden) part.ClearValue(OpacityProperty);
                 var pixels = new uint[width * height];
@@ -165,7 +168,7 @@ namespace Spacetide.UI
                                 if (Theme.Contrast(ink, Theme.MapBox(level)) is double seen && seen < Words)
                                     faint[$"a map: the {what} of a folder in box {level + 1} ({look.Name})"] =
                                         (seen, $"#{ink & 0xFFFFFF:X6} on #{Theme.MapBox(level) & 0xFFFFFF:X6}", new List<string> { look.Name });
-                        foreach (string key in EveryPage)
+                        foreach (string key in pages)
                         {
                             ShowView(key);
                             if (first) await Task.Delay(400);
@@ -192,8 +195,8 @@ namespace Spacetide.UI
             if (Theme.FrozenForTest.Count > 0) report.Add("FAIL a page froze colors that follow the look: " + string.Join(", ", Theme.FrozenForTest));
             report.AddRange(notes.Select(said => "(a note was on show for a while: " + said + ")"));
             report.Add($"{measured:N0} words and signs held against what is behind them, in {looks / 2} looks, on empty and on filled pages");
-            report.Add(faint.Count == 0 && Theme.FrozenForTest.Count == 0 && measured > 1000 * looks ? "READABLE PASSED" : "READABLE FAILED");
-            File.WriteAllLines(output + ".readable.txt", report);
+            return FinishCheck(output + ".readable.txt", report, "READABLE",
+                faint.Count == 0 && Theme.FrozenForTest.Count == 0 && measured > 1000 * looks * pages.Length / EveryPage.Length);
         }
     }
 }

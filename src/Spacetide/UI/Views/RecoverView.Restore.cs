@@ -32,7 +32,10 @@ namespace Spacetide.UI.Views
             return rows;
         }
 
-        void Restore_Click(object sender, RoutedEventArgs e) => Restore(RowsToRestore());
+        void Restore_Click(object sender, RoutedEventArgs e)
+        {
+            if (RestoreBtn.IsEnabled) Restore(RowsToRestore());
+        }
 
         async void Restore(List<RecoverRow> rows)
         {
@@ -81,11 +84,12 @@ namespace Spacetide.UI.Views
                             (done.InPart > 0 ? (done.Restored > 0 ? "; " : ": ") + (done.InPart == 1
                                 ? string.Format(Words.Get("saved 1 partial file in \"{0}\""), Recovery.NotCompleteFolder)
                                 : string.Format(Words.Get("saved {0} partial files in \"{1}\""), done.InPart.ToString("N0"), Recovery.NotCompleteFolder)) : ""), kind: NoteKind.Done);
+            if (done.Problems.Count > 0) ErrorLog.Add("recover", Words.Get("Some files were not restored"), done.Problems);
             if (done.Erased + done.Broken + done.NotWhole + done.Failed > 0)
                 Dialogs.Info(owner, done.Restored + done.InPart > 0 ? Words.Get("Some files were not restored") : Words.Get("Nothing was restored"),
-                    (done.Erased > 0 ? string.Format(Words.Get("{0} contained only zeros."), done.Erased.ToString("N0")) + "\n" : "") +
-                    (done.Broken > 0 ? string.Format(Words.Get("{0} were overwritten."), done.Broken.ToString("N0")) + "\n" : "") +
-                    (done.NotWhole > 0 ? string.Format(Words.Get("{0} can be partly recovered. Mark them to save what remains."), done.NotWhole.ToString("N0")) + "\n" : "") +
+                    (done.Erased > 0 ? string.Format(Words.Get("{0} had already been erased."), done.Erased.ToString("N0")) + "\n" : "") +
+                    (done.Broken > 0 ? string.Format(Words.Get("{0} overwritten."), done.Broken.ToString("N0")) + "\n" : "") +
+                    (done.NotWhole > 0 ? string.Format(Words.Get("{0} can be partly recovered. Mark such files to save what remains."), done.NotWhole.ToString("N0")) + "\n" : "") +
                     (done.Failed > 0 ? string.Format(Words.Get("{0} could not be read or written ({1})."), done.Failed.ToString("N0"), done.FirstFailure) + "\n" : "") +
                     "\n" + Words.Get("No copies were saved for these items."));
         }
@@ -103,7 +107,7 @@ namespace Spacetide.UI.Views
             var picked = _sources.Select(source => (Source: source, Keys: source.PriorityChecks.Concat(automatic ? Enumerable.Empty<int>() : source.Checking).ToArray())).ToList();
             if (ran)
             {
-                PauseChecks();
+                StopChecks();
                 try { await _checkTask; }
                 catch (OperationCanceledException) { }
             }
@@ -127,6 +131,7 @@ namespace Spacetide.UI.Views
             public int Restored, InPart, Erased, Broken, NotWhole, Failed;
             public long Bytes;
             public string FirstPath, FirstFailure;
+            public readonly List<(string, string)> Problems = new List<(string, string)>();
             public readonly HashSet<string> WrittenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
@@ -152,7 +157,7 @@ namespace Spacetide.UI.Views
             using var busy = _main.ShowBusy("recover", string.Format(Words.Get(rows.Count == 1 ? "Restoring 1 file to {1}" : "Restoring {0} files to {1}"), rows.Count.ToString("N0"), folder), () => cts.Cancel(), holdsResults: false, pause: pause,
                 about: Words.Get("Each file is read from the drive it was deleted from and written to the folder you chose. Nothing is written to that drive."));
             // a new search would replace the rows that say what became of each file
-            busy.Holds(Searches, RestoreHold);
+            busy.Holds(ClearList, ScanActions, RestoreHold);
             Locations.IsEnabled = false;
             var pictures = CameBack.For(rows, _main.ActualHeight < 760 ? 90 : 130);
             if (pictures != null) busy.Shows(pictures);
@@ -222,7 +227,7 @@ namespace Spacetide.UI.Views
                             bar.Fill(share);
                             busy.BarSays((bar.Pieces > 1 ? string.Format(Words.Get("{0} of {1} (piece {2} of {3})"), Format.Bytes(Math.Min(bytes, size)), row.SizeText, bar.PieceAt(share), bar.Pieces)
                                                           : string.Format(Words.Get("{0} of {1}"), Format.Bytes(Math.Min(bytes, size)), row.SizeText)) +
-                                         (holes ? ". " + Words.Get("Marked bytes were unavailable on the drive.") : ""));
+                                         (holes ? ". " + Words.Get("The marked parts could not be recovered.") : ""));
                             item?.Show(Format.Done(share), "", share, false, committed: true);
                             busy.Update(null, Math.Min(1, (before + Math.Min(bytes, size)) / (double)total), overall);
                         })).Task;
@@ -251,7 +256,7 @@ namespace Spacetide.UI.Views
                             lastDraw = Dispatcher.BeginInvoke(new Action(() =>
                             {
                                 bar.Show(pieces, gone);
-                                busy.BarSays(bar.Pieces > 1 ? string.Format(Words.Get("{0} lies in {1} pieces"), row.Name, bar.Pieces) : row.Name);
+                                busy.BarSays(bar.Pieces > 1 ? string.Format(Words.Get("{0} is fragmented ({1} fragments)"), row.Name, bar.Pieces) : row.Name);
                             })).Task;
                             return WriteTo(folder, row, found, free, read, inPart, wrote, known);
                         });
@@ -298,6 +303,7 @@ namespace Spacetide.UI.Views
                         {
                             done.Failed++;
                             done.FirstFailure = done.FirstFailure ?? o.What;
+                            done.Problems.Add((row.Path, o.What));
                         }
                         Tell(one => Said(one, o));
                     }
@@ -344,7 +350,7 @@ namespace Spacetide.UI.Views
                 string home = System.IO.Path.GetDirectoryName(taken[0].BinItem.Original), name = System.IO.Path.GetFileName(taken[0].BinItem.Original);
                 string example = Core.Copy.CopyPlan.CopyName(home, name, taken[0].BinItem.IsFolder);
                 int answer = rows.Count == 1
-                    ? Dialogs.Choose(owner, string.Format(Words.Get("An item named “{0}” is already there"), name),
+                    ? Dialogs.Choose(owner, string.Format(Words.Get("An item named “{0}” already exists"), name),
                         string.Format(Words.Get("Keep both to restore it as “{0}”, or skip to leave it in the Recycle Bin."), example),
                         new[] { Words.Get("Keep both"), Words.Get("Skip") })
                     : Dialogs.Choose(owner, string.Format(Words.Get("Restore {0} items from the Recycle Bin?"), rows.Count.ToString("N0")),
@@ -364,11 +370,12 @@ namespace Spacetide.UI.Views
             using var history = Actions.History("Recover");
             int back = 0;
             var notBack = new List<string>();
+            var failed = new List<(string, string)>();
             var restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pause = history.Pause = new WorkPause();
             using (var busy = _main.ShowBusy("recover", ToolList.Say(rows.Count, "Restoring 1 item from the Recycle Bin", "Restoring {0} items from the Recycle Bin"), stop.Cancel, holdsResults: false, pause: pause,
                 about: keepBoth ? Words.Get("Restore to the original location. If the name is already in use, the item comes back with a number added.")
-                    : Words.Get("Restore to the original location. If the name is already in use, the item stays in the Recycle Bin.")).Holds(Searches, RestoreHold))
+                    : Words.Get("Restore to the original location. If the name is already in use, the item stays in the Recycle Bin.")).Holds(ClearList, ScanActions, RestoreHold))
                 await Task.Run(() =>
                 {
                     foreach (var row in rows)
@@ -382,8 +389,13 @@ namespace Spacetide.UI.Views
                             if (row.BinItem.Note != null) restored.Add(row.BinItem.Note);
                             back++;
                         }
-                        else notBack.Add(row.Name + ": " + Words.Get(why));
+                        else
+                        {
+                            notBack.Add(row.Name + ": " + Words.Get(why));
+                            failed.Add((row.BinItem.Original, Words.Get(why)));
+                        }
                     }
+                    if (back > 0) ShellOps.BinChanged();
                 });
             turn.Dispose();
             _ = LoadBins(BinSources);
@@ -392,8 +404,9 @@ namespace Spacetide.UI.Views
                 _main.RefreshAfterFileChanges(restored);
                 _main.Toast(back == 1 ? Words.Get("Restored 1 item") : string.Format(Words.Get("Restored {0} items"), back.ToString("N0")), kind: NoteKind.Done);
             }
-            if (notBack.Count > 0)
-                Dialogs.Info(owner, Words.Get("Some items could not be restored"), string.Join("\n", notBack.Take(12)) + (notBack.Count > 12 ? "\n" + string.Format(Words.Get("… and {0} more."), (notBack.Count - 12).ToString("N0")) : ""));
+            if (notBack.Count == 0) return;
+            ErrorLog.Add("recover", Words.Get("Some items could not be restored"), failed);
+            Dialogs.Info(owner, Words.Get("Some items could not be restored"), string.Join("\n", notBack.Take(12)) + (notBack.Count > 12 ? "\n" + string.Format(Words.Get("… and {0} more."), (notBack.Count - 12).ToString("N0")) : ""));
         }
     }
 }

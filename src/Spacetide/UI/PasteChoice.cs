@@ -117,13 +117,13 @@ namespace Spacetide.UI
             // replaced (CopyPlan.CopyName), so there is no Replace to offer.
             bool beside = !move && paths.Length > 0 && Core.Copy.CopyPlan.Elsewhere(paths, folder).Length == 0;
             string about = !beside ? Words.Get("Ask before replacing files with the same name.")
-                : paths.Length > 1 ? Words.Get("Make a numbered copy of each, beside it.")
-                : string.Format(Words.Get("Make a copy beside it, named {0}."), CopyNameOf(paths[0]));
+                : paths.Length > 1 ? Words.Get("Create a numbered copy of each in the same folder.")
+                : string.Format(Words.Get("Create a copy in the same folder, named {0}."), CopyNameOf(paths[0]));
             var normal = Option(Action.Paste, Words.Get("Paste with SpaceTide…"), about);
             if (!beside)
                 Option(Action.Replace, Words.Get("Paste and Replace with SpaceTide…"),
-                    Words.Get("Replace matching files without asking, for this paste only."));
-            Option(Action.Explorer, Words.Get("System paste"), Words.Get("File Explorer does it, or the copy program you use with it."));
+                    Words.Get("Replace files with the same name without asking, for this paste only."));
+            Option(Action.Explorer, Words.Get("Paste with File Explorer"), Words.Get("File Explorer does it, or the copy program you use with it."));
             bool required = move && Settings.Current.VerifyMoves;
             Verify = new CheckBox
             {
@@ -214,10 +214,10 @@ namespace Spacetide.UI
             if (prompt.ShowDialog() != true) return;
             if (ExplorerPaste.Status != PasteMode.Ask)
                 throw new IOException(Words.Get("Paste did not start. Try again."));
-            Launch(folder, sequence, owner, prompt.Choice, prompt.Verify.IsChecked);
+            Launch(folder, sequence, owner, paths, move, prompt.Choice, prompt.Verify.IsChecked);
         }
 
-        static void Launch(ExplorerFolder folder, uint sequence, IntPtr owner, Action choice, bool? verify)
+        static void Launch(ExplorerFolder folder, uint sequence, IntPtr owner, string[] paths, bool move, Action choice, bool? verify)
         {
             if (choice == Action.Cancel) return;
             ExplorerPaste.Check(sequence);
@@ -226,7 +226,8 @@ namespace Spacetide.UI
                 folder.Paste(sequence);
                 return;
             }
-            ExplorerPaste.Launch(folder, sequence, owner, choice == Action.Replace, verify)?.Dispose();
+            if (!ExplorerPaste.Permitted(folder, ref sequence, owner, paths, move, out bool administrator, out string into)) return;
+            ExplorerPaste.Launch(folder, sequence, owner, choice == Action.Replace, verify, administrator, into)?.Dispose();
         }
     }
 }

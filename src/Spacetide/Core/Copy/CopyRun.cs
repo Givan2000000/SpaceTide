@@ -1,9 +1,9 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using static Spacetide.Core.Copy.CopyNative;
 
 namespace Spacetide.Core.Copy
@@ -27,6 +27,8 @@ namespace Spacetide.Core.Copy
         internal Func<CopyConflict, CancellationToken, ConflictChoice> Review;
         /// <summary>Opt in to publishing a new direct copy without waiting for a full drive flush.</summary>
         internal bool NameAtOnce;
+        /// <summary>A copy says it is done once the drive has stored every file of it, whatever drive that is.</summary>
+        internal bool WaitForDrive;
         /// <summary>A copy that is not checked keeps what its check needs, for one asked for once it is done
         /// (<see cref="CopyResult.CheckLater"/>).</summary>
         internal bool KeepForCheck;
@@ -61,18 +63,17 @@ namespace Spacetide.Core.Copy
 #if TESTS
         internal bool NoDestinationStreams, FailFlush, ForceFileFlush, ShortMarker, TimeSteps;
         internal bool ForceColdSource, FailMarkerFlush;
+        internal bool? MoveGroupRoom;
         /// <summary>A file is written by one thread, in order.</summary>
         internal bool NoSpread;
         /// <summary>Simulate a checker failing to start after a read has been submitted.</summary>
         internal Action BeforeLargeCheck { get; set; }
-#if NATIVE_PASTE
         /// <summary>The drive refuses to let several threads write a file.</summary>
         internal bool RefuseSpread;
         /// <summary>How much a copy may bring into Windows' memory; -1: as much as this PC has room for.</summary>
         internal long MemoryShare = -1;
         /// <summary>Up to how many files of a selection are each written by several threads (0: as the app does).</summary>
         internal int SpreadUpTo;
-#endif
         /// <summary>The files are read as from a hard drive, whatever drive they are on.</summary>
         internal bool DiskSource;
         /// <summary>Exercise specific block boundaries independently of the scratch drive.</summary>
@@ -82,6 +83,8 @@ namespace Spacetide.Core.Copy
         internal bool SlowIndex;
         /// <summary>The drives are treated as removable or on USB, whatever they are.</summary>
         internal bool Removable;
+        /// <summary>The target is treated as one that can be unplugged, and otherwise as what it is.</summary>
+        internal bool CanUnplug;
         /// <summary>With <see cref="Removable"/>: the target is a disk on USB (an SSD in an enclosure, a hard
         /// drive), not a stick.</summary>
         internal bool UsbDisk;
@@ -98,18 +101,34 @@ namespace Spacetide.Core.Copy
     {
         /// <summary>0: listing, 1: copying, 2: finishing, 3: removing the originals, 4: checking finished copies.</summary>
         internal volatile int Phase;
-        internal Func<long> Bytes = () => 0, Files = () => 0, Checked = () => 0, Removed = () => 0;
+        // A check started after the copy can have its own progress display.
+        // It follows the workers without changing the transfer totals on it.
+        internal volatile CopyRun Transfer, Current;
+        internal long Bytes() => Transfer?.Sum(CopyRun.Counter.Bytes) ?? 0;
+        internal long Files() => Transfer?.Sum(CopyRun.Counter.Reported) ?? 0;
+        internal long Checked() => Current?.Sum(CopyRun.Counter.Checked) ?? 0;
+        internal long Removed() => Transfer?.Sum(CopyRun.Counter.Removed) ?? 0;
+        internal string Folder() => Transfer?.ActiveFolder();
+
         /// <summary>What the files of items taken off hold: not to be copied after all.</summary>
-        internal Func<long> Dropped = () => 0;
-        /// <summary>The items (<see cref="CopyOptions.Items"/>) being worked on right now, with what their large files being
-        /// written hold so far.</summary>
-        internal Func<Dictionary<int, long>> InFlight = () => new Dictionary<int, long>();
-        internal Func<string> Folder = () => null;
+        internal long Dropped() => Transfer?.Sum(CopyRun.Counter.Dropped) ?? 0;
+        /// <summary>Items being worked on right now and the bytes written so far. The caller can reuse its own table.</summary>
+        internal Dictionary<int, long> InFlight(Dictionary<int, long> into = null)
+        {
+            if (into == null) into = new Dictionary<int, long>();
+            else into.Clear();
+            Transfer?.InFlight(into);
+            return into;
+        }
         /// <summary>The files being worked on right now, each by its folder and its place in the plan (<see cref="CopyPlan.Key"/>),
         /// written into the array given: how many.  A folder and a place read at the moment a worker moves on can belong to
         /// two files: check that the place is in the folder. The heading keeps its file while it is active.
         /// When the list is hidden only the heading's file is needed (no array).</summary>
-        internal Func<(int Folder, long Key)[], long, (int Count, long File)> Working = (into, previous) => (0, -1);
+        internal (int Count, long File) Working((int Folder, long Key)[] into, long previous)
+        {
+            var run = Current;
+            return run == null ? (0, -1L) : run.Working(into, previous);
+        }
         internal long VerifyFiles, VerifyBytes;
         long _filesChecked;
         internal long FilesChecked() => Interlocked.Read(ref _filesChecked);
@@ -152,8 +171,11 @@ namespace Spacetide.Core.Copy
         internal long Files, Moved, Removed, Kept, VerificationFailures;
         // Indexed by plan folder. A merge can create or remove empty directories too.
         internal bool[] NewFolders, GoneFolders;
+        internal int[] Made;   // (2 for one that is there)
         /// <summary>Of the originals left, those a stop left.</summary>
         internal long KeptByStop;
+        /// <summary>Of the originals left, those Windows did not let go for lack of rights.</summary>
+        internal long KeptLocked;
         internal long Bytes, Checked, Skipped, Failed, FoldersMade, FoldersMoved, FoldersRemoved, DatesLeft, StreamsLost,
             LinksCopied, LinksLeft;
         internal bool Stopped, Move, Verified, Buffered, SkippedMoveFlush;
@@ -162,10 +184,11 @@ namespace Spacetide.Core.Copy
         /// <summary>Files written through Windows' memory (the copy finished early): <see cref="WriteCheck"/> sends them to
         /// the drive once the copy has said it is done.</summary>
         internal List<string> Unconfirmed;
-        /// <summary>On a hard drive, how many of them it is sent at once; 0 for any other drive.</summary>
+        /// <summary>On a hard drive, or one outside the PC, how many of them it is sent at once; 0 for any other drive.</summary>
         internal int DiskSenders;
         /// <summary>Files left where they are because their item was taken off while the run went on.</summary>
         internal long TakenOff;
+        long _takenAgain;   // of those, the ones another run after it takes on
         internal string UndoKey;
         /// <summary>A move that keeps an undo record where it can, and this one could not be written.</summary>
         internal bool UndoNotSaved;
@@ -177,12 +200,38 @@ namespace Spacetide.Core.Copy
         internal Func<CancellationToken, CopyProgress, bool> CheckLater;
         internal TimeSpan Copying, Finishing;
         /// <summary>The first hundred of what went wrong, each a path, a line break and why; and how many there were.</summary>
-        internal readonly List<string> Errors = new List<string>();
+        internal List<string> Errors = new List<string>();
         internal long ErrorCount;
         internal int Workers, LargeAtOnce;
+
+        /// <summary>The same with what another run did of the rest: what that one left is all that is left.</summary>
+        internal CopyResult And(CopyPlan.Report report)
+        {
+            var both = (CopyResult)MemberwiseClone();
+            var more = report.Did;
+            both.Files += more.Files - report.Again;
+            both.Bytes += Math.Max(0, more.Bytes - report.AgainBytes);
+            both.Moved += more.Moved;
+            both.Removed += more.Removed;
+            both.Checked += more.Checked;
+            both.Skipped += more.Skipped;
+            both.TakenOff += more.TakenOff - _takenAgain;
+            both._takenAgain = report.Left.ByHand;
+            both.FoldersMoved += more.FoldersMoved;
+            both.DatesLeft += more.DatesLeft;
+            both.StreamsLost += more.StreamsLost;
+            both.LinksLeft = Math.Max(LinksLeft, more.LinksLeft);   // (it came by the same ones)
+            both.Verified &= more.Verified;
+            (both.Failed, both.Kept, both.KeptLocked, both.KeptByStop, both.VerificationFailures) = (more.Failed, more.Kept, more.KeptLocked, more.KeptByStop, more.VerificationFailures);
+            (both.Errors, both.ErrorCount, both.Stopped, both.NoAnswer) = (more.Errors, more.ErrorCount, more.Stopped, more.NoAnswer);
+            return both;
+        }
 #if TESTS
         internal string How;
         internal int LeadingBatches, GroupedFlushes;
+        internal bool RotatedBatches;
+        /// <summary>Files the drive had stored before the copy said it was done.</summary>
+        internal int Waited;
         internal long RingBytes, DepthChanges, StreamBytes, TransferBufferBytes;
         internal string Spent;
 #endif
@@ -196,11 +245,13 @@ namespace Spacetide.Core.Copy
     /// after (<c>CopyRun.Special.cs</c>).  A move within one drive copies nothing, and a move to another drive removes
     /// an original only after the requested checks and the destination flush (<c>CopyRun.Move.cs</c>).
     /// </summary>
+    [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     internal sealed unsafe partial class CopyRun
     {
         /// <summary>From this size a file is read, written and checked at the same time, by threads of its own.</summary>
         internal const long LargeFrom = 32L << 20;
-        const int Batch = 128, Sector = 4096;
+        const int Batch = 128;
+        internal const int Sector = 4096;
 
         // A direct write can cost a whole cluster for a file that would fit in its
         // NTFS record. Allow direct writes after one full batch alongside
@@ -243,7 +294,7 @@ namespace Spacetide.Core.Copy
         readonly List<string> _errors = new List<string>();
         long _errorCount;
         Worker[] _workers;
-        BlockingCollection<LargeJob> _large;
+        CopyQueue<LargeJob> _large;
 
         // what the drive written to can do
         bool _networkTarget, _localUpload;
@@ -253,6 +304,8 @@ namespace Spacetide.Core.Copy
         long _probeAbove = long.MaxValue;
         volatile bool _diskCold;
         bool _finishEarly;
+        bool _waits;           // a copy that is done once the drive has stored it: WaitForDrive confirms its files at the end
+        bool _sendsApart;      // ... and that drive can be sent a file's data and its entry apart
         bool _writeBehind;     // only new copies of 1 MiB or more, never a replacement, a move or a read-only file
         bool _direct;          // files are written past Windows' cache
         long _directFrom;      // ... from this size on
@@ -270,16 +323,15 @@ namespace Spacetide.Core.Copy
         bool _fromDisk, _mixedDiskMove;
         // Most runs have no exceptions. Only a confirmed lack of named streams
         // can exempt a source. Populate once before starting the workers.
-        HashSet<int> _noStreams;
-        bool CheckStreams(int folder) => _noStreams == null || !_noStreams.Contains(_plan.Root[folder]);
+        bool[] _noStreams;
+        bool CheckStreams(int folder) => _noStreams == null || !_noStreams[_plan.Root[folder]];
 
         sealed class Worker
         {
             internal byte* Data, Check;
             internal int Capacity;
-            internal long Files, Moved, Bytes, Written, Checked, Skipped, Failed, Removed, Kept, KeptByStop, DatesLeft, StreamsLost, LinksCopied;
+            internal long Files, Moved, Bytes, Written, Checked, Skipped, Failed, Removed, Kept, KeptByStop, KeptLocked, DatesLeft, StreamsLost, LinksCopied;
             internal bool Buffered;
-            internal List<Left> Unconfirmed;       // the files it wrote through Windows' memory
             internal long EarlyMoves;
             internal long Dropped, DroppedBytes;   // files of items taken off, and what they hold
             internal long Before = -1;             // what the worker had written when its large file began
@@ -301,13 +353,40 @@ namespace Spacetide.Core.Copy
 #endif
         }
 
-        /// <summary>A file left to Windows to write, and its place among them in the order they were made.</summary>
-        struct Left
+        // Write checks follow the order in which the workers reserved places.
+        // A large file reserves its place on completion, an ordinary file on creation.
+        internal struct WriteOrder
         {
-            internal int Order;
-            internal string Path;
+            List<string> _paths;
+            int _next;
+
+            internal int Reserve() => checked(Interlocked.Increment(ref _next) - 1);
+
+            internal void Record(int index, string path)
+            {
+                if (path == null) return;
+                var paths = Volatile.Read(ref _paths);
+                if (paths == null)
+                {
+                    var first = new List<string>();
+                    paths = Interlocked.CompareExchange(ref _paths, first, null) ?? first;
+                }
+                lock (paths)
+                {
+                    while (paths.Count < index) paths.Add(null);
+                    if (index == paths.Count) paths.Add(path);
+                    else paths[index] = path;
+                }
+            }
+
+            // Called after all workers have returned. A failed write can leave a gap.
+            internal List<string> Finish()
+            {
+                _paths?.RemoveAll(path => path == null);
+                return _paths;
+            }
         }
-        int _leftToWindows;
+        WriteOrder _writeOrder;
         long _bufferedFrom;    // from what size a new file of a copy that finishes early goes through Windows' memory
 
         struct LargeJob
@@ -338,7 +417,7 @@ namespace Spacetide.Core.Copy
             while (there != null && !Directory.Exists(there)) there = Path.GetDirectoryName(there);
             if (there == null || !Native.GetDiskFreeSpaceExW(there, out ulong free, out _, out _)) return null;
             return (long)Math.Min(free, long.MaxValue) >= plan.Room ? null
-                : "This needs " + Format.Bytes(plan.Room) + ", and " + Format.Bytes((long)free) + " is free where it goes.";
+                : "This needs " + Format.Bytes(plan.Room) + ", but only " + Format.Bytes((long)free) + " is free on the destination drive.";
         }
 
         /// <summary>Copies (or moves) everything in the plan.  Returns when it is done or stopped; what could not be
@@ -379,24 +458,28 @@ namespace Spacetide.Core.Copy
             // Recover can start while we list files or wait for an overwrite decision.
             if (target != null ? AppData.IsHeldRoot(target.Root) : AppData.IsHeld(plan.Target))
                 throw new IOException("Recover is searching that drive. Choose a different destination or finish recovery first.");
-            Dictionary<int, string> sourceRoots = null;
+            string[] sourceRoots = null;
             if (options.Move)
             {
-                var checkedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> checkedRoots = null;
                 Dictionary<string, string> parentRoots = null;
-                sourceRoots = new Dictionary<int, string>();
-                for (int d = 0; d < plan.Folders; d++)
+                for (int d = 0; d < plan.Roots; d++)
                 {
-                    if (plan.Parent[d] >= 0 || (plan.FolderFlags[d] & CopyPlan.FolderSame) != 0) continue;
+                    if ((plan.FolderFlags[d] & CopyPlan.FolderSame) != 0) continue;
                     string root = SourceFolderRoot(plan, d, ref parentRoots);
-                    sourceRoots[d] = root;
-                    if (checkedRoots.Add(root) && AppData.IsHeldRoot(root))
+                    if (plan.Roots == 1) firstRoot = root;
+                    else
+                    {
+                        (sourceRoots ??= new string[plan.Roots])[d] = root;
+                        if (!(checkedRoots ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(root)) continue;
+                    }
+                    if (AppData.IsHeldRoot(root))
                         throw new IOException("Recover is searching a drive these items are on. Finish recovery before moving them.");
                 }
             }
             bool review = plan.Clash == CopyClash.Review && plan.Replaced != 0;
             var run = new CopyRun(plan, options, ct, progress) { _stop = stop, _calls = calls };
-            var result = new CopyResult { NewFolders = run._new, GoneFolders = options.Move ? new bool[plan.Folders] : null,
+            var result = new CopyResult { NewFolders = run._new, Made = run._made, GoneFolders = plan.Gone = options.Move ? new bool[plan.Folders] : null,
                 Move = options.Move, Verified = run._verify, LinksLeft = plan.LinksLeft,
                 UndoDisabled = options.Move && !options.RecordUndo };
             var watch = Stopwatch.StartNew();
@@ -423,32 +506,23 @@ namespace Spacetide.Core.Copy
             Stage(34);
             if (progress != null)
             {
-                progress.Bytes = () => run.Sum(w => w.Bytes);
-                progress.Files = () => run.Sum(w => w.Files + w.Moved + w.Skipped + w.Failed + w.Dropped);
-                progress.Dropped = () => run.Sum(w => w.DroppedBytes);
-                if (options.Items != null) progress.InFlight = run.InFlight;
-                progress.Checked = () => run.Sum(w => w.Checked);
-                progress.Removed = () => run.Sum(w => w.Removed + w.Kept);
-                progress.Working = run.Working;
-                progress.Folder = () =>
-                {
-                    foreach (var w in run._workers) { int d = w.Folder; if (d >= 0) return plan.From[d]; }
-                    return null;
-                };
+                progress.Current = progress.Transfer = run;
                 progress.Phase = 1;
             }
+            bool stored = false;
             try
             {
                 if (options.Move) run.MoveWhole(result);
                 if (review) run.CopyWithQuestions(result, stop);
                 else run.CopyAll(result);
-                if (options.Move && run.CutShort && (run._pendingCount != 0 || run.Sum(w => w.Files) != 0)) run.AskAgain();
+                if (options.Move && run.CutShort && (run._pendingCount != 0 || run.Sum(Counter.Copied) != 0)) run.AskAgain();
                 if (run._pendingCount != 0 && (!run._flushedMoves || run._ct.IsCancellationRequested)) run.FlushMoves();
                 Stage(35);
                 result.Copying = watch.Elapsed;
                 watch.Restart();
                 if (progress != null) progress.Phase = 2;
                 run.Finish(result, progress);
+                stored = run._waits && run.WaitForDrive(result);
 #if TESTS
                 options.BeforeVerifyAfter?.Invoke();
 #endif
@@ -470,22 +544,25 @@ namespace Spacetide.Core.Copy
                 result.Finishing = watch.Elapsed;
                 Stage(37);
             }
-            List<Left> left = null;
+            if (!stored) result.Unconfirmed = run._writeOrder.Finish();
+#if TESTS
+            long measured = 0;
+#endif
             foreach (var w in run._workers)
             {
                 result.Buffered |= w.Buffered;
-                if (w.Unconfirmed != null)
-                    if (left == null) left = w.Unconfirmed; else left.AddRange(w.Unconfirmed);
                 result.Files += w.Files; result.Moved += w.Moved; result.Bytes += w.Written; result.Checked += w.Checked;
                 result.Skipped += w.Skipped; result.Failed += w.Failed; result.Removed += w.Removed; result.Kept += w.Kept;
-                result.KeptByStop += w.KeptByStop;
+                result.KeptByStop += w.KeptByStop; result.KeptLocked += w.KeptLocked;
                 result.TakenOff += w.Dropped;
                 result.DatesLeft += w.DatesLeft; result.StreamsLost += w.StreamsLost; result.LinksCopied += w.LinksCopied;
-            }
-            if (left != null)
-            {
-                left.Sort((a, b) => a.Order.CompareTo(b.Order));
-                result.Unconfirmed = left.ConvertAll(file => file.Path);
+#if TESTS
+                result.RingBytes += w.RingBytes;
+                result.DepthChanges += w.DepthChanges;
+                result.StreamBytes += w.StreamBytes;
+                result.TransferBufferBytes += w.TransferBufferBytes;
+                if (options.TimeSteps) measured += w.TimedFiles;
+#endif
             }
 #if TESTS
 #if NATIVE_PASTE
@@ -500,12 +577,7 @@ namespace Spacetide.Core.Copy
             }
             if (options.TimeSteps && run._fromDisk) result.How += ", " + run.Placed + " files placed";
             result.GroupedFlushes = run._pendingCount;
-            result.RingBytes = run.Sum(w => w.RingBytes);
-            result.DepthChanges = run.Sum(w => w.DepthChanges);
-            result.StreamBytes = run.Sum(w => w.StreamBytes);
-            result.TransferBufferBytes = run.Sum(w => w.TransferBufferBytes);
             // Only the small-file path collects these six steps.
-            long measured = options.TimeSteps ? run.Sum(w => w.TimedFiles) : 0;
             if (measured > 0)
             {
                 var spent = new long[6];
@@ -550,10 +622,33 @@ namespace Spacetide.Core.Copy
         internal static Func<int, int?> FolderDatesForTests;   // the answer to opening a new folder to set its dates
 #endif
 
-        long Sum(Func<Worker, long> of)
+        internal enum Counter { Bytes, Reported, Dropped, Checked, Removed, Copied, Early, Moved, Written, Failed, StreamsLost }
+
+        internal string ActiveFolder()
+        {
+            foreach (var w in _workers) { int d = w.Folder; if (d >= 0) return _plan.From[d]; }
+            return null;
+        }
+
+        internal long Sum(Counter counter)
         {
             long sum = 0;
-            foreach (var w in _workers) sum += of(w);
+            foreach (var w in _workers)
+                sum += counter switch
+                {
+                    Counter.Bytes => w.Bytes,
+                    Counter.Reported => w.Files + w.Moved + w.Skipped + w.Failed + w.Dropped,
+                    Counter.Dropped => w.DroppedBytes,
+                    Counter.Checked => w.Checked,
+                    Counter.Removed => w.Removed + w.Kept,
+                    Counter.Copied => w.Files,
+                    Counter.Early => w.EarlyMoves,
+                    Counter.Moved => w.Moved + w.Removed,
+                    Counter.Written => w.Written,
+                    Counter.Failed => w.Failed,
+                    Counter.StreamsLost => w.StreamsLost,
+                    _ => throw new ArgumentOutOfRangeException(nameof(counter))
+                };
             return sum;
         }
 
@@ -571,7 +666,7 @@ namespace Spacetide.Core.Copy
                 string name = @"Local\SpaceTide.Copy.Tree." + volume.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
                 for (int slot = 0; slot < 2; slot++)
                 {
-                    var marker = new Mutex(false, name + (char)('A' + slot), out bool first);
+                    var marker = Elevation.SharedLock(false, name + (char)('A' + slot), out bool first);
                     if (first)
                     {
                         reservation = marker;
@@ -620,7 +715,7 @@ namespace Spacetide.Core.Copy
 
         /// <summary>Asks the drives what suits them: how many files at once, whether to write past the cache, how small
         /// a file lives in the index.</summary>
-        void Learn(CopyResult result, VolumeInfo known, string firstRoot, Dictionary<int, string> sourceRoots = null, VolumeInfo knownSource = null)
+        void Learn(CopyResult result, VolumeInfo known, string firstRoot, string[] sourceRoots = null, VolumeInfo knownSource = null)
         {
             var target = known ?? VolumeInfo.ForPath(_plan.Target);
             bool local = target.Kind != DriveKind.Network;
@@ -641,28 +736,35 @@ namespace Spacetide.Core.Copy
             if (_o.NoDestinationStreams) _streamsTo = false;
 #endif
             _direct = !_o.Cached && (local || smb && _verify && target.IsNtfs) && target.Kind != DriveKind.Optical;
-            // (a drive on USB can be unplugged the moment the copy says it is done: it always gets the flush)
-            _finishEarly = _o.NameAtOnce && !_verify && !_o.Move && target.Kind == DriveKind.Fixed && target.BusType != "USB";
-            // Finishing early, as File Explorer copies: any drive inside the PC (a drive on USB can be unplugged the moment
-            // the copy says it is done, and a network share's server decides for itself when what it took is stored).
+            // A drive that can be unplugged the moment the copy says it is done must have stored all of it by then.
+            bool unplugs = target.CanUnplug;
+#if TESTS
+            unplugs |= _o.CanUnplug || _o.Removable;
+#endif
+            _waits = !_o.Move && (unplugs || _o.WaitForDrive);
+            _sendsApart = target.IsNtfs;
+            _finishEarly = _o.NameAtOnce && !_verify && !_o.Move && target.Kind == DriveKind.Fixed && !_waits;
+            // Finishing early, as File Explorer copies: any drive inside the PC (a network share's server decides for
+            // itself when what it took is stored).
             // An NVMe SSD takes writes past Windows' memory as fast as into it, and they are then on the drive: a copy
             // that finishes early writes there directly and only skips waiting for each file (a 1.5 GB paste ended
             // at 0.43 s, against 0.71 s through Windows' memory and the write check after it).
             _writeBehind = !_o.Move && !_verify && _o.AllowWriteBehind && _direct && target.Kind == DriveKind.Fixed &&
-                target.IsNtfs && target.BusType != "USB" &&
+                target.IsNtfs && !_waits &&
                 !(_finishEarly && target.BusType == "NVMe" && target.SeekPenalty == false);
             // A hard drive writes a run of files fastest in one sweep: all of them wait in Windows' memory, and WriteCheck
             // sends them in order. Any other drive takes files of less than 1 MiB as they come. (On a very long list the
             // short ones are left to Windows, as nobody waits for them.)
             _bufferedFrom = !_spinning ? 1 << 20 : _plan.Files <= 16384 ? 1 : 64 << 10;
             // (Four long files at once keep it writing. More make its head move between them, but short ones are over at once.)
-            result.DiskSenders = !_spinning ? 0 : _plan.Files > 0 && _plan.Bytes / _plan.Files < (64 << 10) ? 16 : 4;
+            // (a drive outside the PC often does not say whether it is one: what a hard drive needs is right for any)
+            result.DiskSenders = !_spinning && !_waits ? 0 : _plan.Files > 0 && _plan.Bytes / _plan.Files < (64 << 10) ? 16 : 4;
             if (target.ClusterSize >= 512) _cluster = target.ClusterSize;
             // what fits beside a record's own fields and a name of ordinary length
             _tiny = local && target.IsNtfs && (_o.Move || _plan.Files > _plan.LargeFiles)
                 ? Math.Max(0, RecordSize(_plan.Target) - 512) : 0;
             _skipMoveFlush = _o.Move && !_verify && _o.SkipMoveFlush && _direct && _plan.Files > 0 &&
-                _plan.Replaced == 0 && target.Kind == DriveKind.Fixed && target.IsNtfs;
+                _plan.Replaced == 0 && target.Kind == DriveKind.Fixed && target.IsNtfs && !unplugs;
             if (_skipMoveFlush) _tiny = 0;
             if (_o.Move && journal) _flushVolume = FlushVolumeName(target.Root);
             if (_o.Move && journal && _tiny > 0 && _plan.Room > 0)
@@ -713,17 +815,15 @@ namespace Spacetide.Core.Copy
             var asked = new Dictionary<string, VolumeInfo>(StringComparer.OrdinalIgnoreCase) { [target.Root] = target };
             if (knownSource != null && !asked.ContainsKey(knownSource.Root)) asked[knownSource.Root] = knownSource;
             Dictionary<string, string> parentRoots = null;
-            for (int d = 0; d < _plan.Folders; d++)
+            for (int d = 0; d < _plan.Roots; d++)
             {
-                if (_plan.Parent[d] >= 0) continue;
-                string root = sourceRoots != null && sourceRoots.TryGetValue(d, out string cachedRoot) ? cachedRoot
-                    : d == 0 && firstRoot != null ? firstRoot : SourceFolderRoot(_plan, d, ref parentRoots);
+                string root = sourceRoots?[d] ?? (d == 0 && firstRoot != null ? firstRoot : SourceFolderRoot(_plan, d, ref parentRoots));
                 if (!root.EndsWith("\\", StringComparison.Ordinal)) root += "\\";
                 if (!asked.TryGetValue(root, out var source)) asked[root] = source = VolumeInfo.Query(root, _plan.From[d]);
                 if (diskToNvme && !MixedDiskSource(source, target.Root)) diskToNvme = false;
                 if (diskCopy && !MixedDiskSource(source, target.Root)) diskCopy = false;
                 bool check = source == target && targetStreams && source.Kind == DriveKind.Fixed && source.IsNtfs;
-                if (!check && !HoldsStreams(source.Root)) (_noStreams ??= new HashSet<int>()).Add(d);
+                if (!check && !HoldsStreams(source.Root)) (_noStreams ??= new bool[_plan.Roots])[d] = true;
                 if ((_plan.FolderFlags[d] & CopyPlan.FolderSame) != 0)
                 {
                     sameVolumeMove = true;
@@ -786,17 +886,30 @@ namespace Spacetide.Core.Copy
             // extra pair saves reopening and comparing both files a second time.
             int groupLimit = _localNvme && _verify ? 1024 : 512;
             bool groupFlush = _o.Move && _flushEach && !_skipMoveFlush && (_localNvme || shortToDisk) && !sameVolumeMove &&
-                _plan.Replaced == 0 && _plan.Files <= groupLimit;
+                _plan.Replaced == 0 && (_plan.Files <= groupLimit || CanHoldProject());
+
+            // With memory to spare, keep both handles for a larger batch of short files.
+            // Bound both the handle count and the data awaiting the final drive check.
+            bool CanHoldProject()
+            {
+                if (!_localNvme || !_verify || _plan.Files > 4096 || _plan.Bytes > (256L << 20) || _plan.LargeFiles != 0 ||
+                    _o.FileLimit != 0 || _o.Threads != 0) return false;
+#if TESTS
+                if (_o.MoveGroupRoom.HasValue) return _o.MoveGroupRoom.Value;
+#endif
+                return CopyReadAhead.HasHeadroom();
+            }
+
             int cores = Environment.ProcessorCount, workers, large;
-            bool several = false;   // (threads for each large file)
-#if NATIVE_PASTE
-            several = _localNvme && !_verify && !_o.Move && !_writeBehind && _o.ReadDepth == 0;
+            // (threads for each large file)
+            bool several = _localNvme && !_verify && !_o.Move && !_writeBehind && _o.ReadDepth == 0;
 #if TESTS
             several &= !_o.NoSpread;
 #endif
             _spread = several;
-            _quiet = !network;
             _missing = slowSource ? 1 : 0;      // (a hard drive is not asked for a page of each file first)
+#if NATIVE_PASTE
+            _quiet = !network;
 #endif
             // Within one hard drive a copy that finishes early writes into Windows' memory, so the drive only reads, as
             // from a hard drive to another drive below: eight files at once in the order they lie on it. One that waits
@@ -963,6 +1076,13 @@ namespace Spacetide.Core.Copy
                     _largeChunk = 2 << 20;
                     _largeBuffers = mixed ? 4 : 3;
                 }
+                else if (_localNvme && _o.Move && _verify && !_cachedSource && largeOnly && _plan.Files == 1 &&
+                    _o.ReadDepth == 0 && avgLarge >= (64L << 20) && avgLarge <= (128L << 20))
+                {
+                    // Start checking a single short stream sooner. Keep all four
+                    // slots and both readers, using 18 MiB between them.
+                    _largeChunk = 3 << 20;
+                }
                 else if (paired && mixed && ((!_o.Move && !_o.SourcePrepared) || _skipMoveFlush || _pendingMoves != null) && avgLarge < (128L << 20))
                 {
                     // Keep 4 MiB per stream. Pending small-file flushes now wait until large
@@ -1021,17 +1141,17 @@ namespace Spacetide.Core.Copy
                     _largeChunk = 1 << 20;
                     _largeBuffers = DiskQueue + 2;   // (those on their way, one being written, one waiting for it)
                 }
-                if (!largeOnly) _large = new BlockingCollection<LargeJob>();
+                if (!largeOnly) _large = new CopyQueue<LargeJob>();
             }
             // A handful of ordinary files cannot keep both drives busy by
             // themselves. Queue the next read only on the direct copy path.
             else if (_localNvme && !_verify && !_o.Move && !_writeBehind && _o.ReadDepth == 0 &&
                 _plan.LargeFiles == 0 && _plan.Files <= 8 && _plan.Replaced == 0)
                 _queueReads = true;
-#if NATIVE_PASTE
             // One or two shorter files too. (More of them keep both drives busy with a thread or two each.)
             _spreadShort = _plan.Files - _plan.LargeFiles <= 2;
-            _pairedSpread = _spread && largeOnly && large == 2 && asked.Count == 1;
+            if (_spread && largeOnly && large == 2 && asked.Count == 1)
+                _pairThreads = SmallPair(_plan, _o, cores, target.MaxTransfer) ? 3 : 2;
             _spreadThreads = Math.Max(2, Math.Min(_plan.LargeFiles > 1 || _plan.LargeFiles == 0 && _plan.Files > 1 ? 4 : 6, cores));
             if (large == 0)
             {
@@ -1043,7 +1163,6 @@ namespace Spacetide.Core.Copy
 #if TESTS
             if (_o.SpreadUpTo > 0) _spreadShort = _plan.Files - _plan.LargeFiles <= _o.SpreadUpTo;
             if (_o.MemoryShare >= 0) _throughMemory = _throughShare = _o.MemoryShare;
-#endif
 #endif
             result.Workers = workers;
             result.LargeAtOnce = large;
@@ -1191,6 +1310,8 @@ namespace Spacetide.Core.Copy
 
         readonly object _next = new object();
         int _folder, _at, _batchSize;
+        (int Folder, int At)[] _turns;
+        int _turn, _turnCount;
         (int Folder, int First)[] _lead;
         int _leadCount, _issued;
 
@@ -1204,12 +1325,32 @@ namespace Spacetide.Core.Copy
             (_lead ??= new (int, int)[2])[_leadCount++] = (file.Folder, first);
         }
 
-        /// <summary>The next files to deal with: up to <see cref="Batch"/> of one folder.</summary>
+        // Two threads that give files of one folder new places in one other folder of the drive hold each other up inside
+        // Windows, for 60 to 170 times as long as one thread alone takes. Such a folder is one worker's; other folders run beside it.
+        int AtMost(int folder, int limit) => (_plan.FolderFlags[folder] & CopyPlan.FolderSame) != 0 ? int.MaxValue : limit;
+
+        /// <summary>The next files to deal with: up to <see cref="Batch"/> of one folder, or all of one that stays on its drive.</summary>
         bool Next(int limit, out int folder, out int first, out int count, bool includeEmpty = false, bool byPlace = false)
         {
             lock (_next)
             {
                 if (_passed != null && TakeBack(limit, out folder, out first, out count)) return true;
+                if (includeEmpty && _turnCount != 0)
+                {
+                    // At most one active folder per worker. Reuse the front slot
+                    // until the last folders finish and the queue starts to shrink.
+                    var turn = _turns[_turn];
+                    folder = turn.Folder;
+                    first = _plan.First[folder] + turn.At;
+                    int left = _plan.Count[folder] - turn.At;
+                    count = Math.Min(left, limit);
+                    int tail = (_turn + _turnCount) % _turns.Length;
+                    if (count < left) _turns[tail] = (folder, turn.At + count);
+                    else if (_folder < _plan.Folders) _turns[tail] = (_folder++, 0);
+                    else _turnCount--;
+                    if (++_turn == _turns.Length) _turn = 0;
+                    return true;
+                }
                 if (_issued < _leadCount)
                 {
                     (folder, first) = _lead[_issued++];
@@ -1230,7 +1371,7 @@ namespace Spacetide.Core.Copy
                     }
                     folder = _folder;
                     first = _plan.First[_folder] + _at;
-                    count = Math.Min(left, limit);
+                    count = Math.Min(left, AtMost(folder, limit));
                     if (_leadCount > 0 && (_lead[0] == (folder, first) ||
                         (_leadCount == 2 && _lead[1] == (folder, first))))
                     {
@@ -1253,6 +1394,24 @@ namespace Spacetide.Core.Copy
             return false;
         }
 
+        // On a dense tree, handing every worker a batch from the same folder
+        // can make them wait for each other's directory updates. For very small
+        // files, rotate only if two folders can each keep all workers busy.
+        bool RotateBatches(int workers)
+        {
+            if (!_finishEarly || _plan.LargeFiles != 0 || _plan.Replaced != 0 || _plan.Kept != 0 ||
+                _o.FileLimit != 0 || _o.Threads != 0 || _o.DirectFrom != 0 || _plan.Folders < 2 ||
+                _plan.Files < 512 || _plan.Files <= (long)_batchSize * _plan.Folders ||
+                _plan.Bytes < _plan.Files * Sector || _plan.Bytes > _plan.Files * (32L << 10)) return false;
+
+            int minimum = _plan.Bytes < _plan.Files * (16L << 10) ? workers * _batchSize : _batchSize + 1;
+            int dense = 0;
+            for (int d = 0; d < _plan.Folders; d++)
+                if (_plan.Count[d] >= minimum && (_plan.FolderFlags[d] & CopyPlan.FolderLoose) == 0 && ++dense == 2)
+                    return true;
+            return false;
+        }
+
         void CopyAll(CopyResult result)
         {
             int small = result.Workers;
@@ -1261,6 +1420,15 @@ namespace Spacetide.Core.Copy
             // Create empty directories alongside file batches instead of leaving a
             // serial tail. Finish still handles errors and stamps dates after all children.
             bool includeEmpty = _localNvme && small > 1 && !_o.Move && _selection == Selection.All;
+            if (includeEmpty && RotateBatches(small))
+            {
+                _turnCount = Math.Min(small, _plan.Folders);
+                _turns = new (int, int)[_turnCount];
+                for (; _folder < _turnCount; _folder++) _turns[_folder].Folder = _folder;
+#if TESTS
+                result.RotatedBatches = true;
+#endif
+            }
 
             _windowAt = _windowCount = 0;
             _unplaced = false;
@@ -1299,7 +1467,7 @@ namespace Spacetide.Core.Copy
             {
                 CheckSafetyAside();
                 // Reuse the pool for short lists. Each slot owns its handles, buffers and counters.
-                System.Threading.Tasks.Parallel.For(0, small, RunWorker);
+                ForEach(small, small, RunWorker);
             }
             else
             {
@@ -1362,7 +1530,7 @@ namespace Spacetide.Core.Copy
             w.Folder = d;
             bool same = (_plan.FolderFlags[d] & CopyPlan.FolderSame) != 0;
             IntPtr source = IntPtr.Zero, target = IntPtr.Zero;
-            string why = EnsureFolder(d) ? null : "Its folder could not be made: " + (_plan.Problem[d] ?? "a file of that name is in the way");
+            string why = EnsureFolder(d) ? null : "The destination folder could not be created: " + (_plan.Problem[d] ?? "a file with this name already exists");
             if (why == null)
             {
                 int status = OpenCheckedFolder(_plan.From[d], _plan.SourceFolderIds?[d], out source);
@@ -1420,7 +1588,7 @@ namespace Spacetide.Core.Copy
                 int parent = _plan.Parent[d];
                 if (parent >= 0 && !EnsureFolder(parent)) { _plan.Problem[d] = _plan.Problem[parent]; return false; }
                 bool loose = (_plan.FolderFlags[d] & CopyPlan.FolderLoose) != 0;
-                var expected = loose ? _rootId : _plan.ListedTargetIds?[d];
+                var expected = loose && string.Equals(_plan.To[d], _plan.Target, StringComparison.OrdinalIgnoreCase) ? _rootId : _plan.ListedTargetIds?[d];
                 bool made = false;
                 IntPtr h = IntPtr.Zero;
                 int status;
@@ -1487,6 +1655,7 @@ namespace Spacetide.Core.Copy
         {
             byte flags = part.Flags[i];
             if ((flags & CopyPlan.KeepPair) != 0) return CopyClash.KeepBoth;
+            if ((flags & CopyPlan.Mine) != 0) return CopyClash.Replace;
             return (flags & CopyPlan.There) != 0 || _plan.Clash == CopyClash.KeepBoth ? _plan.Clash : CopyClash.Skip;
         }
 
@@ -1521,8 +1690,7 @@ namespace Spacetide.Core.Copy
             {
                 // Publish only over the entry that was present at confirmation. A
                 // second job may already have moved a different file into this name.
-                if (item < 0 || _plan.ReviewTargets == null ||
-                    !_plan.ReviewTargets.TryGetValue(CopyPlan.Key(_plan.PartOf[d], item), out var expected))
+                if (item < 0 || !_plan.Parts[_plan.PartOf[d]].TryReview(item, out var expected))
                 {
                     skip = true;
                     return STATUS_OBJECT_NAME_COLLISION;
@@ -1569,7 +1737,7 @@ namespace Spacetide.Core.Copy
                 if (!Dropped(d) && !EnsureFolder(d) && _plan.Count[d] == 0 && (_plan.FolderFlags[d] & CopyPlan.FolderWhole) == 0 && !CutShort)
                 {
                     result.Failed++;
-                    Problem(_plan.From[d], "This folder could not be made: " + _plan.Problem[d]);
+                    Problem(_plan.From[d], "This folder could not be created: " + _plan.Problem[d]);
                 }
             foreach (bool made in _new) if (made) result.FoldersMade++;
             // a folder made by this run gets the dates of the one it was copied from, once nothing more is put in it
@@ -1603,6 +1771,39 @@ namespace Spacetide.Core.Copy
             RemoveOriginals(result);
         }
 
+        /// <summary>Pool workers take the next index. Join every worker before the caller can close its handles.</summary>
+        internal static void ForEach(int count, int limit, Action<int> each)
+        {
+            if (count == 0) return;
+            var others = new Task[Math.Min(count, limit) - 1];
+            int next = -1, started = 0;
+            List<Exception> failures = null;
+            void Work()
+            {
+                try
+                {
+                    for (int i; (i = Interlocked.Increment(ref next)) < count;) each(i);
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.Exchange(ref next, count);
+                    lock (others) (failures ??= new List<Exception>()).Add(ex);
+                }
+            }
+            Action run = Work;
+            try
+            {
+                for (; started < others.Length && Volatile.Read(ref next) < count - 1; started++)
+                    others[started] = Task.Run(run);
+                Work();
+            }
+            finally
+            {
+                for (int i = 0; i < started; i++) others[i].GetAwaiter().GetResult();
+            }
+            if (failures != null) throw new AggregateException(failures);
+        }
+
         /// <summary>Runs the same work on several threads, each with a worker's counters, and waits for all.</summary>
         void Each(Action<Worker> work, int limit = 8)
         {
@@ -1613,7 +1814,7 @@ namespace Spacetide.Core.Copy
             if (_localNvme && _plan.Files <= MaxRetained &&
                 (!_o.Move && !_verify || _skipMoveFlush || _pendingMoves != null && limit <= 16))
             {
-                System.Threading.Tasks.Parallel.For(0, n, i => { using var working = _calls.Enter(); work(_workers[i]); });
+                ForEach(n, n, i => { using var working = _calls.Enter(); work(_workers[i]); });
                 return;
             }
             var threads = new Thread[n - 1];

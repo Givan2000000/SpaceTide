@@ -345,7 +345,6 @@ namespace Spacetide.Cli
                 Buffer.BlockCopy(used, (int)from, into, 0, n);
                 return Math.Min(n * 8L, end - first);
             };
-            long layMs = sw.ElapsedMilliseconds;
             var found = FreeSpace.Search(Cluster, 0, end, bits, read, null, CancellationToken.None, null, long.MaxValue, null, 256 << 10, null, checkers);
 
             sb.AppendLine($"=== How well the search of free space finds real files, under {folder} ===");

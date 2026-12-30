@@ -223,7 +223,7 @@ namespace Spacetide.UI
             ShowView("changes");
             var changes = GetView<GrowthView>("changes");
             Check(AutomationProperties.GetName(changes.Locations).EndsWith(@"D:\") && ReferenceEquals(AppState.I.Tree, tree),
-                "Changes uses the selected drive within the combined scan.");
+                "Disk changes uses the selected drive within the combined scan.");
             ShowView("rename");
             var rename = GetView<RenameView>("rename");
             Check(!ScopeBand.IsVisible && PageLocation.Content == null && rename.EmptyPreview.Visibility == Visibility.Visible,
@@ -249,14 +249,22 @@ namespace Spacetide.UI
             AppState.I.GoUp();
             Check(AppState.I.Folder == d && AppState.I.Selected == d && AppState.I.ExploreRoot == d && UpBtn.IsEnabled, "Up opens the parent as the new location.");
             await OpenLocations("explore", @"D:\Nested");
+            // (an hour ago the drive was scanned, with 2 MB in the folder and 3 MB beside it)
+            var past = new TreeBuilder(4, 4096, false);
+            int pastDrive = past.AddNode(-1, "D:", NodeFlags.Directory), pastNested = past.AddNode(pastDrive, "Nested", NodeFlags.Directory);
+            past.Alloc[past.AddNode(pastNested, "inside.bin", NodeFlags.None)] = 2 << 20;
+            past.Alloc[past.AddNode(pastDrive, "beside.bin", NodeFlags.None)] = 3 << 20;
+            var hourAgo = DateTime.Now.AddHours(-1);
+            Snapshots.Save(FileTree.Build(past, pastDrive, @"D:\"), hourAgo, true);
             ShowView("changes");
             UpdateLayout();
-            CheckLocationButton(changes, changes.Locations, "Changes");
-            for (int i = 0; i < 100 && !(changes.TimeTitle.ToolTip as string ?? "").Contains(@"D:\Nested"); i++) await Task.Delay(20);   // (its scans are read meanwhile)
-            Check(AutomationProperties.GetName(changes.Locations).EndsWith(@"D:\Nested") &&
-                AppState.I.Folder == nested && Find<TextBlock>(changes, text => text.ToolTip is string tip && tip.StartsWith(@"Only scans of D:\Nested are compared here.")) != null &&
-                Find<TextBlock>(changes, text => text.Text == @"G:\") == null,
-                $"Changes uses the nested folder in both the header and history ({AutomationProperties.GetName(changes.Locations)}, {AppState.I.Folder == nested}, {changes.TimeTitle.ToolTip}).");
+            CheckLocationButton(changes, changes.Locations, "Disk changes");
+            for (int i = 0; i < 100 && changes.EarlierPointsForTest.Count == 0; i++) await Task.Delay(20);   // (its scans are read meanwhile)
+            var before = changes.EarlierPointsForTest;
+            Check(AutomationProperties.GetName(changes.Locations).EndsWith(@"D:\Nested") && AppState.I.Folder == nested &&
+                before.Count == 1 && before[0].Time == hourAgo && before[0].Alloc == 2 << 20 && Find<TextBlock>(changes, text => text.Text == @"G:\") == null,
+                $"Disk changes uses the nested folder in the header, and what a scan of the drive knew of it as its history ({AutomationProperties.GetName(changes.Locations)}, {AppState.I.Folder == nested}, {string.Join(", ", before.Select(point => point.Time + ": " + point.Alloc))}).");
+            Snapshots.DeleteDrive(@"D:\");
             var checkDialog = Dispatcher.InvokeAsync(async () =>
             {
                 for (int i = 0; i < 200 && OwnedWindows.Count == 0; i++) await Task.Delay(20);
@@ -286,7 +294,7 @@ namespace Spacetide.UI
             await OpenLocations("changes", target);
             Check(AutomationProperties.GetName(changes.Locations).EndsWith(Controls.LocationButton.Label(target)) &&
                 AppState.I.Folder == root && ReferenceEquals(AppState.I.Tree, tree),
-                "Changes can switch back to the combined history using the same scan.");
+                "Disk changes can switch back to the combined history using the same scan.");
             await OpenLocations("explore", target);
             Check(AppState.I.Folder == root && page.TreeList.Items.Cast<TreeRow>().Count(r => r.Node == d || r.Node == g) == 2,
                 "Choosing the combined location restores both drives.");
@@ -546,6 +554,21 @@ namespace Spacetide.UI
             Check(AppState.I.Tree.MissingParts.Length == 1 && AppState.I.Tree.GetPath(AppState.I.ExploreRoot) == next &&
                 page.TreeList.Items.Count == 1,
                 "A combined scan with only one available location opens directly on that location.");
+            ShowView("commander");
+            var files = GetView<CommanderView>("commander");
+            var panel = files.PanelsForTest[0];
+            panel.Open(next);
+            await files.Settled();
+            panel.ChoosePlace();
+            string NameOf(MenuItem item) => item.Header as string ?? (item.Header as Panel)?.Children.OfType<TextBlock>().FirstOrDefault()?.Text;
+            MenuItem[] places = null;
+            bool listed = await WaitForPage(() => (places = panel.Place.ContextMenu.Items.OfType<MenuItem>().ToArray()).Any(item => NameOf(item) == "This PC"));
+            string offers = string.Join(", ", places.Select(NameOf));
+            panel.Place.ContextMenu.IsOpen = false;
+            if (listed) places.First(item => NameOf(item) == "This PC").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await files.Settled();
+            Check(listed && panel.Folder == null && NameOf(places.Last()) == "Enter a path…" && !offers.Contains("Choose"),
+                "The locations of a panel in File manager open This PC in it and end with a path to enter, with no window to choose a folder in: " + offers);
             report.Add(report.Any(line => line.StartsWith("FAIL")) ? "LOCATION SWITCH FAILED" : "LOCATION SWITCH PASSED");
             return string.Join(Environment.NewLine, report);
         }

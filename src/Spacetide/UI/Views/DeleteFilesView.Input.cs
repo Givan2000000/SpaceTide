@@ -23,7 +23,7 @@ namespace Spacetide.UI.Views
         async void Add_Click(object sender, RoutedEventArgs e)
         {
             if (_adding || _stop != null) return;
-            var choice = ScanSetDialog.AddItems(_main, SearchLocation, _queue.Keys, deleting: true);
+            var choice = ScanSetDialog.AddItems(_main, SearchLocation, _queue.Values.Select(item => item.Path), deleting: true);
             if (!choice.Show()) return;
             var added = choice.Search.Result;
             if (choice.Search.Source.Length > 0) SearchLocation = choice.Search.Source;
@@ -148,7 +148,7 @@ namespace Spacetide.UI.Views
                 if (stop.IsCancellationRequested || _main.IsClosed || busy != null && pause.Paused) return;
                 if (busy == null)
                 {
-                    busy = _main.ShowBusy("delete", Words.Get("Adding items to delete"), stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause, prepares: true);
+                    busy = _main.ShowBusy("delete", Words.Get("Adding items to delete"), stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause, prepares: true, transfer: this);
                     Picked.SayAdding(true);
                 }
                 var reading = Volatile.Read(ref _counted);
@@ -186,7 +186,7 @@ namespace Spacetide.UI.Views
                     {
                         skipped++;
                         denied |= Elevation.Lacks(ex);
-                        if (errors.Count < 100) errors.Add((path, path != null && Directory.Exists(path), CopyStatus.Reason(ex.Message)));
+                        if (errors.Count < 100) errors.Add((path, path != null && Directory.Exists(path), ex is Win32Exception { NativeErrorCode: 2 or 3 } ? Actions.NotFound(path) : CopyStatus.Sentence(ex.Message)));
                     }
                     return null;
                 }
@@ -199,23 +199,34 @@ namespace Spacetide.UI.Views
             int firstNew = -1;
             try
             {
-                List<Target> added;
+                Target[] added;
                 using (CopyView.Every(200, Show))
                     added = await Task.Run(() => WorkPause.Run(pause, () =>
                     {
                         prepare?.Invoke(stop.Token);
-                        List<Target> found;
-                        if (items == null || items.Count < 64) found = (items ?? candidates).Select(Look).ToList();
+                        Target[] made;
+                        if (items == null || items.Count < 64) made = (items ?? candidates).Select(Look).ToArray();
                         else
                         {
-                            var made = new Target[items.Count];
+                            made = new Target[items.Count];
                             int workers = prepare != null && made.Length >= QueueList.Many ? 6 : 8;
-                            Parallel.For(0, made.Length, new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = stop.Token }, i => made[i] = Look(items[i]));
-                            found = made.ToList();
+                            var options = new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = stop.Token };
+                            if (made.Length < QueueList.Many) Parallel.For(0, made.Length, options, i => made[i] = Look(items[i]));
+                            else Parallel.For(0, made.Length, options, () => (string)null, (i, state, folderName) =>
+                            {
+                                var item = Look(items[i]);
+                                item?.ShareFolder(ref folderName);
+                                made[i] = item;
+                                return folderName;
+                            }, _ => { });
                         }
                         pause.Wait(stop.Token);
-                        found.RemoveAll(item => item == null);
-                        return found;
+                        if (skipped == 0) return made;
+                        var checkedItems = new Target[made.Length - skipped];
+                        int next = 0;
+                        foreach (var item in made)
+                            if (item != null) checkedItems[next++] = item;
+                        return checkedItems;
                     }), stop.Token);
                 stop.Token.ThrowIfCancellationRequested();
                 if (skipped > 0) Picked.ShowLeftOut(errors, skipped, denied, _main);
@@ -224,7 +235,7 @@ namespace Spacetide.UI.Views
                 firstNew = await Picked.Grow(added, () =>
                 {
                     stop.Token.ThrowIfCancellationRequested();
-                    foreach (var item in added) _queue[item.Path] = item;
+                    foreach (var item in added) _queue[item.Key] = item;
                 }, watch);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -235,7 +246,7 @@ namespace Spacetide.UI.Views
             {
                 busy?.Dispose();
                 busy = null;
-                if (!_main.IsClosed) Dialogs.Info(_main, Words.Get("Could not add this selection"), CopyStatus.Reason(ex.Message));
+                if (!_main.IsClosed) Dialogs.Info(_main, Words.Get("Could not add this selection"), CopyStatus.Sentence(ex.Message));
             }
             finally
             {

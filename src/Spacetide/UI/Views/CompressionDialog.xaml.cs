@@ -97,13 +97,13 @@ namespace Spacetide.UI.Views
             Apply.Content = mode == Mode.Remove ? Words.Get("Decompress") : mode == Mode.Sparse ? Words.Get("Sparsify") : Words.Get("Compress");
             Explanation.Text = mode switch
             {
-                Mode.Sparse => Words.Get("Gives back the space of empty stretches inside files. This helps most with the disks of virtual machines. What is in the files stays the same."),
+                Mode.Sparse => Words.Get("Frees the space used by empty areas inside files. This helps most with virtual machine disks. The contents of the files stay the same."),
                 Mode.Remove => Words.Get("Windows will expand compressed files in place. Allow enough free space for their full size."),
                 Mode.Ntfs => Words.Get("The files work as before and take less space. Photos, videos and archives save little."),
                 _ => Words.Get("Best for files that rarely change, such as programs and games. A file you edit goes back to its full size.")
             };
             Limits.Text = Words.Get("Close these files first. Protected, encrypted and cloud-only files are skipped.") +
-                (mode == Mode.Remove ? "" : " " + Words.Get("Already compressed or sparse files are left alone."));
+                (mode == Mode.Remove ? "" : " " + Words.Get("Files that are already compressed, or whose empty parts take no space, are left alone."));
             if (_plan != null) ShowPlan();
         }
 
@@ -134,7 +134,7 @@ namespace Spacetide.UI.Views
                 ShowPlan();
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!stop.IsCancellationRequested) Count.Text = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { if (!stop.IsCancellationRequested) Count.Text = CopyStatus.Sentence(ex.Message); }
             finally { if (_stop == stop) _stop = null; }
         }
 
@@ -167,7 +167,10 @@ namespace Spacetide.UI.Views
             }
             _busy = true;
             using var stop = _stop = new CancellationTokenSource();
-            var result = new FileCompression.Result();
+            using var history = Actions.History("Compress");
+            string stored = _mode == Mode.Sparse ? FileHistory.Sparsified : _mode == Mode.Remove ? FileHistory.Decompressed : FileHistory.Compressed;
+            if (stored == FileHistory.Compressed) history.Method = FileStorageMenu.Choices.First(choice => choice.Mode == _mode).Method;
+            var result = new FileCompression.Result { Stored = (path, size) => history.Record(stored, path, size) };
             Apply.Visibility = Options.Visibility = Nested.Visibility = Visibility.Collapsed;
             Cancel.Content = Words.Get("Stop");
             Running.Visibility = Visibility.Visible;
@@ -201,7 +204,7 @@ namespace Spacetide.UI.Views
                 }
                 else
                 {
-                    Status.Text = _mode == Mode.Sparse ? Words.Get("Checking for blocks of zeros…") : _mode == Mode.Remove ? Words.Get("Decompressing…") : Words.Get("Compressing…");
+                    Status.Text = _mode == Mode.Sparse ? Words.Get("Checking for empty stretches…") : _mode == Mode.Remove ? Words.Get("Decompressing…") : Words.Get("Compressing…");
                     timer.Start();
                     await Task.Run(() => FileCompression.Run(_plan, _mode, result, stop.Token));
                 }
@@ -215,6 +218,7 @@ namespace Spacetide.UI.Views
                 _busy = false;
                 _stop = null;
             }
+            (history.Stopped, history.Freed, history.Left) = (result.Stopped, result.Released, _plan.Files.Count - result.Done + result.Failed);
             Status.Text = result.Stopped ? Words.Get("Stopped") : result.Failed > 0 ? Words.Get("Finished with errors") : Words.Get("Finished");
             if (result.Released != 0) Status.Text += result.Released > 0
                 ? "   " + string.Format(Words.Get("{0} freed"), Format.Bytes(result.Released)) : "   " + string.Format(Words.Get("{0} added"), Format.Bytes(-result.Released));
@@ -225,9 +229,9 @@ namespace Spacetide.UI.Views
             Notes.Text = string.Join(Environment.NewLine, result.Notes.Select(note =>
             {
                 int at = note.LastIndexOf("   ", StringComparison.Ordinal);
-                if (at < 0) return CopyStatus.Reason(note);
+                if (at < 0) return CopyStatus.Sentence(note);
                 string reason = note.Substring(at + 3);
-                return note.Substring(0, at + 3) + (reason == FileCompression.NtfsUnavailable ? Unavailable : CopyStatus.Reason(reason));
+                return note.Substring(0, at + 3) + (reason == FileCompression.NtfsUnavailable ? Unavailable : CopyStatus.Sentence(reason));
             }));
             Count.Text = _changed ? Words.Get("Close to refresh the scan.") : Words.Get("No files changed.");
             Cancel.IsEnabled = true;

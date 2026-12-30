@@ -9,12 +9,12 @@ namespace Spacetide.Core.Drives
     /// <summary>
     /// The speed tests run on this PC, so a drive's result can be set beside its last one: speed-tests.txt in the
     /// data folder, one test a line (tab-separated: when, the drive's key, the letter, the file size, the six
-    /// speeds in MB/s, then how many seconds it took, which older lines do not have).  The last 12 of each drive are kept.
+    /// speeds in MB/s every test has, how many seconds it took; then what older lines do not have: how often each line of the
+    /// test ran, the speed over the whole disk, and of every line reading and writing with the time the answers took).
+    /// All of them are kept, until they are cleared in Settings.
     /// </summary>
     public static class SpeedHistory
     {
-        const int KeepPerDrive = 12;
-
         /// <summary>Test and screenshot runs leave the real history alone.</summary>
         public static bool Disabled;
 
@@ -22,15 +22,17 @@ namespace Spacetide.Core.Drives
 
         public static List<SpeedResult> Load(string file = null)
         {
+            try { return Read(file ?? FilePath); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return new List<SpeedResult>(); }
+        }
+
+        // (one that cannot be read right now is no empty one: Add must not write over it)
+        static List<SpeedResult> Read(string path)
+        {
             var list = new List<SpeedResult>();
-            try
-            {
-                string path = file ?? FilePath;
-                if (!File.Exists(path)) return list;
-                foreach (string line in File.ReadAllLines(path))
-                    if (Parse(line) is SpeedResult r) list.Add(r);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            if (!File.Exists(path)) return list;
+            foreach (string line in File.ReadAllLines(path))
+                if (Parse(line) is SpeedResult r) list.Add(r);
             return list;
         }
 
@@ -47,9 +49,9 @@ namespace Spacetide.Core.Drives
                 if (file == null && AppData.WritesHeld) return;
                 string path = file ?? FilePath;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                var all = Load(path);
+                var all = Read(path);
                 all.Add(r);
-                var kept = all.GroupBy(x => x.DriveKey).SelectMany(g => g.OrderByDescending(x => x.When).Take(KeepPerDrive)).OrderBy(x => x.When);
+                var kept = all.OrderBy(x => x.When);
                 // a whole new file, then put in place of the old one: a crash or a full disk while saving leaves the
                 // earlier tests, never a cut-short file
                 string tmp = path + ".tmp";
@@ -75,9 +77,12 @@ namespace Spacetide.Core.Drives
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         internal static string Line(SpeedResult r) => string.Join("\t", r.When.ToString("yyyy-MM-ddTHH:mm:ss", Inv), r.DriveKey.Replace('\t', ' '),
-            r.Letter.ToString(), r.FileBytes.ToString(Inv), F(r.SeqRead), F(r.SeqWrite), F(r.Rnd32Read), F(r.Rnd32Write), F(r.Rnd1Read), F(r.Rnd1Write), F(r.Seconds));
+            r.Letter.ToString(), r.FileBytes.ToString(Inv), F(r.SeqRead), F(r.SeqWrite), F(r.Rnd32Read), F(r.Rnd32Write), F(r.Rnd1Read), F(r.Rnd1Write), F(r.Seconds),
+            r.Runs.ToString(Inv), r.Curve == null ? "" : string.Join(" ", r.Curve.Select(speed => speed >= 0 ? F(speed) : "-1")),
+            string.Join("\t", Enumerable.Range(0, r.Read.Length).Select(i => Points(r.Read[i]) + " " + Points(r.Write[i]))));
 
         static string F(double v) => v.ToString("0.0", Inv);
+        static string Points(SpeedPoint p) => string.Join(" ", new[] { p.Mbps, p.Micros, p.Slowest }.Select(number => number.ToString("0.###", Inv)));
 
         internal static SpeedResult Parse(string line)
         {
@@ -89,11 +94,29 @@ namespace Spacetide.Core.Drives
                 if (!double.TryParse(p[4 + i], NumberStyles.Float, Inv, out v[i]) || v[i] < 0) return null;
             double seconds = 0;
             if (p.Length > 10) double.TryParse(p[10], NumberStyles.Float, Inv, out seconds);
-            return new SpeedResult
+            var r = new SpeedResult
             {
                 Seconds = seconds, When = when, DriveKey = p[1], Letter = p[2][0], FileBytes = size,
                 SeqRead = v[0], SeqWrite = v[1], Rnd32Read = v[2], Rnd32Write = v[3], Rnd1Read = v[4], Rnd1Write = v[5],
             };
+            if (p.Length > 11 && int.TryParse(p[11], NumberStyles.Integer, Inv, out int runs) && runs > 0) r.Runs = runs;
+            if (p.Length > 12 && Numbers(p[12]) is { Length: > 1 } curve) r.Curve = curve;
+            for (int i = 0; i < r.Read.Length && 13 + i < p.Length; i++)
+                if (Numbers(p[13 + i]) is { Length: 6 } six && Array.TrueForAll(six, number => number >= 0))
+                    (r.Read[i], r.Write[i]) = (Point(six, 0), Point(six, 3));
+            return r;
+        }
+
+        static SpeedPoint Point(double[] numbers, int at) => new SpeedPoint { Mbps = numbers[at], Micros = numbers[at + 1], Slowest = numbers[at + 2] };
+
+        /// <summary>null where one of them is no number: the rest of the line then says nothing either.</summary>
+        static double[] Numbers(string text)
+        {
+            var parts = text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var numbers = new double[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                if (!double.TryParse(parts[i], NumberStyles.Float, Inv, out numbers[i]) || double.IsNaN(numbers[i]) || double.IsInfinity(numbers[i])) return null;
+            return numbers;
         }
     }
 }

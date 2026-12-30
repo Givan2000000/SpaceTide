@@ -1,13 +1,14 @@
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using Microsoft.Win32;
 using Spacetide.Core;
+using Spacetide.Core.Copy;
 
 namespace Spacetide.UI
 {
@@ -343,33 +344,31 @@ namespace Spacetide.UI
         }
 
         // Ask each time's two SpaceTide answers, and every paste with Always use SpaceTide: the paste helper does the rest.
-        internal static Process Launch(ExplorerFolder folder, uint sequence, IntPtr owner, bool replace, bool? verify)
-        {
-            string arg = replace ? ShellIntegration.BatchPasteArg : ShellIntegration.PasteArg;
-            var start = new ProcessStartInfo(ShellIntegration.PasteProgram(ShellIntegration.ExePath), arg + " " + ShellIntegration.QuoteArg(folder.Path))
-                { UseShellExecute = false };
-            string generation = sequence.ToString(CultureInfo.InvariantCulture);
-            start.EnvironmentVariables[ShellIntegration.ClipboardGeneration] = generation;
-            start.EnvironmentVariables[ShellIntegration.PasteFrame] = generation + ":" + owner.ToInt64().ToString(CultureInfo.InvariantCulture);
-            if (replace) start.EnvironmentVariables[ShellIntegration.ReplaceGeneration] = generation;
-            else start.EnvironmentVariables.Remove(ShellIntegration.ReplaceGeneration);
-            if (verify.HasValue) start.EnvironmentVariables[ShellIntegration.VerifyGeneration] = generation + (verify.Value ? ":on" : ":off");
-            else start.EnvironmentVariables.Remove(ShellIntegration.VerifyGeneration);
-            return Begin(start, owner);
-        }
+        /// <param name="administrator">With administrator rights, which Windows asks for. Null if the user said no.</param>
+        internal static Process Launch(ExplorerFolder folder, uint sequence, IntPtr owner, bool replace, bool? verify, bool administrator = false, string into = "") =>
+            Begin((replace ? ShellIntegration.BatchPasteArg : ShellIntegration.PasteArg) + " " + ShellIntegration.QuoteArg(folder.Path),
+                ShellIntegration.PasteNotes(sequence, owner, replace, verify, into), owner, administrator);
 
         /// <summary>The paste helper with items and a folder of its own (copy or move, NativePaste/Handed.cs), for this window.</summary>
-        internal static Process Hand(string order, IntPtr owner)
-        {
-            var start = new ProcessStartInfo(ShellIntegration.PasteProgram(ShellIntegration.ExePath), order) { UseShellExecute = false };
-            start.EnvironmentVariables[ShellIntegration.ClipboardGeneration] = "1";
-            start.EnvironmentVariables[ShellIntegration.PasteFrame] = "1:" + owner.ToInt64().ToString(CultureInfo.InvariantCulture);
-            return Begin(start, owner);
-        }
+        /// <param name="into">With administrator rights: which folder it was when the user was asked (CopyRun.FolderId).</param>
+        internal static Process Hand(string order, IntPtr owner, bool? verify = null, bool administrator = false, string into = "") =>
+            Begin(order, ShellIntegration.PasteNotes(1, owner, false, verify, into), owner, administrator);
 
-        static Process Begin(ProcessStartInfo start, IntPtr owner)
+        static Process Begin(string order, string[] notes, IntPtr owner, bool administrator)
         {
-            var worker = Process.Start(start);
+            string program = ShellIntegration.PasteProgram(ShellIntegration.ExePath);
+            Process worker;
+            if (administrator) worker = Elevation.Start(program, order + ShellIntegration.AsArguments(notes), owner);
+            else
+            {
+                var start = new ProcessStartInfo(program, order) { UseShellExecute = false };
+                ShellIntegration.Tell(notes, (name, value) =>
+                {
+                    if (value == null) start.EnvironmentVariables.Remove(name);
+                    else start.EnvironmentVariables[name] = value;
+                });
+                worker = Process.Start(start);
+            }
             if (worker != null && owner == Foreground) AllowSetForegroundWindow(worker.Id);
             return worker;
         }
@@ -468,7 +467,7 @@ namespace Spacetide.UI
 
         IntPtr Watch(uint kind, uint process) => SetWinEventHook(kind, kind, IntPtr.Zero, _changed, process, 0, 0);
 
-        static string Class(IntPtr window)
+        internal static string Class(IntPtr window)
         {
             var name = new StringBuilder(64);
             return GetClassName(window, name, name.Capacity) == 0 ? "" : name.ToString();
@@ -693,19 +692,10 @@ namespace Spacetide.UI
                 sequence = FileDrop.Capture(sequence, mode == PasteMode.Ask, out var selection, out bool move, out int folders);
                 if (mode == PasteMode.SpaceTide)
                 {
-                    if (folder.AccessDenied())
-                    {
-                        ErrorLanguage();
-                        if (MessageBoxW(owner, TextRuns.Boxed(Words.Get("Needs administrator rights.") + "\n\n" +
-                            folder.Path + "\n\n" + Words.Get("Use File Explorer or your current paste handler.")),
-                            Words.Get("System paste"), 0x131) != 1) return; // OK / Cancel, default Cancel
-                        if (Status != mode) throw new IOException(Words.Get("Paste did not start. Try again."));
-                        folder.Paste(sequence);
-                        return;
-                    }
+                    if (!Permitted(folder, ref sequence, owner, selection, move, out bool administrator, out string into)) return;
                     Check(sequence);
                     if (Status != mode) throw new IOException(Words.Get("Paste did not start. Try again."));
-                    Launch(folder, sequence, owner, false, null)?.Dispose();
+                    Launch(folder, sequence, owner, false, null, administrator, into)?.Dispose();
                 }
                 else Ask(folder, sequence, owner, selection, folders, move);
             }
@@ -713,10 +703,47 @@ namespace Spacetide.UI
             {
                 // Windows' own box, the one WPF's MessageBox shows, without loading WPF for it.
                 ErrorLanguage();
-                MessageBoxW(owner == Foreground ? owner : IntPtr.Zero, TextRuns.Boxed(CopyStatus.Reason(ex.GetBaseException().Message)),
+                MessageBoxW(owner == Foreground ? owner : IntPtr.Zero, TextRuns.Boxed(CopyStatus.Sentence(ex.GetBaseException().Message)),
                     "SpaceTide", 0x10030); // MB_OK | MB_ICONWARNING | MB_SETFOREGROUND
             }
             finally { PostMessage(_window.Handle, Finished, IntPtr.Zero, IntPtr.Zero); }
+        }
+
+        /// <summary>Asks before a paste that only an administrator may do, whatever Paste is set to ask. SpaceTide does it, with the
+        /// rights Windows gives for this one paste; File Explorer, where a program with those rights does not find the items.</summary>
+        /// <returns>Whether SpaceTide is to paste. If not, the user said no, or File Explorer pastes.</returns>
+        internal static bool Permitted(ExplorerFolder folder, ref uint sequence, IntPtr owner, string[] items, bool move, out bool administrator, out string into)
+        {
+            administrator = false;
+            into = "";
+            uint clipboard = sequence;
+            string[] Read()
+            {
+                if (items == null) clipboard = FileDrop.Capture(clipboard, preview: true, out items, out _);
+                return items;
+            }
+            var mode = Status;
+            string locked = folder.NeedsAdministrator(Read, move);
+            if (locked != null) administrator = Elevation.Sees(Read().Append(folder.Path));
+            sequence = clipboard;
+            if (locked == null) return true;
+            if (administrator) into = CopyRun.FolderId(folder.Path);
+            ErrorLanguage();
+            string asks = !administrator ? "Let File Explorer, or the copy program you use with it, paste here?"
+                : Elevation.WindowsAsks ? "Windows will ask for your permission." : null;
+            if (!AskInOwnLook(owner, locked, asks == null ? null : Words.Get(asks), Words.Get(administrator ? "Paste with SpaceTide" : "Paste with File Explorer"), no: !administrator)) return false;
+            if (Status != mode) throw new IOException(Words.Get("Paste did not start. Try again."));
+            if (!administrator) folder.Paste(sequence);
+            return administrator;
+        }
+
+        // (It reads the settings, and loads what works the colors out of them. No other paste comes here.)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static bool AskInOwnLook(IntPtr owner, string place, string text, string yes, bool no)
+        {
+            try { Settings.LoadForTransfer(); }
+            catch (Exception) { }    // (in the colors it has without them)
+            return PasteConflict.Ask(owner, Words.Get("Needs administrator rights."), place, text, yes, no);
         }
 
         // A successful direct paste never needs settings or translations in this process.
@@ -724,8 +751,7 @@ namespace Spacetide.UI
         {
             try
             {
-                var values = TransferSettingsFile.ForTransfer(AppData.Sub("settings.ini"), AppData.PortablePreferences);
-                Words.Initialize(values != null && values.TryGetValue("DisplayLanguage", out var language) ? language : "");
+                Words.Initialize(SetupLanguage.Saved());
             }
             catch (Exception) { } // still show the original problem
         }
@@ -738,7 +764,7 @@ namespace Spacetide.UI
         }
 
         // With Ask each time, files copied prepare the question their paste asks, so that it shows at once. Always use
-        // SpaceTide asks nothing: its listener never loads WPF.
+        // SpaceTide asks about administrator rights alone, without a WPF window (AskInOwnLook).
         void Copied()
         {
             if (_warming || _stopping || _disposed || !_clipboard || !IsClipboardFormatAvailable(15) || Status != PasteMode.Ask) return; // CF_HDROP

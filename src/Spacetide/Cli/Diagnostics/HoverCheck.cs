@@ -25,13 +25,33 @@ namespace Spacetide.UI
         /// before and after are compared.  Writes <c>&lt;output&gt;.hover.txt</c>, which ends with HOVER PASSED, and a
         /// picture of each page with all of them pointed at.
         /// </summary>
-        async Task CheckHover(string output, string[] only)
+        async Task<bool> CheckHover(string output, string[] only)
         {
             const double Seen = 3.5, Share = 0.3;   // (how far apart the colors are, and over how much of the thing)
             var report = new List<string>();
             int tried = 0, weak = 0;
             var over = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
             Task Idle() => Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task;
+            long longest = 0;
+
+            // As long as an animation needs to get this far.  Its time goes by the frames, and off the screen these can come late.
+            async Task Shown(int milliseconds)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var there = new TaskCompletionSource<bool>();
+                TimeSpan? first = null;
+                EventHandler each = (s, e) =>
+                {
+                    var now = ((RenderingEventArgs)e).RenderingTime;
+                    first ??= now;
+                    if ((now - first.Value).TotalMilliseconds >= milliseconds) there.TrySetResult(true);
+                };
+                CompositionTarget.Rendering += each;
+                await Task.WhenAny(there.Task, Task.Delay(milliseconds + 5000));
+                CompositionTarget.Rendering -= each;
+                await Idle();
+                longest = Math.Max(longest, clock.ElapsedMilliseconds - milliseconds);
+            }
 
             void Point(FrameworkElement part, bool on)
             {
@@ -63,8 +83,8 @@ namespace Spacetide.UI
                 foreach (string key in EveryPage)
                 {
                     ShowView(key);
-                    await Task.Delay(500);
-                    await Idle();
+                    await Shown(500);
+                    while (_tasksLit?.IsEnabled == true) await Task.Delay(50);   // (Tasks lights up by itself when a page adds one)
                     int width = (int)RootGrid.ActualWidth, height = (int)RootGrid.ActualHeight;
                     DependencyObject Hit(Point at)
                     {
@@ -85,12 +105,11 @@ namespace Spacetide.UI
                         if (these.Count == 0) continue;
                         var before = Pixels();
                         foreach (var part in these) Point(part, true);
-                        await Task.Delay(200);   // (a button's veil comes in slowly)
-                        await Idle();
+                        await Shown(200);   // (a button's veil comes in slowly)
                         var after = Pixels();
                         await Capture($"{output}.{look.Name}.{key}.{(rows ? "rows" : "buttons")}.png");
                         foreach (var part in these) Point(part, false);
-                        await Task.Delay(300);
+                        await Shown(300);
                         foreach (var part in these) Hold(part, before, after);
                     }
 
@@ -100,6 +119,13 @@ namespace Spacetide.UI
                         named = $"{part.GetType().Name} {named} \"{System.Windows.Automation.AutomationProperties.GetName(part)}\"";
                         double least = part.Style == V.StyleOf("LinkButton") ? 0.08 : Share;   // (a link is its letters)
                         if (part is CheckBox tick && tick.Template.FindName("Box", tick) is FrameworkElement mark) part = mark;
+                        if (!part.IsDescendantOf(RootGrid))   // (what is pointed at may not be exchanged meanwhile)
+                        {
+                            tried++;
+                            weak++;
+                            report.Add($"FAIL {look.Name}, {key}: {named} left the page while it was pointed at, with {Ancestry(part).Last().GetType().Name}, in {string.Join(" < ", Ancestry(part).OfType<FrameworkElement>().Take(8).Select(n => n.GetType().Name + " " + n.Name + " " + (n.DataContext?.GetType().Name ?? "")))}");
+                            return;
+                        }
                         var box = part.TransformToAncestor(RootGrid).TransformBounds(new Rect(part.RenderSize));
                         int all = 0, seen = 0;
                         double sum = 0;
@@ -122,9 +148,9 @@ namespace Spacetide.UI
                 }
             }
             report.Sort();
+            report.Add($"The frames came up to {longest} ms late");
             report.Add($"{tried} kinds of things pointed at, {weak} of them hard to see");
-            report.Add(tried > 100 && weak == 0 ? "HOVER PASSED" : "HOVER FAILED");
-            File.WriteAllLines(output + ".hover.txt", report);
+            return FinishCheck(output + ".hover.txt", report, "HOVER", tried > 100 && weak == 0);
         }
     }
 }

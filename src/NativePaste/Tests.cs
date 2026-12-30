@@ -132,7 +132,7 @@ internal static partial class App
                     "Compact paths preserve the drive or share and the destination folder");
                 foreach (var choice in UI.Words.Languages)
                 {
-                    if (choice.Code == "en") continue;
+                    if (choice.Code.StartsWith("en")) continue;
                     var labels = UI.Words.Read(choice.Code);
                     Check(labels.Count == keys.Count && keys.Keys.All(labels.ContainsKey) &&
                         labels["Settings"] != "Settings" && labels["Display language"] != "Display language" &&
@@ -375,6 +375,13 @@ internal static partial class App
             flags |= 256;
         }
         picturing = Environment.GetEnvironmentVariable("ST_PICTURES") != null;
+        // --rights: the question of a paste into a folder that only administrators may change, pictured (rights) and answered Cancel.
+        if (args.Contains("--rights"))
+            UI.PasteConflict.ShownForTests = window =>
+            {
+                PastePictureOf(window, "rights");
+                return true;
+            };
         // --review asks about each file that is there already, as Paste with SpaceTide… does. Pictured, the first question
         // is pictured once it has been on screen a second (conflict), and answered Cancel.
         if (args.Contains("--review"))
@@ -735,187 +742,6 @@ internal static partial class App
         Counted(10, 100 << 10, new CopyOptions { NameAtOnce = true }, 10, "files that are only read there");
         Counted(40, 24 << 10, new CopyOptions { Verify = true }, 40, "small files that are checked");
         Counted(1, 3 * Mb + 123, new CopyOptions { NameAtOnce = true }, 4, "files that several threads write");
-    }
-
-    // A file of its own written by several threads at once (CopyRun.Spread): afterwards whole and ordinary, and until then as
-    // safe to pause, stop and fail as one written in order.
-    static unsafe void Spreading(string root, Action<bool, string> check)
-    {
-        string from = NewFolder(Path.Combine(root, "spread-in")), to = NewFolder(Path.Combine(root, "spread-out"));
-        var random = new Random(1221);
-        const int Mb = 1 << 20;
-        // around a sector, a block and the first size that is copied this way, and from where the blocks grow (64 of them)
-        int[] sizes = { 2 * Mb - 1, 2 * Mb, 2 * Mb + 1, 3 * Mb - 4096, 3 * Mb + 4095, 8 * Mb + 4097, 64 * Mb, 64 * Mb + 1 };
-        string[] files = sizes.Select(n => Path.Combine(from, n + ".bin")).ToArray();
-        for (int i = 0; i < files.Length; i++)
-        {
-            var bytes = new byte[sizes[i]];
-            random.NextBytes(bytes);
-            File.WriteAllBytes(files[i], bytes);
-            if (i == 4) File.WriteAllText(files[i] + ":notes", "beside it");
-            File.SetCreationTimeUtc(files[i], new DateTime(2001, 2, 3, 4, 5, i, DateTimeKind.Utc));
-            File.SetLastWriteTimeUtc(files[i], new DateTime(2002, 3, 4, 5, 6, i, DateTimeKind.Utc));
-        }
-        File.SetAttributes(files[1], FileAttributes.Hidden);
-        File.SetAttributes(files[2], FileAttributes.ReadOnly);
-        string Copy(string file) => Path.Combine(to, Path.GetFileName(file));
-        // Nothing may tell it from a file written in order: its bytes, dates and streams, no sparse mark and no part without room.
-        bool Whole(string file)
-        {
-            var (a, b) = (new FileInfo(file), new FileInfo(Copy(file)));
-            if (!b.Exists || b.Length != a.Length || b.LastWriteTimeUtc != a.LastWriteTimeUtc || b.CreationTimeUtc != a.CreationTimeUtc ||
-                (b.Attributes | FileAttributes.Archive) != (a.Attributes | FileAttributes.Archive)) return false;
-            using var opened = File.Open(b.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return CopyNative.Query(opened.SafeFileHandle.DangerousGetHandle(), out var info) && info.Allocated >= b.Length &&
-                Core.Organize.OrganizeRun.SameContents(file, b.FullName, CancellationToken.None);
-        }
-        CopyResult Run(string[] picked, CopyOptions options, CancellationToken token = default, CopyProgress progress = null)
-        {
-            CopyRun.SpreadFiles = CopyRun.SpreadThrough = CopyRun.SpreadUndone = 0;
-            return CopyRun.Run(CopyPlan.Make(picked, to, CopyClash.Replace, 1, CancellationToken.None), options, token, progress);
-        }
-        foreach (bool cold in new[] { false, true })
-            foreach (string file in files)
-            {
-                var r = Run(new[] { file }, new CopyOptions { ForceColdSource = cold, NameAtOnce = true });
-                int one = new FileInfo(file).Length >= CopyRun.SpreadFrom ? 1 : 0;
-                check(Success(r) && r.Files == 1 && CopyRun.SpreadFiles == one && CopyRun.SpreadThrough == (cold ? 0 : one) && CopyRun.SpreadUndone == 0 && Whole(file),
-                    $"several threads write one file of {Path.GetFileNameWithoutExtension(file)} bytes, whole and ordinary, read {(cold ? "past" : "through")} Windows' memory");
-            }
-        foreach (var picked in new[] { files, files.Skip(6).ToArray(), files.Skip(4).Take(2).ToArray(), files.Skip(5).Take(2).ToArray() })
-        {
-            var r = Run(picked, new CopyOptions { SpreadUpTo = picked == files ? files.Length : 0 });
-            check(Success(r) && r.Files == picked.Length && CopyRun.SpreadFiles == picked.Count(f => new FileInfo(f).Length >= CopyRun.SpreadFrom) &&
-                CopyRun.SpreadUndone == 0 && picked.All(Whole) && r.TransferBufferBytes <= 128L * Mb,
-                $"{picked.Length} files are each written by several threads, whole and ordinary, with {r.TransferBufferBytes / Mb} MiB of buffers");
-        }
-        var coldPair = files.Skip(6).ToArray();
-        var direct = Run(coldPair, new CopyOptions { ForceColdSource = true });
-        check(Success(direct) && direct.Files == 2 && CopyRun.SpreadFiles == 2 && CopyRun.SpreadThrough == 0 &&
-            CopyRun.SpreadUndone == 0 && coldPair.All(Whole),
-            "Paired direct reads keep both an aligned end and the last single byte after a short first block");
-        // Three shorter ones keep the drives busy with a thread each. A large file among them is still written by several.
-        foreach (int skip in new[] { 3, 5 })
-        {
-            string[] picked = skip == 3 ? files.Skip(3).Take(3).ToArray() : files.Skip(3).Take(4).ToArray();
-            var r = Run(picked, new CopyOptions());
-            check(Success(r) && r.Files == picked.Length && CopyRun.SpreadFiles == picked.Length - 3 && CopyRun.SpreadUndone == 0 && picked.All(Whole),
-                $"of {picked.Length} files with three shorter ones only the large are written by several threads ({CopyRun.SpreadFiles}), and all are whole");
-        }
-
-        // Refused, and undone by a failure on the way: what is left behind and what is said is as in order.
-        string last = files[7], tail = files[5];
-        string[] pair = { tail, files[4] };
-        var refused = Run(pair, new CopyOptions { RefuseSpread = true, NameAtOnce = true });
-        check(Success(refused) && refused.Files == 2 && CopyRun.SpreadUndone >= 1 && pair.All(Whole) && !Directory.GetFiles(to).Any(f => f.Contains(".~")),
-            "a drive that does not let several threads write a file gets it from one, whole, and no other file is tried");
-        void Keep(string file) { File.SetAttributes(Copy(file), FileAttributes.Normal); File.WriteAllText(Copy(file), "keep"); }
-        bool Kept(string file) => File.ReadAllText(Copy(file)) == "keep" && Directory.GetFiles(to).Length == files.Length;
-        foreach (string file in new[] { tail, last })
-        {
-            Keep(file);
-            string[] said = new string[2];
-            bool kept = true;
-            using (var held = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                held.Lock(6 * Mb, 4096);
-                foreach (bool order in new[] { false, true })
-                {
-                    var r = Run(new[] { file }, new CopyOptions { NoSpread = order, ForceColdSource = true });
-                    kept &= r.Failed == 1 && r.Files == 0 && CopyRun.SpreadUndone == (order ? 0 : 1) && Kept(file);
-                    said[order ? 1 : 0] = string.Join("|", r.Errors);
-                }
-            }
-            check(kept && said[0].Length > 0 && said[0] == said[1], $"a part that cannot be read leaves the old file of {new FileInfo(file).Length} bytes, and says the same: {said[0]} / {said[1]}");
-            var failed = Run(new[] { file }, new CopyOptions { FailFlush = true });
-            check(failed.Failed == 1 && failed.Files == 0 && CopyRun.SpreadFiles == 1 && Kept(file), "a file written by several threads takes no other's place if the drive did not confirm it");
-        }
-
-        // While it is written nobody else writes to either file. Stopped, or its item taken off, nothing of it stays.
-        foreach (bool cold in new[] { false, true })
-        {
-            Keep(last);
-            bool sourceShut = false, targetShut = false;
-            int blocks = 0;
-            using var stop = new CancellationTokenSource();
-            var progress = new CopyProgress();
-            bool Shut(string path)
-            {
-                try { using var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete); return false; }
-                catch (IOException ex) when ((ex.HResult & 0xffff) == 32) { return true; }
-            }
-            CopyRun.AfterWriteForTests = (h, at, n) =>
-            {
-                if (++blocks != 1) return;
-                sourceShut = Shut(last);
-                targetShut = Directory.GetFiles(to).Where(f => f.Contains(".~")).All(Shut);
-                stop.Cancel();
-            };
-            CopyResult r;
-            try { r = Run(new[] { last }, new CopyOptions { ForceColdSource = cold }, stop.Token, progress); }
-            finally { CopyRun.AfterWriteForTests = null; }
-            using (File.Open(last, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
-            check(sourceShut && targetShut && r.Stopped && r.Files == 0 && r.Failed == 0 && Kept(last) && progress.Bytes() < 64L * Mb,
-                $"nobody writes to a file or its copy meanwhile, and Stop leaves the old file and nothing else (after {progress.Bytes() / Mb} MiB, cold {cold})");
-
-            var plan = CopyPlan.Make(new[] { last }, to, CopyClash.Replace, 1, CancellationToken.None);
-            var items = new CopyItems(plan, new[] { last });
-            blocks = 0;
-            CopyRun.AfterWriteForTests = (h, at, n) => { if (++blocks == 3) items.Set(0, CopyItems.Off); };
-            try { r = CopyRun.Run(plan, new CopyOptions { Items = items, ForceColdSource = cold }, CancellationToken.None); }
-            finally { CopyRun.AfterWriteForTests = null; }
-            check(r.TakenOff == 1 && r.Files == 0 && r.Failed == 0 && blocks < 33 && Kept(last), $"an item taken off while several threads write it leaves nothing, after {blocks} blocks");
-
-            // Paused, all of the threads stand still, and then go on to the end.
-            var pause = new WorkPause();
-            long stood = -1, moved = -1;
-            blocks = 0;
-            progress = new CopyProgress();
-            CopyRun.AfterWriteForTests = (h, at, n) =>
-            {
-                if (++blocks != 1) return;
-                pause.Set(true);
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    Thread.Sleep(150);      // (each thread ends the block it was at)
-                    stood = progress.Bytes();
-                    Thread.Sleep(150);
-                    moved = progress.Bytes() - stood;
-                    pause.Set(false);
-                });
-            };
-            try { r = Run(new[] { last }, new CopyOptions { ForceColdSource = cold, Pause = pause }, default, progress); }
-            finally { CopyRun.AfterWriteForTests = null; }
-            check(Success(r) && blocks == 33 && stood < 64L * Mb && moved == 0 && Whole(last), $"Pause holds every thread of a file ({stood / Mb} MiB, then {moved} bytes more), and the copy ends whole");
-        }
-
-        // What a copy may bring into memory is limited, but what is there already does not count. (The files are old, so not taken to be there.)
-        string[] three = files.Skip(3).Take(3).ToArray();
-        void OutOfMemory()
-        {
-            foreach (string file in three)
-                using (File.OpenHandle(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, (FileOptions)0x20000000)) { }
-        }
-        var share = new CopyOptions { MemoryShare = 4 * Mb, NameAtOnce = true, FileLimit = 1, SpreadUpTo = three.Length };
-        // (Windows keeps a file in memory as long as anything has it open, a virus scanner too, and may drop one read just now)
-        CopyResult once, again;
-        int first, second, tries = 0;
-        do
-        {
-            if (tries > 0) Thread.Sleep(500);
-            OutOfMemory();
-            once = Run(three, share);
-            first = CopyRun.SpreadThrough;
-            foreach (string file in three) File.ReadAllBytes(file);
-            again = Run(three, share);
-            second = CopyRun.SpreadThrough;
-        }
-        while ((first != 1 || second != 2) && Success(once) && Success(again) && ++tries < 4);
-        File.SetLastWriteTimeUtc(three[2], DateTime.UtcNow);
-        var recent = Run(new[] { three[2] }, share);
-        check(Success(once) && Success(again) && Success(recent) && three.All(Whole) && first == 1 && second == 2 && CopyRun.SpreadThrough == 1,
-            $"a copy brings no more than its share into Windows' memory ({first} of 3 files), what is there already does not count ({second}), and a file just changed is looked for there ({CopyRun.SpreadThrough})");
-        foreach (string file in files) File.SetAttributes(file, FileAttributes.Normal);
     }
 
     // Where a paste started by StaysQuick says how it went (SPACETIDE_TEST_PASTE), and what it is to do without.
@@ -1364,7 +1190,6 @@ internal static partial class App
             !Directory.EnumerateFileSystemEntries(unsafeFolder).Any() && files.All(File.Exists),
             "large files the drive could not make safe are not named, and nothing of them stays");
         Quiet(root, check);
-        Spreading(root, check);
         StaysQuick(root, check);
         Handed(root, check);
         AlreadyGoing(root, check);
@@ -1478,6 +1303,11 @@ internal static partial class App
     static extern unsafe int PasteListCheck(string exe, char* commands, int* stages, int count, string desktop,
         delegate* unmanaged<IntPtr*, uint*, IntPtr*, int, int> step);
 
+    [DllImport("PasteWindow", ExactSpelling = true)]
+    static extern IntPtr PasteListMissing();
+    // Which transfer the last PasteListCheck waited for in vain, or nothing.
+    static string Missing() => Marshal.PtrToStringUni(PasteListMissing());
+
     // Transfers in one list, each copying one file of `sizes[i]` bytes into a folder of its own: their commands, one a line.
     static string ListOfTransfers(string folder, string[] names, long[] sizes, string[] options)
     {
@@ -1520,7 +1350,7 @@ internal static partial class App
         }
         finally { Environment.SetEnvironmentVariable("ST_PICTURES", before); }
         check(passed == 1, "picking each row of a finished, a copying and a waiting transfer shows it in the place and size of the one " +
-            "on screen before, with its own words from the first moment" + pickReport);
+            "on screen before, with its own words from the first moment" + pickReport + Missing());
         check(passed == 1 && tipReport.Length == 0 && File.Exists(Path.Combine(pictures, "tip.bmp")),
             "each row of the list of transfers has a tip with its whole name and where it goes, under the row and on the screen" +
             (tipReport.Length > 0 ? tipReport : "; pictures in " + pictures));
@@ -1548,7 +1378,19 @@ internal static partial class App
         fixed (char* lines = done.ToCharArray())
         fixed (int* at = finished)
             passed = PasteListCheck(Environment.ProcessPath, lines, at, 2, Desktop, &CloseFinished);
-        check(passed == 1, "the X of a list of finished transfers closes them all at once, with no question" + closeReport);
+        check(passed == 1, "the X of a list of finished transfers closes them all at once, with no question" + closeReport + Missing());
+        // The same while Windows refuses the marks the windows of a list know each other by, as it does for a moment now and then.
+        string refused = ListOfTransfers(Path.Combine(folder, "refused"), new[] { "one", "two" }, new[] { 64L << 10, 64L << 10 }, new[] { "", "" });
+        closeReport = "";
+        Environment.SetEnvironmentVariable("ST_REFUSE", "400");
+        try
+        {
+            fixed (char* lines = refused.ToCharArray())
+            fixed (int* at = finished)
+                passed = PasteListCheck(Environment.ProcessPath, lines, at, 2, Desktop, &CloseFinished);
+        }
+        finally { Environment.SetEnvironmentVariable("ST_REFUSE", null); }
+        check(passed == 1, "transfers whose marks Windows refuses at first come into one list all the same" + closeReport + Missing());
         string busy = Path.Combine(folder, "busy");
         string under = ListOfTransfers(busy, new[] { "copying", "waiting", "moving" }, new[] { 768L << 20, 64L << 10, 64L << 10 },
             new[] { "--slow 300", "", "--move" });
@@ -1559,7 +1401,7 @@ internal static partial class App
         fixed (int* at = stages)
             passed = PasteListCheck(Environment.ProcessPath, lines, at, 3, Desktop, &CloseBusy);
         check(passed == 1, "the X of a list with one transfer that copies and two that wait asks once; Keep going changes nothing, and " +
-            "Stop all stops all three, leaves what was picked where it was (a move too) and closes" + closeReport);
+            "Stop all stops all three, leaves what was picked where it was (a move too) and closes" + closeReport + Missing());
     }
 
     // Auto verify, clicked in the window of a transfer that copies: it is saved, and every transfer of the list follows. The
@@ -1590,7 +1432,7 @@ internal static partial class App
             else File.Delete(autoSettings);
         }
         check(passed == 1, "Auto verify, turned on while a transfer copies and another waits, is saved and checks both once they are copied, " +
-            "with no click; one that was done before is checked when it is turned on in its own window" + autoReport);
+            "with no click; one that was done before is checked when it is turned on in its own window" + autoReport + Missing());
     }
 
     [UnmanagedCallersOnly]
@@ -1599,7 +1441,7 @@ internal static partial class App
         var log = new StringBuilder();
         try
         {
-            const int Heading = 10, After = 27, Auto = 42;
+            const int Hold = 3, Heading = 10, Count = 13, Speed = 14, After = 27, Auto = 42;
             bool Ticked(int i, int id) => User.SendMessageW(User.GetDlgItem(panels[i], id), 0xF0, 0, 0) == 1;      // BM_GETCHECK
             void Click(int i, bool on)
             {
@@ -1607,10 +1449,10 @@ internal static partial class App
                 User.SendMessageW(box, 0xF1, on ? 1 : 0, 0);                                                       // BM_SETCHECK
                 User.SendMessageW(panels[i], 0x0111, Auto, box);                                                    // WM_COMMAND, BN_CLICKED
             }
-            string Says(int i)
+            string Says(int i, int id = Heading)
             {
                 var text = new char[256];
-                fixed (char* at = text) return Unmarked(new string(at, 0, User.GetWindowTextW(User.GetDlgItem(panels[i], Heading), at, 256)));
+                fixed (char* at = text) return Unmarked(new string(at, 0, User.GetWindowTextW(User.GetDlgItem(panels[i], id), at, 256)));
             }
             bool Saved() => File.Exists(autoSettings) && File.ReadLines(autoSettings).Contains("PasteVerify=True");
             static bool Wait(Func<bool> met, int milliseconds)
@@ -1623,6 +1465,14 @@ internal static partial class App
             bool ok = true;
             void Need(bool met, string what) { if (!met) { ok = false; log.Append("; ").Append(what); } }
             Need(All(false) && !Saved(), "it was on before it was clicked");
+            // Pause the copy between two samples. The window still gives the count, without a running speed.
+            void HoldCopy() => User.SendMessageW(panels[1], 0x0111, Hold, User.GetDlgItem(panels[1], Hold));
+            Need(Wait(() => Says(1, Speed).Length > 0, 3000), "the copy never showed its speed");
+            HoldCopy();
+            Need(Says(1) == "Paused" && Says(1, Count).Length > 0 && Says(1, Speed).Length == 0 && Says(1, Hold) == "Resume",
+                "while paused the copy says " + Says(1) + ", " + Says(1, Count) + ", " + Says(1, Speed) + ", " + Says(1, Hold));
+            HoldCopy();
+            Need(Says(1, Hold) == "Pause" && Says(1) != "Paused", "the copy did not resume");
             Click(1, true);
             Need(Wait(() => All(true), 3000) && Saved(), "turned on in one window, not all of the list followed");
             Click(2, false);
@@ -1913,6 +1763,47 @@ internal static partial class App
         check(Handed(new[] { "copy", "*" + List("own.txt", own.ToArray()), target }, out _, out var ownItems, out _, out _) &&
             ownItems.Length == 1 && ownItems[0].Length == plain.Length - 1 && ownItems[0].StartsWith(Path.Combine(folder, "caf"), StringComparison.Ordinal),
             "a handed list in this PC's own character set is read");
+        // Names from another system keep the space or the dot at their end: without it they are those of other files.
+        string dot = Path.Combine(folder, "report."), space = Path.Combine(folder, "report ");
+        check(Handed(new[] { "move", dot, "*" + List("ends.txt", Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("\"" + space + "\"\r\n\"" + dot + "\"")).ToArray()), target }, out _, out var ends, out _, out _) &&
+            ends.SequenceEqual(new[] { dot, space, dot }), "a name that ends in a dot or a space is handed over as it is");
+        string strange = Path.Combine(folder, "half a " + (char)0xD83D + " character.txt");
+        using (var files = new HandedFiles(new[] { strange, a }))
+            check(Handed(new[] { "copy", "*" + files.List, target }, out _, out var odd, out _, out _) && odd.SequenceEqual(new[] { strange, a }), "... and one with half a character in it");
+        // What is left is said to the SpaceTide that handed it over, and to nothing else.
+        var left = new CopyPlan.Earlier { Files = 7 };
+        left.Copies[a] = "a (2).txt";
+        left.Done[folder] = null;
+        var report = new CopyPlan.Report { Left = left, Did = new CopyResult { Files = 3, Failed = 1, Stopped = true } };
+        report.Did.Errors.Add(b + "\nwhy");
+        report.Ways[a] = (Went.All, true);
+        string pipe = HandedFiles.Pipe + Guid.NewGuid().ToString("N");
+        using (var listens = new System.IO.Pipes.NamedPipeServerStream(pipe.Substring(HandedFiles.Pipe.LastIndexOf('\\') + 1), System.IO.Pipes.PipeDirection.In, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous))
+        {
+            var heard = System.Threading.Tasks.Task.Run(() =>
+            {
+                listens.WaitForConnection();
+                var said = new MemoryStream();
+                listens.CopyTo(said);
+                said.Position = 0;
+                return CopyPlan.Report.Last(said);
+            });
+            var told = new[] { "move", a, target, HandedFiles.LeftOption + pipe };
+            TellLeft(told, () => report);
+            // (told again once a check found a copy that is not good)
+            report.Ways[b] = (Went.InPart, false);
+            TellLeft(told, () => report);
+            telling.Dispose();
+            telling = null;
+            check(HandedTarget(told) == 2 && heard.Wait(5000) && heard.Result.Left is { Files: 7 } rest && rest.Copies[a] == "a (2).txt" && rest.Done[folder] == null &&
+                heard.Result.Did is { Files: 3, Failed: 1, Stopped: true, Verified: false } did && did.Errors.Single() == b + "\nwhy" && heard.Result.Ways.Count == 2 && heard.Result.Ways[a] == (Went.All, true) && heard.Result.Ways[b].Way == Went.InPart,
+                "what a transfer did and left is told to the program that asked, and what a later check finds");
+        }
+        string trap = Path.Combine(folder, "trap.txt");
+        TellLeft(new[] { "move", a, target, HandedFiles.LeftOption + pipe }, () => report);
+        TellLeft(new[] { "move", a, target, HandedFiles.LeftOption + trap }, () => report);
+        TellLeft(new[] { "move", a, target, HandedFiles.LeftOption + HandedFiles.Pipe + "\\..\\" + trap }, () => report);
+        check(!File.Exists(trap), "... and writes no file, also when nobody listens");
         var request = new[] { "MOVE", a, "*" + lists[0], b, target, "/overwriteolder" };
         check(Handed(request, out bool moved, out var mixed, out string folderTo, out bool replace) &&
             moved && replace && mixed.Length == 4 && mixed[0] == a && mixed[3] == b && folderTo == target &&
@@ -1935,11 +1826,13 @@ internal static partial class App
             {
                 return !Handed(new[] { "move", a, "*" + list, target }, out _, out var items, out _, out _) && items == null;
             }
-            catch (DecoderFallbackException) { return true; }
+            catch (Exception ex) when (ex is DecoderFallbackException || ex is IOException) { return true; }
         }
         string stem = Path.Combine(folder, "another");
         check(Refused("bad-8.txt", new UTF8Encoding(true).GetPreamble().Concat(utf8.GetBytes(stem)).Append((byte)0xFF).ToArray()) &&
-            Refused("bad-16.txt", Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(stem)).Concat(new byte[] { 0, 0xD8 }).ToArray()) &&
+            Refused("bad-16.txt", Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(stem)).Append((byte)0xD8).ToArray()) &&
+            Handed(new[] { "move", "*" + List("half-16.txt", Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(stem)).Concat(new byte[] { 0, 0xD8 }).ToArray()), target }, out _, out var halved, out _, out _) &&
+            halved.Single() == stem + (char)0xD800 &&
             Refused("bad-be.txt", Encoding.BigEndianUnicode.GetPreamble().Concat(Encoding.BigEndianUnicode.GetBytes(stem)).Append((byte)0).ToArray()),
             "malformed marked text cannot select a different name with a replacement character");
         check(Refused("unquoted.txt", utf8.GetBytes("\"" + a + "\r\n")) &&

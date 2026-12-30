@@ -159,14 +159,14 @@ namespace Spacetide.Core.Recover
                 before = keep[k + 1];
             }
             if (before < len) Gone(to, len - before, wide, littleEnd, ref gone);
-            return new Left { Kept = kept, Of = clusters, Share = Percent(kept, clusters), What = $"text: {Format.Bytes(len - gone)} of it still read as text; a line marks each place where a stretch is gone" };
+            return new Left { Kept = kept, Of = clusters, Share = Percent(kept, clusters), What = $"text: {Format.Bytes(len - gone)} of the text can be read; a line marks each missing part" };
         }
 
         static void Gone(Sink to, long bytes, bool wide, bool littleEnd, ref long gone)
         {
             gone += bytes;
             // (the PC's own way of writing a number may group with a character ASCII has not: it came out as "12?345")
-            string line = "\r\n[... " + bytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " bytes of this file are gone ...]\r\n";
+            string line = "\r\n[... " + bytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " bytes of this file are missing ...]\r\n";
             var b = wide ? (littleEnd ? Encoding.Unicode : Encoding.BigEndianUnicode).GetBytes(line) : Encoding.ASCII.GetBytes(line);
             to.Write(b, 0, b.Length);
         }

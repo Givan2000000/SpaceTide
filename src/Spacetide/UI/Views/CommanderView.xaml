@@ -1,0 +1,31 @@
+<UserControl x:ClassModifier="internal" x:Class="Spacetide.UI.Views.CommanderView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:ui="clr-namespace:Spacetide.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:Spacetide.UI.Controls"
+             Background="Transparent">
+    <Grid x:Name="Whole"><DockPanel>
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <c:OneLine>
+                <Button x:Name="NewFolder" Style="{StaticResource StripAction}" ContentTemplate="{StaticResource DropdownLabel}" ClickMode="Press" Tag="{DynamicResource IcPlus}" Content="{ui:Tr 'New'}" />
+                <Button x:Name="RenameBtn" c:OneLine.Drop="1" Style="{StaticResource StripAction}" Tag="{DynamicResource IcLabel}" Content="{ui:Tr 'Rename'}" Margin="8,0,0,0" Click="Rename_Click" />
+                <Button x:Name="DeleteBtn" c:OneLine.Drop="2" Style="{StaticResource StripAction}" Tag="{DynamicResource IcTrash}" Content="{ui:Tr 'Delete'}" Margin="8,0,0,0" Click="Delete_Click" />
+                <Button x:Name="CopyBtn" Style="{StaticResource Primary}" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="130" MaxWidth="300" Margin="8,0,0,0" Click="Copy_Click" MouseEnter="Transfer_Over" MouseLeave="Transfer_Over"
+                        ToolTipService.ShowOnDisabled="True" />
+                <Button x:Name="MoveBtn" Style="{StaticResource Quiet}" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="110" MaxWidth="300" Margin="8,0,0,0" Click="Move_Click" MouseEnter="Transfer_Over" MouseLeave="Transfer_Over"
+                        ToolTipService.ShowOnDisabled="True" />
+            </c:OneLine>
+        </Border>
+        <Border DockPanel.Dock="Top" Visibility="{Binding Visibility, ElementName=Pinned}" Height="34" Padding="12,0,9,1" Background="{DynamicResource CardBg}"
+                BorderBrush="{DynamicResource SectionLine}" BorderThickness="0,0,0,2" c:Level.Line="True">
+            <c:PinBar x:Name="Pinned" />
+        </Border>
+        <c:TwoPanes x:Name="Looks" Key="commander" Labels="Panels|Preview" Usual="0.74" SideMost="360" LeastList="560" LeastSide="230" ListPlain="True">
+            <c:TwoPanes.List>
+                <c:PanelRoom x:Name="Room" />
+            </c:TwoPanes.List>
+            <c:TwoPanes.Side>
+                <Decorator x:Name="LookRoom" />
+            </c:TwoPanes.Side>
+        </c:TwoPanes>
+    </DockPanel></Grid>
+</UserControl>

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Input;
 
@@ -38,7 +39,7 @@ namespace Spacetide.UI.Controls
         int Nearest(Point m)
         {
             const double radius = 14;
-            if (_xy.Count == 0 || !_plot.Contains(m)) return -1;
+            if (_xy.Count == 0 || _shape == TideShape.Changes || !_plot.Contains(m)) return -1;   // (bars have no dots)
             int best = -1;
             double bestDistance = radius * radius;
             // The points are laid out in time order. Only inspect points within reach of the pointer.
@@ -80,7 +81,7 @@ namespace Spacetide.UI.Controls
 
         Layer LayerAt(Point mouse)
         {
-            if (_edges.Length == 0 || !_plot.Contains(mouse) || _xy.Count < 2) return null;
+            if (_edges.Length == 0 || !_plot.Contains(mouse) || _xy.Count < 2 || Beyond(mouse.X)) return null;
             int k = NearestAlong(mouse.X);
             if (_xy[k].X > mouse.X && k > 0) k--;
             if (k == _xy.Count - 1) k--;
@@ -92,6 +93,9 @@ namespace Spacetide.UI.Controls
             }
             return null;
         }
+
+        /// <summary>After the last scan, where only what may come is drawn.</summary>
+        bool Beyond(double x) => _past.Right < _plot.Right && x > _past.Right + 14;
 
         bool IsLit(double x) => From >= 0 && x > Along(From) && x < Along(To);
 
@@ -109,7 +113,7 @@ namespace Spacetide.UI.Controls
         {
             if (_shift == 0 && Math.Abs(x - _pressOrigin.X) < SystemParameters.MinimumHorizontalDragDistance) return 0;
             if (_drag == Drag.Both) return Math.Max(-From, Math.Min(_all.Count - 1 - To, NearestAlong(x) - NearestAlong(_pressOrigin.X)));
-            int steps = (int)Math.Round((_pressOrigin.X - x) * (_pressedView.Last - _pressedView.First) / _plot.Width);
+            int steps = (int)Math.Round((_pressOrigin.X - x) * (_pressedView.Last - _pressedView.First) / _past.Width);
             return Math.Max(-_pressedView.First, Math.Min(_all.Count - 1 - _pressedView.Last, steps));
         }
 
@@ -128,7 +132,16 @@ namespace Spacetide.UI.Controls
             CancelPointPressIfMoved(_mouse);
             Cursor = EndpointAt(_mouse) >= 0 ? Cursors.SizeWE
                 : CanPick(Nearest(_mouse), PickTo) || LayerAt(_mouse) != null ? Cursors.Hand : Cursors.Arrow;
-            int hover = _xy.Count > 0 && _mouse.X >= _plot.Left - 6 && _mouse.Y <= _plot.Bottom + 4 ? _shown[NearestAlong(_mouse.X)] : -1;
+            if (_shape == TideShape.Changes)
+            {
+                int slot = _plot.Contains(_mouse) ? SlotAt(_mouse.X) : -1;
+                if (slot >= 0 && Cursor == Cursors.Arrow) Cursor = Cursors.Hand;
+                if (slot < 0 && _hoverSlot < 0) return;
+                _hoverSlot = slot;
+                InvalidateVisual();
+                return;
+            }
+            int hover = _xy.Count > 0 && _mouse.X >= _plot.Left - 6 && _mouse.Y <= _plot.Bottom + 4 && !Beyond(_mouse.X) ? _shown[NearestAlong(_mouse.X)] : -1;
             if (hover < 0 && _hover < 0) return;
             _hover = hover;
             InvalidateVisual();
@@ -137,8 +150,8 @@ namespace Spacetide.UI.Controls
         protected override void OnMouseLeave(MouseEventArgs e)
         {
             _pressedPoint = -1;
-            if (_hover < 0) return;
-            _hover = -1;
+            if (_hover < 0 && _hoverSlot < 0) return;
+            _hover = _hoverSlot = -1;
             InvalidateVisual();
         }
 
@@ -193,7 +206,11 @@ namespace Spacetide.UI.Controls
             }
             else if (shift == 0 && Math.Abs(mouse.X - _pressOrigin.X) < SystemParameters.MinimumHorizontalDragDistance)
             {
-                if (LayerAt(mouse) is Layer layer) LayerPicked?.Invoke(layer);
+                if (_shape == TideShape.Changes)
+                {
+                    if (SlotAt(mouse.X) is int slot && slot >= 0) SlotPicked?.Invoke(_slots[slot].First - 1, _slots[slot].Last);
+                }
+                else if (LayerAt(mouse) is Layer layer) LayerPicked?.Invoke(layer);
             }
             else if (drag == Drag.Both && shift != 0) RangePicked?.Invoke(From + shift, To + shift);
         }
@@ -259,6 +276,7 @@ namespace Spacetide.UI.Controls
         internal void HoverForTest()
         {
             _hover = _all.Count * 3 / 4;
+            _hoverSlot = _slots.Count == 0 ? -1 : _slots.IndexOf(_slots.OrderByDescending(slot => slot.AllAdded - slot.AllFreed).First());
             _mouse = new Point(ActualWidth * 0.7, ActualHeight * 0.55);
             InvalidateVisual();
         }

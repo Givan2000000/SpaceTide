@@ -11,12 +11,12 @@ namespace Spacetide.UI
     public sealed class Loading : IDisposable
     {
         public static readonly DependencyProperty AnimationProperty = DependencyProperty.RegisterAttached(
-            "Animation", typeof(TaskAnimation), typeof(Loading), new PropertyMetadata(TaskAnimation.Spinner));
+            "Animation", typeof(TaskAnimation), typeof(Loading), new PropertyMetadata(TaskAnimation.Spinner, Controls.PreviewMotion.ChoiceChanged));
         public static TaskAnimation GetAnimation(DependencyObject owner) => (TaskAnimation)owner.GetValue(AnimationProperty);
         public static void SetAnimation(DependencyObject owner, TaskAnimation value) => owner.SetValue(AnimationProperty, value);
 
         public static readonly DependencyProperty MotionProperty = DependencyProperty.RegisterAttached(
-            "Motion", typeof(BarMotion), typeof(Loading), new PropertyMetadata(BarMotion.Sweep));
+            "Motion", typeof(BarMotion), typeof(Loading), new PropertyMetadata(BarMotion.Sweep, Controls.PreviewMotion.ChoiceChanged));
         public static BarMotion GetMotion(DependencyObject owner) => (BarMotion)owner.GetValue(MotionProperty);
         public static void SetMotion(DependencyObject owner, BarMotion value) => owner.SetValue(MotionProperty, value);
 

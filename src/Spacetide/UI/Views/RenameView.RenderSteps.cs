@@ -31,20 +31,31 @@ namespace Spacetide.UI.Views
         /// </summary>
         public void PrepareForRender(string action) => RenderSteps = RunSteps(action);
 
-        internal Task RenderSteps { get; private set; } = Task.CompletedTask;
+        internal Task<bool> RenderSteps { get; private set; } = Task.FromResult(true);
 
-        async Task RunSteps(string action)
+        internal bool HasSize(string path, long size) =>
+            Enumerable.Range(0, _list.Count).Any(i => _list.PathOf(i) == path && _list.Size[i] == size);
+
+        internal bool PreviewingOnly(string name) => PreviewIdle && _check == null && !_checkComes && _done == null &&
+            Current && _shown.Ready == 1 && _view?.Length == 1 && _list.Name[_view[0]] == name && _shown.NewName[_view[0]] != null;
+
+        async Task<bool> RunSteps(string action)
         {
-            if (string.IsNullOrEmpty(action)) return;
+            if (string.IsNullOrEmpty(action)) return true;
             if (action == "scale-check")
             {
                 await CheckLargePreview();
-                return;
+                return true;
+            }
+            if (action == "count-drives")
+            {
+                await FindFilesDialog.TimeCounting(RenderReport.Add);
+                return true;
             }
             if (action.StartsWith("memory:", StringComparison.OrdinalIgnoreCase))
             {
                 await CheckListMemory(action.Substring("memory:".Length));
-                return;
+                return true;
             }
             var parts = action.Split('|');
             Rules.Clear();
@@ -74,16 +85,17 @@ namespace Spacetide.UI.Views
             RulesChanged();
             async Task Settled()
             {
-                for (int i = 0; i < 300 && (_changing > 0 || _planning || _running); i++) await Task.Delay(20);
+                for (int i = 0; i < 300 && (!PreviewIdle || _running); i++) await Task.Delay(20);
             }
             var locked = new List<System.IO.FileStream>();   // held to the end
+            bool passed = true;
             foreach (string step in then)
             {
                 await Settled();
                 string arg = step.Contains(":") ? step.Substring(step.IndexOf(':') + 1) : "";
                 if (step == "rules-check")
                 {
-                    await CheckRuleEditor();
+                    passed &= await CheckRuleEditor();
                     continue;
                 }
                 if (step.StartsWith("sort:")) SortBy(arg, false);
@@ -153,7 +165,7 @@ namespace Spacetide.UI.Views
                 }
                 else if (step == "clear-rules")
                     ClearRules.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                else if (step == "preview-all" && _shown?.Pending > 0 && PreviewBtn.IsEnabled)
+                else if (step == "preview-all" && PreviewBtn.Visibility == Visibility.Visible && PreviewBtn.IsEnabled)
                     PreviewBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else if (step.StartsWith("select:") && int.TryParse(arg, out int selected)) List.SelectedIndex = selected - 1;
                 else if (step == "run" || step == "cancel-run" || step.StartsWith("stop:"))
@@ -181,6 +193,8 @@ namespace Spacetide.UI.Views
                     answer.Stop();
                     RenameRun.DoneForTests = null;
                 }
+                else if (step == "back-to-list") BackBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else if (step == "start-over") StartOver.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else if (step == "undo") Undo_Click(null, null);
                 else if (step == "undo-elsewhere" && _logs.Count > 0)
                 {
@@ -211,6 +225,7 @@ namespace Spacetide.UI.Views
                                  (step.StartsWith("pick:") || step.StartsWith("preset:") || step.StartsWith("open:") || step.StartsWith("drop:") || step == "clear-rules"
                                      ? $" [rules: {string.Join(", ", Rules.Select(r => r.Kind))}; options of the open rule: {string.Join(", ", Descend(EditorFields).OfType<CheckBox>().Where(c => c.IsVisible && c.Content is string).Select(c => c.Content))}]" : ""));
             }
+            return passed;
         }
 
         /// <summary>Everything drawn below an element, itself first.</summary>
@@ -235,6 +250,21 @@ namespace Spacetide.UI.Views
 
         /// <summary>What the steps of the last <see cref="PrepareForRender"/> did, a line each.</summary>
         internal static readonly List<string> RenderReport = new List<string>();
+
+        /// <summary>The figures over the rules, with three names that change and one that does not: a click lists the names one counts.</summary>
+        internal void CheckFigures(Action<bool, string> check)
+        {
+            check(Figures.IsVisible && _newNames.Value == "3" && _sameNames.Value == "1" && _attention.Value == "0", $"Rename: the figures count 3 new names, 1 that stays and 0 to look at ({_newNames.Value}, {_sameNames.Value}, {_attention.Value})");
+            int all = List.Items.Count;
+            _newNames.ClickForTest();
+            check(_only == Only.New && List.Items.Count == all - 1, "Rename: a click on New names lists just those");
+            _sameNames.ClickForTest();
+            check(_only == Only.Same && List.Items.Count == all - 3, "Rename: a click on another figure lists the names that one counts");
+            _sameNames.ClickForTest();
+            check(_only == Only.All && List.Items.Count == all, "Rename: a second click lists all of them again");
+            _attention.ClickForTest();
+            check(_only == Only.All, "Rename: a figure that counts nothing does nothing");
+        }
     }
 }
 #endif

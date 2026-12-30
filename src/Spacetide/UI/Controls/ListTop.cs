@@ -48,6 +48,21 @@ namespace Spacetide.UI.Controls
             }
         }
 
+        /// <summary>Stands beside the box, at its end, as long as the box is there; null for nothing.</summary>
+        internal UIElement Aside
+        {
+            get => _aside;
+            set
+            {
+                if (_aside == value) return;
+                if (_aside != null) Children.Remove(_aside);
+                _aside = value;
+                if (value != null) Children.Add(value);
+            }
+        }
+        UIElement _aside;
+        double AsideWidth => _aside == null || _aside.DesiredSize.Width == 0 ? 0 : _aside.DesiredSize.Width + 4;
+
         public UIElement Head { get => _head; set => Children.Add(_head = value); }
 
         IEnumerable<OneLine> Lines => _head is Panel heads and not OneLine ? heads.Children.OfType<OneLine>() : _head is OneLine one ? new[] { one } : Array.Empty<OneLine>();
@@ -101,7 +116,8 @@ namespace Spacetide.UI.Controls
             Options?.Measure(new Size(double.PositiveInfinity, Line));
             KeepRoom();
             _head?.Measure(new Size(HeadRoom(room.Width), Line));
-            _box?.Measure(new Size(Math.Max(0, room.Width - 2 * Side), BoxHeight));
+            _aside?.Measure(new Size(_box == null ? 0 : Math.Max(0, (room.Width - 2 * Side) / 2), BoxHeight));
+            _box?.Measure(new Size(Math.Max(0, room.Width - 2 * Side - AsideWidth), BoxHeight));
             return new Size(double.IsInfinity(room.Width) ? 0 : room.Width, _box == null ? Line : _head == null ? Alone : Line + BoxLine);
         }
 
@@ -109,7 +125,8 @@ namespace Spacetide.UI.Controls
         {
             _head?.Arrange(new Rect(Before, 0, HeadRoom(final.Width), Parts));
             Options?.Arrange(new Rect(Before + (Lines.FirstOrDefault(line => line.Visibility == Visibility.Visible)?.TailAt ?? 0), 0, Options.DesiredSize.Width, Parts));
-            _box?.Arrange(new Rect(Side, BoxAt, Math.Max(0, final.Width - 2 * Side), BoxHeight));
+            _box?.Arrange(new Rect(Side, BoxAt, Math.Max(0, final.Width - 2 * Side - AsideWidth), BoxHeight));
+            _aside?.Arrange(_box == null ? default : new Rect(Math.Max(Side, final.Width - Side - _aside.DesiredSize.Width), BoxAt, _aside.DesiredSize.Width, BoxHeight));
             return final;
         }
     }

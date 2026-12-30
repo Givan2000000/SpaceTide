@@ -17,18 +17,18 @@ namespace Spacetide.UI
 {
     public partial class MainWindow
     {
-        /// <summary>Stands in the checks for "the window Windows has in front": a picture's window is never activated.</summary>
-        bool _updateActiveForTest;
+        /// <summary>Stands in the checks for "the window Windows has in front", whichever it is just then; null: as Windows says.</summary>
+        bool? _updateActiveForTest;
 
         /// <summary>
         /// --render &lt;png&gt; --action update-check: a newer version, as the question at start would find it, is offered in the
-        /// title bar only while the person is in the window and nothing is being worked on; it waits otherwise, and
+        /// title bar, with its card open, only while the person is in the window and nothing is being worked on; it waits otherwise, and
         /// nothing else tells of it (no toast, no window of its own).  Then the card's buttons: Not now and Skip this version;
         /// and the Updates card in Settings, there only in a signed copy.  Pictures beside the
         /// output: .update-chip.png, .update-card.png, .update-settings.png; .update.txt ends with UPDATE NOTICE PASSED.
         /// Never opens the download page and never asks the website.
         /// </summary>
-        async Task CheckUpdateNotice(string output)
+        async Task<bool> CheckUpdateNotice(string output)
         {
             async Task Idle() => await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             string Beside(string suffix) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output)), Path.GetFileNameWithoutExtension(output) + suffix);
@@ -45,6 +45,7 @@ namespace Spacetide.UI
                 Version = new Version(UpdateNotice.Running.Major, UpdateNotice.Running.Minor + minor, build),
                 Page = "https://www.spacetide.app/download",
             };
+            bool CardOpen() => _updateCard?.IsOpen == true;
             Button CardButton(string text) => Descendants<Button>(_updateCard.Child).Single(b => Equals(b.Content, text));
 
             var s = Settings.Current;
@@ -54,6 +55,8 @@ namespace Spacetide.UI
             s.CheckForUpdates = true;
             s.UpdateSkip = "";
             UpdateNotice.ResetForTest();
+            _updateSeen = null;
+            _usedAt = Environment.TickCount - 60000;
             WatchForUpdates();
             try
             {
@@ -90,6 +93,8 @@ namespace Spacetide.UI
                 slot.Dispose();
                 while (!Shown() && watch.ElapsedMilliseconds < 4000) await Task.Delay(50);
                 Note(Shown(), $"the copy ended: shown {watch.ElapsedMilliseconds:N0} ms later, without leaving and coming back");
+                await Idle();
+                Note(CardOpen() && _updateTitle.Text == $"{Branding.AppName} {newer.Version.ToString(3)} is available", "and its card opens by itself");
                 Note(Shown() && _updateChipText.Text == "Update" && Equals(_updateChip.ToolTip, $"{Branding.AppName} {newer.Version.ToString(3)} is available"),
                     $"the title bar says \"{_updateChipText?.Text}\", its tip \"{_updateChip?.ToolTip}\"");
                 HideUpdate();
@@ -103,14 +108,50 @@ namespace Spacetide.UI
                 await Idle();
                 OfferUpdate();
                 await Idle();
-                Note(!Shown(), "with a menu open: nothing shown");
+                Note(!Shown() && !CardOpen(), "with a menu open: nothing shown");
                 menu.IsOpen = false;
                 watch.Restart();
                 while (!Shown() && watch.ElapsedMilliseconds < 4000) await Task.Delay(50);
                 Note(Shown(), $"the menu closed: shown {watch.ElapsedMilliseconds:N0} ms later");
+                await Idle();
+                Note(CardOpen() && !_updateCard.Child.IsKeyboardFocusWithin && !_updatePrimary.IsFocused, "the card that opened by itself leaves the keys where they were");
                 var row = OwnTabs;
                 Note(row.Children.IndexOf(_updateChip) == 0, "first in the title bar's row: nothing to its right moved");
                 await Capture(Beside(".update-chip.png"), TitleBar);
+
+                // ---- closed by the person: from then on the title bar alone has it, until they ask
+                void Escape() => RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), 0, System.Windows.Input.Key.Escape)
+                    { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+                Escape();
+                await Idle();
+                Note(Shown() && !CardOpen(), "Esc closes the card and leaves the button");
+                _updateActiveForTest = false;
+                LeaveUpdate();
+                await Idle();
+                _updateActiveForTest = true;
+                OfferUpdate();
+                await Idle();
+                Note(Shown() && !CardOpen(), "coming back after closing it: only the button");
+
+                // ---- never under a click, the wheel or a key; and the page keeps the mouse
+                void Pressed(UIElement at) => at.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent });
+                _updateActiveForTest = false;
+                LeaveUpdate();
+                _updateSeen = null;
+                Pressed(ViewHost);   // the click that brings the window to the front
+                _updateActiveForTest = true;
+                OfferUpdate();
+                await Idle();
+                Note(Shown() && !CardOpen(), "brought to the front with a click: the button at once, the card not yet");
+                watch.Restart();
+                while (!CardOpen() && watch.ElapsedMilliseconds < 4000) await Task.Delay(50);
+                Note(CardOpen() && watch.ElapsedMilliseconds >= 700, $"after a pause of a second the card opens ({watch.ElapsedMilliseconds:N0} ms)");
+                Note(System.Windows.Input.Mouse.Captured == null, "it does not hold the mouse: the page scrolls and shows its tips");
+                Pressed(ViewHost);
+                await Idle();
+                Note(Shown() && !CardOpen() && _updateSeen == newer, "a press on the page closes it, for good");
+                _usedAt = Environment.TickCount - 60000;
 
                 // ---- the card
                 Note(FillUpdateCard(), "the card is made");
@@ -127,6 +168,12 @@ namespace Spacetide.UI
                 OpenUpdateCard();
                 await Idle();
                 Note(_updateCard.IsOpen, "the chip opens the card while the window is in front");
+                Escape();
+                await Idle();
+                var next = At(1, 1);
+                UpdateNotice.DeliverForTest(next);
+                await Idle();
+                Note(Shown() && _updateChip.Tag == next && CardOpen(), $"a newer one found meanwhile ({next.Version.ToString(3)}): its card opens by itself");
                 _updateActiveForTest = false;
                 LeaveUpdate();
                 OpenUpdateCard();
@@ -135,7 +182,7 @@ namespace Spacetide.UI
                 _updateActiveForTest = true;
                 OfferUpdate();
                 await Idle();
-                Note(Shown() && !_updateCard.IsOpen, "on returning only the chip appears");
+                Note(Shown() && _updateCard.IsOpen, "it was open when the person left: on returning it is open again");
 
                 // Exercise the window's actual state event, including a late notification after minimizing.
                 var restore = WindowState;
@@ -155,19 +202,19 @@ namespace Spacetide.UI
                 _updateActiveForTest = true;
                 OfferUpdate();
                 await Idle();
-                Note(Shown() && !_updateCard.IsOpen, "regaining focus offers only the chip");
+                Note(Shown() && _updateCard.IsOpen, "regaining focus opens it again");
 
                 // ---- Not now: until SpaceTide starts again; a newer version found meanwhile is offered
                 CardButton("Not now").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Idle();
                 Note(!Shown() && UpdateNotice.Offer == null && s.UpdateSkip == "", "Not now: gone, nothing skipped for good");
-                UpdateNotice.DeliverForTest(newer);
+                UpdateNotice.DeliverForTest(next);
                 await Idle();
-                Note(!Shown(), "the same version found again (the daily check): not shown again");
+                Note(!Shown() && !CardOpen(), "the same version found again (the daily check): not shown again");
                 var newest = At(2);
                 UpdateNotice.DeliverForTest(newest);
                 await Idle();
-                Note(Shown() && _updateChip.Tag == newest, $"a newer one ({newest.Version.ToString(3)}) is shown");
+                Note(Shown() && _updateChip.Tag == newest && CardOpen(), $"a newer one ({newest.Version.ToString(3)}) is shown, its card open");
 
                 // ---- Skip this version: never again; a later one is
                 FillUpdateCard();
@@ -258,11 +305,11 @@ namespace Spacetide.UI
                     LeaveUpdate();
                     await Check(UpdateNotice.Status.Available);
                     Note(!Shown() && !s.CheckForUpdates && UpdateNotice.Offer?.Number == "99.0.0.2",
-                        "a manual result received elsewhere waits for focus and keeps its revision");
+                        $"a manual result received elsewhere waits for focus and keeps its revision (shown {Shown()}, in the window {InWindow()}, offered {UpdateNotice.Offer?.Number})");
                     _updateActiveForTest = true;
                     OfferUpdate();
                     await Idle();
-                    Note(Shown() && !_updateCard.IsOpen, "a manual result shows only the title bar chip");
+                    Note(Shown() && _updateCard.IsOpen, "back in the window: a manual result opens its card too");
                     UpdateNotice.Skip();
                     await Idle();
                     Note(!Shown() && s.UpdateSkip == "99.0.0.2", "the complete revision is skipped");
@@ -305,7 +352,7 @@ namespace Spacetide.UI
             }
             finally
             {
-                _updateActiveForTest = false;
+                _updateActiveForTest = null;
                 s.CheckForUpdates = keepBefore;
                 s.UpdateSkip = skipBefore;
                 UpdateInstall.ResetForTest();
@@ -315,6 +362,7 @@ namespace Spacetide.UI
                 ShowView(Arg("--view") ?? "home");
             }
             File.WriteAllLines(Beside(".update.txt"), lines.Concat(new[] { passed ? "UPDATE NOTICE PASSED" : "UPDATE NOTICE FAILED" }));
+            return passed;
         }
 
         /// <summary>
@@ -351,8 +399,14 @@ namespace Spacetide.UI
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Picture(string name)
             {
-                Card();
-                SaveUpdateCardPicture(beside(".update-install-" + name + ".png"));
+                var frame = Card();
+                var buttons = Descendants<Button>(frame).Where(b => b.Visibility == Visibility.Visible).ToArray();
+                var bounds = buttons.Select(b => Area(b, frame)).OrderBy(r => r.Left).ToArray();
+                bool laidOut = shown() && _updateCard.IsOpen && frame.IsVisible && buttons.Length == _updateActions.Children.Count &&
+                    buttons.All(b => b.IsVisible) &&
+                    bounds.All(r => r.Width > 0 && r.Height > 0) && bounds.Zip(bounds.Skip(1), (a, b) => a.Right < b.Left).All(gap => gap);
+                note(laidOut, $"{name}: the update card is open and its buttons do not overlap");
+                if (laidOut) SaveUpdateCardPicture(beside(".update-install-" + name + ".png"));
             }
 
             UpdateNotice.ResetForTest();
@@ -372,7 +426,7 @@ namespace Spacetide.UI
             File.WriteAllText(Path.Combine(copy, UpdateDownload.KeyFile), Cli.UpdateDownloadFixtures.Key + "\r\n");
             const string number = "0123456789abcdef0123456789abcdef";
             File.WriteAllText(Path.Combine(copy, UpdateDownload.InstallFile), number + "\r\n");
-            note(Buttons() == "Skip this version, Not now, Download and install" && _updateText.Text.Contains("Your settings and saved scans stay"),
+            note(Buttons() == "Skip this version, Not now, Download and install" && _updateText.Text.Contains("Your settings and saved scans are kept"),
                 $"installed, with the key its installer brought: {Buttons()} / \"{_updateText.Text}\"");
             Picture("offer");
 
@@ -390,8 +444,9 @@ namespace Spacetide.UI
             UpdateInstall.RunningForTest = new Version(0, 1);
             offer = new UpdateCheck.Release { Version = UpdateCheck.Normal(Version.Parse(version)), Page = offer.Page };
             UpdateNotice.DeliverForTest(offer);
+            // (a tip that is still open puts the new card off for a moment)
+            note(await Until(() => shown() && _updateChip.Tag == offer, 5000), "the release shown is the one in the signed sample");
             await idle();
-            note(shown() && _updateChip.Tag == offer, "the release shown is the one in the signed sample");
             string started = null;
             var answers = new Queue<UpdateDownload.Started>();
             UpdateInstall.StartForTest = (string file, out Process process) =>
@@ -400,26 +455,34 @@ namespace Spacetide.UI
                 started = file;
                 return answers.Count > 0 ? answers.Dequeue() : UpdateDownload.Started.Yes;
             };
+            // The signed launcher can be smaller than one read. Hold this transfer halfway
+            // through until Cancel. The completed downloads below use the signed file.
+            const int half = 256 * 1024;
             using var server = new Cli.DownloadServer();
             UpdateInstall.AddressForTest = server.Address + "/api/update";
             server.Answer = () => new Cli.DownloadServer.Reply
             {
-                Body = signed, ChunkDelayMs = 25, Headers = $"X-SpaceTide-Version: {version}\r\nX-SpaceTide-SHA256: {sha}\r\n",
+                Body = new byte[half], Length = 2 * half, KeepOpen = true, Headers = $"X-SpaceTide-Version: {version}\r\nX-SpaceTide-SHA256: {sha}\r\n",
             };
 
             // ---- the download: progress, then Cancel
             Click("Download and install");
-            bool going = await Until(() => UpdateInstall.Received > 200 * 1024, 5000);
-            await Task.Delay(150);   // the card's count follows ten times a second
-            note(going && UpdateInstall.Now == UpdateInstall.Stage.Downloading && Buttons() == "Cancel" && _updateMeter.Visibility == Visibility.Visible && _updateMeter.Value > 0 &&
+            bool going = await Until(() => UpdateInstall.Received == half && UpdateInstall.Whole == 2 * half, 5000);
+            note(going && UpdateInstall.Now == UpdateInstall.Stage.Downloading && Buttons() == "Cancel" && _updateMeter.Visibility == Visibility.Visible &&
+                 !_updateMeter.IsIndeterminate && _updateMeter.Value == .5 &&
                  _updateText.Text.StartsWith("Downloading: ") && _updateText.Text.Contains(" of "),
                 $"downloading: \"{_updateText.Text}\", a meter at {_updateMeter.Value:P0}, {Buttons()}");
             note(server.LastBody == Cli.UpdateDownloadFixtures.Key + "\n" + number && (server.LastRequest ?? "").StartsWith("POST /api/update "),
                 "the key and the install number kept beside the app are the body of the request");
             Picture("downloading");
-            Click("Cancel");
+            try { Click("Cancel"); }
+            finally { server.HangUp(); }
             bool stopped = UpdateInstall.Now == UpdateInstall.Stage.None;
             bool emptied = await Until(() => !Directory.EnumerateFileSystemEntries(Path.Combine(Path.GetTempPath(), "SpaceTide update")).Any(), 3000);
+            await idle();
+            note(_updateSkip.IsVisible && _updateLater.IsVisible && Area(_updateSkip, _updateActions).Right + 7 <= Area(_updateLater, _updateActions).Left,
+                "Cancel restores Skip this version and Not now in separate columns before the next click");
+            Picture("cancelled");
             note(stopped && emptied && started == null && Buttons() == "Skip this version, Not now, Download and install",
                 "Cancel: the download stops, its part is removed, the card offers it again");
 
@@ -436,7 +499,7 @@ namespace Spacetide.UI
             OfferUpdate();
             InstallChanged();   // a delayed progress notification or timer after returning
             await idle();
-            note(ready && started == null && shown() && !_updateCard.IsOpen && Equals(_updateChip.ToolTip, $"{Branding.AppName} {offer.Version.ToString(3)} is ready to install") &&
+            note(ready && started == null && shown() && _updateCard.IsOpen && Equals(_updateChip.ToolTip, $"{Branding.AppName} {offer.Version.ToString(3)} is ready to install") &&
                  Buttons() == "Not now, Install now" && UpdateInstall.HeldForTest != null &&
                  File.ReadAllBytes(UpdateInstall.HeldForTest).SequenceEqual(signed),
                 $"fetched and checked while the person was elsewhere: not started; the title bar's tip says \"{_updateChip.ToolTip}\", the card {Buttons()}");
@@ -493,8 +556,14 @@ namespace Spacetide.UI
             Picture("waits");
             await Task.Delay(2500);
             note(started == null, "still not started 2.5 s later while the copy runs");
+            bool elsewhere = true;
+            SingleInstance.AnswerWork(() => elsewhere);
             slot.Dispose();
-            note(await Until(() => started != null, 4000) && UpdateInstall.Now == UpdateInstall.Stage.Installing, "the copy ended: the installer starts");
+            await Task.Delay(2500);
+            Card();
+            note(started == null && !_updateGo.IsEnabled && SingleInstance.MoreWorks, "the copy ended, but another window of SpaceTide still works: not started either");
+            elsewhere = false;
+            note(await Until(() => started != null, 4000) && UpdateInstall.Now == UpdateInstall.Stage.Installing, "that one ended too: the installer starts");
 
             // ---- what never starts: a refusal, another SHA-256, another version, a file not signed
             async Task<string> Fails(Func<Cli.DownloadServer.Reply> reply)
@@ -506,6 +575,10 @@ namespace Spacetide.UI
                 UpdateInstall.StartForTest = (string file, out Process process) => { process = null; started = file; return UpdateDownload.Started.Yes; };
                 started = null;
                 server.Answer = reply;
+                // Each refusal starts from a fresh offer, even if the preceding card lost focus.
+                OfferUpdate();
+                if (!_updateCard.IsOpen) OpenUpdateCard(byItself: true);
+                await idle();
                 Click("Download and install");
                 await Until(() => UpdateInstall.Now == UpdateInstall.Stage.Failed || UpdateInstall.Now == UpdateInstall.Stage.Installing, 10000);
                 return UpdateInstall.Now == UpdateInstall.Stage.Failed && started == null ? UpdateInstall.Problem : "started";
@@ -514,6 +587,59 @@ namespace Spacetide.UI
             note(refused == "refused" && Buttons() == "Not now, Open download page" && _updateText.Text.Contains("download page"),
                 $"the website does not take the key (a refund): \"{_updateText.Text}\" ({Buttons()})");
             Picture("failed");
+            Cli.DownloadServer.Reply Rejection(string reason) => new Cli.DownloadServer.Reply
+            {
+                Status = 403, Headers = "X-SpaceTide-Key: refused\r\n",
+                Body = System.Text.Encoding.UTF8.GetBytes("{\"ok\":false,\"reason\":\"" + reason + "\"}")
+            };
+            foreach (string reason in new[] { "refunded", "unknown" })
+                note(await Fails(() => Rejection(reason)) == "refused" && Buttons() == "Not now, Open download page" &&
+                     _updateText.Text.Contains("download page"),
+                    $"{reason} keeps the usual download message");
+            note(!UpdateInstall.AccessRevoked, "ordinary refusals do not suppress other releases");
+            s.UpdateSkip = "0.1.0";
+            string revoked = await Fails(() => Rejection("revoked"));
+            note(revoked == "revoked" && Buttons() == "OK" && _updatePrimary == _updateOk &&
+                 _updateText.Text == "Update access for this purchase has been revoked. You can keep using this version.\n" +
+                     "If you think this is a mistake, email support@spacetide.app.",
+                $"revoked purchase: \"{_updateText.Text}\" ({Buttons()})");
+            Picture("revoked");
+            note(UpdateInstall.AccessRevoked, "the purchase is remembered before the message is dismissed");
+            Click("OK");
+            await idle();
+            note(!shown() && !_updateCard.IsOpen && s.UpdateSkip == "0.1.0" && s.CheckForUpdates,
+                "OK dismisses the result without changing either update preference");
+
+            using var versions = new Cli.UpdateFixtures.TestServer();
+            versions.Answer = () => (200, Branding.AppName + "=99.0.0 " + offer.Page);
+            UpdateNotice.ResetForTest();
+            UpdateNotice.SetOfficialForTest(true);
+            UpdateNotice.AddressForTest = versions.Address + "/version.txt";
+            UpdateNotice.AutomaticForTest();
+            await idle();
+            note(!shown() && UpdateNotice.Offer == null && versions.LastRequest == null && UpdateNotice.Last == UpdateNotice.Status.None,
+                "after a restart a revoked purchase gets no automatic check or offer, even for a later release");
+            UpdateNotice.DeliverForTest(at(5, 0));
+            await idle();
+            note(!shown() && UpdateNotice.Offer == null, "a delayed automatic result cannot reopen the card");
+
+            async Task CheckManually(string release)
+            {
+                versions.Answer = () => (200, Branding.AppName + "=" + release + " " + offer.Page);
+                UpdateNotice.CheckNow();
+                bool offered = await Until(() => shown() && UpdateNotice.Last == UpdateNotice.Status.Available &&
+                    UpdateNotice.Offer?.Number == release && _updateCard.IsOpen, 5000);
+                note(offered && Buttons() == "Skip this version, Not now, Download and install" && UpdateInstall.AccessRevoked,
+                    $"Check now offers {release} for a manual retry without clearing the revocation");
+            }
+            await CheckManually("99.0.0");
+            Click("Not now");
+            await idle();
+            await CheckManually(offer.Number);
+            note((versions.LastRequest ?? "").StartsWith("GET /version.txt ") && !versions.LastRequest.Contains(Cli.UpdateDownloadFixtures.Key),
+                "the version check still sends no key");
+            note(await Fails(() => Rejection("revoked")) == "revoked" && Buttons() == "OK", "a repeated refusal keeps the single OK action");
+            await CheckManually(offer.Number);
             string broken = await Fails(() => new Cli.DownloadServer.Reply { Status = 500, Body = System.Text.Encoding.ASCII.GetBytes("No.") });
             note(broken == "failed" && Buttons() == "Not now, Try again, Open download page", $"the download breaks off: \"{_updateText.Text}\" ({Buttons()})");
             Picture("try-again");
@@ -527,6 +653,43 @@ namespace Spacetide.UI
             string notSigned = await Fails(() => new Cli.DownloadServer.Reply { Body = changed });
             note(otherSum == "SHA-256" && otherVersion == "version" && notSigned == "signature",
                 $"never started: another SHA-256 than named ({otherSum}), another version than named ({otherVersion}), a signed file changed on the way ({notSigned})");
+            note(UpdateInstall.AccessRevoked, "a network failure or an invalid installer cannot restore access");
+
+            server.Answer = () => new Cli.DownloadServer.Reply { Body = signed, Headers = $"X-SpaceTide-Version: {version}\r\nX-SpaceTide-SHA256: {sha}\r\n" };
+            UpdateInstall.Begin(UpdateNotice.Offer, Dispatcher, startWhenReady: false);
+            note(await Until(() => UpdateInstall.Now == UpdateInstall.Stage.Ready, 10000) && !UpdateInstall.AccessRevoked &&
+                 s.CheckForUpdates && s.UpdateSkip == "0.1.0", "a verified manual download restores access and keeps both preferences");
+            UpdateInstall.ResetForTest();
+            UpdateInstall.FolderForTest = copy;
+            UpdateInstall.RunningForTest = new Version(0, 1);
+            versions.Answer = () => (200, Branding.AppName + "=100.0.0 " + offer.Page);
+            UpdateNotice.AutomaticForTest();
+            note(await Until(() => shown() && UpdateNotice.Offer?.Number == "100.0.0", 5000),
+                "automatic offers resume after a verified download");
+
+            string register = server.Address + "/api/install";
+            server.Answer = () => Rejection("revoked");
+            note(UpdateDownload.Register(register, copy, offer.Version, out _, UpdateInstall.AccessData) == UpdateDownload.Outcome.Revoked &&
+                UpdateInstall.AccessRevoked, "setup also remembers explicit revocation");
+            server.Answer = () => Rejection("unknown");
+            note(UpdateDownload.Register(register, copy, offer.Version, out _, UpdateInstall.AccessData) == UpdateDownload.Outcome.Refused &&
+                UpdateInstall.AccessRevoked, "an unconfirmed setup result cannot restore access");
+            string keyPath = Path.Combine(copy, UpdateDownload.KeyFile);
+            File.WriteAllText(keyPath, "license1.ABCDEFGH23456789");
+            note(!UpdateInstall.AccessRevoked, "a replacement key does not inherit a different purchase's revocation");
+            File.WriteAllText(keyPath, Cli.UpdateDownloadFixtures.Key);
+            UpdateNotice.Choose(false);
+            server.Answer = () => new Cli.DownloadServer.Reply { Status = 204 };
+            note(UpdateInstall.AccessRevoked && UpdateDownload.Register(register, copy, offer.Version, out _, UpdateInstall.AccessData) == UpdateDownload.Outcome.Done &&
+                !UpdateInstall.AccessRevoked, "a successful setup validation clears the original key's revocation");
+            versions.LastRequest = null;
+            UpdateNotice.AutomaticForTest();
+            await idle();
+            note(!s.CheckForUpdates && !shown() && versions.LastRequest == null && s.UpdateSkip == "0.1.0",
+                "restoring access respects a user who turned automatic checks off");
+            s.CheckForUpdates = true;
+            s.UpdateSkip = "";
+            UpdateNotice.ResetForTest();
             UpdateNotice.DeliverForTest(at(4, 0));
             await idle();
             string differentOffer = await Fails(() => new Cli.DownloadServer.Reply

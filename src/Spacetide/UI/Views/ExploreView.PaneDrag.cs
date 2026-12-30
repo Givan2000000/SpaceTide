@@ -14,6 +14,7 @@ namespace Spacetide.UI.Views
         ChartPosition _dropEdge;
         bool _arranging;
         MovePreview _paneDrag;
+        DragWay _paneWay;
 
         void UpdateArrangement()
         {
@@ -35,7 +36,6 @@ namespace Spacetide.UI.Views
             settings.TreemapHeightPercent = 50;
             foreach (string key in settings.SectionLayouts.Keys.Where(k => k.StartsWith("Charts.")).ToArray())
                 settings.SectionLayouts.Remove(key);
-            GuideArea.ResetPlace();
             ApplyPaneLayout();
             ArrangePanels();
         }
@@ -45,6 +45,7 @@ namespace Spacetide.UI.Views
             StopPanePreview();
             var grip = (SectionHandle)sender;
             _gripStart = grip.TranslatePoint(new Point(e.HorizontalOffset, e.VerticalOffset), Body);
+            _paneWay = new DragWay(_gripStart);
             grip.Focus();
             _chartMoves?.HideHandles();
             _paneDrag = new MovePreview(Body, grip == TreeGrip ? ListCard : ChartCard, (string)grip.Tag,
@@ -71,32 +72,34 @@ namespace Spacetide.UI.Views
             e.Handled = true;
         }
 
+        /// <summary>Where the list or the chart would come to; null where it stays: the upper and the lower part of the page, over both of
+        /// them, or the left and the right one where they stand over each other; and the other one, to change places with it.</summary>
+        ChartPosition? EdgeAt(SectionHandle grip, Point pointer, Rect bounds)
+        {
+            if (_paneDrag.GuideAt(pointer) is { } guide) return guide;
+            var chart = Settings.Current.ExploreChartPosition;
+            var here = grip == ChartGrip ? chart : Opposite(chart);
+            static ChartPosition Of(Dock side) => (ChartPosition)(((int)side + 2) % 4);
+            var found = DragWay.Side(bounds, pointer, side => Of(side) == here || !_paneWay.Towards(side, pointer) ? DragWay.Never :
+                Of(side) == Opposite(here) ? DragWay.Beyond : DragWay.Outer);
+            if (found is { } edge) return Of(edge);
+            var other = grip == ChartGrip ? ListCard : ChartCard;
+            var inside = DragWay.Into(bounds, pointer);
+            return new Rect(other.TranslatePoint(new Point(), Body), other.RenderSize).Contains(inside) ? Opposite(here) : inside == pointer ? null : here;
+        }
+
         void PaneGrip_Moved(object sender, DragDeltaEventArgs e)
         {
             if (_paneDrag == null || _room != ChartRoom.Page) return;
             var grip = (SectionHandle)sender;
             var pointer = new Point(_gripStart.X + e.HorizontalChange, _gripStart.Y + e.VerticalChange);
             var bounds = new Rect(Body.RenderSize);
-            if (!MovePreview.Moved(e) || bounds.Width <= 0 || bounds.Height <= 0 || !_paneDrag.TrySnapToPane(ref pointer))
+            _paneWay.To(pointer);
+            if (!MovePreview.Moved(e) || bounds.Width <= 0 || bounds.Height <= 0 || EdgeAt(grip, pointer, bounds) is not { } edge)
             {
                 _paneDrag.Select(-1, pointer);
                 return;
             }
-
-            // Each edge owns the outer 30% of its axis. Where two overlap, use the closer
-            // edge in screen units so a wide layout doesn't favour the left and right sides.
-            double horizontal = Math.Min(pointer.X, bounds.Width - pointer.X);
-            double vertical = Math.Min(pointer.Y, bounds.Height - pointer.Y);
-            bool side = horizontal <= bounds.Width * .30, end = vertical <= bounds.Height * .30;
-            var guide = _paneDrag.GuideAt(pointer);
-            if (guide == null && !side && !end)
-            {
-                _paneDrag.Select(-1, pointer);
-                return;
-            }
-            var edge = guide ?? (side && (!end || horizontal < vertical)
-                ? (pointer.X < bounds.Width / 2 ? ChartPosition.Left : ChartPosition.Right)
-                : (pointer.Y < bounds.Height / 2 ? ChartPosition.Top : ChartPosition.Bottom));
             if (edge == _dropEdge && DockPreview.IsVisible) return;
             _dropEdge = edge;
             var chart = grip == ChartGrip ? _dropEdge : Opposite(_dropEdge);

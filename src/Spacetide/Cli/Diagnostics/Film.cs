@@ -5,8 +5,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -57,6 +59,7 @@ namespace Spacetide.Cli
         static bool _held, _rolling;
         static double _started;
         static int _frames, _doubled, _width, _height;
+        static readonly Stopwatch _taking = new Stopwatch();
         static double _rate;
         static BlockingCollection<byte[]> _pictures;
         static readonly ConcurrentBag<byte[]> Spare = new ConcurrentBag<byte[]>();
@@ -100,8 +103,44 @@ namespace Spacetide.Cli
             VirtualProtect(real, (UIntPtr)jump.Length, was, out _);
         }
 
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+        [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(int thread);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr of, int what, StringBuilder name, int bytes, out int needed);
+
+        /// <summary>Whether this program runs on a desktop of its own, which nobody sees.</summary>
+        static bool OwnDesktop()
+        {
+            var name = new StringBuilder(256);
+            return GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 2, name, 2 * name.Capacity, out _) && !name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// A frame of the window for each picture.  WPF by itself makes the next frame when the last one was on the screen, and
+        /// while the screen is off that is four times a second.
+        /// </summary>
+        static void KeepTime(Dispatcher window, Func<bool> ended)
+        {
+            const BindingFlags inside = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(Visual).Assembly.GetType("System.Windows.Media.MediaContext");
+            object context = window.Invoke(() => type.GetMethod("From", inside).Invoke(null, new object[] { window }));
+            var frame = type.GetMethod("RenderMessageHandler", inside);
+            timeBeginPeriod(1);   // (a Sleep of 1 ms takes no longer)
+            for (double due = Now; !ended(); due = Math.Max(due + 1 / _rate, Now))
+            {
+                while (Now < due) Thread.Sleep(1);
+                window.Invoke(() => { if (!ended()) frame.Invoke(context, new object[] { null }); }, DispatcherPriority.Render);
+            }
+            timeEndPeriod(1);
+        }
+
+        [DllImport("winmm.dll")] static extern int timeBeginPeriod(int milliseconds);
+        [DllImport("winmm.dll")] static extern int timeEndPeriod(int milliseconds);
+
         internal static async Task Run(Window window, string script, string output, Func<string, string> option)
         {
+            // (Windows keeps menus on the screen: beside a window that is off it they would be missing in the film)
+            if (OwnDesktop()) (window.Left, window.Top) = (40, 40);
             double Number(string name, double usual) => double.TryParse(option(name), NumberStyles.Float, CultureInfo.InvariantCulture, out double given) ? given : usual;
             _window = window;
             _output = output;
@@ -134,6 +173,8 @@ namespace Spacetide.Cli
             });
             EventHandler each = (s, e) => Each();
             CompositionTarget.Rendering += each;
+            bool ended = false;
+            new Thread(() => KeepTime(window.Dispatcher, () => ended)) { IsBackground = true }.Start();
             var log = new StringBuilder();
             try
             {
@@ -145,11 +186,13 @@ namespace Spacetide.Cli
             }
             catch (Exception ex) { log.AppendLine(ex.ToString()); }
             CompositionTarget.Rendering -= each;
+            ended = true;
             _pictures.CompleteAdding();
             await writing;
             log.AppendLine(ffmpeg.StandardError.ReadToEnd());
             ffmpeg.WaitForExit();
-            log.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0} pictures {1}x{2}, {3} shown twice", _frames, _width, _height, _doubled));
+            log.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0} pictures {1}x{2}, {3} shown twice, {4:0} ms to take one", _frames, _width, _height, _doubled,
+                _taking.Elapsed.TotalMilliseconds / Math.Max(1, _frames - _doubled)));
             File.WriteAllText(output + ".log.txt", log.ToString());
             File.WriteAllLines(output + ".track.txt", Track);
         }
@@ -187,7 +230,12 @@ namespace Spacetide.Cli
             byte[] picture = null;
             while (_started + _frames / _rate <= now)
             {
-                if (picture == null) picture = Take();
+                if (picture == null)
+                {
+                    _taking.Start();
+                    picture = Take();
+                    _taking.Stop();
+                }
                 else _doubled++;
                 _pictures.Add(picture);
                 Track.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:0.0} {2:0.0} {3}", _frames, _pointer.X, _pointer.Y, _held ? 1 : 0));
@@ -200,7 +248,7 @@ namespace Spacetide.Cli
             var sources = PresentationSource.CurrentSources.OfType<HwndSource>().Where(s => s.RootVisual is UIElement { IsVisible: true }).ToDictionary(s => s.Handle);
             var windows = new List<(HwndSource, IntPtr, Rect)>();
             for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))   // from the front to the back
-                if (sources.TryGetValue(h, out var source) && GetWindowRect(h, out var box))
+                if (sources.TryGetValue(h, out var source) && IsWindowVisible(h) /* (a menu is made in a corner, then put in its place) */ && GetWindowRect(h, out var box))
                     windows.Add((source, h, new Rect(box.Left, box.Top, box.Right - box.Left, box.Bottom - box.Top)));
             return windows;
         }
@@ -217,10 +265,20 @@ namespace Spacetide.Cli
             if (Never.Count > 0) foreach (var (part, _) in Shown().Where(s => Never.Contains(s.Part.Name)).ToList()) part.Opacity = 0;
             _window.UpdateLayout();
             var place = _window.PointToScreen(new Point());
+            if (_whole == null) _whole = new RenderTargetBitmap(_width, _height, 96 * _scale, 96 * _scale, PixelFormats.Pbgra32);
+            else _whole.Clear();
             using (var dc = Board.RenderOpen())
             {
+                bool lowest = true;
                 foreach (var (source, _, area) in Enumerable.Reverse(Windows()))
                 {
+                    if (lowest && source.RootVisual == _window && area.TopLeft == place)   // (at once: a sheet of its own takes as long again)
+                    {
+                        _whole.Render(_window);
+                        lowest = false;
+                        continue;
+                    }
+                    lowest = false;
                     int w = (int)Math.Ceiling(area.Width * _scale), h = (int)Math.Ceiling(area.Height * _scale);
                     if (w <= 0 || h <= 0) continue;
                     if (!Sheets.TryGetValue(source, out var sheet) || sheet.PixelWidth != w || sheet.PixelHeight != h)
@@ -246,8 +304,6 @@ namespace Spacetide.Cli
                     dc.Pop();
                 }
             }
-            if (_whole == null) _whole = new RenderTargetBitmap(_width, _height, 96 * _scale, 96 * _scale, PixelFormats.Pbgra32);
-            else _whole.Clear();
             _whole.Render(Board);
             return _whole;
         }

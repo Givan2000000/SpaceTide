@@ -12,9 +12,34 @@ namespace Spacetide.UI
             new Dictionary<FrameworkElement, (Action<bool>, Action)>();
         internal bool Arranging { get; private set; }
 
-        // Pages are cached. Only the visible page participates, including when its content changes in place.
-        internal static void RegisterLayout(FrameworkElement host, Action<bool> show, Action reset)
+        // Only loaded controls subscribe. Cached pages pick up a reset the next time they are shown.
+        static event Action LayoutsReset;
+        static int _layoutVersion;
+
+        internal static void OnResetLayouts(FrameworkElement host, Action reset)
         {
+            int seen = _layoutVersion;
+            void Apply()
+            {
+                if (seen == _layoutVersion) return;
+                seen = _layoutVersion;
+                reset();
+            }
+            void Connect()
+            {
+                LayoutsReset -= Apply;
+                LayoutsReset += Apply;
+                Apply();
+            }
+            host.Loaded += (s, e) => Connect();
+            host.Unloaded += (s, e) => LayoutsReset -= Apply;
+            if (host.IsLoaded) Connect();
+        }
+
+        // Pages are cached. Only the visible page participates, including when its content changes in place.
+        internal static void RegisterLayout(FrameworkElement host, Action<bool> show, Action reset, Action resetAll = null)
+        {
+            OnResetLayouts(host, resetAll ?? reset);
             MainWindow owner = null;
             void Update()
             {
@@ -54,7 +79,7 @@ namespace Spacetide.UI
         void ShowBands()
         {
             NavigationBand.Visibility = Arranging || _chartRoom != ChartRoom.Page ? Visibility.Collapsed : Visibility.Visible;
-            PageArea.SideUseful = _chartRoom == ChartRoom.Page;
+            if (Arranging || _chartRoom != ChartRoom.Page) ShowGuide(null);
             // without that row the bar of what loads is at the top of what there is instead
             System.Windows.Controls.Panel bar = NavigationBand.Visibility == Visibility.Visible ? PaneHeader : PageRoom;
             if (WorkBar.Parent != bar)
@@ -75,10 +100,44 @@ namespace Spacetide.UI
 
         void ResetArrangement_Click(object sender, RoutedEventArgs e) => ResetSections();
 
+        void AskResetLayouts()
+        {
+            if (Dialogs.Confirm(this, Words.Get("Reset all layouts"), Words.Get("Restore the original section order, sizes and visibility on every page?"), Words.Get("Reset")))
+                ResetAllLayouts();
+        }
+
+        internal void ResetAllLayouts()
+        {
+            var settings = Settings.Current;
+            if (Arranging) SetArranging(false);
+            // Chart display options and time ranges share these stores with the pane sizes.
+            foreach (string key in settings.SectionLayouts.Keys.Where(k => k.EndsWith(".Order") || k.EndsWith(".Sizes") || k.StartsWith("Charts.")).ToArray())
+                settings.SectionLayouts.Remove(key);
+            var panes = ColumnFit.Load("panes");
+            foreach (string key in panes.Keys.Where(k => k != "changes.shape" && k != "changes.range" && k != "home.tiles").ToArray())
+                panes.Remove(key);
+            settings.ColumnWidths.Remove("drives.parts");
+            settings.ColumnWidths.Remove("recover.parts");
+            settings.DividerWidths.Clear();
+            DividerSizes.Apply();
+            settings.ExploreChartPosition = Settings.DefaultChartPosition;
+            settings.ExploreTreeWidth = Settings.DefaultTreeWidth;
+            settings.ExploreTreeVisible = settings.ExploreChartVisible = true;
+            settings.TreemapHeightPercent = 50;
+            settings.CommanderTree = Settings.UsualTree;
+            settings.CommanderDetails = true;
+            settings.CommanderDetailsOff = false;
+            settings.CommanderPins = true;
+            settings.CommanderLayout = Controls.PanelRoom.Even(settings.CommanderLayout);
+            ColumnFit.Save("panes", panes);
+            ++_layoutVersion;
+            LayoutsReset?.Invoke();
+            settings.Save();
+        }
+
         internal void ResetSections()
         {
             foreach (var group in PartsInUse()) group.Reset();
-            PageArea.ResetPlace();   // (a guide that is closed now, too)
             Settings.Current.Save();
         }
     }

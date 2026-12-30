@@ -52,25 +52,20 @@ namespace Spacetide.UI.Controls
             // sign, name, percent, what it does, how far, time left or its state, time spent, Pause, Stop: the same columns in every
             // row, so that the names, the figures and the buttons of all work stand under each other.  What a row says stands on its
             // first line; the line under it, in small, has the file it is at and how fast it goes.
-            var row = _row = new Grid { MinHeight = 34 };
+            var row = _row = new Grid();
             foreach (double width in new[] { 44, 0, 46, -5, -4, double.NaN, 56, 28, 45 })
                 row.ColumnDefinitions.Add(double.IsNaN(width) ? new ColumnDefinition { Width = GridLength.Auto, MaxWidth = 200 } : width == 0 ? new ColumnDefinition { Width = new GridLength(2.6, GridUnitType.Star), MaxWidth = 210 }
                     : new ColumnDefinition { Width = width > 0 ? new GridLength(width) : new GridLength(-width, GridUnitType.Star) });
-            row.RowDefinitions.Add(new RowDefinition());
+            row.RowDefinitions.Add(new RowDefinition { MinHeight = 34 });
             row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            void Put(FrameworkElement part, int column, int span = 1, int top = 0)
+            void Put(FrameworkElement part, int column, int span = 1)
             {
                 Grid.SetColumn(part, column);
                 Grid.SetColumnSpan(part, span);
-                if (top > 0)
-                {
-                    part.VerticalAlignment = VerticalAlignment.Top;
-                    part.Margin = new Thickness(part.Margin.Left, V.Space(top: top).Top, part.Margin.Right, part.Margin.Bottom);
-                }
-                else Grid.SetRowSpan(part, 2);
+                if (part is ProgressBar) Grid.SetRowSpan(part, 2);
+                else part.VerticalAlignment = VerticalAlignment.Center;
                 row.Children.Add(part);
             }
-            const int line = 8;   // (where the first line begins)
             _meter = new ProgressBar { Maximum = 1, Style = V.StyleOf("RowMeter"), Visibility = Visibility.Collapsed };
             AutomationProperties.SetName(_meter, title);
             Put(_meter, 0, 3);
@@ -79,38 +74,38 @@ namespace Spacetide.UI.Controls
             status.Children.Add(_indicator);
             _pausedMark = new Path { Style = V.StyleOf("TaskPausedMark"), Visibility = Visibility.Collapsed };
             status.Children.Add(_pausedMark);
-            Put(status, 0, top: line - 1);
+            Put(status, 0);
             var link = V.Button(title, (s, e) => open(), "LinkButton");
             link.HorizontalAlignment = HorizontalAlignment.Left;
             link.ToolTip = string.Format(Words.Get("Open {0}"), title);
-            Put(link, 1, top: line);
+            Put(link, 1);
             _percent = V.Text("");
             _percent.HorizontalAlignment = HorizontalAlignment.Right;
-            Put(_percent, 2, top: line);
+            Put(_percent, 2);
             foreach (var said in new[] { _what, _done }) said.TextWrapping = TextWrapping.Wrap;   // (never cut: in a small window it takes a line more)
-            var does = new StackPanel { Margin = V.Space(left: 14, bottom: 7), Children = { _what, _now } };
-            Put(does, 3, top: line);
-            var far = new StackPanel { Margin = V.Space(left: 16, bottom: 7), Children = { _done, _speed } };
-            Put(far, 4, top: line);
+            var does = new StackPanel { Margin = V.Space(left: 14, top: 7, bottom: 7), Children = { _what, _now } };
+            Put(does, 3);
+            var far = new StackPanel { Margin = V.Space(left: 16, top: 7, bottom: 7), Children = { _done, _speed } };
+            Put(far, 4);
             // its column has room for the longest a row says of its state, in every row: nothing moves when that changes
-            foreach (var most in new[] { V.Text(string.Format(Words.Get("about {0} left"), "59 min")), V.Text(Words.Get("Stopping…")) })
+            foreach (var most in new[] { V.Text(Words.Alone(string.Format(Words.Get("about {0} left"), "59 min"))), V.Text(Words.Get("Stopping…")) })
             {
                 most.Visibility = Visibility.Hidden;
                 most.Margin = V.Space(left: 16);
-                Put(most, 5, top: line);
+                Put(most, 5);
             }
             _pausedBadge = new ContentControl { Style = V.StyleOf("PausedBadge"), Visibility = Visibility.Hidden, HorizontalAlignment = HorizontalAlignment.Left, Margin = V.Space(left: 16) };
-            Put(_pausedBadge, 5, top: line - 1);
+            Put(_pausedBadge, 5);
             _left = V.Text("");
             _left.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
             _left.TextTrimming = TextTrimming.CharacterEllipsis;
             _left.Margin = V.Space(left: 16);
-            Put(_left, 5, top: line);
+            Put(_left, 5);
             _spent.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             _spent.HorizontalAlignment = HorizontalAlignment.Right;
             _spent.Margin = V.Space(right: 12);
             _spent.ToolTip = Words.Get("Time spent so far");
-            Put(_spent, 6, top: line);
+            Put(_spent, 6);
             ShowSpent();
             _pauseButton = new ToggleButton { Content = Named("Pause {0}", "Pause"), Style = V.StyleOf("TaskPauseToggle") };
             _pauseButton.Checked += PauseToggled;
@@ -192,9 +187,10 @@ namespace Spacetide.UI.Controls
             ShowState();
         }
 
-        /// <summary>A line under the first keeps its room once it was there: the rows below do not move up and down.</summary>
+        /// <summary>A blank detail keeps its room between updates. A new phase without a detail releases it.</summary>
         static void Say(TextBlock line, string text, bool below = false)
         {
+            if (below && text == null) line.Visibility = Visibility.Collapsed;
             text ??= "";
             if (line.Text != text)
             {

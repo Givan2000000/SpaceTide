@@ -10,13 +10,15 @@
                 <DockPanel x:Name="Before">
                     <Button x:Name="Go" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="130" VerticalAlignment="Center"
                             Click="Go_Click" ToolTipService.ShowOnDisabled="True" />
+                    <Button x:Name="SeeDrive" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed" Click="SeeDrive_Click"
+                            ToolTip="{ui:Tr 'Opens this drive in Disk usage.'}" />
                     <StackPanel x:Name="Where" DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,14,0">
                         <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center" Margin="0,0,14,0">
                             <UniformGrid Style="{StaticResource SegmentRow}" Columns="2">
                                 <RadioButton x:Name="CopyMode" Content="{ui:Tr 'Copy'}" Style="{StaticResource Segment}" IsChecked="True"
-                                             ToolTip="{ui:Tr 'The originals stay where they are.'}" />
+                                             ToolTip="{ui:Tr 'The originals are kept in their original location.'}" />
                                 <RadioButton x:Name="MoveMode" Content="{ui:Tr 'Move'}" Style="{StaticResource Segment}"
-                                             ToolTip="{ui:Tr 'The items leave the place where they are now.'}" />
+                                             ToolTip="{ui:Tr 'The items are removed from their original location.'}" />
                             </UniformGrid>
                         </Border>
                         <Label x:Name="ToLabel" Content="{ui:Tr '_To'}" Target="{Binding ElementName=To}" Foreground="{DynamicResource Text}"
@@ -35,17 +37,17 @@
                     <TextBox x:Name="Pattern" DockPanel.Dock="Left" VerticalAlignment="Center" Width="160" Margin="0,0,14,0" Visibility="Collapsed" Text="{}{kind}\{date:yyyy}"
                              AutomationProperties.Name="{ui:Tr 'Custom subfolders'}" Tag="{ui:Tr 'Enter a subfolder pattern.'}"
                              ToolTip="{ui:Tr 'Use a backslash between folders. For example, Photos\\{date:yyyy-MM} or {kind}\\{date:yyyy}.'}" />
-                    <c:Picker x:Name="ClashPicker" DockPanel.Dock="Left" Caption="{ui:Tr 'If a file is already there'}" Margin="0,0,14,0" Explained="True">
+                    <c:Picker x:Name="ClashPicker" DockPanel.Dock="Left" Caption="{ui:Tr 'If a file already exists'}" Margin="0,0,14,0" Explained="True">
                         <RadioButton Content="{ui:Tr 'Skip it'}" IsChecked="True"
-                                     ToolTip="{ui:Tr 'The file that is there stays as it is, and yours stays where it was. Run it again to add only what is missing.'}" />
+                                     ToolTip="{ui:Tr 'The existing file is not changed, and yours stays in its original folder. Run the task again to add only what is missing.'}" />
                         <RadioButton Content="{ui:Tr 'Replace it'}"
-                                     ToolTip="{ui:Tr 'The copy takes the place of the file that is there, once it is whole and checked. You confirm how many files that is first.'}" />
+                                     ToolTip="{ui:Tr 'The copy replaces the existing file once it is complete. SpaceTide first shows how many files are replaced and asks you to confirm.'}" />
                         <RadioButton Content="{ui:Tr 'Replace it if older'}"
-                                     ToolTip="{ui:Tr 'The copy takes the place of the file that is there only when it was changed more recently.'}" />
+                                     ToolTip="{ui:Tr 'The copy replaces the existing file only if the copy was changed more recently.'}" />
                         <RadioButton Content="{ui:Tr 'Keep both'}"
                                      ToolTip="{ui:Tr 'The copy gets a number after its name, such as Report (2).docx.'}" />
                     </c:Picker>
-                    <c:Picker x:Name="MoveClash" DockPanel.Dock="Left" Caption="{ui:Tr 'If a file is already there'}" Margin="0,0,14,0" Visibility="Collapsed" Explained="True">
+                    <c:Picker x:Name="MoveClash" DockPanel.Dock="Left" Caption="{ui:Tr 'If a file already exists'}" Margin="0,0,14,0" Visibility="Collapsed" Explained="True">
                         <RadioButton Content="{ui:Tr 'Skip it'}" ToolTip="{ui:Tr 'Leave the original where it is.'}" />
                         <RadioButton Content="{ui:Tr 'Keep both'}" IsChecked="True" ToolTip="{ui:Tr 'Add a number to the name of the incoming file.'}" />
                     </c:Picker>
@@ -54,7 +56,7 @@
                         <CheckBox x:Name="InPlace" Content="{ui:Tr 'Sort inside their current folders'}" Margin="0,0,14,0" VerticalAlignment="Center"
                                   ToolTip="{ui:Tr 'Sorts the files into folders right where they are.'}" />
                         <CheckBox x:Name="KeepFolders" Content="{ui:Tr 'Keep folder structure'}" VerticalAlignment="Center"
-                                  ToolTip="{ui:Tr 'Recreate the folders below the files’ common parent at the destination.'}" />
+                                  ToolTip="{ui:Tr 'Makes the same subfolders at the destination, so the files stay sorted as they are now.'}" />
                     </c:OverflowGroup>
                     <c:OverflowGroup x:Name="Options" DockPanel.Dock="Left" Label="{ui:Tr 'Options'}">
                         <CheckBox x:Name="Verify" Content="{ui:Tr 'Auto verify'}" IsChecked="False" Margin="0,0,14,0" VerticalAlignment="Center"
@@ -73,9 +75,9 @@
                 <c:OneLine x:Name="After" Visibility="Collapsed">
                     <c:ChosenCard x:Name="Now" />
                     <Button x:Name="UndoRun" Style="{StaticResource Primary}" HorizontalAlignment="Right" Content="{ui:Tr 'Undo'}" VerticalAlignment="Center" Margin="8,0,0,0" Click="UndoRun_Click"
-                            ToolTip="{ui:Tr 'Restore the original names and locations of verified items.'}" />
+                            ToolTip="{ui:Tr 'Moves the items back to their original locations and restores their old names.'}" />
                     <Button x:Name="Retry" Style="{StaticResource Primary}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="Retry_Click"
-                            ToolTip="{ui:Tr 'Try again with what was not done.'}" />
+                            ToolTip="{ui:Tr 'Try again with the items that were not finished.'}" />
                     <Button x:Name="AsAdmin" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="AsAdmin_Click"
                             Content="{ui:Tr 'Restart as administrator'}" ToolTip="{ui:Tr 'Some of these files need administrator rights.'}" />
                     <Button x:Name="OpenTarget" Style="{StaticResource Primary}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0" Click="OpenTarget_Click"

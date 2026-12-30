@@ -26,8 +26,8 @@ namespace Spacetide.Cli
         {
             var odd = Words.Languages.Where(language => Words.FromRight(language.Code) != CultureInfo.GetCultureInfo(language.Code).TextInfo.IsRightToLeft)
                 .Select(language => language.Code).ToArray();
-            check(odd.Length == 0 && Words.Languages.Count(language => Words.FromRight(language.Code)) == 3,
-                "Arabic, Persian and Urdu are read from right to left, every other display language from left to right" + (odd.Length > 0 ? ": not " + string.Join(", ", odd) : ""));
+            check(odd.Length == 0 && Words.Languages.Count(language => Words.FromRight(language.Code)) == 4,
+                "Arabic, Hebrew, Persian and Urdu are read from right to left, every other display language from left to right" + (odd.Length > 0 ? ": not " + string.Join(", ", odd) : ""));
             bool was = Region.TextsFromRight;
             try
             {

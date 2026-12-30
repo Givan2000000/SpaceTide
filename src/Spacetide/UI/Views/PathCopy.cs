@@ -37,12 +37,13 @@ namespace Spacetide.UI.Views
             var valid = paths.Where(p => !string.IsNullOrEmpty(p));
             switch (form)
             {
-                case Form.Quoted: valid = valid.Select(p => "\"" + p + "\""); break;
+                case Form.Quoted: valid = valid.Select(p => "\"" + ServerFolder.Said(p) + "\""); break;
                 case Form.Name: valid = valid.Select(p => Part(p, false)); break;
                 case Form.Parent:
-                    valid = valid.Select(p => Part(p, true))
+                    valid = valid.Select(p => ServerFolder.Said(Part(p, true)))
                         .Distinct(StringComparer.OrdinalIgnoreCase);
                     break;
+                default: valid = valid.Select(ServerFolder.Said); break;
             }
             return string.Join(Environment.NewLine, valid);
         }
@@ -74,17 +75,24 @@ namespace Spacetide.UI.Views
             menu.Add(Words.Get("Copy"), () => Actions.CopyFiles(paths(), Window.GetWindow(owner)), "IcFiles", keys: keys ? "Ctrl+C" : null,
                 tip: Words.Get("To paste in File Explorer or another program with Ctrl+V."));
 
-        internal static MenuItem Add(ContextMenu menu, FrameworkElement owner, Func<IEnumerable<string>> paths,
-            string label = null, bool shortcuts = true, Action ignored = null, bool canIgnore = true)
+        internal static MenuItem Add(ItemsControl menu, FrameworkElement owner, Func<IEnumerable<string>> paths,
+            string label = null, bool shortcuts = true, Action ignored = null, bool canIgnore = true, bool formats = true, bool filesCopied = false)
         {
             var copy = new MenuItem { Header = label ?? Words.Get("Copy path"), Icon = V.Icon("IcCopy", 14, V.Res("Text2")) };
-            if (shortcuts && !menu.Items.OfType<MenuItem>().Any(item => item.InputGestureText == "Ctrl+C")) copy.InputGestureText = "Ctrl+C";   // (else it is the files')
+            if (shortcuts && !filesCopied && !menu.Items.OfType<MenuItem>().Any(item => item.InputGestureText == "Ctrl+C")) copy.InputGestureText = "Ctrl+C";   // (else it is the files')
             copy.Click += (s, e) => Copy(owner, paths, Form.Full);
             menu.Items.Add(copy);
-            var formats = new MenuItem { Header = Words.Get("Copy as") };
+            if (formats) AddFormats(menu, owner, paths, shortcuts);
+            if (canIgnore) AddIgnore(menu, paths, ignored);
+            return copy;
+        }
+
+        static void AddFormats(ItemsControl menu, FrameworkElement owner, Func<IEnumerable<string>> paths, bool shortcuts)
+        {
+            var formats = new MenuItem { Header = Words.Get("Copy as"), Icon = V.Icon("IcCopy", 14, V.Res("Text2")) };
             void AddForm(string title, Form form)
             {
-                var item = new MenuItem { Header = title };
+                var item = new MenuItem { Header = title, Icon = V.Icon(form == Form.Parent ? "IcFolder" : form == Form.Name ? "IcLabel" : "IcText", 14, V.Res("Text2")) };
                 if (shortcuts && form == Form.Quoted) item.InputGestureText = "Ctrl+Shift+C";
                 item.Click += (s, e) => Copy(owner, paths, form);
                 formats.Items.Add(item);
@@ -93,11 +101,9 @@ namespace Spacetide.UI.Views
             AddForm(Words.Get("Names only"), Form.Name);
             AddForm(Words.Get("Containing folders"), Form.Parent);
             menu.Items.Add(formats);
-            if (canIgnore) AddIgnore(menu, paths, ignored);
-            return copy;
         }
 
-        internal static void AddIgnore(ContextMenu menu, Func<IEnumerable<string>> paths, Action ignored = null, string title = null)
+        internal static void AddIgnore(ItemsControl menu, Func<IEnumerable<string>> paths, Action ignored = null, string title = null)
         {
             var item = new MenuItem { Header = title ?? Words.Get("Add to ignore list"), Icon = V.Icon("IcFilter", 14, V.Res("Text2")) };
             item.Click += (s, e) =>

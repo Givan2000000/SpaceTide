@@ -32,11 +32,12 @@ namespace Spacetide.Core.Copy
         {
             internal int Program;
             internal IntPtr Window;
+            internal bool Moves;
         }
 
         // This transfer takes `sources` into `target`, until Dispose. Null when it cannot say so (every place taken, or
         // too much to say): it is copied as before, and a paste of the same items meanwhile is an ordinary one.
-        internal static OnTheirWay Publish(string[] sources, string target, IntPtr window = default)
+        internal static OnTheirWay Publish(string[] sources, string target, IntPtr window = default, bool move = false)
         {
             if (sources == null || sources.Length == 0 || string.IsNullOrEmpty(target)) return null;
             long size = Header + 4 + 2L * target.Length;
@@ -45,11 +46,13 @@ namespace Spacetide.Core.Copy
             string at = Scope();
             // (held while it says anything, so that a paste with nothing to look at sees so in a few microseconds)
             IntPtr any = CreateEventW(IntPtr.Zero, true, false, at + "Any");
+            if (any == IntPtr.Zero) any = OpenEventW(Synchronize, false, at + "Any");   // (made by a transfer with administrator rights)
             if (any == IntPtr.Zero) return null;
             for (int i = 0; i < Places; i++)
             {
                 IntPtr mapping = Native.CreateFileMappingW(new IntPtr(-1), IntPtr.Zero, Native.PAGE_READWRITE, (uint)(size >> 32),
                     (uint)size, at + i.ToString(CultureInfo.InvariantCulture));
+                if (mapping == IntPtr.Zero && Marshal.GetLastWin32Error() == AccessDenied) continue;   // (such a transfer's)
                 if (mapping == IntPtr.Zero) break;
                 if (Marshal.GetLastWin32Error() == AlreadyExists) { Native.CloseHandle(mapping); continue; }   // (another transfer's)
                 var view = (byte*)Native.MapViewOfFile(mapping, Native.FILE_MAP_WRITE, 0, 0, (UIntPtr)(ulong)size);
@@ -57,6 +60,7 @@ namespace Spacetide.Core.Copy
                 *(int*)(view + 4) = (int)GetCurrentProcessId();
                 *(long*)(view + 8) = (long)window;
                 *(int*)(view + 16) = sources.Length;
+                *(int*)(view + 20) = move ? 1 : 0;
                 byte* next = Put(view + Header, target);
                 foreach (string source in sources) next = Put(next, source ?? "");
                 // (last: a reader that comes before this reads nothing)
@@ -94,8 +98,9 @@ namespace Spacetide.Core.Copy
         }
 
         // Of the picked items, those no transfer of this program waiting or copying now already takes into the same
-        // folder. `by` is the transfer that takes the most of the others (Program 0: none).
-        internal static string[] Rest(string[] sources, string target, out Going by)
+        // folder. `by` is the transfer that takes the most of the others (Program 0: none). A move (`move`) does not count
+        // on a copy of this very program: that one leaves the items where they are, and the move waits for its turn after it.
+        internal static string[] Rest(string[] sources, string target, out Going by, bool move = false)
         {
             by = default;
             if (sources == null || sources.Length == 0 || string.IsNullOrEmpty(target)) return sources;
@@ -114,6 +119,7 @@ namespace Spacetide.Core.Copy
                 try
                 {
                     if (view == null || !Read(view, into, out var going, out string[] taking)) continue;
+                    if (move && !going.Moves && going.Program == (int)GetCurrentProcessId()) continue;
                     int before = sources.Length;
                     sources = Rest(sources, into, taking);
                     if (before - sources.Length > most)
@@ -148,7 +154,7 @@ namespace Spacetide.Core.Copy
             var items = new string[count];
             for (int i = 0; i < count; i++)
                 if ((items[i] = Take(view, length, ref at)) == null) return false;
-            going = new Going { Program = *(int*)(view + 4), Window = (IntPtr)(*(long*)(view + 8)) };
+            going = new Going { Program = *(int*)(view + 4), Window = (IntPtr)(*(long*)(view + 8)), Moves = *(int*)(view + 20) != 0 };
             taking = items;
             return true;
         }
@@ -212,7 +218,7 @@ namespace Spacetide.Core.Copy
             return scope = @"Local\SpaceTide.OnTheirWay.1." + CopyHistory.PathHash(program).ToString("x16", CultureInfo.InvariantCulture) + ".";
         }
 
-        const int AlreadyExists = 183;
+        const int AlreadyExists = 183, AccessDenied = 5;
         const uint Synchronize = 0x00100000;
 
         [StructLayout(LayoutKind.Sequential)]

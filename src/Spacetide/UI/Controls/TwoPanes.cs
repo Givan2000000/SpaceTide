@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 namespace Spacetide.UI.Controls
@@ -18,6 +19,7 @@ namespace Spacetide.UI.Controls
         {
             HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Width = DividerSizes.Whole(Pane.Line),
             ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Cursor = System.Windows.Input.Cursors.SizeWE, Tag = "TwoPanes",
             ToolTip = Words.Get("Drag to resize. Double-click to restore the usual sizes."),
         };
         readonly Pane _list = new Pane(), _side = new Pane();
@@ -37,11 +39,77 @@ namespace Spacetide.UI.Controls
             AutomationProperties.SetName(_divider, Words.Get("Resize panes horizontally"));
             Children.Add(_list);
             Children.Add(_divider);
+            SetZIndex(_divider, 1);   // Keep the grip above both panes so either edge can start a drag.
             Children.Add(_side);
+            _divider.PreviewMouseLeftButtonDown += BeginResize;
+            _divider.PreviewMouseMove += Resize;
+            _divider.PreviewMouseLeftButtonUp += EndResize;
+            _divider.LostMouseCapture += (s, e) => CancelResize();
             // (a click on it, or passing it with Tab, chooses no size)
             _divider.DragCompleted += (s, e) => { if (e.HorizontalChange != 0) Moved(); };
             _divider.KeyUp += (s, e) => { if (e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Right) Moved(); };
             _divider.MouseDoubleClick += (s, e) => { _share = Usual; Place(); Remember(); };
+        }
+
+        // Track the pointer in the stationary grid. A live results page can measure its columns
+        // again between mouse events, which can cancel GridSplitter's two-star resize.
+        (double X, double Width, double Share)? _drag;
+
+        void BeginResize(object sender, MouseButtonEventArgs e)
+        {
+            if (Aside || !SideShown || _arranging || e.ClickCount != 1 || !_divider.CaptureMouse()) return;
+            _drag = (e.GetPosition(this).X, ListColumn.ActualWidth, _share);
+            e.Handled = true;
+        }
+
+        void Resize(object sender, MouseEventArgs e)
+        {
+            if (_drag == null || e.LeftButton != MouseButtonState.Pressed) return;
+            ResizeTo(e.GetPosition(this).X);
+            e.Handled = true;
+        }
+
+        void ResizeTo(double x)
+        {
+            if (_drag is not { } start || !SideShown) return;
+            var side = ColumnDefinitions[2 - GetColumn(_list)];
+            double available = ListColumn.ActualWidth + side.ActualWidth;
+            if (available <= LeastList + LeastSide) return;
+            double width = start.Width + (SideLast ? x - start.X : start.X - x);
+            width = Math.Max(LeastList, Math.Min(width, available - LeastSide));
+            if (Math.Abs(width - ListColumn.ActualWidth) < 0.5) return;
+            _share = width / available;
+            ListColumn.Width = new GridLength(_share, GridUnitType.Star);
+            side.Width = new GridLength(1 - _share, GridUnitType.Star);
+        }
+
+        void EndResize(object sender, MouseButtonEventArgs e)
+        {
+            if (_drag is not { } start) return;
+            FinishResize(e.GetPosition(this).X, start.Share);
+            e.Handled = true;
+        }
+
+        void FinishResize(double x, double before)
+        {
+            ResizeTo(x);
+            _drag = null;
+            _divider.ReleaseMouseCapture();
+            if (_share != before)
+            {
+                Remember();
+                Placed?.Invoke();
+            }
+        }
+
+        internal bool CancelResize()
+        {
+            if (_drag is not { } start) return false;
+            _drag = null;
+            _share = start.Share;
+            if (_divider.IsMouseCaptured) _divider.ReleaseMouseCapture();
+            Place();
+            return true;
         }
 
         // The width there is, not the own one: that never gets below what the two need at least, and they would both stay.
@@ -90,7 +158,10 @@ namespace Spacetide.UI.Controls
         /// <summary>What a list of many columns needs to show them all: until the divider is dragged, a smaller window gives it
         /// this much instead of its usual share, up to five eighths.</summary>
         public double WholeList { get; set; }
-        double Share => _share != Usual || Aside || WholeList <= 0 || _room <= 0 ? _share : Math.Max(_share, Math.Min(0.625, WholeList / _room));
+        /// <summary>As wide as the second pane gets by itself: in a large window the list has the rest.</summary>
+        public double SideMost { get; set; }
+        double Share => _share != Usual || Aside || _room <= 0 ? _share : SideMost > 0 ? Math.Max(_share, 1 - SideMost / _room)
+            : WholeList <= 0 ? _share : Math.Max(_share, Math.Min(0.625, WholeList / _room));
         /// <summary>The narrowest each of them can be used at.</summary>
         public double LeastList { get; set; } = 420;
         public double LeastSide { get; set; } = 330;
@@ -100,8 +171,6 @@ namespace Spacetide.UI.Controls
         public bool Aside { get; set; }
         /// <summary>Where it lies over the first, it is at its start instead of its end.</summary>
         internal bool OverStart { get; set; }
-        /// <summary>It stands before the first, until the two are swapped in Arrange layout.</summary>
-        public bool SideFirst { get; set; }
 
         // (panes that are there for a while are guides: as wide on every page)
         string Saved => Aside ? "guide" : Key;
@@ -177,9 +246,19 @@ namespace Spacetide.UI.Controls
             {
                 _moves = new SectionMoves(this, "panes." + Key, new FrameworkElement[] { _list, _side }, Labels.Split('|'), Place) { OnlyLast = Aside };
                 // (a pane that is only there for a while is a part of the page only then)
-                MainWindow.RegisterLayout(Aside ? _side : (FrameworkElement)this, on => _moves.Show((_arranging = on) && SideShown), ResetPlace);
+                MainWindow.RegisterLayout(Aside ? _side : (FrameworkElement)this, on => _moves.Show((_arranging = on) && SideShown), ResetPlace, ResetAll);
             }
             Place();   // (so the first layout is the right one and the page is not laid out twice)
+        }
+
+        void ResetAll()
+        {
+            _moves?.Reset();
+            _share = Usual;
+            bool changed = _open == Aside;
+            _open = !Aside;
+            Place();
+            if (changed) SideChanged?.Invoke();
         }
 
         /// <summary>Both back on their usual sides, as wide as at first.</summary>
@@ -192,6 +271,14 @@ namespace Spacetide.UI.Controls
         }
 
 #if TESTS
+        internal bool DragForTest(double delta, bool release)
+        {
+            if (_drag is not { } start || !_divider.IsMouseCaptured) return false;
+            if (release) FinishResize(start.X + delta, start.Share);
+            else ResizeTo(start.X + delta);
+            return true;
+        }
+
         internal void SwapForTest() => _moves.Swap(0, 1);
 #endif
 
@@ -231,15 +318,14 @@ namespace Spacetide.UI.Controls
             bool both = SideShown, over = Over;
             _divider.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
             _side.Visibility = both || over ? Visibility.Visible : Visibility.Collapsed;
-            int list = _moves?.Position(0) == 1 != SideFirst ? 2 : 0;
-            bool start = OverStart || SideFirst && list == 2;
+            int list = _moves?.Position(0) == 1 ? 2 : 0;
             SetColumn(_list, list);
             SetColumn(_side, over ? list : 2 - list);
             // (no strip of the first beside it that is too narrow to be of use: it then lies over all of it)
             bool strip = over && _room - _share * 1000 >= LeastSide;
-            _side.HorizontalAlignment = !strip ? HorizontalAlignment.Stretch : start ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            _side.HorizontalAlignment = !strip ? HorizontalAlignment.Stretch : OverStart ? HorizontalAlignment.Left : HorizontalAlignment.Right;
             _side.Width = strip ? _share * 1000 + Pane.Line : double.NaN;
-            _side.BorderThickness = !strip ? default : start ? new Thickness(0, 0, Pane.Line, 0) : new Thickness(Pane.Line, 0, 0, 0);   // (the line the divider draws between them)
+            _side.BorderThickness = !strip ? default : OverStart ? new Thickness(0, 0, Pane.Line, 0) : new Thickness(Pane.Line, 0, 0, 0);   // (the line the divider draws between them)
             SetZIndex(_side, over ? 1 : 0);
             var side = ColumnDefinitions[2 - list];
             bool edge = !_open && !Aside && _fits && _useful && SideName != null;

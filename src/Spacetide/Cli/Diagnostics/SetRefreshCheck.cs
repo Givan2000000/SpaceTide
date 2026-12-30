@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -153,6 +154,116 @@ namespace Spacetide.Cli
                     try { if (Directory.Exists(root)) Directory.Delete(root, true); }
                     catch (Exception ex) { sb.AppendLine("Could not remove " + root + ": " + ex.Message); }
             }
+            sb.AppendLine(ok ? "RESULT: PASS" : "RESULT: FAIL");
+            return ok;
+        }
+
+        /// <summary>
+        /// --verify-set-starts (administrator; only reads): a check of several drives reads of each hard disk just what changed since
+        /// the last one, whatever SpaceTide itself did to the scan meanwhile: a file taken off it in place, the Recycle Bins listed
+        /// again, one drive read again and the others kept, and no tree of a drive left but the saved one.
+        /// </summary>
+        public static bool Starts(StringBuilder sb, string target)
+        {
+            target = ScanSet.Canonical(target);
+            var parts = ScanSet.Parts(target);
+            var hard = parts.Where(drive => VolumeInfo.ForPath(drive) is var vol && vol.SeekPenalty == true && ScanEngine.CanUseMft(vol)).ToArray();
+            if (parts.Length < 2 || hard.Length == 0)
+            {
+                sb.AppendLine("This check needs an administrator prompt and several drives, one of them an NTFS hard disk.");
+                return false;
+            }
+            bool ok = true;
+            void Check(bool pass, string what)
+            {
+                sb.AppendLine((pass ? "PASS  " : "FAIL  ") + what);
+                ok &= pass;
+            }
+            FileTree Read(string what, FileTree previous, string[] changed = null, bool listFolders = true, bool saved = false)
+            {
+                // (a page that follows the folders has the drives read that changed, where else just their folders are listed)
+                var progress = new ScanProgress { Live = listFolders ? null : new LiveScan(target) };
+                var watch = Stopwatch.StartNew();
+                var tree = ScanEngine.Scan(new ScanOptions { Path = target, PreviousSet = previous, ChangedPaths = changed, UseSavedDriveIndex = saved }, progress, CancellationToken.None);
+                sb.AppendLine($"{watch.ElapsedMilliseconds,8:N0} ms  {what}  ({string.Join(", ", tree.DriveTimes.Select(d => d.Drive + " " + Format.Duration(d.Elapsed)))})");
+                return tree;
+            }
+            bool Quick(FileTree tree, string[] of = null)
+            {
+                var read = (of ?? hard).Where(drive => !tree.Notes.Any(note => note.StartsWith(drive, StringComparison.OrdinalIgnoreCase) && note.Contains("checked against the change journal"))).ToArray();
+                foreach (string note in tree.Notes.Where(note => read.Any(drive => note.StartsWith(drive, StringComparison.OrdinalIgnoreCase)))) sb.AppendLine("             " + note);
+                return read.Length == 0;
+            }
+
+            var first = Read("all of it read", null);
+            Check(hard.All(drive => first.RefreshDrives?.ContainsKey(drive) == true), "the scan keeps the tree of each hard disk: " + string.Join(", ", hard));
+            ScanCache.Save(first);
+            var now = Read("checked again", first);
+            Check(Quick(now), "a check reads only what changed on the hard disks");
+
+            int file = now.Descendants(now.FindByPath(hard[0])).First(i => !now.IsDir(i) && now.IsAlive(i) && !now.Has(i, NodeFlags.HardLink | NodeFlags.LinkDuplicate | NodeFlags.Metadata | NodeFlags.Virtual));
+            string path = now.GetPath(file);
+            now.RemoveMany(new[] { file });
+            now = Read("after a file was taken off the scan", now);
+            Check(Quick(now) && now.FindByPath(path) >= 0, "so it does after SpaceTide took a file off the scan, and finds the file that is still there");
+
+            var bins = parts.Select(drive => Path.Combine(drive, "$Recycle.Bin")).Where(Directory.Exists).ToArray();
+            var told = Read("the Recycle Bins named as changed", now, bins);
+            Check(told.RefreshFolders == bins.Length, $"emptied Recycle Bins are listed again, and nothing else is read ({told.RefreshFolders} of {bins.Length})");
+            now = Read("after that", told);
+            Check(Quick(now), "the check after that reads only what changed");
+
+            string one = Path.Combine(hard[0], "$Recycle.Bin");
+            told = Read("the Recycle Bin of one drive named as changed", now, new[] { one });
+            now = Read("that drive read again, the others kept", told, new[] { one }, listFolders: false);
+            Check(now.Notes.Any(note => note.StartsWith(hard[0], StringComparison.OrdinalIgnoreCase) && note.Contains("checked against the change journal")), "a drive that is read again starts from its tree, too");
+            now = Read("after that", now);
+            Check(Quick(now), "and the drives that were kept have theirs for the next check");
+
+            // (the index of a small one is not saved: reading it takes no longer)
+            var saved = hard.Where(drive => first.RefreshDrives[drive].Mft.SaveWithTree).ToArray();
+            now.RefreshDrives = null;
+            now = Read("with nothing but the saved trees", now, bins, listFolders: false, saved: true);
+            Check(Quick(now, saved), "without them the saved ones are used: " + (saved.Length == 0 ? "none here, their indexes are small" : string.Join(", ", saved)));
+
+            // one drive alone: its scan has the place in Windows' record itself, and what SpaceTide changes makes a new one
+            var single = new ScanOptions { Path = hard[0], UseSavedDriveIndex = true };
+            var alone = ScanEngine.Scan(single, new ScanProgress(), CancellationToken.None);
+            var own = ScanEngine.Scan(new ScanOptions { Path = hard[0], PreviousSet = alone, ChangedPaths = new[] { one } }, new ScanProgress(), CancellationToken.None);
+            var clock = Stopwatch.StartNew();
+            var again = ScanEngine.Refresh(own, new ScanOptions { Path = hard[0] }, new ScanProgress(), CancellationToken.None, out string why);
+            sb.AppendLine($"{clock.ElapsedMilliseconds,8:N0} ms  {hard[0]} alone, after its Recycle Bin was named as changed  {again?.RefreshNote ?? why}");
+            Check(alone.Mft != null && own.Mft == null && own.RefreshFolders == 1 && again?.Mft != null, "a scan of one hard disk is checked the same way after SpaceTide's own changes");
+
+            // closed after the change, and started again
+            ScanCache.Save(alone);
+            clock.Restart();
+            ScanCache.Save(own);
+            sb.AppendLine($"{clock.ElapsedMilliseconds,8:N0} ms  that scan saved");
+            if (alone.Mft.SaveWithTree)
+            {
+                clock.Restart();
+                var opened = ScanCache.Load(ScanCache.Find(hard[0]).File, 30);
+                long load = clock.ElapsedMilliseconds;
+                clock.Restart();
+                again = ScanEngine.Refresh(opened, new ScanOptions { Path = hard[0] }, new ScanProgress(), CancellationToken.None, out why);
+                sb.AppendLine($"{clock.ElapsedMilliseconds,8:N0} ms  {hard[0]} alone, after a restart (the saved scan opened in {load:N0} ms)  {again?.RefreshNote ?? why}");
+                Check(again?.Mft != null && opened.Mft == null, "so it is after SpaceTide was closed and started again");
+                ScanCache.Save(own);
+                clock.Restart();
+                var plain = ScanEngine.Scan(single, new ScanProgress(), CancellationToken.None);
+                sb.AppendLine($"{clock.ElapsedMilliseconds,8:N0} ms  the same without the window");
+                Check(plain.Notes.Any(note => note.Contains("checked against the change journal")), "and in a scheduled check");
+                ScanCache.Save(again);
+                Check(ScanCache.Load(ScanCache.Find(hard[0]).File, 30).Mft != null && ScanCache.Starts().Count == 0, "then the drive's own file has its index again");
+            }
+
+            var full = Read("all of it read", null);
+            // (each checked once more: programs change something on a drive between two reads of it)
+            again = again == null ? null : ScanEngine.Refresh(again, new ScanOptions { Path = hard[0] }, new ScanProgress(), CancellationToken.None, out _);
+            now = Read("checked again", now);
+            Check(again != null && RefreshCheck.Compare(sb, again, FileTree.FolderFromScan(full, full.FindByPath(hard[0]), hard[0]), excuseLaterChanges: false, exact: false), "the scan of one hard disk has what a full one has");
+            Check(RefreshCheck.Compare(sb, now, full, excuseLaterChanges: false, previousFull: first, exact: false), "the scan has what a full one has");
             sb.AppendLine(ok ? "RESULT: PASS" : "RESULT: FAIL");
             return ok;
         }

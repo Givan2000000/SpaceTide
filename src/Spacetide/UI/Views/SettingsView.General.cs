@@ -12,28 +12,37 @@ namespace Spacetide.UI.Views
 {
     public sealed partial class SettingsView
     {
-        FrameworkElement TrayChoice() => Row("Keep running in the system tray",
-            "When you close the window, SpaceTide stays by the clock and your tasks go on.",
+        FrameworkElement IconChoice() => Row("Show tray icon", "The icon stays by the clock as long as SpaceTide runs.",
+            Toggle(S.TrayMode || S.ShowTrayIcon, v =>
+            {
+                bool stopStartup = !v && S.StartInTray;
+                S.ShowTrayIcon = v;
+                if (!v) S.TrayMode = S.StartInTray = false;   // (without it nobody gets back to a SpaceTide that has no window)
+                BackgroundTasks.Apply(startupChanged: stopStartup);
+                Dispatcher.BeginInvoke(new Action(Rebuild));
+            }));
+
+        // (these two are also with the schedule, which needs them: it says there what they are for)
+        FrameworkElement TrayChoice(string about = null) => Row("Keep running in the system tray",
+            about ?? "When you close the window, SpaceTide stays by the clock and your tasks go on.",
             Toggle(S.TrayMode, v =>
             {
                 bool stopStartup = !v && S.StartInTray;
                 S.TrayMode = v;
+                S.ShowTrayIcon |= v;
                 S.TrayAsked = true;   // chosen here: the first close does not ask
                 if (!v) S.StartInTray = false;
                 BackgroundTasks.Apply(startupChanged: stopStartup);
                 Dispatcher.BeginInvoke(new Action(Rebuild));   // the rows that depend on it
             }));
 
-        FrameworkElement SignInChoice() => Row("Start in the tray at sign-in",
-            "Starts with Windows, without opening the window.",
+        FrameworkElement SignInChoice(string about = null) => Row("Start in the tray at sign-in",
+            about ?? "Starts with Windows, without opening the window.",
             Toggle(S.StartInTray, v =>
             {
                 S.StartInTray = v;
-                if (v && !S.TrayMode)
-                {
-                    S.TrayMode = S.TrayAsked = true;
-                    Dispatcher.BeginInvoke(new Action(Rebuild));
-                }
+                if (v) S.TrayMode = S.TrayAsked = S.ShowTrayIcon = true;
+                Dispatcher.BeginInvoke(new Action(Rebuild));   // what is said under it
                 BackgroundTasks.Apply(startupChanged: true);
             }));
 
@@ -60,6 +69,7 @@ namespace Spacetide.UI.Views
                 S.DisplayLanguage = code;
                 S.Save();
                 OfferRestart();
+                System.Threading.Tasks.Task.Run(() => Words.Prepare(code));
             }, languages);
             page.Children.Add(Section("Language and region",
                 Row("Display language", "Restart SpaceTide to use the new language.",
@@ -75,6 +85,9 @@ namespace Spacetide.UI.Views
                         S.ReopenLastScan = v;
                         Dispatcher.BeginInvoke(new Action(Rebuild));
                     })),
+                !S.ReopenLastScan ? null : Row("Suggest scans",
+                    "A small card tells you when a drive has no scan yet, as searching it takes longer.",
+                    Toggle(S.AskToScan, v => S.AskToScan = v)),
                 !S.ReopenLastScan ? null : Row("Refresh on startup",
                     "Brings your last scan up to date when SpaceTide opens.",
                     Toggle(S.UpdateAtStart != StartUpdate.Off, v =>
@@ -90,16 +103,6 @@ namespace Spacetide.UI.Views
                 Row("Fast scan reminder", "Tells you when your scans could be faster.",
                     Toggle(!S.HideAdminNotice, v => S.HideAdminNotice = !v))));
 
-            var keyBar = Toggle(S.KeyBar, on => _main.SetKeys(S.Keys, on));
-            page.Children.Add(Section("Keyboard",
-                Row("Keys", null, V.Segments("key-sets", S.Keys, set =>
-                {
-                    _main.SetKeys(set, set == KeySet.Commander);
-                    Dispatcher.BeginInvoke(new Action(Rebuild));
-                }, KeysDialog.Sets.Select(set => (set.ToString(), set)).ToArray())),
-                Row("Function keys at the bottom", "Shows what F1 to F12 do. You can click them too.", keyBar),
-                Row("All keys and commands", "Find any shortcut or command. F1 opens it too.", V.Button(Words.Get("Open"), (s, e) => KeysDialog.Show(_main)))));
-
             page.Children.Add(Section("Background work",
                 Row("Tasks at once", "Auto runs tasks side by side unless they need the same files.",
                     Choice("workmode", S.TasksAtOnce, v =>
@@ -107,35 +110,22 @@ namespace Spacetide.UI.Views
                         S.TasksAtOnce = v;
                         _main.ApplyWorkMode();
                     }, Settings.TasksChoices)),
+                IconChoice(),
                 TrayChoice(),
                 !S.TrayMode ? null : SignInChoice(),
-                !S.TrayMode ? null : Row("Disk space alerts",
-                    "Can also tell you when a drive fills up quickly.",
-                    Choice("alert", S.AlertGB, v => S.AlertGB = v, (Words.Get("Low space only"), 0), ("1 GB", 1), ("5 GB", 5), ("20 GB", 20))),
-                !S.TrayMode ? null : Row("Low space warning",
-                    "Warns you when a drive has less free space than this.",
-                    Choice("low-space", S.LowSpacePercent, v => S.LowSpacePercent = v,
-                        Share(5), Share(10), Share(15), Share(20)))));
+                Row("Show scans on the icon", S.Animation == TaskAnimation.Still ? "SpaceTide's icon has a green dot while a scan runs."
+                        : "While a scan runs, a green ring turns in the icon by the clock, and the taskbar button has a green dot.",
+                    Toggle(S.ScanSign, v =>
+                    {
+                        S.ScanSign = v;
+                        BackgroundTasks.ShowWorking();
+                    }))));
 
-            _scanShortcuts = ShellIntegration.ScanStatus;
-            string otherScan = _scanShortcuts == ShellIntegration.MenuState.Partial ? ShellIntegration.OtherScan : null;
-#if TESTS
-            // (--render … --other-scan-copy <program> pictures the row for commands of another copy)
-            int asked = Array.IndexOf(Environment.GetCommandLineArgs(), "--other-scan-copy");
-            if (asked >= 0) (_scanShortcuts, otherScan) = (ShellIntegration.MenuState.Partial, Environment.GetCommandLineArgs()[asked + 1]);
-#endif
-            page.Children.Add(Section("File Explorer",
-                otherScan != null ? OtherScanRow(otherScan) : ExplorerRow("SpaceTide… in the right-click menu",
-                    "Open anything in SpaceTide with a right-click. In Windows 11 it is under Show more options.",
-                    _scanShortcuts, ShellIntegration.SetEnabled),
-                _scanShortcuts != ShellIntegration.MenuState.Partial ? null : Row("Remove remaining scan commands", null,
-                    V.Button(Words.Get("Remove"), (s, e) => CommandsChanged(ShellIntegration.SetEnabled(false)))),
-                Row("Paste with SpaceTide", "You can turn this on under Copy / Move.", V.Button(Words.Get("Open"), (s, e) => ShowCategory("transfers")))));
-
+            AddAlerts(page);
             AddUpdates(page);
             var reset = V.Button(Words.Get("Restore defaults"), (s, e) => RestoreDefaults());
             page.Children.Add(Section("Reset",
-                Row("Restore default settings", "Your scans, history, ignore list and own colors stay.", reset)));
+                Row("Restore default settings", "Your scans, history, ignore list and own colors are kept.", reset)));
         }
 
         static (string, int) Share(int percent) => (Format.Percent(percent / 100.0, 0), percent);
@@ -196,32 +186,31 @@ namespace Spacetide.UI.Views
 
         void CheckExplorerCommands(object sender, EventArgs e)
         {
-            if (IsVisible && ((_searched || _shown == "general") && _scanShortcuts != ShellIntegration.ScanStatus ||
-                (_searched || _shown == "transfers") && !PasteCommandsCurrent)) Build();
+            if (IsVisible && (_searched || _shown == "explorer") && (_scanShortcuts != ShellIntegration.ScanStatus || !PasteCommandsCurrent)) Build();
         }
 
         void CommandsChanged(string problem)
         {
-            if (problem != null) _main.Toast(CopyStatus.Reason(problem), kind: NoteKind.Problem);
+            if (problem != null) _main.Toast(CopyStatus.Sentence(problem), kind: NoteKind.Failure);
             Dispatcher.BeginInvoke(new Action(Rebuild));
         }
 
         void RestoreDefaults()
         {
             bool pasting = !Settings.Disabled && ExplorerPaste.Enabled(ExplorerPaste.Status);
-            string about = Words.Get("Reset app preferences, including the theme, scan schedule and run mode. The ignore list, saved locations, results, search history, chart presets and the File Explorer shortcut are kept.");
+            string about = Words.Get("Reset app preferences, including the theme, scan schedule and how many tasks run at once. The ignore list, saved locations, results, search history, chart presets and the File Explorer shortcut are kept.");
             foreach (string gone in new[] { pasting ? "Copy and move in File Explorer" : null, S.FollowChanges ? "Track changes while SpaceTide is closed" : null })
                 if (gone != null) about += "\n" + string.Format(Words.Get("Also turned off: {0}"), Words.Get(gone));
             if (!Dialogs.Confirm(Window.GetWindow(this), Words.Get("Restore default settings?"), about, Words.Get("Restore defaults"))) return;
             if (pasting)
             {
                 string problem = ExplorerPaste.SetMode(PasteMode.System);
-                if (problem != null) { _main.Toast(CopyStatus.Reason(problem), kind: NoteKind.Problem); return; }
+                if (problem != null) { _main.Toast(CopyStatus.Sentence(problem), kind: NoteKind.Failure); return; }
             }
             if (S.FollowChanges)
             {
                 string problem = JournalFollower.SetEnabled(false);
-                if (problem != null) { _main.Toast(CopyStatus.Reason(problem), kind: NoteKind.Problem); return; }
+                if (problem != null) { _main.Toast(CopyStatus.Sentence(problem), kind: NoteKind.Failure); return; }
             }
             var explore = _main.GetView<ExploreView>("explore");
             explore.SetHideEmptyFolders(false);   // the folder list made again, with them

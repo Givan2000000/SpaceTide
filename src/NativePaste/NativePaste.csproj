@@ -8,8 +8,8 @@
     <TargetExt>.exe</TargetExt>
     <Product>SpaceTide</Product>
     <Company>Zitah LLC</Company>
-    <Copyright>Copyright © 2026 Zitah LLC. FSL-1.1-MIT License.</Copyright>
-    <Version>1.5.4</Version>
+    <Copyright>Copyright © 2026 Zitah LLC. GPL-3.0 License.</Copyright>
+    <Version>1.6.0</Version>
     <AssemblyTitle Condition="'$(Configuration)'=='Tests'">SpaceTideHelper.Tests</AssemblyTitle>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -39,22 +39,27 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Launcher\Transfer.cs" Condition="'$(Launcher)' == 'true'" />
-    <!-- Reuse the actual engine. The desktop updater uses reflection and WinTrust
-         marshalling that are not part of the native transfer helper. -->
+    <!-- Reuse the transfer engine. The updater, Commander's archive and server operations and the
+         language kept beside the settings belong to the desktop, including the .NET Framework security zone check. -->
     <Compile Include="..\Spacetide\Core\*.cs;..\Spacetide\Core\Copy\*.cs;..\Spacetide\Core\Organize\*.cs;
                       ..\Spacetide\Core\Duplicates\*.cs;..\Spacetide\Core\Rename\*.cs;..\Spacetide\Core\Scanning\*.cs;
-                      ..\Spacetide\Core\Drives\Drive*.cs;..\Spacetide\Core\Drives\SpeedTest.cs;..\Spacetide\Core\Recover\FoundMeta.cs"
-             Exclude="..\Spacetide\Core\Snapshots*.cs;..\Spacetide\Core\FileHistory.cs;..\Spacetide\Core\ActionLog.cs;..\Spacetide\Core\ShellOps*.cs;
-                      ..\Spacetide\Core\UpdateCheck.cs;..\Spacetide\Core\UpdateDownload.cs;
+                      ..\Spacetide\Core\Drives\Drive*.cs;..\Spacetide\Core\Drives\VolumeCheck.cs;..\Spacetide\Core\Recover\FoundMeta.cs"
+             Exclude="..\Spacetide\Core\Snapshots*.cs;..\Spacetide\Core\FileHistory.cs;..\Spacetide\Core\ActionLog.cs;..\Spacetide\Core\ShellOps*.cs;..\Spacetide\Core\Translation*.cs;
+                      ..\Spacetide\Core\Drives\DriveAdvice.cs;..\Spacetide\Core\UpdateCheck.cs;..\Spacetide\Core\UpdateDownload.cs;
+                      ..\Spacetide\Core\FtpFolder*.cs;..\Spacetide\Core\ServerFolder*.cs;..\Spacetide\Core\Sftp*.cs;..\Spacetide\Core\ZipFolder*.cs;..\Spacetide\Core\ZipMaker*.cs;..\Spacetide\Core\OutFiles.cs;
+                      ..\Spacetide\Core\PackedFolder*.cs;..\Spacetide\Core\ArchiveFolder*.cs;..\Spacetide\Core\Pieces.cs;
                       ..\Spacetide\Core\Scanning\NtfsMftScanner.Deleted.cs" />
     <Compile Include="..\Spacetide\Cli\Tests\CopyFixtures.cs;..\Spacetide\Cli\Tests\StallFixtures.cs;..\Spacetide\Cli\Tests\DropFixtures.cs;..\Spacetide\Cli\Tests\FixtureWorkspace.cs" Condition="'$(Configuration)'=='Tests'" />
     <Compile Include="..\Spacetide\UI\PasteConflict.cs;..\Spacetide\UI\ProgressEstimate.cs;..\Spacetide\UI\CopyStatus.cs;..\Spacetide\UI\Words.cs;..\Spacetide\UI\Views\ToolList.cs;..\Spacetide\UI\Settings.Transfer.cs;..\Spacetide\UI\TransferRows.cs" />
     <PasteTranslation Include="..\Spacetide\Languages\*.tsv" />
-    <EmbeddedResource Include="obj\$(Configuration)\Languages\en.pack;@(PasteTranslation->'obj\$(Configuration)\Languages\%(Filename).pack')">
-      <WithCulture>false</WithCulture>
-      <LogicalName>Languages.%(Filename)</LogicalName>
-    </EmbeddedResource>
+    <Compile Include="obj\$(Configuration)\Languages\PastePacks.g.cs" Condition="'$(PasteLanguageBuild)' != 'true'" />
     <DirectPInvoke Include="PasteWindow" />
+    <!-- Share the code for accessing thread-local statics across the transfer engine. -->
+    <IlcArg Include="--noinlinetls" />
+    <!-- Share the native imports for dialogs and file access. The window and security
+         libraries still load on demand. Leave optional APIs such as I/O rings dynamic. -->
+    <DirectPInvoke Include="user32;gdi32;advapi32!GetSecurityInfo;advapi32!SetEntriesInAclW" />
+    <DirectPInvoke Include="kernel32!PrefetchVirtualMemory;ntdll!NtReadFile;ntdll!NtWriteFile" />
     <!-- First, so that the runtime's questions at start go to QuickStart.cpp, and COM's other names to combase.dll: see combase.def. -->
     <NativeLibrary Include="obj\$(Configuration)\QuickStart.obj" />
     <NativeLibrary Include="obj\$(Configuration)\combase.lib" />

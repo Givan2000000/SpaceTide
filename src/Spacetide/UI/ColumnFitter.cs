@@ -18,10 +18,12 @@ namespace Spacetide.UI
     {
         internal const double MinimumWidth = 24, MaximumWidth = 65535;
 
-        public static Dictionary<string, double> Load(string list)
+        public static Dictionary<string, double> Load(string list) => Read(Settings.Current.ColumnWidths.TryGetValue(list, out string text) ? text : "");
+
+        internal static Dictionary<string, double> Read(string text)
         {
             var d = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-            if (!Settings.Current.ColumnWidths.TryGetValue(list, out string text)) return d;
+            if (text.Length == 0) return d;
             foreach (string part in text.Split(','))
             {
                 int colon = part.IndexOf(':');
@@ -32,7 +34,7 @@ namespace Spacetide.UI
             return d;
         }
 
-        public static void Save(string list, IDictionary<string, double> widths)
+        internal static string Write(IDictionary<string, double> widths)
         {
             var sb = new StringBuilder();
             foreach (var kv in widths)
@@ -40,8 +42,13 @@ namespace Spacetide.UI
                 if (sb.Length > 0) sb.Append(',');
                 sb.Append(kv.Key).Append(':').Append(Math.Round(kv.Value).ToString(CultureInfo.InvariantCulture));
             }
-            if (sb.Length == 0) Settings.Current.ColumnWidths.Remove(list);
-            else Settings.Current.ColumnWidths[list] = sb.ToString();
+            return sb.ToString();
+        }
+
+        public static void Save(string list, IDictionary<string, double> widths)
+        {
+            if (widths.Count == 0) Settings.Current.ColumnWidths.Remove(list);
+            else Settings.Current.ColumnWidths[list] = Write(widths);
             Settings.Current.Save();
         }
     }
@@ -57,6 +64,11 @@ namespace Spacetide.UI
         public static double GetGripWidth(DependencyObject list) => (double)list.GetValue(GripWidthProperty);
 
         /// <summary>A column whose cells stand at its right side, as numbers do: its heading stands there too.</summary>
+        /// <summary>A list whose items are not in columns now, and that shows no headings for them.</summary>
+        public static readonly DependencyProperty NoHeadsProperty = DependencyProperty.RegisterAttached("NoHeads", typeof(bool), typeof(GridColumns), new PropertyMetadata(false));
+        public static bool GetNoHeads(DependencyObject list) => (bool)list.GetValue(NoHeadsProperty);
+        public static void SetNoHeads(DependencyObject list, bool value) => list.SetValue(NoHeadsProperty, value);
+
         public static readonly DependencyProperty RightProperty = DependencyProperty.RegisterAttached("Right", typeof(bool), typeof(GridColumns), new PropertyMetadata(false));
         public static bool GetRight(DependencyObject column) => (bool)column.GetValue(RightProperty);
         public static void SetRight(DependencyObject column, bool value) => column.SetValue(RightProperty, value);
@@ -86,7 +98,7 @@ namespace Spacetide.UI
         readonly GridViewColumnCollection _order;
         readonly string _name;
         readonly Dictionary<GridViewColumn, Column> _columns = new Dictionary<GridViewColumn, Column>();
-        readonly Dictionary<string, double> _user;
+        Dictionary<string, double> _user;
         GridViewColumn _dragged, _barsTo;
         readonly List<GridViewColumn> _fills = new List<GridViewColumn>(), _yields = new List<GridViewColumn>(), _away = new List<GridViewColumn>();
         List<GridViewColumn> _whole;   // every column of a table without a choice of them
@@ -136,12 +148,12 @@ namespace Spacetide.UI
         }
 
         /// <summary>The column of the check boxes, the first one: as wide in every list, with no word over it, and the bars behind
-        /// the rows begin beside it.</summary>
-        internal GridColumns Marks(GridViewColumn column)
+        /// the rows begin beside it.  Where sections have a box too, those of their rows stand a <paramref name="step"/> further in.</summary>
+        internal GridColumns Marks(GridViewColumn column, double step = 0)
         {
-            Controls.RowBar.SetPastBoxes(_list, true);
-            column.Width = BoxWidth;
-            return Add(column, "mark", min: BoxWidth, max: BoxWidth);
+            double width = column.Width = BoxWidth + step;
+            Controls.RowBar.SetPastBoxes(_list, width);
+            return Add(column, "mark", min: width, max: width);
         }
         internal const double BoxWidth = 36;
 
@@ -159,6 +171,14 @@ namespace Spacetide.UI
             Math.Max(least, Math.Ceiling(TextWidth(LongSize(), Reading.Plain, 13, VisualTreeHelper.GetDpi(list).PixelsPerDip) + 22));
 
         internal void Least(GridViewColumn column, double width) => _columns[column].Least = width;
+        /// <summary>A column that is to have this much also where the list has less: it scrolls sideways then.</summary>
+        internal void Room(GridViewColumn column, double width)
+        {
+            var c = _columns[column];
+            if (c.Min == width) return;
+            c.Min = c.Least = width;
+            FitFill();
+        }
 
         /// <summary>
         /// The columns that give and take room, so the table fills its width and never scrolls sideways while it can
@@ -201,7 +221,7 @@ namespace Spacetide.UI
         }
 
         /// <summary>The columns the table shows where it is wide enough.</summary>
-        IEnumerable<GridViewColumn> Wanted() => _all != null ? Chosen() : _whole ?? (IEnumerable<GridViewColumn>)_order;
+        IEnumerable<GridViewColumn> Wanted() => _all != null ? WithExtra(Chosen()) : _whole ?? (IEnumerable<GridViewColumn>)_order;
 
         /// <summary>A column of <see cref="GiveWay"/> that is not there while no row has anything to say in it.</summary>
         public GridColumns LeaveEmpty(GridViewColumn column)
@@ -313,7 +333,9 @@ namespace Spacetide.UI
             double rest = 0;
             for (int i = 1; i < giving.Count; i++) rest += widths[i] = _columns[giving[i]].AutomaticWidth;
             widths[0] = room - rest;
-            double lacking = _columns[giving[0]].Needs - widths[0];
+            double least = _columns[giving[0]].Needs;
+            if (_extra != null) least = Math.Max(least, Math.Min(NameRoom, room - giving.Skip(1).Sum(column => _columns[column].Needs)));
+            double lacking = least - widths[0];
             if (lacking > 0)
             {
                 widths[0] += lacking;
@@ -463,11 +485,22 @@ namespace Spacetide.UI
         static double TextWidth(string text, Typeface face, double size, double ppd) =>
             new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, Brushes.White, null, Reading.Letters, ppd).Width;
 
+        void SaveWidths()
+        {
+            if (_profile == null) ColumnFit.Save(_name, _user);
+            else
+            {
+                _profile.Widths = ColumnFit.Write(_user);
+                ChoiceMade?.Invoke();
+            }
+        }
+
         /// <summary>Forget all manual widths. The caller saves the settings and updates the content.</summary>
         public void ForgetWidths()
         {
             _user.Clear();
-            Settings.Current.ColumnWidths.Remove(_name);
+            if (_profile == null) Settings.Current.ColumnWidths.Remove(_name);
+            else _profile.Widths = "";
         }
 
         static GridViewColumn DragColumn(RoutedEventArgs e) =>
@@ -508,7 +541,7 @@ namespace Spacetide.UI
                 if (double.IsNaN(header.Width))
                 {
                     header.Width = c.AutomaticWidth;
-                    if (_user.Remove(c.Key)) ColumnFit.Save(_name, _user);
+                    if (_user.Remove(c.Key)) SaveWidths();
                 }
                 else
                 {
@@ -546,7 +579,7 @@ namespace Spacetide.UI
         void RememberWidth(Column c, double width)
         {
             _user[c.Key] = width;
-            ColumnFit.Save(_name, _user);
+            SaveWidths();
         }
     }
 }

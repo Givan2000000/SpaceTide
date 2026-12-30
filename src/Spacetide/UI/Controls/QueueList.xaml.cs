@@ -26,8 +26,10 @@ namespace Spacetide.UI.Controls
         {
             protected Results() : base(Array.Empty<IPickedItem>()) { }
             /// <summary>The list as it is now, with what was added to it by path.  It stays so when items are taken off: others may read it.</summary>
-            internal abstract PickedItems Now();
-            internal abstract void Remove(IEnumerable<IPickedItem> items);
+            internal abstract PickedItems Now(IPickedItem[] added);
+            internal abstract void Remove(IEnumerable<IPickedItem> items, Func<string, bool> removeAdded);
+            /// <summary>Restoring a cleared list: a path picked since takes the place of its old scan result.</summary>
+            internal abstract void Restore(IEnumerable<string> added);
             /// <summary>No result is left, whatever was added by path since.</summary>
             internal abstract bool Empty { get; }
             /// <summary>Rows backed by scan numbers, ahead of anything added by path.</summary>
@@ -45,15 +47,24 @@ namespace Spacetide.UI.Controls
         IEqualityComparer<string> _paths;
         Func<PickedItems> _read = () => new PickedItems(Array.Empty<IPickedItem>());
         Action<IEnumerable<IPickedItem>> _remove = items => { };
-        Action _clear = () => { }, _closeGaps = () => { };
+        Action<int> _makeRoom = count => { };
         Func<bool> _canAdd = () => false;
-        Func<Action> _keep;
+        Func<Action> _clear;
         PickedItems _items = new PickedItems(Array.Empty<IPickedItem>());
         int[] _shown = Array.Empty<int>(), _unknown = Array.Empty<int>(), _order;   // (all in the list's order, once they were shown so)
         PickedSum _all = new PickedSum(), _batch = new PickedSum();
         LazyRows<QueueRow> _rows;
         bool _restoring, _locked, _colored = true;
         PageBar _bar;
+
+        internal readonly Button BackToList = new Button { HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
+
+        internal void ResultActions(OneLine footer)
+        {
+            BackToList.SetResourceReference(StyleProperty, "ResultBack");
+            BackToList.Click += BackToList_Click;
+            footer.Children.Insert(1, BackToList);
+        }
 
         public QueueList()
         {
@@ -92,7 +103,7 @@ namespace Spacetide.UI.Controls
         /// <summary>The command other lists offer for this one.</summary>
         public string AddCommand
         {
-            set => EmptyMore.Text = string.Format(Words.Get("You can also select files in Explore or any other list, right-click them and choose {0}"), _addCommand = value);
+            set => EmptyMore.Text = string.Format(Words.Get("You can also select files in File manager or any other list, right-click them and choose {0}"), _addCommand = value);
         }
 
         /// <summary>Add files or folders… was pressed: the page opens the picker in its own way.</summary>
@@ -104,14 +115,26 @@ namespace Spacetide.UI.Controls
         /// <summary>The list was emptied; the action brings it back.</summary>
         internal event Action<Action> Cleared;
 
+        void ResultColumns(string name)
+        {
+            _doneWidths = new GridColumns(Done, name + ".done").Add(ItemColumn, "name", min: 190)
+                .Add(AmountColumn, "size", min: 76, max: 130, texts: () => SeenDone(row => row.Size), semiBold: true)
+                .Add(ResultColumn, "result", min: 90, max: 240, texts: () => SeenDone(row => row.Word), pad: 44)
+                .Add(PlaceColumn, "path", min: 90).Fill(PlaceColumn, ItemColumn).GiveWay(PlaceColumn).BarsTo(AmountColumn);
+        }
+
         /// <param name="page">The page: what is dropped anywhere on it is taken.</param>
         /// <param name="name">The name the list's columns are kept under.</param>
         /// <param name="queue">What is picked, by path.  The page adds to it and calls <see cref="Refresh"/>, as it
         /// does once it is ready to be told of the list (<see cref="Changed"/>).</param>
         /// <param name="canAdd">False while the page works on the list: nothing can be dropped on it then.</param>
-        internal void Init<T>(FrameworkElement page, string name, Dictionary<string, T> queue, Func<bool> canAdd) where T : class, IListedItem
+        internal void Init<T>(FrameworkElement page, string name, Dictionary<string, T> queue, Action<Dictionary<string, T>> replace, Func<bool> canAdd) where T : class, IListedItem =>
+            Init(page, name, queue, replace, canAdd, item => item.Path, path => path, queue.Comparer);
+
+        internal void Init<K, T>(FrameworkElement page, string name, Dictionary<K, T> queue, Action<Dictionary<K, T>> replace,
+            Func<bool> canAdd, Func<T, K> itemKey, Func<string, K> keyOf, IEqualityComparer<string> paths) where T : class, IListedItem
         {
-            _paths = queue.Comparer;
+            _paths = paths;
             _widths = new GridColumns(Files, name).Add(NameColumn, "name", min: 190)
                 .Add(SizeColumn, "size", min: 76, max: 130, texts: () => Seen(row => row.Size), semiBold: true)
                 .Add(FilesColumn, "files", min: 56, max: 110, texts: () => Seen(row => row.Files))
@@ -120,10 +143,7 @@ namespace Spacetide.UI.Controls
                 .Choose(_sort, NameColumn, column => column != FilesColumn || _all.Folders > 0);   // (a list of files alone has nothing to count)
             _widths.AsAdded = () => { _sort.Set(null, false); Sorted(); };
             ButtonMenu.Under(ColumnsButton, _widths.Menu);
-            _doneWidths = new GridColumns(Done, name + ".done").Add(ItemColumn, "name", min: 190)
-                .Add(AmountColumn, "size", min: 76, max: 130, texts: () => SeenDone(row => row.Size), semiBold: true)
-                .Add(ResultColumn, "result", min: 90, max: 240, texts: () => SeenDone(row => row.Word), pad: 44)
-                .Add(PlaceColumn, "path", min: 90).Fill(PlaceColumn, ItemColumn).GiveWay(PlaceColumn).BarsTo(AmountColumn);
+            ResultColumns(name);
             int had = 0;
             bool gaps = false;
             _read = () =>
@@ -131,16 +151,18 @@ namespace Spacetide.UI.Controls
                 var rules = IgnoredPaths.Current;
                 if (rules.Active)
                     // An ignored item leaves a hole even if the list grew in the same batch.
-                    foreach (string key in queue.Keys.Where(rules.Hides).ToList()) gaps |= queue.Remove(key);
+                    foreach (var entry in queue.Where(pair => rules.Hides(pair.Value.Path)).ToList()) gaps |= queue.Remove(entry.Key);
                 gaps |= queue.Count < had;
                 had = queue.Count;
-                if (Scanned != null) return Scanned.Now();
-                var items = new T[queue.Count];
-                queue.Values.CopyTo(items, 0);
-                return new PickedItems(items);
+                var items = queue.Count == 0 ? Array.Empty<T>() : new T[queue.Count];
+                if (items.Length > 0) queue.Values.CopyTo(items, 0);
+                return Scanned?.Now(items) ?? new PickedItems(items);
             };
-            _closeGaps = () =>
+            _makeRoom = count =>
             {
+                // Make the first large list at its final size. Growing it in steps leaves every earlier array to collect.
+                if (count >= Many && queue.Count == 0 && Scanned == null)
+                    Use(new Dictionary<K, T>(count, queue.Comparer), false);
                 // (a new item would take the place of one that was taken off, and not come last)
                 if (!gaps) return;
                 gaps = false;
@@ -151,23 +173,41 @@ namespace Spacetide.UI.Controls
             InitMenus();
             _remove = items =>
             {
-                if (Scanned == null) foreach (var item in items) queue.Remove(item.Path);
+                if (Scanned == null) foreach (var item in items) queue.Remove(item is T listed ? itemKey(listed) : keyOf(item.Path));
                 else
                 {
-                    Scanned.Remove(items);
+                    Scanned.Remove(items, path => queue.Remove(keyOf(path)));
                     if (Scanned.Empty) Scanned = null;
                 }
             };
-            _clear = () => { Scanned = null; queue.Clear(); };
-            _keep = () =>
+            // Keep the list itself for Undo. Clearing a million items and adding each one again would stop the window.
+            void Use(Dictionary<K, T> next, bool hasGaps)
+            {
+                queue = next;
+                replace(next);
+                gaps = hasGaps;
+                had = next.Count;
+            }
+            _clear = () =>
             {
                 var results = Scanned;
-                var items = queue.ToArray();
+                var previous = queue;
+                bool hadGaps = gaps;
+                Scanned = null;
+                Use(new Dictionary<K, T>(previous.Comparer), false);
                 return () =>
                 {
                     if (_locked) return;
-                    Scanned = results ?? Scanned;
-                    foreach (var item in items) queue[item.Key] = item.Value;
+                    results?.Restore(queue.Values.Select(item => item.Path));
+                    if (queue.Count == 0) Use(previous, hadGaps);
+                    else
+                    {
+                        // Keep the newer review when the same path was picked again, including its file identity.
+                        _makeRoom(0);
+                        foreach (var item in previous)
+                            if (!queue.ContainsKey(item.Key)) queue.Add(item.Key, item.Value);
+                    }
+                    if (results != null && !results.Empty) Scanned = results;
                     Refresh();
                 };
             };
@@ -177,7 +217,7 @@ namespace Spacetide.UI.Controls
             _put = (old, now) =>
             {
                 if (Scanned != null) _remove(old);   // (what is picked keeps its place in the order it was added in)
-                foreach (T item in now) queue[item.Path] = item;
+                foreach (T item in now) queue[itemKey(item)] = item;
             };
             page.IsEnabledChanged += (s, e) => EnableTools();
             Missing.CleanupWanted += () => ((MainWindow)Window.GetWindow(this)).ShowView("clean");
@@ -209,6 +249,7 @@ namespace Spacetide.UI.Controls
         }
 
         internal int Total => _items.Count;
+        internal long SharedCharacters { get; private set; }
         internal PickedItems Items => _items;
         /// <summary>How much an action takes: what is selected, or with nothing selected all that is shown.</summary>
         internal PickedSum BatchSum { get { Settle(); return _batch; } }
@@ -327,7 +368,7 @@ namespace Spacetide.UI.Controls
             int first = -1;
             Listing Make()
             {
-                _closeGaps();
+                _makeRoom(added.Count);
                 add();
                 var list = List(_read(), choice);
                 if (findFirst && added.Count > 0 && list.Shown.Length > 0)
@@ -354,7 +395,7 @@ namespace Spacetide.UI.Controls
             internal string Problem;
             internal readonly PickedSum All = new PickedSum();
             internal bool SomeGone;
-            internal long Most;
+            internal long Most, SharedCharacters;
         }
 
         /// <param name="order">All items as they are sorted, and those of an unknown size, where only the filters changed since.</param>
@@ -362,10 +403,12 @@ namespace Spacetide.UI.Controls
         {
             var list = new Listing { Items = items, Shown = QueueFilters.Apply(items, choice, order, stop), Problem = choice.Problem };
             list.Order = order ?? (list.Shown.Length == items.Count ? list.Shown : null);
+            var targets = items.DeleteTargets;
             foreach (int i in list.Shown)
             {
                 if (items.Gone(i)) { list.SomeGone = true; continue; }   // (it is listed, and nothing is done with it)
                 list.All.Add(items, i);
+                if (targets != null) list.SharedCharacters += targets[i].Key.SharedCharacters;
                 list.Most = Math.Max(list.Most, items.Bytes(i));
             }
             stop.ThrowIfCancellationRequested();
@@ -379,6 +422,7 @@ namespace Spacetide.UI.Controls
         {
             if (_outcome != null) ShowOutcome(null);
             (_items, _shown, _order, _all, _unknown, _someGone) = (listing.Items, listing.Shown, listing.Order, listing.All, listing.Unknown, listing.SomeGone);
+            SharedCharacters = listing.SharedCharacters;
             _colored = AppState.I.Tree?.Kinds != null;
             var (items, shown, most) = (_items, _shown, listing.Most);
             _rows = new LazyRows<QueueRow>(shown.Length, place => new QueueRow(place, shown[place], items[shown[place]], most), row => row.Place);
@@ -527,8 +571,7 @@ namespace Spacetide.UI.Controls
 
         void ClearList_Click(object sender, RoutedEventArgs e)
         {
-            var bringBack = _keep();
-            _clear();
+            var bringBack = _clear();
             Refresh();
             Cleared?.Invoke(bringBack);
         }

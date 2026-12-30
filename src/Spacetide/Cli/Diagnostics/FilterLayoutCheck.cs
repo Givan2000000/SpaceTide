@@ -15,7 +15,7 @@ namespace Spacetide.UI
     public partial class MainWindow
     {
         // --render out.png --demo --view recover --action filter-layout
-        async Task CheckFilterLayout(string output)
+        async Task<bool> CheckFilterLayout(string output)
         {
             var report = new List<string>();
             void Check(bool ok, string text) => report.Add((ok ? "PASS " : "FAIL ") + text);
@@ -84,6 +84,18 @@ namespace Spacetide.UI
             bar.ClearValue(MaxWidthProperty);
             Check(page.DateAny.IsChecked == true && page.List.Items.Count == all && !bar.IsVisible, "Show all restores all results.");
 
+            // At high zoom the two sources still need their full width, with the filters in Options.
+            page.Top.MaxWidth = 365;
+            UpdateLayout();
+            var line = (OneLine)page.Top.Head;
+            var underOptions = page.Top.Menu().Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Header, Words.Get("Filters")));
+            Check(CutParts(page.Top).Count == 0 && line.LeavesOut(filters) && underOptions != null &&
+                underOptions.Items.OfType<MenuItem>().Select(m => ((string)m.Header).Split('(')[0].TrimEnd()).SequenceEqual(
+                    new[] { page.DateFilter.Caption, page.Kinds.Caption, page.StateFilter.Caption }),
+                "A narrow heading keeps both sources and all three filters are available in Options.");
+            page.Top.ClearValue(MaxWidthProperty);
+            UpdateLayout();
+
             // a list of any width, with filters in long words: nothing of the band is cut, and Show all is always there
             var cut = new List<string>();
             foreach (var texts in new[] { new[] { "\u0411\u0435\u0437 \u0441\u043A\u0440\u044B\u0442\u044B\u0445 \u044D\u043B\u0435\u043C\u0435\u043D\u0442\u043E\u0432" }, new[] { "Ohne ausgeblendete Elemente", "PDF", "Letzte 12 Monate" } })
@@ -101,8 +113,7 @@ namespace Spacetide.UI
                 }
             Check(cut.Count == 0, "From 200 to 700 wide, every filter and Show all are whole and none lies on another." + (cut.Count > 0 ? " Not at " + string.Join(", ", cut.Take(12)) : ""));
             await SetWidth(start);
-            report.Add(report.Any(line => line.StartsWith("FAIL")) ? "FILTER LAYOUT FAILED" : "FILTER LAYOUT PASSED");
-            File.WriteAllLines(output + ".layout.txt", report);
+            return FinishCheck(output + ".layout.txt", report, "FILTER LAYOUT", !report.Any(line => line.StartsWith("FAIL")));
         }
     }
 }

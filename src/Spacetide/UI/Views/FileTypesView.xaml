@@ -26,14 +26,16 @@
                                         <RadioButton x:Name="ByExtension" Style="{StaticResource Segment}" GroupName="types-list" Content="{ui:Tr 'By extension'}" Checked="List_Checked" />
                                     </StackPanel>
                                 </Border>
-                                <Button x:Name="ColumnsButton" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}" c:OneLine.Drop="1"
+                                <c:FilterMenu x:Name="Filters" c:OneLine.Drop="1" />
+                                <Button x:Name="ColumnsButton" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}" c:OneLine.Drop="2"
                                         ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
                             </c:OneLine>
                         </c:ListTop>
                         <c:ListFoot>
                             <c:OneLine>
-                                <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" />
-                                <TextBlock x:Name="Endings" Style="{StaticResource ListFact}" c:OneLine.Drop="1" />
+                                <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" c:OneLine.Drop="2" />
+                                <TextBlock x:Name="ShortCount" Style="{StaticResource ListFact}" c:OneLine.Instead="2" />
+                                <c:Took x:Name="SearchTime" c:OneLine.Drop="1" Style="{StaticResource SearchDuration}" />
                             </c:OneLine>
                         </c:ListFoot>
                         <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
@@ -45,8 +47,8 @@
                                     <ContextMenu>
                                         <MenuItem x:Name="ShowItem" Header="{ui:Tr 'Show in Largest files'}" InputGestureText="Enter" Click="ShowInLargest_Click" />
                                         <Separator />
-                                        <MenuItem Header="{ui:Tr 'Copy extension'}" InputGestureText="Ctrl+C" Click="Copy_Click" />
-                                        <MenuItem Header="{ui:Tr 'Copy row'}" InputGestureText="Ctrl+Shift+C" Click="CopyRow_Click" />
+                                        <MenuItem Header="{ui:Tr 'Copy extension'}" InputGestureText="Ctrl+C" Click="Copy_Click" x:Name="CopyExtensionMenu" />
+                                        <MenuItem Header="{ui:Tr 'Copy row'}" InputGestureText="Ctrl+Shift+C" Click="CopyRow_Click" x:Name="CopyRowMenu" />
                                     </ContextMenu>
                                 </ListView.ContextMenu>
                                 <ListView.View>

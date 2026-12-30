@@ -4,7 +4,7 @@
              xmlns:c="clr-namespace:Spacetide.UI.Controls" xmlns:views="clr-namespace:Spacetide.UI.Views">
     <UserControl.Resources>
         <Style x:Key="PaneGrip" TargetType="c:SectionHandle" BasedOn="{StaticResource SectionGrip}">
-            <Setter Property="ToolTip" Value="{ui:Tr 'Drag to a side of Explore or press an arrow key to dock here.'}" />
+            <Setter Property="ToolTip" Value="{ui:Tr 'Drag to a side of Disk usage or press an arrow key to dock here.'}" />
             <EventSetter Event="DragStarted" Handler="PaneGrip_Started" />
             <EventSetter Event="DragDelta" Handler="PaneGrip_Moved" />
             <EventSetter Event="DragCompleted" Handler="PaneGrip_Ended" />
@@ -82,7 +82,7 @@
         </DataTemplate>
         <DataTemplate x:Key="SizeShare">
             <c:FolderShareBar CompareFolders="True" Height="16" Fraction="{Binding Fraction}" TotalFraction="{Binding TotalFraction}"
-                              Depth="{Binding Level}" Kind="{Binding Kind}" Changed="{Binding Changed, Mode=OneWay}" ToolTip="{Binding PercentTip}" />
+                              Depth="{Binding Level}" Kind="{Binding Kind}" Changed="{Binding Changed, Mode=OneWay}" Fill="{Binding BarFill, Mode=OneWay}" ToolTip="{Binding PercentTip}" />
         </DataTemplate>
         <!-- a location being scanned: where its size bar will be, how its scan goes (Queued, Scanning, Paused...), and
              its bar once its results are in. The names keep their width: nothing is added beside them while it scans. -->
@@ -106,7 +106,7 @@
             </DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="LiveLocationName">
-            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource TreeName}" ToolTip="{Binding Name}"
+            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource TreeName}" ToolTip="{Binding Tip}"
                               AutomationProperties.Name="{Binding AccessibleName}" />
         </DataTemplate>
         <!-- a chart to choose: its sign and its name, the one on show marked as in every other switch -->
@@ -197,6 +197,7 @@
                     <c:PinList x:Name="Pinned" DockPanel.Dock="Top" />
                     <!-- what is left out of the list, in words, over the list itself -->
                     <c:ActiveFilterBar x:Name="TreeFilters" DockPanel.Dock="Top" />
+                    <c:Arrivals x:Name="Arrivals" DockPanel.Dock="Bottom" />
                     <ListView x:Name="TreeList" SelectionMode="Extended" SelectionChanged="TreeList_SelectionChanged" VirtualizingPanel.CacheLength="0"
                               PreviewKeyDown="TreeList_PreviewKeyDown"
                               MouseDoubleClick="TreeList_MouseDoubleClick" KeyDown="TreeList_KeyDown" ContextMenuOpening="TreeList_ContextMenuOpening"
@@ -324,9 +325,7 @@
                           AutomationProperties.Name="{ui:Tr 'Resize panes vertically'}" />
 
             <Border x:Name="ChartCard" Grid.Column="2">
-                <!-- between the list and the charts there is room for the guide to the search (MainWindow.Guide.cs) -->
-                <c:TwoPanes x:Name="GuideArea" Key="searchguide" Aside="True" SideFirst="True" Labels="Charts|Guide" Usual="0.4" LeastList="300" LeastSide="330">
-                <c:TwoPanes.List>
+                <c:Pane x:Name="ChartPane">
                 <Border x:Name="ChartBody" c:Pane.Part="True" Background="{DynamicResource Bg}" PreviewMouseWheel="Chart_Wheel">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -425,13 +424,12 @@
                     </Button>
                 </Grid>
                 </Border>
-                </c:TwoPanes.List>
-                </c:TwoPanes>
+                </c:Pane>
             </Border>
             <c:SectionHandle x:Name="TreeGrip" Tag="{ui:Tr 'Folder tree'}" Style="{StaticResource PaneGrip}" Visibility="Collapsed" AutomationProperties.Name="{ui:Tr 'Arrange folder tree'}" />
             <c:SectionHandle x:Name="ChartGrip" Tag="Charts" Style="{StaticResource PaneGrip}" Visibility="Collapsed" AutomationProperties.Name="{ui:Tr 'Arrange charts'}" />
-            <Canvas x:Name="DockPreview" Grid.RowSpan="3" Grid.ColumnSpan="3" IsHitTestVisible="False" Visibility="Collapsed" />
-            <Canvas x:Name="DockGuides" Grid.RowSpan="3" Grid.ColumnSpan="3" IsHitTestVisible="False" Visibility="Collapsed" />
+            <Canvas x:Name="DockPreview" Grid.RowSpan="3" Grid.ColumnSpan="3" Panel.ZIndex="2" IsHitTestVisible="False" Visibility="Collapsed" />
+            <Canvas x:Name="DockGuides" Grid.RowSpan="3" Grid.ColumnSpan="3" Panel.ZIndex="2" IsHitTestVisible="False" Visibility="Collapsed" />
         </Grid>
 
         <!-- Selection details and, while zoomed, the path of the charts. -->

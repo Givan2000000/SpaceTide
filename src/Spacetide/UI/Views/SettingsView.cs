@@ -48,7 +48,8 @@ namespace Spacetide.UI.Views
 
         // The settings and their preview side by side need this much room; the settings have their share of it, up to a line that is
         // still easily read from its name to its control, and the preview is shown whole where it is not lower than this.
-        const double PreviewBeside = 900, SettingsShare = 0.56, WidestSettings = 756, WidestPreview = 760, WholePreview = 560, LeastHeight = 380;
+        internal const double PreviewBeside = 900;
+        const double SettingsShare = 0.56, WidestSettings = 756, WidestPreview = 760, WholePreview = 560, LeastHeight = 380;
 
         readonly SearchBox _search = new SearchBox { Tag = Words.Get("Filter settings") + "|" + Words.Get("Filter"), OffersRegex = false, ToolTip = null };
         readonly StackPanel _nav = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
@@ -86,14 +87,18 @@ namespace Spacetide.UI.Views
             _categories = new[]
             {
                 NewSection("general", "General", "IcCog", "Text2", AddGeneral, GeneralPreview, reusable: true),
-                NewSection("transfers", "Copy / Move", "IcCopy", "Success", AddTransfers, TransfersPreview, reusable: true),
+                NewSection("keyboard", "Keyboard", "IcCase", "Accent2", AddKeyboard, KeyboardPreview, reusable: true),
+                NewSection("explorer", "File Explorer", "IcOpenExternal", "FolderIcon", AddExplorer, ExplorerPreview, reusable: true),
                 NewSection("theme", "Theme", "IcSparkle", "Accent", AddTheme, small => Scene(null, new LookPreview(small)), reusable: true),
+                NewSection("charts", "Charts", "IcPie", "ItemInkImages", AddCharts, ShowChart),
                 NewSection("text", "Text and size", "IcText", "ItemInkCode", AddText, small => Scene(null, new LookPreview(small)), reusable: true),
                 NewSection("layout", "Layout", "IcArrange", "ItemInkArchives", AddLayout, LayoutPreview, reusable: true),
                 NewSection("motion", "Motion", "IcPulse", "Accent2", AddMotion, MotionPreview, reusable: true),
                 NewSection("sizes", "Sizes and dates", "IcSizes", "Warning", AddSizes, SizesPreview, reusable: true),
-                NewSection("explore", "Explore", "IcFolderOpen", "FolderIcon", AddExploreSettings, ExplorePreview),
-                NewSection("charts", "Charts", "IcPie", "ItemInkImages", AddCharts, ShowChart),
+                NewSection("explore", "Disk usage", "IcTreemap", "FolderIcon", AddExploreSettings, ExplorePreview),
+                NewSection("commander", "File manager", "IcColumns", "Accent", AddCommander, CommanderPreview, reusable: true),
+                NewSection("changes", "Disk changes", "IcHistory", "Accent2", AddChanges, ChangesPreview),
+                NewSection("transfers", "Copy / Move", "IcCopy", "Success", AddTransfers, TransfersPreview, reusable: true),
                 NewSection("scanning", "Scanning", "IcSpeed", "Warning", AddScanning, ScanningPreview, reusable: true),
                 NewSection("ignore", "Ignore list", "IcShield", "DangerText", AddIgnoreList, IgnorePreview),
                 NewSection("schedule", "Scheduled scans", "IcCalendar", "Accent2", AddSchedule, SchedulePreview, reusable: true),
@@ -101,7 +106,7 @@ namespace Spacetide.UI.Views
             };
             foreach (var c in _categories)
             {
-                string group = c.Key switch { "general" => "Application", "explore" => "Explore results", "scanning" => "Scans and storage", _ => null };
+                string group = c.Key switch { "general" => "Application", "theme" => "Appearance", "explore" => "Tools", "scanning" => "Scans and storage", _ => null };
                 if (group != null)
                 {
                     var label = V.Text(Words.Get(group), "Label");
@@ -166,19 +171,21 @@ namespace Spacetide.UI.Views
             _room.ColumnDefinitions.Add(new ColumnDefinition());
             _room.SizeChanged += (s, e) => PlacePreview();
             DockPanel.SetDock(Bar.Top, Dock.Top);
-            var navigation = new DockPanel
+            var list = new ScrollViewer
             {
-                Children = { Bar.Top, new ScrollViewer
-                {
-                    Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
-                } },
+                Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false
             };
-            // each name on one line, with room for the count of what a search found in it
+            list.ScrollChanged += (s, e) =>
+            {
+                if (e.ViewportHeightChange != 0 || e.ExtentHeightChange != 0) ShowNavItem();
+            };
+            var navigation = new DockPanel { Children = { Bar.Top, list } };
+            // each name on one line, with room for the count of what a search found in it and for the scroll bar of a low window
             _nav.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var panes = new TwoPanes();
             panes.BeginInit();
-            (panes.Key, panes.Labels, panes.Usual, panes.LeastList, panes.LeastSide) = ("settings", "Categories|Settings", 0.16, Math.Min(260, Math.Ceiling(_nav.DesiredSize.Width) + 28), 440);
+            (panes.Key, panes.Labels, panes.Usual, panes.LeastList, panes.LeastSide) = ("settings", "Categories|Settings", 0.16, Math.Min(260, Math.Ceiling(_nav.DesiredSize.Width) + 40), 440);
             (panes.List, panes.Side, panes.SidePlain) = (navigation, _room, true);
             panes.EndInit();
             Content = panes;
@@ -288,7 +295,13 @@ namespace Spacetide.UI.Views
             var at = Keyboard.FocusedElement;
             string group = (at as RadioButton)?.GroupName;
             string title = at is CheckBox ? RowWith(row => row.Control == at)?.TitleText : null;
+            // A shorter page can leave the old request past the bottom. Keep the
+            // position actually on screen when those rows come back.
+            double offset = _scroll.VerticalOffset;
+            bool bottom = offset > 0 && offset >= _scroll.ScrollableHeight - 1;
             Build();
+            _scroll.UpdateLayout();
+            _scroll.ScrollToVerticalOffset(bottom ? _scroll.ScrollableHeight : Math.Min(offset, _scroll.ScrollableHeight));
             if (string.IsNullOrEmpty(group) && title == null) return;
             _scroll.UpdateLayout();
             if (title != null) RowWith(row => row.TitleText == title)?.Control.Focus();
@@ -305,7 +318,7 @@ namespace Spacetide.UI.Views
             return null;
         }
 
-        void ShowCard(string section, string heading)
+        internal void ShowCard(string section, string heading)
         {
             heading = Words.Get(heading);
             ShowCategory(section);
@@ -328,6 +341,7 @@ namespace Spacetide.UI.Views
         internal SearchBox SearchField => _search;
         /// <summary>What the section's settings change, beside them or over them; null while there is none.</summary>
         internal FrameworkElement ShownPreview => (FrameworkElement)(_besideSlot.Child ?? _above.Child);
+        internal bool SmallPreview => _shows.Small;
         internal Grid Room => _room;
         internal int SectionsReady => _categories.Count(c => c.Group != null);
         /// <summary>The line over the settings: the section on show, or what a search found.</summary>
@@ -371,7 +385,8 @@ namespace Spacetide.UI.Views
         {
             var name = (TextBlock)c.Nav.Content;
             c.Nav.Content = null;
-            c.NavCount = new TextBlock { Style = V.StyleOf("OwnInk"), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 8) };
+            // (beside the first line of a name that is too long for one)
+            c.NavCount = new TextBlock { Style = V.StyleOf("OwnInk"), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Top, Margin = V.Space(left: 8) };
             var content = new DockPanel();
             DockPanel.SetDock(c.NavCount, Dock.Right);
             content.Children.Add(c.NavCount);
@@ -409,6 +424,26 @@ namespace Spacetide.UI.Views
                 AutomationProperties.SetItemStatus(c.Nav, n == 1 ? Words.Get("1 setting found") : string.Format(Words.Get("{0} settings found"), n));
             }
             _syncingNav = false;
+            ShowNavItem();
+        }
+
+        // Show all matching sections if they fit, otherwise the first, without taking focus from the search box.
+        void ShowNavItem()
+        {
+            var first = (_searched ? Array.Find(_categories, c => c.Found > 0) : Shown)?.Nav;
+            if (first == null) return;
+            var last = _searched ? Array.FindLast(_categories, c => c.Found > 0)?.Nav : first;
+            if (last != first && V.Above<ScrollContentPresenter>(first) is { } room)
+            {
+                double top = first.TranslatePoint(new Point(), _nav).Y;
+                double bottom = last.TranslatePoint(new Point(0, last.ActualHeight), _nav).Y;
+                if (bottom > top && bottom - top <= room.ActualHeight)
+                {
+                    if (!V.InSight(first) || !V.InSight(last)) _nav.BringIntoView(new Rect(0, top, _nav.ActualWidth, bottom - top));
+                    return;
+                }
+            }
+            if (!V.InSight(first)) first.BringIntoView();
         }
 
         /// <summary>A section's part of the search's results to the top of the page.</summary>
@@ -504,7 +539,8 @@ namespace Spacetide.UI.Views
             internal readonly string TitleText, AboutText;   // as written, for the marks of a search to be taken off again
             internal readonly FrameworkElement Control;
             internal readonly bool Wide;          // a list under its name, the whole width
-            internal readonly string Keys;        // the other words people use for it
+            internal bool AboutBelow;            // keep a choice still when its explanation changes
+            internal string Keys;                 // the other words people use for it
             internal string Folded;               // all it says, as the search compares it
             internal string[] FoldedWords;
             internal bool Match;
@@ -514,13 +550,13 @@ namespace Spacetide.UI.Views
 
             const double Space = 24, LeastText = 230, Under = 10, Line = 17, Small = 60;
 
-            internal SettingRow(string title, string about, FrameworkElement control, bool wide)
+            internal SettingRow(string title, string about, FrameworkElement control, bool wide, string says = null)
             {
                 TitleText = Words.Get(title);
-                AboutText = Words.Get(about);
+                AboutText = says ?? Words.Get(about);   // (what it says now is put together already)
                 Title = new TextBlock { Text = TitleText, FontSize = 13.5, Foreground = V.Res("Text"), TextWrapping = TextWrapping.Wrap };
                 Children.Add(Title);
-                if (!string.IsNullOrEmpty(about))
+                if (!string.IsNullOrEmpty(AboutText))
                 {
                     About = new TextBlock { Text = AboutText, Style = V.StyleOf("Caption"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = V.Space(top: 3), LineHeight = Line };
                     Children.Add(About);
@@ -570,9 +606,9 @@ namespace Spacetide.UI.Views
                 double top = under ? 0 : (final.Height - TextHeight - (About == null ? 2 : 0)) / 2;
                 double width = under ? final.Width : Math.Max(0, final.Width - control.Width - Space);
                 Title.Arrange(new Rect(0, top, width, Title.DesiredSize.Height));
-                About?.Arrange(new Rect(0, top + Title.DesiredSize.Height, width, About.DesiredSize.Height));
+                About?.Arrange(new Rect(0, top + Title.DesiredSize.Height + (AboutBelow ? control.Height : 0), width, About.DesiredSize.Height));
                 if (under)
-                    Control.Arrange(new Rect(0, TextHeight + (_stacked ? Under : 0),
+                    Control.Arrange(new Rect(0, AboutBelow ? Title.DesiredSize.Height : TextHeight + (_stacked ? Under : 0),
                         Wide ? final.Width : Math.Min(control.Width, final.Width), control.Height));
                 else
                     Control.Arrange(new Rect(final.Width - control.Width, (final.Height - control.Height) / 2, control.Width, control.Height));
@@ -589,10 +625,10 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>A row whose content takes the whole width under its title (lists, samples to choose from).</summary>
-        static FrameworkElement Wide(string title, FrameworkElement content, string about = null)
+        static FrameworkElement Wide(string title, FrameworkElement content, string about = null, bool aboutBelow = false)
         {
             content.Margin = V.Space(top: 8);
-            return new SettingRow(title, about, content, wide: true);
+            return new SettingRow(title, about, content, wide: true) { AboutBelow = aboutBelow };
         }
 
         /// <summary>A setting was changed: it is saved straight away, and the preview shows it.</summary>
@@ -652,6 +688,7 @@ namespace Spacetide.UI.Views
             if (options.Sum(option => option.Label.Length * 7 + 22) > SideBySide) return Picker.Of("", "settings-" + group, current, Take, options);
             var host = V.Segments("settings-" + group, current, Take, options);
             host.HorizontalAlignment = HorizontalAlignment.Stretch;   // the row places it
+            host.SetResourceReference(MarginProperty, "SettingChoiceMargin");
             return host;
         }
     }

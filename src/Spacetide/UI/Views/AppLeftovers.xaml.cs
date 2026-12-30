@@ -34,14 +34,25 @@ namespace Spacetide.UI.Views
             internal long FileCount => IsFolder ? Tree.Files[Node] : 1;
             internal long Modified => Tree.Modified[Node];
 
+            // The standard reader has file IDs on NTFS. Else compare the metadata it could read.
+            internal (string, bool, long, long, long) Identity
+            {
+                get
+                {
+                    long id = Tree.FileId?[Node] ?? 0;
+                    return (Name, IsFolder, id, id == 0 ? Modified : 0, id == 0 ? Bytes : 0);
+                }
+            }
+
             public string Name => Tree.GetName(Node);
             public string Path => Tree.GetPath(Node);
             public override string ToString() => Name;
             public string Size => Format.Bytes(Bytes);
             public string Files => FileCount.ToString("N0");
             public string Changed => Modified > 0 ? Settings.Current.LastChange(Modified) : "";
+            internal static bool Saves(string name) => name.StartsWith("Save", StringComparison.OrdinalIgnoreCase);
             /// <summary>Not to be deleted without a look: what a game has saved is often in its own folder.</summary>
-            public string Note => Name.StartsWith("Save", StringComparison.OrdinalIgnoreCase) ? Words.Get("may be your saved games") : null;
+            public string Note => Saves(Name) ? Words.Alone(Words.Get("may be your saved games")) : null;
             public bool Marked => On;
             public ItemSymbol Icon => ItemSymbol.For(Tree, Node, Name);
             public double BarShare => QueueRow.Share(Bytes, Most);
@@ -56,7 +67,9 @@ namespace Spacetide.UI.Views
         readonly HeaderSort _sort;
         readonly GridColumns _widths;
         CancellationTokenSource _reading;
-        List<Line> _lines = new List<Line>();
+        Line[] _lines = Array.Empty<Line>();
+        IgnoredPaths _ignores;
+        bool _listed, _complete;
         long _before;
 
         internal event Action Closed;
@@ -87,11 +100,8 @@ namespace Spacetide.UI.Views
             Heading.Text = string.Format(Words.Get("{0} was uninstalled"), app.Name);
             Place.Text = folder;
             Place.ToolTip = folder;
-            _lines.Clear();
-            _listed = false;
+            _lines = Array.Empty<Line>();
             Rows.ItemsSource = null;
-            Freed.Text = "";
-            Says.Text = Words.Get("Its folder still exists:");
             Read();
         }
 
@@ -101,7 +111,9 @@ namespace Spacetide.UI.Views
             _reading = null;
             FolderKinds.Ready -= KindsReady;
             App = null;
-            _lines.Clear();
+            Folder = null;
+            _listed = false;
+            _lines = Array.Empty<Line>();
             Rows.ItemsSource = null;
         }
 
@@ -111,13 +123,19 @@ namespace Spacetide.UI.Views
         {
             if (App == null) return;
             if (!Directory.Exists(Folder)) Closed?.Invoke();
-            else if (read) Read();
+            else if (read || _ignores != IgnoredPaths.Current) Read();
         }
 
         async void Read()
         {
             _reading?.Cancel();
             var stop = _reading = new CancellationTokenSource();
+            _ignores = IgnoredPaths.Current;
+            _listed = false;
+            Rows.Visibility = Visibility.Collapsed;
+            Freed.Text = "";
+            Says.Text = Words.Get("Its folder still exists:");
+            Changed?.Invoke();
             using var loading = Loading.Begin(this, Words.Get("Reading what is left"));
             FileTree tree;
             try
@@ -128,7 +146,10 @@ namespace Spacetide.UI.Views
             catch (OperationCanceledException) { return; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ScanException)
             {
-                if (!stop.IsCancellationRequested && !_listed) Says.Text = Words.Get("Could not preview this folder.") + " " + ex.Message;
+                if (stop.IsCancellationRequested) return;
+                _lines = Array.Empty<Line>();
+                Rows.ItemsSource = null;
+                Says.Text = Words.Get("Could not preview this folder.") + " " + ex.Message;
                 return;
             }
             if (!stop.IsCancellationRequested) List(tree);
@@ -136,16 +157,25 @@ namespace Spacetide.UI.Views
 
         void List(FileTree tree)
         {
-            var marked = new HashSet<string>(_lines.Where(line => line.On).Select(line => line.Name), StringComparer.OrdinalIgnoreCase);
+            // Carry marks only to matching entries in the new listing.
+            var marked = new HashSet<(string, bool, long, long, long)>(_lines.Where(line => line.On).Select(line => line.Identity));
             int first = tree.ChildStart[tree.Root], count = tree.ChildCount[tree.Root];
             long left = tree.Alloc[tree.Root], most = 0;
             for (int i = 0; i < count; i++) most = Math.Max(most, tree.Alloc[tree.ChildList[first + i]]);
-            _lines = Enumerable.Range(0, count).Select(i => new Line(tree, tree.ChildList[first + i], most)).ToList();
-            foreach (var line in _lines) line.On = marked.Contains(line.Name);
+            _lines = new Line[count];
+            for (int i = 0; i < count; i++)
+            {
+                var line = _lines[i] = new Line(tree, tree.ChildList[first + i], most);
+                if (marked.Count > 0) line.On = marked.Contains(line.Identity);
+            }
             _listed = true;
-            long freed = Math.Max(0, _before - left);
-            Freed.Text = freed > 0 ? string.Format(Words.Get("about {0} freed"), Format.Bytes(freed)) : "";
-            Says.Text = count == 0 ? Words.Get("Its folder still exists and is empty:") : string.Format(Words.Get("Its folder still exists, {0}:"), Format.Bytes(left));
+            string blocked = IgnoredPaths.Current.Block(Folder, true);
+            _complete = blocked == null && tree.DeniedCount == 0;
+            long freed = _complete ? Math.Max(0, _before - left) : 0;
+            Freed.Text = freed > 0 ? Words.Alone(string.Format(Words.Get("about {0} freed"), Format.Bytes(freed))) : "";
+            Says.Text = count > 0 ? string.Format(Words.Get("Its folder still exists, {0}:"), Format.Bytes(left)) :
+                _complete ? Words.Get("Its folder still exists and is empty:") :
+                Words.Get(blocked ?? "The folder could not be read in full. Try a folder inside it that can be opened.");
             Rows.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
             FolderKinds.Ready -= KindsReady;
             FolderKinds.Ready += KindsReady;
@@ -163,37 +193,51 @@ namespace Spacetide.UI.Views
 
         void Order()
         {
-            var names = Organizer.LogicalComparer.Instance;
-            _lines.Sort((a, b) =>
+            Rows.ItemsSource = _lines = Sorted(_lines, _sort.Key, _sort.Descending);
+        }
+
+        static Line[] Sorted(Line[] lines, string key, bool down)
+        {
+            if (lines.Length < 2) return lines;
+            // Get each name and sort value once. Only the ordered rows stay with the page.
+            var names = Array.ConvertAll(lines, line => line.Name);
+            var by = Organizer.LogicalComparer.Instance;
+            var values = key == "name" ? null : new long[lines.Length];
+            if (values != null)
+                for (int i = 0; i < lines.Length; i++)
+                    values[i] = key switch
+                    {
+                        "files" => lines[i].FileCount,
+                        "changed" => lines[i].Modified,
+                        "note" => Line.Saves(names[i]) ? 1 : 0,
+                        _ => lines[i].Bytes,
+                    };
+
+            var order = ParallelSort.Order(lines.Length, (i, j) =>
             {
-                int compared = _sort.Key switch
-                {
-                    "files" => a.FileCount.CompareTo(b.FileCount),
-                    "changed" => a.Modified.CompareTo(b.Modified),
-                    "note" => (a.Note != null).CompareTo(b.Note != null),
-                    "size" => a.Bytes.CompareTo(b.Bytes),
-                    _ => names.Compare(a.Name, b.Name),
-                };
-                return compared == 0 ? names.Compare(a.Name, b.Name) : _sort.Descending ? -compared : compared;
-            });
-            Rows.ItemsSource = _lines.ToArray();
+                int c = values == null ? 0 : values[i].CompareTo(values[j]);
+                if (c != 0) return down ? -c : c;
+                int name = by.Compare(names[i], names[j]);
+                return name == 0 ? i - j : values == null && down ? -name : name;
+            }, least: 2048);
+            return order == null ? lines : Array.ConvertAll(order, i => lines[i]);
         }
 
         // ---- what is to go
 
-        bool _listed;   // what is in the folder is known
-        bool All => _listed && _lines.All(line => line.On);   // (also of an empty folder: the folder itself)
+        // A folder with hidden or unread parts cannot stand for just the displayed rows.
+        bool All => _listed && _complete && _lines.All(line => line.On);
 
-        internal bool CanAct => All || _lines.Any(line => line.On);
+        internal bool CanAct => _listed && (All || _lines.Any(line => line.On));
 
-        /// <summary>The parts marked; all of them, the folder.</summary>
-        internal string[] Marked => All ? new[] { Folder } : _lines.Where(line => line.On).Select(line => line.Path).ToArray();
+        internal string[] Marked => !_listed ? Array.Empty<string>() :
+            All ? new[] { Folder } : _lines.Where(line => line.On).Select(line => line.Path).ToArray();
 
         internal string ActionLabel
         {
             get
             {
-                int marked = _lines.Count(line => line.On);
+                int marked = _listed ? _lines.Count(line => line.On) : 0;
                 string what = All ? FileTree.NameIn(Folder) : marked == 1 ? _lines.First(line => line.On).Name : marked > 1 ? ToolList.Count(marked, "item", "items") : null;
                 return what == null ? Words.Get("Add to Delete…") : string.Format(Words.Get("Add {0} to Delete…"), what);
             }

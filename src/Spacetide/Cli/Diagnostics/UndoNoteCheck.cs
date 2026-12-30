@@ -16,7 +16,7 @@ namespace Spacetide.UI
     public partial class MainWindow
     {
         /// <summary>--view explore --action undo-check: an Undo stays in reach until it is used, closed, followed by another or its page is left.</summary>
-        async Task CheckUndoNote(string output)
+        async Task<bool> CheckUndoNote(string output)
         {
             var report = new List<string>();
             void Check(bool pass, string what) => report.Add((pass ? "PASS " : "FAIL ") + what);
@@ -101,8 +101,26 @@ namespace Spacetide.UI
                     bool another = await Until(() => list.Items.Count == 1) && UndoNote != null;
                     ApplicationCommands.Undo.Execute(null, ViewHost);
                     Check(added && cleared && another && await Until(() => list.Items.Count == 2) && UndoNote == null, $"{page}: Undo brings a cleared list back beside what was added since");
-                    if (view is RenameView) continue;
+                    Click(view is RenameView editor ? editor.ClearBtn : Descendants<QueueList>(view).First().ClearList);
+                    File.AppendAllText(files[0], " changed");
+                    Add(files[0]);
+                    if (view is RenameView naming)
+                    {
+                        long size = new FileInfo(files[0]).Length;
+                        Check(await Until(() => list.Items.Count == 1 && naming.HasSize(files[0], size)), "Rename reads the changed size");
+                        ApplicationCommands.Undo.Execute(null, ViewHost);
+                        Check(await Until(() => list.Items.Count == 2 && naming.HasSize(files[0], size)) && UndoNote == null,
+                            "Rename restores the other file without taking back the changed size");
+                        continue;
+                    }
                     var queue = Descendants<QueueList>(view).First();
+                    Check(await Until(() => queue.Items.Count == 1) && queue.Items.Bytes(0) == new FileInfo(files[0]).Length,
+                        $"{page}: adding the same path again reads the changed file");
+                    var latest = queue.Items[0];
+                    ApplicationCommands.Undo.Execute(null, ViewHost);
+                    Check(await Until(() => queue.Items.Count == 2) && Enumerable.Range(0, 2).Any(i => queue.Items[i] == latest)
+                        && Enumerable.Range(0, 2).Any(i => queue.Items.Path(i) == files[1]) && list.Items.Count == 2 && UndoNote == null,
+                        $"{page}: Undo keeps the newer review of a file added again and restores the other file");
                     Click(queue.ClearList);
                     bool offered = await Until(() => UndoNote != null);
                     queue.Locked = true;
@@ -125,6 +143,37 @@ namespace Spacetide.UI
                 Check(did.Length == 3 && did[0].Contains("[2 renamed, 0 failed]") && did[1].Contains($"[{before.Length} renamed, 0 failed]") && Names().SequenceEqual(before),
                     "rename: stopped on the way, its button does the rest and Undo takes back all of it" + string.Concat(did.Select(line => "\r\n     " + line)));
 
+                reported = RenameView.RenderReport.Count;
+                using (File.OpenRead(files[1]))
+                {
+                    renames.PrepareForRender(folder + "|add:New |run|undo");
+                    await renames.RenderSteps;
+                }
+                did = RenameView.RenderReport.Skip(reported).ToArray();
+                Check(did.Length == 2 && did[0].Contains($"[{before.Length - 1} renamed, 1 failed]") && did[1].Contains("[0 renamed, 0 failed]") && Names().SequenceEqual(before),
+                    "rename: Undo restores the names after one file was in use and shows the preview again");
+
+                void Large(int which)
+                {
+                    for (int i = 0; i < files.Length; i++) File.WriteAllBytes(files[i], new byte[i == which ? 4096 : 8]);
+                }
+                Large(0);
+                renames.PrepareForRender(folder + "|add:New |filter:size:>1kb");
+                await renames.RenderSteps;
+                renames.Refresh();
+                bool first = await Until(() => renames.PreviewingOnly("first.txt"));
+                Large(1);
+                renames.Refresh();
+                Check(first && await Until(() => renames.PreviewingOnly("second.txt")), "rename: Refresh follows a size filter when the matching file changes");
+                Large(0);
+                renames.PrepareForRender("|add:New |run");
+                await renames.RenderSteps;
+                Check(await Until(() => renames.PreviewingOnly("first.txt")) && Names().SequenceEqual(before),
+                    "rename: a changed selection at confirmation returns to the preview without renaming either file");
+                renames.PrepareForRender("|add:New |run");
+                await renames.RenderSteps;
+                Check(File.Exists(Path.Combine(folder, "New first.txt")) && File.Exists(files[1]), "rename: a second request uses the refreshed selection");
+
                 ShowView("explore");
                 await Idle();
                 GetView<ExploreView>("explore").FullButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -141,8 +190,10 @@ namespace Spacetide.UI
             {
                 if (Directory.Exists(folder)) Directory.Delete(folder, true);
             }
-            report.Add(report.All(line => line.StartsWith("PASS ")) ? "UNDO PASSED" : "UNDO FAILED");
+            bool passed = report.All(line => line.StartsWith("PASS "));
+            report.Add(passed ? "UNDO PASSED" : "UNDO FAILED");
             File.WriteAllLines(output + ".undo.txt", report);
+            return passed;
 
             bool Shown(FrameworkElement part) => part.IsVisible && part.ActualWidth > 0 && new Rect(StatusFacts.RenderSize).Contains(part.TransformToAncestor(StatusFacts).TransformBounds(new Rect(part.RenderSize)));
             bool Overlaps(FrameworkElement one, FrameworkElement other) =>

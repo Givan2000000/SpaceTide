@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -235,7 +236,7 @@ namespace Spacetide.UI
         /// second way to close.  The title row also moves the window when dragged.
         /// </summary>
         /// <param name="beside">What the title is followed by in its line.</param>
-        internal static FrameworkElement Header(string title, Action close, bool error = false, FrameworkElement beside = null)
+        internal static Grid Header(string title, Action close, bool error = false, FrameworkElement beside = null)
         {
             var g = new Grid { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 10) };
             g.ColumnDefinitions.Add(new ColumnDefinition());
@@ -269,8 +270,22 @@ namespace Spacetide.UI
         }
 
         public static bool Confirm(Window owner, string title, string message, string okText, bool danger = false, string cancelText = "Cancel", bool review = false, string[] paths = null,
-            Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
-            => Show(owner, title, message, okText, cancelText, danger, review: review, paths: paths, items: items, choice: choice, other: other) == true;
+            Views.ReviewTable.Items items = null, CheckBox choice = null)
+            => Show(owner, title, message, okText, cancelText, danger, review: review, paths: paths, items: items, choice: choice) == true;
+
+        /// <summary>What a question says, where a choice in it changes that.</summary>
+        internal struct Asking
+        {
+            internal string Title, Message, Ok, Warning, Aside;
+        }
+
+        /// <summary>Asks how the items are to go, and whether; <paramref name="says"/> tells what the question is with what is chosen.</summary>
+        internal static bool ConfirmDelete(Window owner, DeleteChoice way, Views.ReviewTable.Items items, Func<Asking> says)
+        {
+            var first = says();
+            (items.Warning, items.Aside) = (first.Warning, first.Aside);
+            return Show(owner, first.Title, first.Message, first.Ok, "Cancel", true, review: true, items: items, way: way, says: says) == true;
+        }
 
         internal static void ConfirmBackgroundWrites(object sender, RoutedEventArgs e)
         {
@@ -354,13 +369,29 @@ namespace Spacetide.UI
             return w;
         }
 
-        public static void Error(Window owner, string title, string message) => Show(owner, title, message, "OK", null, true, isError: true);
+        public static void Error(Window owner, string title, string message)
+        {
+            Keep(title + ". " + message);
+            Show(owner, title, message, "OK", null, true, isError: true);
+        }
+
+        /// <summary>A run that broke off, or did not come about, for a reason of its own.</summary>
+        internal static void Failure(Window owner, string title, string message)
+        {
+            Keep(title + ". " + message);
+            Info(owner, title, message);
+        }
+
+        /// <summary>Into the error log, of the page that is open.</summary>
+        static void Keep(string text, System.Collections.Generic.List<string> problems = null) =>
+            Core.ErrorLog.Add((Application.Current?.MainWindow as MainWindow)?.CurrentPage, text, problems?.Select(Core.ErrorLog.Apart));
 
         /// <summary>An error nobody foresaw, over whatever is open.  Says whether it could be shown: it may be the drawing itself
         /// that fails.</summary>
         internal static bool Unforeseen(string title, string message)
         {
             bool drawn = false;
+            Keep(title + ". " + message);
             var w = MessageWindow(Application.Current?.MainWindow, title, message, "OK", null, true, true, _ => { });
             w.ShowInTaskbar = w.Owner == null;   // (the window may be away in the notification area)
             w.ContentRendered += (s, e) => drawn = true;
@@ -377,13 +408,24 @@ namespace Spacetide.UI
         }
 
         static bool? Show(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError = false, bool review = false, string[] paths = null,
-            Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
+            Views.ReviewTable.Items items = null, CheckBox choice = null, DeleteChoice way = null, Func<Asking> says = null)
         {
             owner = owner ?? Application.Current?.MainWindow;
             bool? result = null;
-            var w = MessageWindow(owner, title, message, okText, cancelText, danger, isError, r => result = r, review, paths, items, choice, other);
+            var w = MessageWindow(owner, title, message, okText, cancelText, danger, isError, r => result = r, review, paths, items, choice, way, says);
             ShowModal(w);
             return result;
+        }
+
+        /// <summary>Asked or said in a window by itself: in front of File Explorer, whether or not the app's window is open.</summary>
+        internal static bool Alone(string title, string message, string okText, string cancelText, Action<Window> shown)
+        {
+            bool? result = null;
+            var w = MessageWindow(null, title, message, okText, cancelText, danger: cancelText != null, isError: false, r => result = r, review: true, null, null, null, null);
+            w.ShowInTaskbar = true;
+            w.Loaded += (s, e) => { shown(w); w.Activate(); };
+            ShowModal(w);
+            return result == true;
         }
 
         internal static void UndoProblems(Window owner, int restored, int alreadyBack, System.Collections.Generic.List<string> problems)
@@ -392,23 +434,35 @@ namespace Spacetide.UI
                 (alreadyBack > 0 ? string.Format(Words.Get("{0} already in place."), alreadyBack.ToString("N0")) + " " : "") +
                 (problems.Count == 1 ? Words.Get("1 problem needs attention.") :
                     string.Format(Words.Get("{0} problems need attention."), problems.Count.ToString("N0")));
-            Problems(owner, Words.Get("Undo needs attention"), summary, problems);
+            string title = Words.Get("Undo needs attention");
+            if (owner is MainWindow main && !Core.Elevation.IsAdministrator && problems.Exists(Core.Elevation.Lacks))
+            {
+                // (what is not back yet stays in the action log, to be undone with the rights)
+                Keep(summary, problems);
+                if (Confirm(owner, title, summary, Words.Get("Restart as administrator"), cancelText: "Close", review: true, items: Reasons(problems))) main.RestartAsAdmin();
+                return;
+            }
+            Problems(owner, title, summary, problems);
         }
 
         /// <summary>What was not done, all of it, with the reason for each.</summary>
-        /// <param name="problems">"D:\Photos\a.jpg: no longer there" (no name holds a colon); what is no path is said as it is.</param>
+        /// <param name="problems">"D:\Photos\a.jpg: this file no longer exists" (no name holds a colon); what is no path is said as it is.</param>
         internal static void Problems(Window owner, string title, string summary, System.Collections.Generic.List<string> problems)
         {
-            owner = owner ?? Application.Current?.MainWindow;
-            var items = new Views.ReviewTable.Items(problems.Count, i =>
-            {
-                string problem = problems[i];
-                int colon = problem.IndexOf(": ", StringComparison.Ordinal);
-                bool path = colon > 3 && (problem[1] == ':' || problem[0] == '\\');
-                return new Views.ReviewTable.Row(path ? problem.Substring(0, colon) : "", false, null, why: path ? problem.Substring(colon + 2) : problem);
-            }, null, detailIsSize: false);
-            ShowModal(MessageWindow(owner, title, summary, "OK", null, false, false, _ => { }, review: true, items: items));
+            Keep(summary ?? title, problems);
+            Reasons(owner, title, summary, problems);
         }
+
+        /// <summary>The same for what was found out before anything was done: nothing failed, so none of it goes into the error log.</summary>
+        internal static void Reasons(Window owner, string title, string summary, System.Collections.Generic.List<string> problems) =>
+            Show(owner, title, summary, "OK", null, false, review: true, items: Reasons(problems));
+
+        /// <summary>Each item with what is the matter with it, for the table of a question.</summary>
+        internal static Views.ReviewTable.Items Reasons(System.Collections.Generic.List<string> problems) => new Views.ReviewTable.Items(problems.Count, i =>
+        {
+            var (path, reason) = Core.ErrorLog.Apart(problems[i]);
+            return new Views.ReviewTable.Row(path, false, null, why: Words.Sentence(reason));
+        }, null, detailIsSize: false);
 
         /// <summary>Fills a small window: its title with the cross, what it asks for, and its answers on their band.</summary>
         /// <param name="beside">What stands before the answers.</param>
@@ -434,7 +488,7 @@ namespace Spacetide.UI
         /// <param name="warning">What to mind, over the band.</param>
         /// <param name="aside">A few words beside the answers.</param>
         /// <param name="choice">What goes with the answers, before them.</param>
-        static void Foot(Border card, StackPanel answers, FrameworkElement table = null, string warning = null, string aside = null, FrameworkElement choice = null)
+        static (FrameworkElement Notes, TextBlock Note, TextBlock Aside) Foot(Border card, StackPanel answers, FrameworkElement table = null, string warning = null, string aside = null, FrameworkElement choice = null)
         {
             var said = (FrameworkElement)card.Child;
             var whole = new DockPanel();
@@ -446,7 +500,9 @@ namespace Spacetide.UI
             DockPanel.SetDock(answers, Dock.Right);
             inside.Children.Add(answers);
             if (choice != null) inside.Children.Add(choice);
-            if (aside != null) inside.Children.Add(Words(aside, 0));
+            TextBlock beside = null, note = null;
+            FrameworkElement notes = null;
+            if (aside != null) inside.Children.Add(beside = Words(aside, 0));
             var band = new Border { Style = Views.V.StyleOf("PopFoot"), Child = inside };
             DockPanel.SetDock(band, Dock.Bottom);
             whole.Children.Add(band);
@@ -454,13 +510,15 @@ namespace Spacetide.UI
             {
                 var sign = Views.V.Icon("IcAlert", 14, Views.V.Res("Warning"));
                 sign.VerticalAlignment = VerticalAlignment.Top;
-                var line = new DockPanel { Margin = new Thickness(CardSide, 12, CardSide, 12), Children = { sign, Words(warning, 10) } };
+                var line = new DockPanel { Margin = new Thickness(CardSide, 12, CardSide, 12), Children = { sign, (note = Words(warning, 10)) } };
+                notes = line;
                 DockPanel.SetDock(line, Dock.Bottom);
                 whole.Children.Add(line);
             }
             DockPanel.SetDock(said, Dock.Top);
             whole.Children.Add(said);
             if (table != null) whole.Children.Add(table);
+            return (notes, note, beside);
 
             static TextBlock Words(string text, double left) => new TextBlock
             {
@@ -469,14 +527,14 @@ namespace Spacetide.UI
             };
         }
 
-        /// <summary>What a message says. On a small screen, or with a large interface, a long one scrolls: its buttons stay in reach.</summary>
+        /// <summary>What a message says. A long one scrolls, sooner on a small screen or with a large interface: its buttons stay in reach.</summary>
         static ScrollViewer Message(string text)
         {
             var message = new ScrollViewer
             {
                 Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.FindResource("Text2"), FontSize = 13, LineHeight = 19 },
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = Math.Max(80, Room().Height - 105),   // the title and the buttons
+                MaxHeight = Math.Min(400, Math.Max(80, Room().Height - 105)),   // the title and the buttons
                 Focusable = false,
             };
             // (one that fits is no stop for the Tab key)
@@ -485,18 +543,22 @@ namespace Spacetide.UI
         }
 
         /// <summary>The message box, ready to show: <paramref name="answer"/> gets true (OK), false (Cancel, the x or Esc).</summary>
-        static Window MessageWindow(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError, Action<bool?> answer, bool review = false, string[] paths = null, Views.ReviewTable.Items items = null, CheckBox choice = null, Button other = null)
+        static Window MessageWindow(Window owner, string title, string message, string okText, string cancelText, bool danger, bool isError, Action<bool?> answer, bool review = false, string[] paths = null, Views.ReviewTable.Items items = null, CheckBox choice = null,
+            DeleteChoice way = null, Func<Asking> says = null)
         {
             var w = NewWindow(owner, title);
             var stack = new StackPanel();
             var card = Card(w, stack);
             card.MaxWidth = 560;
-            stack.Children.Add(Header(title, () => { answer(false); w.Close(); }, isError));
+            var head = Header(title, () => { answer(false); w.Close(); }, isError);
+            stack.Children.Add(head);
+            Action asked = null;   // (what is chosen in the question changed)
             if (items?.Summary != null) stack.Children.Add(new TextBlock { Text = items.Summary, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+            if (way != null) stack.Children.Add(way.Row(() => asked?.Invoke()));
+            ScrollViewer body = null;
             if (!string.IsNullOrEmpty(message))
             {
-                var body = Message(message);
-                if (review) body.MaxHeight = Math.Min(400, body.MaxHeight);
+                body = Message(message);
                 stack.Children.Add(body);
             }
             if (paths != null)
@@ -519,21 +581,16 @@ namespace Spacetide.UI
                 Views.PathCopy.Attach<Views.ReviewTable.Row>(table.List, row => row.Path, ignored: () => { answer(false); w.Close(); });
             }
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
-            bool careful = review && danger;   // Enter keeps everything as it is where the answer cannot be taken back
+            bool careful = review && danger && way?.Recycles != true;   // Enter keeps everything as it is where the answer cannot be taken back
             // (an Enter still held down from the page behind answers nothing)
             if (review) w.PreviewKeyDown += (s, e) => e.Handled |= e.Key == Key.Enter && Views.V.Held(e);
+            Button cancel = null;
             if (cancelText != null)
             {
-                var cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = careful };
+                cancel = new Button { Content = Words.Get(cancelText), MinWidth = 90, Margin = new Thickness(0, 0, 8, 0), IsCancel = true, IsDefault = careful };
                 cancel.Click += (s, e) => { answer(false); w.Close(); };
                 buttons.Children.Add(cancel);
                 if (careful) w.Loaded += (s, e) => cancel.Focus();
-            }
-            if (other != null)   // (another answer, between the two: whoever asks listens to its click)
-            {
-                other.Margin = new Thickness(0, 0, 8, 0);
-                other.Click += (s, e) => { answer(false); w.Close(); };
-                buttons.Children.Add(other);
             }
             var ok = new Button
             {
@@ -550,7 +607,22 @@ namespace Spacetide.UI
                 choice.Margin = new Thickness(0, 14, 0, 0);
                 stack.Children.Add(choice);
             }
-            Foot(card, buttons, table, items?.Warning, items?.Aside);
+            var (notes, note, aside) = Foot(card, buttons, table, items?.Warning ?? (way == null ? null : ""), items?.Aside ?? (way == null ? null : ""));
+            if (way != null)
+            {
+                notes.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                asked = () =>
+                {
+                    var now = says();
+                    w.Title = head.Children.OfType<TextBlock>().First().Text = now.Title;
+                    ((TextBlock)body.Content).Text = now.Message;
+                    ok.Content = now.Ok;
+                    note.Text = now.Warning ?? "";
+                    notes.Visibility = note.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    aside.Text = now.Aside ?? "";
+                    (cancel.IsDefault, ok.IsDefault) = (!way.Recycles, way.Recycles);
+                };
+            }
             w.MouseLeftButtonDown += (s, e) => MoveCard(w, e);
             w.KeyDown += (s, e) => { if (e.Key == Key.Escape) { answer(false); w.Close(); } };
             return w;
@@ -567,19 +639,21 @@ namespace Spacetide.UI
             int target = Array.IndexOf(args, "--dialog-target");
             if (kind == "confirm" && target >= 0 && target + 1 < args.Length && args[target + 1] == "delete")
                 w = MessageWindow(null, "Delete 1 file permanently?", "Skip the Recycle Bin. This cannot be undone.\n\n" + Core.Recover.TrimStatus.ErasedSentence, "Delete 1 file permanently", "Cancel", true, false, r => { });
-            else if (kind == "confirm" && target >= 0 && target + 1 < args.Length && args[target + 1] is "delete-list" or "rename-list")
+            else if (kind == "confirm" && target >= 0 && target + 1 < args.Length && args[target + 1] is "delete-list" or "delete-over" or "rename-list")
             {
                 // the questions of Delete and Rename, with their items in the review table
                 string[] names = { "Family", "VID_20231106_212632.mp4", "IMG_4471.JPG", "IMG_4472.JPG", "notes from the trip.docx",
                     "Screen Recording 2026-11-02.mp4", "backup.zip", "IMG_4473.JPG", "IMG_4474.JPG", "IMG_4475.JPG" };
                 long[] sizes = { 41_500_000_000, 4_350_000_000, 3_400_000, 3_100_000, 48_000, 912_000_000, 2_150_000_000, 2_900_000, 3_300_000, 3_000_000 };
                 string Path(int i) => (i == 0 ? @"C:\Users\Alex\Videos\" : i < 4 || i > 6 ? @"C:\Users\Alex\Pictures\2023\" : @"C:\Users\Alex\Documents\") + names[i];
-                w = args[target + 1] == "delete-list"
-                    ? MessageWindow(null, "Move 10 items to Recycle Bin?", "You can restore these items until the bin is emptied.",
-                        "Move 10 items to Recycle Bin", "Cancel", true, false, r => { }, review: true,
+                var way = new DeleteChoice(args[target + 1] == "delete-over" ? Core.FileErasure.Method.Random : Core.FileErasure.Method.Recycle);
+                string Ten(string words) => string.Format(Words.Get(words), Views.ToolList.Count(names.Length, "item", "items"));
+                Asking Says() => new Asking { Title = Ten(way.Question), Message = way.Means, Ok = Ten(way.Answer), Aside = way.Overwrites ? way.Writes(sizes.Sum()) : null };
+                w = args[target + 1] != "rename-list"
+                    ? MessageWindow(null, Says().Title, Says().Message, Says().Ok, "Cancel", true, false, r => { }, review: true, way: way, says: Says,
                         items: new Views.ReviewTable.Items(names.Length, i => new Views.ReviewTable.Row(Path(i), i == 0, null, bytes: sizes[i],
                             modified: new DateTime(2026, 11 - i, 5).ToFileTimeUtc()), null, detailIsSize: true) { Largest = sizes[0] })
-                    : MessageWindow(null, "Rename 1,000 files?", Words.Get("Each item gets the new name shown beside it. Undo puts the old names back."),
+                    : MessageWindow(null, "Rename 1,000 files?", Words.Get("Each item gets the new name shown next to it. Undo restores the old names."),
                         "Rename 1,000 files", "Cancel", false, false, r => { }, review: true,
                         items: new Views.ReviewTable.Items(1000, i => new Views.ReviewTable.Row(Before(i), false,
                             "2023-11-" + (i % 28 + 1).ToString("00") + " " + System.IO.Path.GetFileName(Before(i))), Words.Get("New name"), detailIsSize: false));

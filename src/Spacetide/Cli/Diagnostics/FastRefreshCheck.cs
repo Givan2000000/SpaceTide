@@ -33,7 +33,8 @@ namespace Spacetide.Cli
 
         /// <param name="dry">Rehearsal without administrator rights: the same rounds on this folder with a standard scan
         /// and the standard refresh, to prove the test's own steps (the record-by-record part needs a Fast scan).</param>
-        public static bool Run(StringBuilder sb, string drive, int waitSeconds, int rounds, string dry = null)
+        /// <param name="folder">Read again alone after the rounds (Windows' own System32 if none is named and it is on this drive).</param>
+        public static bool Run(StringBuilder sb, string drive, int waitSeconds, int rounds, string dry = null, string folder = null)
         {
             var vol = VolumeInfo.ForPath(dry ?? drive);
             if (dry == null && !ScanEngine.CanUseMft(vol))
@@ -163,6 +164,7 @@ namespace Spacetide.Cli
                     current = refreshed;
                     before = listed;
                 }
+                if (dry == null && current.Mft != null) ok &= FolderAgain(sb, current, vol.Root, folder, noise);
                 sb.AppendLine();
                 if (fastest != double.MaxValue)
                     sb.AppendLine($"Fastest refresh {fastest:N0} ms, last full scan {fullMs:N0} ms: {fullMs / Math.Max(1, fastest):0.0}x faster (with only this test's changes and what else happened in those seconds).");
@@ -174,6 +176,61 @@ namespace Spacetide.Cli
                 ScanEngine.DeferTidyUp = oldDefer;
                 try { if (dir != null && Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
             }
+        }
+
+        // ------------------------------------------------------------------ one folder read again
+
+        /// <summary>One folder of the Fast scan read again alone: a wrong size in it that Windows recorded nothing about stays after a
+        /// refresh and is put right by this, the scan equals a full one, and the refresh after it starts from there.</summary>
+        static bool FolderAgain(StringBuilder sb, FileTree current, string root, string folder, HashSet<int> noise)
+        {
+            folder ??= Environment.SystemDirectory;
+            sb.AppendLine();
+            int at = current.FindByPath(folder);
+            if (at < 0)
+            {
+                sb.AppendLine("One folder read again: NOT RUN, " + folder + " is not on this drive (name one with --folder)");
+                return true;
+            }
+            const NodeFlags Special = NodeFlags.HardLink | NodeFlags.LinkDuplicate | NodeFlags.Reparse | NodeFlags.Junction;
+            int file = -1;
+            foreach (int i in current.Descendants(at))
+                if (!current.IsDir(i) && current.IsAlive(i) && (current.Flags[i] & Special) == 0 && current.Size[i] > 100_000 && current.Modified[i] < DateTime.UtcNow.AddDays(-2).ToFileTimeUtc()) { file = i; break; }
+            if (file < 0)
+            {
+                sb.AppendLine("One folder read again: NOT RUN, no file over 100 KB in " + folder);
+                return true;
+            }
+            string path = current.GetPath(file);
+            long size = current.Size[file];
+            var opts = new ScanOptions { Path = root, Method = ScanMethod.Mft };
+            FileTree Next(FileTree old, string rescan, out double ms)
+            {
+                var o = new ScanOptions { Path = root, Method = ScanMethod.Mft, PreviousSet = old, Rescan = rescan, ChangedPaths = rescan == null ? null : new[] { rescan } };
+                var watch = Stopwatch.StartNew();
+                var tree = ScanEngine.Refresh(old, o, new ScanProgress(), CancellationToken.None, out string why);
+                ms = watch.Elapsed.TotalMilliseconds;
+                if (tree == null) sb.AppendLine("  DECLINED: " + why);
+                return tree;
+            }
+            long SizeIn(FileTree tree) => tree?.FindByPath(path) is int i && i >= 0 ? tree.Size[i] : -1;
+            current.AdjustFile(file, 1, 1);
+            current.Touched = null;     // (as if nobody knew)
+            var plain = Next(current, null, out double before);
+            var again = plain == null ? null : Next(plain, folder, out before);
+            long stayed = SizeIn(plain), now = SizeIn(again);
+            sb.AppendLine($"One folder read again: {folder}, {current.Files[at]:N0} files in {current.Dirs[at]:N0} folders, in {before:N0} ms");
+            bool ok = stayed == 1 && now == size && again.Mft != null && Format.ScanName(again.ScanMethod) == "Fast scan" && again.CheckStructure() == "";
+            sb.AppendLine($"  a wrong size put into it: {stayed:N0} after a refresh, {now:N0} of {size:N0} after the folder was read again; still a Fast scan: {again?.Mft != null} -> {(ok ? "PASS" : "FAIL")}");
+            if (again == null) return false;
+            GC.Collect();
+            var full = ScanEngine.Scan(opts, new ScanProgress(), CancellationToken.None);
+            sb.AppendLine($"  full scan right after: {full.Elapsed.TotalMilliseconds:N0} ms");
+            ok &= full.Mft == null || Compare(sb, again, full, root, noise, collect: false);
+            full = null;
+            var after = Next(again, null, out double quick);
+            sb.AppendLine($"  the refresh after it: {quick:N0} ms -> {(after?.Mft != null ? "PASS" : "FAIL")}");
+            return ok && after?.Mft != null;
         }
 
         // ------------------------------------------------------------------ the test folder

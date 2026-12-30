@@ -28,7 +28,7 @@ namespace Spacetide.Core.Cleanup
                 internal int First { get; }
                 internal int End { get; }
                 public bool IsFolder { get; }
-                public string Name => System.IO.Path.GetFileName(Path);
+                public string Name => FileTree.NameIn(Path);
                 public string Size => Format.Bytes(Bytes);
                 public string Contents => IsFolder ? End - First == 1 ? "1 file" : $"{End - First:N0} files" : "File";
             }
@@ -49,7 +49,7 @@ namespace Spacetide.Core.Cleanup
                 Array.Sort(_order, (a, b) => string.CompareOrdinal(_files[a].Path, _files[b].Path));
                 _offsets = new long[_order.Length + 1];
                 for (int i = 0; i < _order.Length; i++) _offsets[i + 1] = _offsets[i] + _files[_order[i]].Size;
-                Root = new Entry(folder, _offsets[_order.Length], 0, _order.Length, true);
+                Root = new Entry(folder.TrimEnd('\\'), _offsets[_order.Length], 0, _order.Length, true);
             }
 #endif
 
@@ -75,15 +75,32 @@ namespace Spacetide.Core.Cleanup
             /// <summary>The folder with this path; null when nothing in it can be cleaned.</summary>
             internal Entry? Find(string path)
             {
-                var at = Root;
-                while (at.End > at.First && at.Path.Length < path.Length)
+                if (path == Root.Path) return Root.End > 0 ? Root : (Entry?)null;
+                if (path == null || path.Length <= Root.Path.Length) return null;
+                // The separator keeps similarly named neighbours outside the range.
+                string prefix = path + "\\";
+                int first = 0, hi = _order.Length;
+                while (first < hi)
                 {
-                    var next = Array.Find(Children(at), entry => entry.IsFolder &&
-                        (path + "\\").StartsWith(entry.Path + "\\", StringComparison.Ordinal));
-                    if (next.Path == null) return null;
-                    at = next;
+                    int mid = first + (hi - first) / 2;
+                    if (string.CompareOrdinal(_files[_order[mid]].Path, prefix) < 0) first = mid + 1;
+                    else hi = mid;
                 }
-                return at.End > at.First && at.Path == path ? at : (Entry?)null;
+                if (first == _order.Length || !_files[_order[first]].Path.StartsWith(prefix, StringComparison.Ordinal)) return null;
+                int end = After(prefix, first + 1, _order.Length);
+                return new Entry(path, _offsets[end] - _offsets[first], first, end, true);
+            }
+
+            // All files with this prefix are adjacent in the ordinal index.
+            int After(string prefix, int end, int hi)
+            {
+                while (end < hi)
+                {
+                    int mid = end + (hi - end) / 2;
+                    if (_files[_order[mid]].Path.StartsWith(prefix, StringComparison.Ordinal)) end = mid + 1;
+                    else hi = mid;
+                }
+                return end;
             }
 
             internal Entry[] Children(Entry folder)
@@ -96,16 +113,8 @@ namespace Spacetide.Core.Cleanup
                     int end = i + 1;
                     if (slash >= 0)
                     {
-                        string prefix = path.Substring(0, slash + 1);
+                        end = After(path.Substring(0, slash + 1), end, folder.End);
                         path = path.Substring(0, slash);
-                        // Jump over a whole subtree without visiting every file it contains.
-                        int hi = folder.End;
-                        while (end < hi)
-                        {
-                            int mid = end + (hi - end) / 2;
-                            if (_files[_order[mid]].Path.StartsWith(prefix, StringComparison.Ordinal)) end = mid + 1;
-                            else hi = mid;
-                        }
                     }
                     rows.Add(new Entry(path, _offsets[end] - _offsets[i], i, end, slash >= 0));
                     i = end;

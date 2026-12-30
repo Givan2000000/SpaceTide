@@ -57,7 +57,7 @@ namespace Spacetide.UI.Views
             var done = new TaskCompletionSource<bool>();
             _lastCheck = done.Task;
             using var loading = asked ? Loading.Begin(this, Words.Get("Refreshing the list"), delayBar: true) : null;
-            int gone = list.Gone;
+            int gone = 0;
             bool movedBack = false;
             var protect = Protect();
             var arrived = new List<FolderPicks>();
@@ -70,6 +70,7 @@ namespace Spacetide.UI.Views
                 var plan = _shown;
                 var folders = await Task.Run(() =>
                 {
+                    if (asked) gone = list.Gone;
                     list.AskChanges(again, ct);
                     return FirstWhatMatters(list.Unsure(), seen, ReferenceEquals(plan?.List, list) ? plan.Order : null);
                 }, ct);
@@ -145,6 +146,7 @@ namespace Spacetide.UI.Views
         async Task<bool> TakeOver(RenameList list, List<(int, FolderRead)> found, (Func<string, string> Files, Func<string, string> Folders) protect, CancellationToken ct)
         {
             _planHeld = true;
+            _filterEdit?.Cancel();
             try
             {
                 await PlanEnded();
@@ -155,7 +157,9 @@ namespace Spacetide.UI.Views
             {
                 _planHeld = false;
                 _shownVersion++;
-                Replan();
+                // The same rows may now have different names, sizes or dates.
+                if (_included != null || _filtering) FilterFiles(changedList: true);
+                else Replan();
             }
         }
 

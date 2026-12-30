@@ -47,7 +47,7 @@ namespace Spacetide.Core
                 return "Select an item in the current scan.";
             string path = tree.GetPath(node);
             if (path.Length <= 3 || path[1] != ':' || path[2] != '\\') return "Choose files or a folder on a local NTFS drive.";
-            if (tree.Has(node, NodeFlags.Junction | NodeFlags.Offline)) return "Links and online-only items are skipped.";
+            if (tree.Has(node, NodeFlags.Junction | NodeFlags.Offline)) return "Links and cloud-only items are skipped.";
             if (!tree.IsDir(node) && tree.Has(node, Excluded)) return "Protected, read-only, encrypted and hard-linked files are skipped.";
             return Safety.CannotRenameFile(path);
         }
@@ -110,6 +110,8 @@ namespace Spacetide.Core
             internal bool Stopped, Touched;
             internal readonly HashSet<string> ChangedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             internal volatile string Current;
+            /// <summary>Told each file that was changed, with its size.</summary>
+            internal Action<string, long> Stored;
             internal readonly List<string> Notes = new List<string>();
 
             internal void Note(string path, string text)
@@ -143,7 +145,11 @@ namespace Spacetide.Core
                 try
                 {
                     string skip = Apply(tree, node, path, mode, result, ref buffer, token);
-                    if (skip == null) result.Changed++;
+                    if (skip == null)
+                    {
+                        result.Changed++;
+                        result.Stored?.Invoke(path, tree.Size[node]);
+                    }
                     else { result.Skipped++; result.Note(path, skip); }
                 }
                 catch (OperationCanceledException) { result.Stopped = true; break; }
@@ -239,11 +245,11 @@ namespace Spacetide.Core
             if (!string.Equals(fs.ToString(), "NTFS", StringComparison.OrdinalIgnoreCase)) return "Requires NTFS.";
             if (mode == Mode.Ntfs && (flags & FileCompressionFlag) == 0) return NtfsUnavailable;
             bool wof = FileBacked(pin, info.Attributes);
-            if ((info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !wof) return "Reparse point.";
+            if ((info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !wof) return "This is a link or another special kind of file.";
             bool ntfs = (info.Attributes & Native.FILE_ATTRIBUTE_COMPRESSED) != 0;
             if (mode == Mode.Remove && !wof && !ntfs) return "Already uncompressed.";
             if (mode != Mode.Remove && (wof || ntfs)) return "Already compressed. Remove compression before changing methods.";
-            if (mode != Mode.Remove && (info.Attributes & Native.FILE_ATTRIBUTE_SPARSE_FILE) != 0) return "Already sparse.";
+            if (mode != Mode.Remove && (info.Attributes & Native.FILE_ATTRIBUTE_SPARSE_FILE) != 0) return "The empty parts of this file already take no space.";
             const uint WriteAttributes = 0x100;
             using var h = ReOpenFile(pin, Native.GENERIC_READ | (wof ? WriteAttributes : Native.GENERIC_WRITE), 0,
                 Native.FILE_FLAG_OPEN_REPARSE_POINT | Native.FILE_FLAG_SEQUENTIAL_SCAN);
@@ -255,7 +261,7 @@ namespace Spacetide.Core
             token.ThrowIfCancellationRequested();
             if (mode == Mode.Sparse)
             {
-                if (!Sparsify(h, length, result, ref buffer, token)) return "No full 64 KB blocks of zeros.";
+                if (!Sparsify(h, length, result, ref buffer, token)) return "This file has no empty stretches large enough to free.";
             }
             else if (mode == Mode.Remove && wof)
                 Control(h, RemoveBacking);

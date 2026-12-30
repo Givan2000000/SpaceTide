@@ -31,6 +31,18 @@ namespace Spacetide.UI.Controls
                 foreach (int place in LeftPlaces()) sum.Add(_items, _shown[place]);
                 Left = sum.Count == 0 ? null : ToolList.Items(sum.Count, sum.Folders);
             }
+            DisplayResult(outcome);
+        }
+
+        // History shows the same grouped rows without binding an editor or any file actions.
+        internal void ShowHistory(string page, Outcome outcome)
+        {
+            ResultColumns(page);
+            DisplayResult(outcome);
+        }
+
+        void DisplayResult(Outcome outcome)
+        {
             _outcome = outcome;
             bool shown = outcome != null;
             if (shown) _counting?.Cancel();

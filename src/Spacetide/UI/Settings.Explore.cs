@@ -24,8 +24,8 @@ namespace Spacetide.UI
 
     internal enum BarComparison { Both, Location, Parent }
 
-    /// <summary>The colour of folder icons: of the kind of file that fills the folder, or one for all of them.</summary>
-    internal enum FolderColoring { Contents, One }
+    /// <summary>Folder icons use the leading type by space or file count, or one color for all folders.</summary>
+    internal enum FolderColoring { Contents, One, Count }
 
     /// <summary>How the scan's threads share the processor with other programs: as any program does, or giving way to
     /// them (games and video stay smooth; a scan may take longer while they are busy).</summary>
@@ -36,9 +36,11 @@ namespace Spacetide.UI
     {
         /// <summary>What Explore leaves out of its view of a scan (every other page sees all of it).</summary>
         internal readonly ItemFilter ExploreFilter = new ItemFilter();
-        internal readonly TreemapLighting TreemapLight = new TreemapLighting();
+        internal TreemapLighting TreemapLight => Treemap.Light;
         internal BarColoring Bars = BarColoring.Kinds;
         internal FolderColoring FolderColors;
+        internal readonly uint[] FolderInks = new uint[(int)FileCategory.Folder + 1];
+        internal uint FolderInk => FolderInks[(int)FileCategory.Folder];
         internal string ExploreSort = "size";
         internal bool ExploreDescending = true;
         /// <summary>The column every location opens sorted by, one of <see cref="DefaultSorts"/>: that column is always in the list.</summary>
@@ -47,6 +49,7 @@ namespace Spacetide.UI
         /// <summary>The order last chosen goes along to the next location, and to the next start.</summary>
         internal bool ExploreKeepSort;
         internal BarComparison CompareBars = BarComparison.Location;
+        internal FolderLevels FolderLevels;
         internal int BoldFolderPercent;
 
         internal FontWeight FolderWeight(double fraction) =>
@@ -65,6 +68,17 @@ namespace Spacetide.UI
         {
             if (kind == ChartKind.FolderMap) yield break;   // (its colors are the levels of the folders)
             var types = (Words.Get("File types"), ChartColoring.FileTypes);
+            if (PageCharts.Of(kind) is { } chart)
+            {
+                if (kind == PageCharts.Changed) yield return (Words.Get("Change"), ChartColoring.Change);
+                if (chart.Map) yield return types;
+                if (chart.Map) yield return (Words.Get("Folders"), ChartColoring.Items);
+                if (chart.Map && kind != PageCharts.Changed) yield return (Words.Get("Activity"), ChartColoring.Activity);
+                if (kind != PageCharts.Added) yield break;
+                yield return (Words.Get("Folders"), ChartColoring.FileTypes);
+                yield return (Words.Get("Change"), ChartColoring.Change);
+                yield break;
+            }
             if (kind == ChartKind.Treemap)
             {
                 yield return types;
@@ -98,12 +112,16 @@ namespace Spacetide.UI
             Bars = map.ContainsKey("RowBars") || own ? Choice(map, "BarColoring", BarColoring.Kinds) : BarColoring.Kinds;
             ReadLook(map);
             FolderColors = Choice(map, "FolderColors", FolderColoring.Contents);
+            var inks = Get("FolderIconColors")?.Split(',');
+            if (inks?.Length == FolderInks.Length)
+                for (int i = 0; i < inks.Length; i++) FolderInks[i] = TreemapLighting.Colour(inks[i]);
             ExploreTreeVisible = Bool(map, "ExploreTreeVisible", true);
             ExploreSort = Get("ExploreSort") ?? "size";
             ExploreDescending = Bool(map, "ExploreDescending", true);
             ExploreDefaultSort = Array.Find(DefaultSorts, key => key == Get("ExploreDefaultSort")) ?? "size";
             ExploreKeepSort = Bool(map, "ExploreKeepSort", false);
             CompareBars = Choice(map, "BarComparison", BarComparison.Location);
+            FolderLevels = Choice(map, "FolderLevels", FolderLevels.Lines);
             int percent = Int(map, "BoldFolderPercent", 0);
             BoldFolderPercent = percent is 5 or 10 or 25 or 50 ? percent : 0;
             ExploreChartVisible = Bool(map, "ExploreChartVisible", true);
@@ -138,12 +156,15 @@ namespace Spacetide.UI
             w("BarColoring", Bars);
             WriteLook(w);
             if (FolderColors != FolderColoring.Contents) w("FolderColors", FolderColors);
+            if (Array.Exists(FolderInks, c => c != 0))
+                w("FolderIconColors", string.Join(",", Array.ConvertAll(FolderInks, c => c == 0 ? "" : (c & 0xFFFFFF).ToString("X6"))));
             if (!ExploreTreeVisible) w("ExploreTreeVisible", false);
             if (ExploreSort != "size") w("ExploreSort", ExploreSort);
             if (!ExploreDescending) w("ExploreDescending", false);
             if (ExploreDefaultSort != "size") w("ExploreDefaultSort", ExploreDefaultSort);
             if (ExploreKeepSort) w("ExploreKeepSort", true);
             if (CompareBars != BarComparison.Location) w("BarComparison", CompareBars);
+            if (FolderLevels != FolderLevels.Lines) w("FolderLevels", FolderLevels);
             if (BoldFolderPercent != 0) w("BoldFolderPercent", BoldFolderPercent);
             if (!ExploreChartVisible) w("ExploreChartVisible", false);
             string levels = ShareBars.Save(BarLevels);

@@ -107,7 +107,7 @@ namespace Spacetide.UI.Views
                         return string.IsNullOrEmpty(r.Text) ? Words.Get("Enter text to add")
                             : string.Format(r.AtEnd ? Words.Get("{0} after the name") : Words.Get("{0} before the name"), Quote(r.Text));
                     case RuleKind.Remove:
-                        return r.Count == 1 ? (r.AtEnd ? Words.Get("Last 1 character") : Words.Get("First 1 character"))
+                        return r.Count == 1 ? (r.AtEnd ? Words.Get("Last character") : Words.Get("First character"))
                             : string.Format(r.AtEnd ? Words.Get("Last {0} characters") : Words.Get("First {0} characters"), r.Count);
                     case RuleKind.Number:
                         return string.Format(r.AtEnd ? Words.Get("Start at {0} after the name") : Words.Get("Start at {0} before the name"), r.Start) +
@@ -115,8 +115,8 @@ namespace Spacetide.UI.Views
                             (r.PerFolder ? Words.Get(", restart per folder") : "") + Separator();
                     case RuleKind.Date:
                         string date = r.Of == DateOf.Taken ? (r.AtEnd ? Words.Get("Date taken after the name ({0})") : Words.Get("Date taken before the name ({0})"))
-                            : r.Of == DateOf.Made ? (r.AtEnd ? Words.Get("Created after the name ({0})") : Words.Get("Created before the name ({0})"))
-                            : r.AtEnd ? Words.Get("Last changed after the name ({0})") : Words.Get("Last changed before the name ({0})");
+                            : r.Of == DateOf.Made ? (r.AtEnd ? Words.Get("Date created after the name ({0})") : Words.Get("Date created before the name ({0})"))
+                            : r.AtEnd ? Words.Get("Date modified after the name ({0})") : Words.Get("Date modified before the name ({0})");
                         return string.Format(date, string.IsNullOrWhiteSpace(r.Text) ? "yyyy-MM-dd" : r.Text) + Separator();
                     case RuleKind.Extension when r.Case == CaseMode.Keep:
                         string from = string.IsNullOrWhiteSpace(r.FromExtensions) ? Words.Get("Any extension") : r.FromExtensions;
@@ -143,18 +143,6 @@ namespace Spacetide.UI.Views
             ShowVariables(null, null);
         }
 
-        static string RuleError(string reason) => reason switch
-        {
-            "it does not say its track" => Words.Get("Missing track number"),
-            "it does not say its file size" => Words.Get("File size unavailable"),
-            "it does not say its title" => Words.Get("Missing title"),
-            "it does not say its album" => Words.Get("Missing album"),
-            "it does not say its artist" => Words.Get("Missing artist"),
-            "it does not say when it was taken" => Words.Get("Missing date taken"),
-            "it does not say the camera it was taken with" => Words.Get("Missing camera model"),
-            _ => Reason(reason)
-        };
-
         /// <summary>Why an item is not renamed or moved, as Core gives it in English (it compares these), in the reader's language.</summary>
         internal static string Reason(string note) => CopyStatus.Reason(note);
 
@@ -167,7 +155,7 @@ namespace Spacetide.UI.Views
             if (index < 0) return;
             string action = specific ? Words.Get("Later rules are skipped for this item. Edit or turn off this rule.")
                                      : Words.Get("Preview paused. Edit or turn off this rule to continue.");
-            RuleProblem.Text = specific ? RuleError(error).TrimEnd('.') + ". " + action : action + " " + error;
+            RuleProblem.Text = specific ? Reason(error).TrimEnd('.') + ". " + action : action + " " + error;
             ShowProblem();
         }
 
@@ -263,7 +251,7 @@ namespace Spacetide.UI.Views
                 string after = example?.After[i];
                 string status = !item.Enabled ? Words.Get("Off") : i == problem ? Words.Get("Check this rule") :
                     i > _problemRule && _problemRule >= 0 ? string.Format(Words.Get("Waits for rule {0}"), _problemRule + 1) :
-                    reason != null ? Format.Unknown : failed == i ? RuleError(example.Error) :
+                    reason != null ? Format.Unknown : failed == i ? Reason(example.Error) :
                     after == null ? Words.Get("Not set") : after == before ? Words.Get("No change") : after.Length == 0 ? Words.Get("Empty name") : null;
                 // a rule that does not match this item, as it does not say what the rule asks: no change, as any rule that
                 // finds nothing to change, and the tip says why

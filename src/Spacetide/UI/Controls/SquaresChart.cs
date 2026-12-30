@@ -319,7 +319,7 @@ namespace Spacetide.UI.Controls
                 double x = Math.Max(2, Math.Min(ActualWidth - ft.Width - 14, t.X - ft.Width / 2 - 6));
                 var pill = new Rect(x, t.Y - ft.Height / 2 - 2, ft.Width + 12, ft.Height + 4);
                 // a small plate in the folder's own colour, darkened: readable on any square under it
-                LayoutMetrics.DrawBox(dc, BrushFor((Visuals.Shade(t.Color, -0.68) & 0x00FFFFFFu) | 0xE6000000u), pill, 5);
+                LayoutMetrics.DrawBox(dc, BrushFor((Visuals.Shade(Lit.Seen(t.Color), -0.68) & 0x00FFFFFFu) | 0xE6000000u), pill, 5);
                 dc.Write(ft, new Point(pill.X + 6, pill.Y + 2));
             }
         }

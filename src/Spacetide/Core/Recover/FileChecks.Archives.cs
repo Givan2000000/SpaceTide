@@ -9,11 +9,13 @@ namespace Spacetide.Core.Recover
     {
         // ------------------------------------------------------------------ GZIP
 
+        internal const string GzipName = "GZIP archive", GzipWhole = GzipName + ": the checksum is correct";
+
         /// <summary>GZIP (.gz, .tgz, .svgz): one packed stream, and at the end a check sum of what it unpacks to and
         /// how long that is.  It is unpacked (a piece at a time, nothing kept) and compared.</summary>
         static Result Gzip(Stream s, long len, out string what)
         {
-            const string Name = "GZIP archive";
+            const string Name = GzipName;
             var r = new Reader(s, 3);
             int flags = r.Next();
             r.Skip(6);
@@ -26,7 +28,7 @@ namespace Spacetide.Core.Recover
             if ((flags & 16) != 0) while (r.Next() != 0) { }    // a comment
             if ((flags & 2) != 0) r.Skip(2);
             long data = r.Position, got = 0;
-            if (data + 8 > len) { what = Name + ": ends before its contents begin"; return Result.Broken; }
+            if (data + 8 > len) { what = Name + ": the file ends before its contents begin"; return Result.Broken; }
             var buf = new byte[64 * 1024];
             uint crc = 0xFFFFFFFF;
             try
@@ -34,16 +36,16 @@ namespace Spacetide.Core.Recover
                 using (var from = new DeflateStream(new Part(s, data, len - 8 - data), CompressionMode.Decompress))
                     for (int k; (k = from.Read(buf, 0, buf.Length)) > 0; got += k) crc = Crc(crc, buf, 0, k);
             }
-            catch (InvalidDataException) { what = Name + ": does not unpack"; return Result.Broken; }
+            catch (InvalidDataException) { what = Name + ": the data cannot be decompressed"; return Result.Broken; }
             s.Position = len - 8;
             Need(s, buf, 8);
             if (~crc == LE32(buf, 0) && (uint)got == LE32(buf, 4))
             {
-                what = Name + ": unpacks to the check sum at its end";
+                what = GzipWhole;
                 return Result.EveryByte;
             }
             // (.NET stops at the end of the first packed stream and does not say where that was)
-            what = Name + ": unpacks, but not to the check sum at its end - damaged, or several archives in a row";
+            what = Name + ": the checksum does not match. The file is damaged or contains several archives";
             return Result.Unsure;
         }
 
@@ -93,10 +95,10 @@ namespace Spacetide.Core.Recover
                     int p = 0;
                     size = (int)RarNumber(head, ref p, lengthBytes);
                     from = lengthBytes;
-                    if (size < 2 || size > 2 << 20 || r.Position + size > len) { what = $"{Name}: block {blocks + 1:N0} does not fit in the file"; return Result.Broken; }
+                    if (size < 2 || size > 2 << 20 || r.Position + size > len) { what = $"{Name}: block {blocks + 1:N0} extends past the end of the file"; return Result.Broken; }
                     if (from + size > head.Length) Array.Resize(ref head, from + size);
                     r.Take(head, from, size);
-                    if (~Crc(0xFFFFFFFF, head, 0, from + size) != sum) { what = $"{Name}: the check sum of block {blocks + 1:N0} is wrong"; return Result.Broken; }
+                    if (~Crc(0xFFFFFFFF, head, 0, from + size) != sum) { what = $"{Name}: block {blocks + 1:N0} has the wrong checksum"; return Result.Broken; }
                     p = from;
                     long type = RarNumber(head, ref p, from + size), flags = RarNumber(head, ref p, from + size);
                     if ((flags & 1) != 0) RarNumber(head, ref p, from + size);
@@ -108,32 +110,32 @@ namespace Spacetide.Core.Recover
                     r.Take(head, 0, 7);
                     int type = head[2], flags = LE16(head, 3);
                     size = LE16(head, 5);
-                    if (type < 0x72 || type > 0x7B || size < 7 || at + size > len) { what = $"{Name}: something else where block {blocks + 1:N0} should begin"; return Result.Broken; }
+                    if (type < 0x72 || type > 0x7B || size < 7 || at + size > len) { what = $"{Name}: invalid data where block {blocks + 1:N0} should begin"; return Result.Broken; }
                     if (size > head.Length) Array.Resize(ref head, size);
                     r.Take(head, 7, size - 7);
                     // (the sum is the low half of a CRC-32 over the header after it; of the older kinds of block only part is summed)
                     bool summed = type == 0x73 || type == 0x74 || type == 0x7A || type == 0x7B;
-                    if (summed && (ushort)~Crc(0xFFFFFFFF, head, 2, size - 2) != LE16(head, 0)) { what = $"{Name}: the check sum of block {blocks + 1:N0} is wrong"; return Result.Broken; }
+                    if (summed && (ushort)~Crc(0xFFFFFFFF, head, 2, size - 2) != LE16(head, 0)) { what = $"{Name}: block {blocks + 1:N0} has the wrong checksum"; return Result.Broken; }
                     if (type == 0x73 && (flags & 0x80) != 0)
                     {
-                        what = Name + ": its list of files is encrypted, so only its beginning could be looked at";
+                        what = Name + ": the file list is encrypted, so only the beginning could be checked";
                         return Result.Unsure;
                     }
                     if ((flags & 0x8000) != 0 && size >= 11) data = LE32(head, 7);
                     if ((type == 0x74 || type == 0x7A) && (flags & 0x100) != 0 && size >= 36) data |= (long)LE32(head, 32) << 32;
                     ended = type == 0x7B;
                 }
-                if (data < 0 || r.Position + data > len) { what = $"{Name}: block {blocks + 1:N0} runs past the end of the file"; return Result.Broken; }
+                if (data < 0 || data > len - r.Position) { what = $"{Name}: block {blocks + 1:N0} extends past the end of the file"; return Result.Broken; }
                 if (blank != null) holes += blank.In(r.Position, r.Position + data);
                 r.Skip(data);
                 blocks++;
             }
             // RAR 5 always ends with an end block; older versions may simply stop after the last file
-            if (five && !ended) { what = Name + ": its end is missing"; return Result.Broken; }
-            if (!ended && r.Position != len) { what = Name + ": its blocks do not add up to the file's length"; return Result.Broken; }
-            what = $"{Name}: all {blocks:N0} blocks add up, each header with the right check sum (the packed files themselves are not unpacked)";
+            if (five && !ended) { what = Name + ": the end of the file is missing"; return Result.Broken; }
+            if (!ended && r.Position != len) { what = Name + ": the total size of its blocks does not match the file size"; return Result.Broken; }
+            what = $"{Name}: all {blocks:N0} block headers have the correct checksum (the compressed files inside were not checked)";
             if (holes == 0) return Result.Structure;
-            what = $"{Name}: its blocks add up, but {holes:N0} clusters of its packed files are blank: erased, or blank of their own";
+            what = $"{Name}: the blocks are intact, but {holes:N0} clusters of the compressed files are blank: either erased or originally blank";
             return Result.Unsure;
         }
 
@@ -167,7 +169,7 @@ namespace Spacetide.Core.Recover
             r.Take(b, 0, 36);
             long total = LE32(b, 8);
             int folders = LE16(b, 26), flags = LE16(b, 30), folderExtra = 0, blockExtra = 0;
-            if (total > len || total < 36) { what = Name + ": says it is longer than what is there"; return Result.Broken; }
+            if (total > len || total < 36) { what = Name + ": the file is shorter than its header says"; return Result.Broken; }
             if ((flags & 4) != 0)
             {
                 r.Take(b, 0, 4);
@@ -187,32 +189,32 @@ namespace Spacetide.Core.Recover
                 int count = LE16(b, 4);
                 for (int k = 0; k < count; k++, blocks++)
                 {
-                    if (at + 8 + blockExtra > total) { what = $"{Name}: block {blocks + 1:N0} lies past its end"; return Result.Broken; }
+                    if (at + 8 + blockExtra > total) { what = $"{Name}: block {blocks + 1:N0} is past the end of the file"; return Result.Broken; }
                     r.Seek(at);
                     r.Take(block, 0, 8 + blockExtra);
                     int size = LE16(block, 4);
-                    if (at + 8 + blockExtra + size > total) { what = $"{Name}: block {blocks + 1:N0} lies past its end"; return Result.Broken; }
+                    if (at + 8 + blockExtra + size > total) { what = $"{Name}: block {blocks + 1:N0} is past the end of the file"; return Result.Broken; }
                     // blocks of a cabinet never share bytes: more of them than it is long is a damaged list, and one
                     // that sent every folder through the same blocks would have them read billions of times
-                    if (summed + 8 + blockExtra + size > total) { what = $"{Name}: its folders name the same blocks more than once"; return Result.Broken; }
+                    if (summed + 8 + blockExtra + size > total) { what = $"{Name}: several folders refer to the same blocks"; return Result.Broken; }
                     r.Take(block, 8 + blockExtra, size);
                     uint sum = LE32(block, 0);
                     if (sum == 0) unsummed++;
-                    else if (CabSum(block, 4, 4 + blockExtra, CabSum(block, 8 + blockExtra, size, 0)) != sum) { what = $"{Name}: the check sum of block {blocks + 1:N0} is wrong"; return Result.Broken; }
+                    else if (CabSum(block, 4, 4 + blockExtra, CabSum(block, 8 + blockExtra, size, 0)) != sum) { what = $"{Name}: block {blocks + 1:N0} has the wrong checksum"; return Result.Broken; }
                     at += 8 + blockExtra + size;
                     summed += 8 + blockExtra + size;
                 }
             }
             if (unsummed > 0 || blocks == 0)
             {
-                what = $"{Name}: all {blocks:N0} blocks are where its header says ({unsummed:N0} of them carry no check sum)";
+                what = $"{Name}: all {blocks:N0} blocks are in the right place ({unsummed:N0} of them have no checksum)";
                 return Result.Structure;
             }
             // What the blocks' sums do not cover - the list of file names, a signature behind the cabinet - could be
             // damaged without it showing, once it is a cluster or more.
             long bare = len - summed;
-            what = bare < 4096 ? $"{Name}: the check sum of all {blocks:N0} blocks is right"
-                               : $"{Name}: the check sum of all {blocks:N0} blocks is right; {bare:N0} bytes besides them (its list of files, a signature) have none";
+            what = bare < 4096 ? $"{Name}: all {blocks:N0} blocks have the correct checksum"
+                               : $"{Name}: all {blocks:N0} blocks have the correct checksum; {bare:N0} other bytes (the file list, a signature) have no checksum";
             return bare < 4096 ? Result.EveryByte : Result.Structure;
         }
 
@@ -229,9 +231,9 @@ namespace Spacetide.Core.Recover
             Need(s, b, b.Length);
             if (b[0] != 1 || !At(b, b.Length, 1, "CD001")) return Result.NoCheck;
             long size = (long)LE32(b, 80) * LE16(b, 128);
-            if (size > len) { what = "disc image (ISO): says it is longer than what is there"; return Result.Broken; }
+            if (size > len) { what = "disc image (ISO): the file is shorter than its header says"; return Result.Broken; }
             if (len - size > 1 << 20) return Result.NoCheck;    // more behind it than a disc's run-out: a kind not known here
-            what = "disc image (ISO): as long as its header says";
+            what = "disc image (ISO): the file size matches the header";
             return Result.Structure;
         }
     }

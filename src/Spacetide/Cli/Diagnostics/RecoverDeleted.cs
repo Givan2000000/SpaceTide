@@ -136,6 +136,7 @@ namespace Spacetide.Cli
             var items = bin.Items.Where(i => string.Equals(i.Original, full, StringComparison.OrdinalIgnoreCase)).OrderByDescending(i => i.RecycledAt).ToList();
             if (items.Count == 0) { sb.AppendLine($"Nothing in your Recycle Bin came from {full}."); return false; }
             bool ok = RecycleBinList.PutBack(items[0], out string why);
+            if (ok) ShellOps.BinChanged().Wait(10000);
             sb.AppendLine(ok ? $"Put back: {full} ({Format.Bytes(items[0].Size)}, recycled {DeletedFiles.Day(items[0].RecycledAt, true)}){(why != null ? " - " + why : "")}"
                              : $"Not put back: {why}.");
             return ok;

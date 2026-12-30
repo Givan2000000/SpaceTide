@@ -95,7 +95,8 @@ namespace Spacetide.UI
             }
         }
 
-        void BeginCheckFooter(FileTree tree, ScanProgress progress, Action cancel, bool journal = false)
+        /// <param name="rescan">The folder of it that is read again from the start.</param>
+        void BeginCheckFooter(FileTree tree, ScanProgress progress, Action cancel, bool journal = false, string rescan = null)
         {
             if (progress.Live == null && !tree.IsSet)
             {
@@ -105,14 +106,14 @@ namespace Spacetide.UI
             }
             _checkCancel = cancel;
             LiveNotice.Text = journal ? Words.Get("Looking for changes. You can go on working meanwhile.")
-                : Words.Get("Reading the drives again. The last results of a drive stay on screen until it is done.");
+                : Words.Get("Rescanning the drives. Each drive shows its previous results until its scan is done.");
             progress.Pause ??= new WorkPause();
             _progress = progress;
             // A journal check can finish without enumerating a single volume.
             // Keep the saved filesystem label, but wait for the current worker's method.
             ResetScanControls("the check", Settings.Current.ScanWith, tree.FileSystem);
             _liveStatus = null;
-            ScanTitle.Text = string.Format(Words.Get("Refreshing {0}"), Words.Label(tree.Target));
+            ScanTitle.Text = rescan != null ? string.Format(Words.Get("Full scan of {0}"), rescan) : string.Format(Words.Get("Refreshing {0}"), Words.Label(tree.Target));
             ScanFooter.Visibility = Visibility.Visible;
             TrackScan(_current);
             UpdateScanProgress();
@@ -251,6 +252,7 @@ namespace Spacetide.UI
                 UpdateStatus();
             }
             catch (OperationCanceledException) { }
+            catch (ScanUnavailableException) { }   // (a drive or folder that is gone: the scan itself says so)
             catch (Exception ex) { App.WriteCrash("live index", ex); }
         }
 
@@ -306,7 +308,7 @@ namespace Spacetide.UI
         }
 
         /// <summary>Places of a set by name, the first three of many.</summary>
-        static string PlaceNames(System.Collections.Generic.ICollection<string> places)
+        internal static string PlaceNames(System.Collections.Generic.ICollection<string> places)
         {
             var names = places.Take(places.Count > 4 ? 3 : 4).Select(p => p.TrimEnd('\\'));
             return places.Count <= 4 ? string.Join(", ", names)
@@ -331,8 +333,8 @@ namespace Spacetide.UI
             t.MissingParts.Length == 0 ? ""
             // (a saved scan does not say why)
             : t.StoppedParts != null || t.FromCache ? " - " + string.Format(Words.Get("Not scanned: {0}"), PlaceNames(t.MissingParts))
-            : " - " + string.Format(Words.Get(t.MissingParts.Length == 1 ? "{0} was not there, so this scan is not compared with the others on the Changes page"
-                : "{0} were not there, so this scan is not compared with the others on the Changes page"), string.Join(", ", t.MissingParts));
+            : " - " + string.Format(Words.Get(t.MissingParts.Length == 1 ? "{0} was not available, so this scan is not compared with the others on the Disk changes page"
+                : "{0} were not available, so this scan is not compared with the others on the Disk changes page"), string.Join(", ", t.MissingParts));
 
         /// <summary>The scan card's line of what has been read so far.</summary>
         void ShowScanCounts(long files, long folders, long bytes) =>
@@ -425,7 +427,7 @@ namespace Spacetide.UI
             string why = !slow ? null
                 : _scanWhySlow ?? Words.Get(mixed ? "Fast scan cannot read every drive of this scan" : "Fast scan could not read this drive");
             string colour = fast ? "Success" : slow ? "Warning" : linux || journal ? "Text" : "Text2";
-            string label = fast ? "Fast scan" : journal ? "Change journal" : linux ? WslScanner.Name :
+            string label = fast ? "Fast scan" : journal ? "Quick refresh" : linux ? WslScanner.Name :
                 mixed ? "Fast and standard scans" : "Standard scan";
             ScanModeBadge.Visibility = shown.Length > 0 ? Visibility.Visible : Visibility.Collapsed;   // not known yet
             ScanMethodText.Text = _scanFileSystem.Length > 0 ? string.Format(Words.Get(label + " on {0}"), _scanFileSystem) : Words.Get(label);
@@ -434,7 +436,7 @@ namespace Spacetide.UI
             ScanMethodIcon.Fill = Theme.Live(colour);
             ScanModeBadge.Background = fast ? Theme.Live("SuccessSoft") : slow ? Theme.Live("WarningSoft") : linux || journal ? Theme.Live("HoverOverlay") : Brushes.Transparent;
             ScanMethodWhy.Text = journal ? Words.Get("Looking for changes. You can go on working meanwhile.")
-                : linux ? Words.Get("SpaceTide starts the Linux distribution if needed and reads its file list.")
+                : linux ? Words.Get(Wsl.ReadOnlyNote)
                 : fast && _scanHasNtfsHardDisk ? Words.Get("Reading the full file index can take longer on a hard disk.")
                 : !slow ? ""
                 : why == ScanEngine.FolderReason ? Words.Get(ScanEngine.FolderReason)

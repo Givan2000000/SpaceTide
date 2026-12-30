@@ -41,7 +41,7 @@ namespace Spacetide.Core.Organize
         /// null when all of that worked, or a note when the copy is in place but the original could not be removed.</summary>
         static string CopyAcross(Step st, Progress progress, CopyStaging staging, CancellationToken ct,
             Action prepareFolders, Action<Organizer.BY_HANDLE_FILE_INFORMATION> record, out string error,
-            Func<SafeFileHandle, Organizer.BY_HANDLE_FILE_INFORMATION, bool> guard = null)
+            Func<SafeFileHandle, Organizer.BY_HANDLE_FILE_INFORMATION, bool> guard = null, bool undo = false)
         {
             error = null;
             ct.ThrowIfCancellationRequested();
@@ -51,7 +51,7 @@ namespace Spacetide.Core.Organize
                 IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
             if (original.IsInvalid || !Organizer.GetFileInformationByHandle(original, out var info))
             {
-                error = "the original could not be held for the move: " + Message(Marshal.GetLastWin32Error());
+                error = "the original could not be protected from changes during the move: " + Message(Marshal.GetLastWin32Error());
                 return null;
             }
             const uint special = Native.FILE_ATTRIBUTE_REPARSE_POINT | Native.FILE_ATTRIBUTE_OFFLINE |
@@ -64,14 +64,15 @@ namespace Spacetide.Core.Organize
             const uint systemFile = Native.FILE_ATTRIBUTE_HIDDEN | Native.FILE_ATTRIBUTE_SYSTEM;
             if (guard == null && (info.Attributes & systemFile) == systemFile)   // (Undo puts one back that Copy / Move moved)
             {
-                error = "it is now a hidden system file";
+                error = "this is now a hidden system file";
                 return null;
             }
             long size = ((long)info.SizeHigh << 32) | info.SizeLow;
             if (guard != null && !guard(original, info) || size != st.From.Size || st.From.FileId != 0 && st.From.FileId != (((long)info.IndexHigh << 32) | info.IndexLow) ||
                 st.From.Created > 0 && st.From.Created != info.CreationTime || st.From.Modified > 0 && info.LastWriteTime != st.From.Modified)
             {
-                error = "the original changed since the preview";
+                // Undo compares the file with its record.
+                error = undo ? "missing, in use or changed since the move." : "the original changed since the preview";
                 return null;
             }
             prepareFolders?.Invoke();
@@ -94,7 +95,7 @@ namespace Spacetide.Core.Organize
                 {
                     int err = Marshal.GetLastWin32Error();
                     ct.ThrowIfCancellationRequested();
-                    error = "it could not be copied: " + Message(err);
+                    error = "this file could not be copied: " + Message(err);
                     return null;
                 }
 #if TESTS
@@ -109,7 +110,7 @@ namespace Spacetide.Core.Organize
                 uint writable = attributes & Settable & ~Native.FILE_ATTRIBUTE_READONLY;
                 if (readOnly && !SetFileAttributesW(tempPath, writable == 0 ? Normal : writable))
                 {
-                    error = "the copy could not be opened to write it through to the drive (" + Message(Marshal.GetLastWin32Error()) + ") - the original is untouched";
+                    error = "the copy could not be opened to confirm that it was saved (" + Message(Marshal.GetLastWin32Error()) + "), so the original was kept";
                     return null;
                 }
                 bool flushed;
@@ -122,12 +123,12 @@ namespace Spacetide.Core.Organize
                 }
                 if (readOnly && !SetFileAttributesW(tempPath, attributes & Settable))
                 {
-                    error = "the copy could not be made read-only again (" + Message(Marshal.GetLastWin32Error()) + ") - the original is untouched";
+                    error = "the copy could not be made read-only (" + Message(Marshal.GetLastWin32Error()) + "), so the original was kept";
                     return null;
                 }
                 if (!flushed)
                 {
-                    error = "the copy could not be written through to the drive (" + Message(flushError) + ") - the original is untouched";
+                    error = "the drive did not confirm that the copy is saved (" + Message(flushError) + "), so the original was kept";
                     return null;
                 }
                 const uint WriteAttributes = 0x100;
@@ -139,8 +140,8 @@ namespace Spacetide.Core.Organize
                     (copied.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || !SameContents(source, tempPath, ct, false, true, out lost))
                 {
                     error = lost != null
-                        ? "the drive it goes to cannot keep the data stored beside it (" + StreamName(lost) + ") - the original is untouched"
-                        : "the copy did not read back the same - the original is untouched";
+                        ? "the destination drive does not support the extra data stored with this file (" + StreamName(lost) + "), so the original was kept"
+                        : "verification failed: the copy does not match the original, so the original was kept";
                     return null;
                 }
                 // CopyFileEx carries the last write time, but creates a new creation time on NTFS.
@@ -153,7 +154,7 @@ namespace Spacetide.Core.Organize
                 ct.ThrowIfCancellationRequested();
                 if (!Rename.RenameRun.RenameHandle(copy, st.To))
                 {
-                    error = "the copy could not be given its name: " + Message(Marshal.GetLastWin32Error());
+                    error = "the copy could not be renamed to its final name: " + Message(Marshal.GetLastWin32Error());
                     return null;
                 }
                 if (Organizer.GetFileInformationByHandle(copy, out var named))
@@ -182,13 +183,18 @@ namespace Spacetide.Core.Organize
                 else
 #endif
                 if (ScannedDelete.Unlink(original, (FileAttributes)info.Attributes, out reason)) return null;
-                return "copied, but the original could not be removed (" + reason + ") - both are there";
+                return "copied, but the original could not be removed (" + reason + "), so both were kept";
             }
             finally
             {
                 if (!published && stagedId != 0) RemoveStagedFile(tempPath, stagedId);
             }
         }
+
+        /// <summary>The way back of a file that was copied to another drive. What it is there now is on record before the copy goes.</summary>
+        static string CopyBack(Step st, Progress progress, CopyStaging staging, UndoNotes notes, int index, string line, CancellationToken ct, out string error,
+            Func<SafeFileHandle, Organizer.BY_HANDLE_FILE_INFORMATION, bool> guard = null) =>
+            CopyAcross(st, progress, staging, ct, null, copied => notes.Came(index, line, ((long)copied.IndexHigh << 32) | copied.IndexLow), out error, guard, undo: true);
 
         static void RemoveStagedFile(string path, long fileId)
         {

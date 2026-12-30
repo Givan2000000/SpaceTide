@@ -98,7 +98,7 @@ namespace Spacetide.UI.Views
                 var delete = new MenuItem { Header = label };
                 delete.Click += (s, e) =>
                 {
-                    if (!Dialogs.Confirm(_main, Words.Get("Delete preset?"), string.Format(Words.Get("Delete “{0}”? The current rules and files will stay as they are."), preset.Name),
+                    if (!Dialogs.Confirm(_main, Words.Get("Delete preset?"), string.Format(Words.Get("Delete “{0}”? The current rules and files are not changed."), preset.Name),
                         Words.Get("Delete preset"), danger: true, review: true)) return;
                     if (!ChangePreset(preset.Name, null)) Dialogs.Info(_main, Words.Get("Could not delete preset"), Words.Get(SaveError));
                 };
@@ -111,7 +111,7 @@ namespace Spacetide.UI.Views
             return remove;
         }
 
-        const string SaveError = "SpaceTide could not save your settings. Check the data folder and try again.";
+        internal const string SaveError = "SpaceTide could not save your settings. Check the data folder and try again.";
 
         static bool ChangePreset(string name, RenamePreset preset)
         {
@@ -164,7 +164,7 @@ namespace Spacetide.UI.Views
             Dialogs.Fill(window, 340, new UIElement[] { label, name, all, selected }, new[] { cancel, save });
             window.Loaded += (s, args) => name.Focus();
             if (Dialogs.ShowModal(window) == true)
-                _main.Toast(AppData.WritesHeld ? Words.Get("The preset will be saved when recovery releases the drive.") : Words.Get("Preset saved in My presets."), kind: NoteKind.Done);
+                _main.Toast(AppData.WritesHeld ? Words.Get("The preset is saved as soon as Recover has finished with the drive.") : Words.Get("Preset saved in My presets."), kind: NoteKind.Done);
         }
 
         static Rule[] NameRule(string template) => new[] { new Rule(RuleKind.Name) { Text = template } };

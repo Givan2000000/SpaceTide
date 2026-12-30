@@ -45,7 +45,8 @@ namespace Spacetide.Core.Cleanup
         {
             public readonly int MaxThreads;
             public int ActiveHelpers;
-            public DriveBudget(int maxThreads) { MaxThreads = maxThreads; }
+            public readonly bool LocalSsd;
+            public DriveBudget(string folder) { MaxThreads = FastDelete.DefaultThreads(folder, out LocalSsd); }
 
             public bool TryAcquireHelper()
             {
@@ -65,10 +66,42 @@ namespace Spacetide.Core.Cleanup
         static DriveBudget BudgetFor(string folder)
         {
             string root = Path.GetPathRoot(folder) ?? "";
-            return _budgetByRoot.GetOrAdd(root, _ => new DriveBudget(FastDelete.DefaultThreads(folder)));
+            return _budgetByRoot.GetOrAdd(root, _ => new DriveBudget(folder));
         }
 
         static int ThreadsFor(string folder) => BudgetFor(folder).MaxThreads;
+
+        // For siblings on a local SSD, let small folders finish while a large one is still counting.
+        // Use the same limited supply of helpers as the walks inside them, including the other panels.
+        internal static void CountFolders(string[] paths, CancellationToken ct, Action<int> count)
+        {
+            ct.ThrowIfCancellationRequested();
+            DriveBudget budget = null;
+            // A name that .NET cannot parse is handled by the per-folder error path.
+            if (paths.Length >= 4)
+                try { budget = BudgetFor(paths[0]); }
+                catch (ArgumentException) { }
+            int helpers = 0;
+            try
+            {
+                if (budget?.LocalSsd == true)
+                    while (helpers < Math.Min(3, budget.MaxThreads - 1) && budget.TryAcquireHelper()) helpers++;
+                if (helpers == 0)
+                {
+                    for (int i = 0; i < paths.Length; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        count(i);
+                    }
+                    return;
+                }
+                Parallel.For(0, paths.Length, new ParallelOptions { MaxDegreeOfParallelism = helpers + 1, CancellationToken = ct }, count);
+            }
+            finally
+            {
+                for (int i = 0; i < helpers; i++) budget.ReleaseHelper();
+            }
+        }
 
         static string Long(string p) => p.StartsWith(@"\\?\") ? p : p.StartsWith(@"\\") ? @"\\?\UNC\" + p.Substring(2) : @"\\?\" + p;
 
@@ -160,13 +193,13 @@ namespace Spacetide.Core.Cleanup
         public static Result Clean(string folder, string pattern, TimeSpan minAge, CancellationToken ct = default(CancellationToken), string[] excludeDirs = null, Progress progress = null) =>
             Walk(folder, pattern, DateTime.UtcNow - minAge, delete: true, ct, excludeDirs, progress);
 
-        struct Candidate
+        internal struct Candidate
         {
             public string Path;
             public long Size, Created, Modified, FileId;
         }
 
-        struct OldDir
+        internal struct OldDir
         {
             public string Path;
             public long Newest, Created, FileId;
@@ -719,6 +752,7 @@ namespace Spacetide.Core.Cleanup
             public readonly long Cutoff;
             public readonly string[] Exclude;
             public readonly CancellationToken Ct;
+            public readonly DriveBudget Budget;
             public readonly int MaxHelpers;
             public readonly List<Candidate> Files;
             public readonly List<OldDir> Dirs;
@@ -730,7 +764,7 @@ namespace Spacetide.Core.Cleanup
             public volatile bool Stop;
             public List<Task> Helpers;
 
-            public CollectState(string pattern, long cutoff, string[] exclude, int maxThreads, CancellationToken ct,
+            public CollectState(string pattern, long cutoff, string[] exclude, DriveBudget budget, CancellationToken ct,
                 Result result, List<Candidate> files, List<OldDir> dirs)
             {
                 MatchAll = string.IsNullOrEmpty(pattern) || pattern == "*";
@@ -738,7 +772,8 @@ namespace Spacetide.Core.Cleanup
                 Recurse = pattern == null;
                 Cutoff = cutoff;
                 Exclude = exclude;
-                MaxHelpers = Math.Max(0, maxThreads - 1);
+                Budget = budget;
+                MaxHelpers = Recurse ? Math.Max(0, budget.MaxThreads - 1) : 0;
                 Ct = ct;
                 Result = result;
                 Files = files;
@@ -762,8 +797,7 @@ namespace Spacetide.Core.Cleanup
                 return;
             }
 
-            int maxThreads = pattern == null ? ThreadsFor(root) : 1;
-            var state = new CollectState(pattern, cutoff, exclude, maxThreads, ct, r, files, dirs) { InFlight = 1 };
+            var state = new CollectState(pattern, cutoff, exclude, BudgetFor(root), ct, r, files, dirs) { InFlight = 1 };
             Exception failure = null;
 
             try
@@ -915,11 +949,16 @@ namespace Spacetide.Core.Cleanup
                                     int want = Math.Min(state.MaxHelpers - state.HelpersStarted, state.Stack.Count);
                                     if (want > 0)
                                     {
-                                        if (state.Helpers == null) state.Helpers = new List<Task>(state.MaxHelpers);
-                                        for (int t = 0; t < want; t++)
+                                        // (from the drive's one supply: the rules of a cleaning list are counted several at a time)
+                                        for (int t = 0; t < want && state.Budget.TryAcquireHelper(); t++)
                                         {
+                                            if (state.Helpers == null) state.Helpers = new List<Task>(state.MaxHelpers);
                                             state.HelpersStarted++;
-                                            state.Helpers.Add(Task.Run(() => CollectWorker(state, IntPtr.Zero, null, 0)));
+                                            state.Helpers.Add(Task.Run(() =>
+                                            {
+                                                try { CollectWorker(state, IntPtr.Zero, null, 0); }
+                                                finally { state.Budget.ReleaseHelper(); }
+                                            }));
                                         }
                                     }
                                 }
@@ -1013,6 +1052,7 @@ namespace Spacetide.Core.Cleanup
             int dirsStart = localDirs != null ? localDirs.Count : 0;
             int subsStart = subNames.Count;
             int skippedStart = localSkipped;
+            string prefix = dir.EndsWith("\\", StringComparison.Ordinal) ? dir : dir + "\\";   // (a whole drive ends with one)
             byte restart = 1;
             while (true)
             {
@@ -1053,7 +1093,7 @@ namespace Spacetide.Core.Cleanup
                         if (recurse)
                         {
                             string name = new string(namePtr, 0, chars);
-                            string full = dir + "\\" + name;
+                            string full = prefix + name;
                             if (IgnoredPaths.Current.Hides(full)) { localSkipped++; goto NextEntry; }
                             long created = *(long*)(p + 8);
                             long modified = *(long*)(p + 24);
@@ -1074,7 +1114,7 @@ namespace Spacetide.Core.Cleanup
                         long created = *(long*)(p + 8);
                         long modified = *(long*)(p + 24);
                         if ((created > modified ? created : modified) > cutoff) { localSkipped++; goto NextEntry; }
-                        string full = dir + "\\" + new string(namePtr, 0, chars);
+                        string full = prefix + new string(namePtr, 0, chars);
                         if (IgnoredPaths.Current.Hides(full)) { localSkipped++; goto NextEntry; }
                         localFiles.Add(new Candidate
                         {

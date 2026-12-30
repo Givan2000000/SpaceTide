@@ -20,9 +20,11 @@ namespace Spacetide.UI.Views
         /// <summary>The words for making a folder or a drive the location.</summary>
         internal static string ShowOnly(string path) => ScanSet.IsDriveRoot(path) ? Words.Get("Show only this drive") : Words.Get("Show only this folder");
 
-        /// <param name="own">The page's own entries, which come first; without them, the way to the item in Explore.</param>
+        /// <param name="own">The page's own entries, which come first; without them, the way to the item in Disk usage.</param>
         /// <param name="keys">The keys of the list the menu belongs to work: they are named.</param>
-        internal static ContextMenu For(MainWindow main, FileTree t, IList<int> nodes, Action<PageMenu> own = null, bool keys = true, Action<FileTree> activate = null)
+        /// <param name="map">The short menu Disk usage has: Files comes first, and what is done in a folder is in the menu there.  Its keys work in both.</param>
+        /// <param name="hide">What leaves the item out of the map.</param>
+        internal static ContextMenu For(MainWindow main, FileTree t, IList<int> nodes, Action<PageMenu> own = null, bool keys = true, Action<FileTree> activate = null, bool map = false, Action<PageMenu> hide = null)
         {
             var menu = new ContextMenu();
             var m = new PageMenu(menu.Items);
@@ -31,6 +33,7 @@ namespace Spacetide.UI.Views
             string path = one ? t.GetPath(node) : null;
             bool several = one && t.IsSet && node == t.Root;   // (all the locations of a scan together)
             bool real = !several && !nodes.Any(n => t.Has(n, NodeFlags.Virtual));
+            bool linux = real && (one ? Wsl.ReadOnly(path) : t.IsSet ? t.Parts.Any(Wsl.ReadOnly) && nodes.Any(n => Wsl.ReadOnly(t.GetPath(n))) : Wsl.ReadOnly(t.RootPath));
             var same = FileStorageMenu.ScanGuard(t);
             int version = t.Version;
             // on the items the menu was opened for, or on none: meanwhile the scan can have been read again
@@ -43,25 +46,41 @@ namespace Spacetide.UI.Views
                 else main.Toast(Words.Get("The scan changed. Select the items again."));
             };
 
+            var extras = map || !real ? null : More();
+            var other = extras == null ? m : new PageMenu(extras.Items);
+            ItemsControl secondary = (ItemsControl)extras ?? menu;
             if (own != null) own(m);
-            else if (one) m.Add(Words.Get("Show in Explore"), Now(() => Actions.ShowInExplore(node)), "IcTreemap");
+            else if (one && !map) m.Add(Words.Get("Show in Disk usage"), Now(() => Actions.ShowInExplore(node)), "IcTreemap");
+            if (map && real && (dir || nodes.All(n => t.Parent[n] == t.Parent[node]) && t.Parent[node] >= 0 && !(t.IsSet && t.Parent[node] == t.Root)))
+                AddFilesPage(m, main, path ?? t.GetPath(node), dir, () => one ? null : nodes.Select(t.GetName).ToArray());
             if (dir && (real || several))
                 m.Add(ShowOnly(path), Now(() => main.ShowOnlyFolder(node)), "IcFolderOpen");
-            if (one && real) AddOpening(m, main, path, dir);
+            if (one && real) AddOpening(other, main, path, dir, map, primary: m);
             else if (real) m.Add(Words.Get("Open in File Explorer"), Now(() => Actions.ShowInExplorer(nodes.Select(t.GetPath).ToList())), "IcOpenExternal");
             m.Line();
             string whyKept = null;
-            bool removable = real && (!one || Safety.CanDelete(t, node, path, out whyKept));
-            whyKept = SafetyReasons.Say(whyKept, Words.Get);
-            if (real)
+            bool removable = real && !linux && (one ? Safety.CanDelete(t, node, path, out whyKept) : nodes.Any(n => Safety.CanDelete(t, n, out whyKept)));
+            if (removable) whyKept = null;
+            whyKept = linux ? Words.Get(Wsl.ReadOnlyNote) : SafetyReasons.Say(whyKept, Words.Get);
+            if (real && !map)
             {
                 PathCopy.AddFiles(m, main, () => nodes.Select(t.GetPath), keys);
-                m.Add(Words.Get("Cut"), Now(() => Actions.Cut(main, t, nodes)), null, keys: keys ? "Ctrl+X" : null, tip: whyKept ?? Words.Get("To move to another folder with Ctrl+V, here or in File Explorer."), enabled: removable);
-                if (dir && !t.Has(node, NodeFlags.Metadata)) m.Add(Words.Get("Paste"), () => _ = PasteHere.Clipboard(main, path), null, keys: keys ? "Ctrl+V" : null, tip: Words.Get("Copied or cut files go into this folder."), enabled: FilesOut.Offered);
+                m.Add(Words.Get("Cut"), Now(() => Actions.Cut(main, t, nodes)), "IcCut", keys: keys ? "Ctrl+X" : null, tip: whyKept ?? Words.Get("To move to another folder with Ctrl+V, here or in File Explorer."), enabled: removable);
+                if (dir && !linux && !t.Has(node, NodeFlags.Metadata)) m.Add(Words.Get("Paste"), () => _ = PasteHere.Clipboard(main, path), "IcPaste", keys: keys ? "Ctrl+V" : null, tip: Words.Get("Copied or cut files go into this folder."), enabled: FilesOut.Offered);
             }
-            PathCopy.Add(menu, main, () => several ? t.Parts : nodes.Select(t.GetPath), several ? Words.Get("Copy location paths")
-                : one ? Words.Get("Copy path") : string.Format(Words.Get("Copy {0} paths"), count.ToString("N0")), shortcuts: keys, canIgnore: false);
+            PathCopy.Add(secondary, main, () => several ? t.Parts : nodes.Select(t.GetPath), several ? Words.Get("Copy location paths")
+                : one ? Words.Get("Copy path") : string.Format(Words.Get("Copy {0} paths"), count.ToString("N0")), shortcuts: keys && !map, canIgnore: false, formats: !map, filesCopied: real && !map);
             if (dir && real) Pins.AddTo(m, main, path, keys ? "Ctrl+D" : null);
+            bool ignores = real && !nodes.Any(n => t.Has(n, NodeFlags.Metadata));
+            if (map && ignores)
+            {
+                var hiding = new MenuItem { Header = Words.Get("Hide in Disk usage"), Icon = V.Icon("IcFilter", 14, V.Res("Text2")) };
+                var inside = new PageMenu(hiding.Items);
+                hide?.Invoke(inside);
+                if (hiding.Items.Count > 0) menu.Items.Add(hiding);
+                inside.Line();
+                PathCopy.AddIgnore(hiding.Items.Count > 0 ? hiding : menu, () => nodes.Select(t.GetPath));
+            }
 
             m.Line();
             if (real)
@@ -69,22 +88,24 @@ namespace Spacetide.UI.Views
                 var tools = m.Sub(Words.Get("Tools"), "IcLogo");
                 // A drive can contribute its contents to the picker. Its label has a separate command.
                 bool drive = dir && ScanSet.IsDriveRoot(path);
-                tools.Add(drive ? Words.Get("Add files to Rename…") : Words.Get("Add to Rename…"), Now(() => main.RenameFiles(t, nodes)), "IcLabel", keys: keys && !one ? "F2" : null,
-                    tip: dir && !drive ? RenameView.FolderRestriction(t, node, path, RenameView.Protect().Folders) : null);
-                tools.Add(Words.Get("Add to Copy / Move…"), Now(() => main.AddToCopy(t.Source, nodes)), "IcCopy");
+                if (!drive && !linux) tools.Add(Words.Get("Add to Rename…"), Now(() => main.RenameFiles(t, nodes)), "IcLabel", keys: keys && !one ? "F2" : null,
+                    tip: dir ? RenameView.FolderRestriction(t, node, path, RenameView.Protect().Folders) : null);
+                if (dir && !linux) tools.Add(Words.Get("Add files to Rename…"), Now(() => main.RenameFolder(path, inside: true)), "IcLabel");
+                tools.Add(Words.Get("Add to Copy / Move…"), Now(() => main.AddToCopy(t.Source, nodes)), "IcCopy", tip: linux ? Words.Get(Wsl.ReadOnlyNote) : null);
                 tools.Add(Words.Get("Add to Delete…"), Now(() => main.ReviewDeletion(t.Source, nodes)), "IcTrash", tip: whyKept, enabled: removable);
-                if (dir)
+                if (files == 0)
                 {
-                    tools.Add(Words.Get("Add to Duplicates…"), Now(() => main.ShowDuplicatesFor(node)), "IcFiles");
-                    tools.Add(Words.Get("Add to Recover…"), Now(() => main.AddToRecover(path)), "IcUndo");
+                    tools.Add(Words.Get("Add to Duplicates…"), Now(() => { if (one) main.ShowDuplicatesFor(node); else main.TakeFiles("dupes", nodes.Select(t.GetPath).ToArray()); }), "IcFiles");
+                    if (!linux) tools.Add(Words.Get("Add to Recover…"), Now(() => main.AddToRecover(nodes.Select(t.GetPath).ToArray())), "IcUndo");
                 }
-                else if (files > 0)
+                else if (!linux)
                 {
                     tools.Line();
                     tools.Add(one ? Words.Get("Move or sort…") : files == 1 ? Words.Get("Move or sort 1 file…") : string.Format(Words.Get("Move or sort {0} files…"), files.ToString("N0")),
                         Now(() => main.MoveFiles(t, nodes.Where(n => !t.IsDir(n)).ToList())), "IcFolderOpen");
                 }
-                FileStorageMenu.Add(tools.Items, main, t, nodes);
+                if (!linux) FileStorageMenu.Add(tools.Items, main, t, nodes);
+                if (map) AddAlike(tools);
                 if (dir)
                 {
                     tools.Line();
@@ -92,9 +113,13 @@ namespace Spacetide.UI.Views
                     tools.Add(Words.Get("Kinds of files in this folder"), Now(() => main.ShowFileTypesIn(node)), "IcShapes");
                 }
             }
-            if (!dir && one && real && Path.GetExtension(t.GetName(node)) is { Length: > 1 and < 12 } ending && ending.IndexOf(' ') < 0)
-                m.Add(string.Format(Words.Get("Show all {0} files"), ending.ToLowerInvariant().Replace("_", "__")), Now(() => main.ShowFilesEnding(t.IsAncestorOrSelf(AppState.I.ExploreRoot, node) ? AppState.I.ExploreRoot : t.Root, ending.Substring(1))), "IcFile");
-            if (real && !nodes.Any(n => t.Has(n, NodeFlags.Metadata))) PathCopy.AddIgnore(menu, () => nodes.Select(t.GetPath));
+            if (!map) AddAlike(m);
+            if (!map && ignores) PathCopy.AddIgnore(secondary, () => nodes.Select(t.GetPath));
+            void AddAlike(PageMenu to)
+            {
+                if (!dir && one && real && Path.GetExtension(t.GetName(node)) is { Length: > 1 and < 12 } ending && ending.IndexOf(' ') < 0)
+                    to.Add(string.Format(Words.Get("Show all {0} files"), ending.ToLowerInvariant().Replace("_", "__")), Now(() => main.ShowFilesEnding(t.IsAncestorOrSelf(AppState.I.ExploreRoot, node) ? AppState.I.ExploreRoot : t.Root, ending.Substring(1))), "IcFile");
+            }
             m.Line();
             var apps = t == ExploreScope.I.Tree ? ExploreScope.I.Apps : AppState.I.Apps;
             var app = one && apps.AttachedTo(t) ? apps.Containing(node) : null;
@@ -102,50 +127,108 @@ namespace Spacetide.UI.Views
                 // grey, with the reason, where only the app's launcher can remove it
                 m.Add(string.Format(Words.Get("Uninstall {0}…"), NameText.Shorter(app.Name, 40).Replace("_", "__")), () => Actions.Uninstall(main, app, app.Node >= 0 ? t.Alloc[app.Node] : 0), "IcApps",
                     tip: app.CanUninstall ? null : app.WhyNotUninstallIn(Words.Get), enabled: app.CanUninstall);
-            if (one && real)
+            if (one && real && !map && !linux)
                 if (ScanSet.IsDriveRoot(path)) DriveNameDialog.AddItem(m, main, path, keys);
                 else if (!t.Has(node, NodeFlags.Metadata))
                 {
                     string keeps = ItemNameDialog.WhyNot(t, node, path);
                     m.Add(Words.Get("Rename") + "…", Now(() => ItemNameDialog.Ask(main, t, node)), "IcLabel", keys: keys ? "F2" : null, tip: keeps, enabled: keeps == null);
                 }
-            Actions.AddDeleteItems(menu, count, () => Actions.Recycle(main, t, nodes), () => Actions.DeletePermanently(main, t, nodes), removable, why: whyKept);
+            if (extras == null) Actions.AddDeleteItems(menu, count, () => Actions.Recycle(main, t, nodes), () => Actions.DeletePermanently(main, t, nodes), removable, why: whyKept);
+            else Actions.AddDeleteMenu(menu, count, () => Actions.Recycle(main, t, nodes), () => Actions.DeletePermanently(main, t, nodes), removable, whyKept);
             m.Line();
+            if (extras != null) menu.Items.Add(extras);
             if (one)
             {
-                PermissionsDialog.AddItem(menu, main, t, node, path);
+                if (!map && !t.Has(node, NodeFlags.Virtual)) PermissionsDialog.AddItem(secondary, main, path, t, node);
                 m.Add(Words.Get("Properties"), () => Actions.ShowProperties(path), "IcInfo", keys: keys ? "Alt+Enter" : null, enabled: real);
             }
-            else m.Add(Words.Get("Permission report for selected items…"), Now(() => PermissionReportDialog.Show(main, t, nodes.ToArray())), "IcShield");
-            FileStorageMenu.AddExplorerMenu(menu, main, t, nodes);
+            else if (!map && !linux) other.Add(Words.Get("Permission report for selected items…"), Now(() => PermissionReportDialog.Show(main, t, nodes.ToArray())), "IcShield");
+            if (!map && !linux) FileStorageMenu.AddExplorerMenu(menu, main, t, nodes, secondary);
+            else if (menu.Items[menu.Items.Count - 1] is Separator last) menu.Items.Remove(last);
             return menu;
         }
+
+        /// <summary>The same Tools for items told by their paths, on the page File manager: what needs a scan takes the one on show, or has the place scanned.</summary>
+        /// <param name="folders">How many of them are folders.</param>
+        /// <param name="files">Those that are none.</param>
+        internal static void AddTools(PageMenu m, MainWindow main, string[] paths, int folders, Func<string[]> files = null, bool keys = false)
+        {
+            var tools = m.Sub(Words.Get("Tools"), "IcLogo");
+            bool linux = Array.Exists(paths, Wsl.ReadOnly);
+            bool one = paths.Length == 1, dir = one && folders == 1, drive = dir && ScanSet.IsDriveRoot(paths[0]);
+            string path = one ? paths[0] : null, kept = null;
+            foreach (string item in paths)   // (of several, one that may go is enough: the page says which stay)
+                if ((kept = ScanSet.IsDriveRoot(item) ? "This is a whole drive, not a folder." : one ? Safety.WhyKept(item, dir) : null) == null) break;
+            kept = linux ? Words.Get(Wsl.ReadOnlyNote) : SafetyReasons.Say(kept, Words.Get);
+            if (dir && !linux)
+            {
+                if (!drive) tools.Add(Words.Get("Add to Rename…"), () => main.RenameFolder(path), "IcLabel");
+                tools.Add(Words.Get("Add files to Rename…"), () => main.RenameFolder(path, inside: true), "IcLabel");
+            }
+            else if (!linux) tools.Add(Words.Get("Add to Rename…"), () => main.TakeFiles("rename", paths), "IcLabel", keys: keys && !one ? "F2" : null);
+            tools.Add(Words.Get("Add to Copy / Move…"), () => main.TakeFiles("copy", paths), "IcCopy", tip: linux ? Words.Get(Wsl.ReadOnlyNote) : null);
+            tools.Add(Words.Get("Add to Delete…"), () => main.TakeFiles("delete", paths), "IcTrash", tip: kept, enabled: kept == null);
+            if (folders == paths.Length)
+            {
+                tools.Add(Words.Get("Add to Duplicates…"), () => main.TakeFiles("dupes", paths), "IcFiles");
+                if (!linux) tools.Add(Words.Get("Add to Recover…"), () => main.AddToRecover(paths), "IcUndo");
+            }
+            else if (!linux)
+            {
+                int count = paths.Length - folders;
+                tools.Line();
+                tools.Add(one ? Words.Get("Move or sort…") : count == 1 ? Words.Get("Move or sort 1 file…") : string.Format(Words.Get("Move or sort {0} files…"), count.ToString("N0")), () => main.MoveFiles(files()), "IcFolderOpen");
+            }
+            if (!linux) FileStorageMenu.Add(tools.Items, main, paths);
+            if (one && !dir && Path.GetExtension(path) is { Length: > 1 and < 12 } ending && ending.IndexOf(' ') < 0)
+                tools.Add(string.Format(Words.Get("Show all {0} files"), ending.ToLowerInvariant().Replace("_", "__")), () => main.ShowFilesEnding(FileTree.FolderOf(path), ending.Substring(1)), "IcFile");
+            if (!dir) return;
+            tools.Line();
+            tools.Add(Words.Get("Largest files in this folder"), () => _ = main.OpenLocations("files", path), "IcFile");
+            tools.Add(Words.Get("Kinds of files in this folder"), () => _ = main.OpenLocations("types", path), "IcShapes");
+        }
+
+        internal static MenuItem More() => new MenuItem { Header = Words.Get("More"), Icon = V.Icon("IcMore", 14, V.Res("Text2")) };
 
         /// <summary>For a row that stands for one file or folder on the disk, on a page with commands of its own: the way to it in Explore, where
         /// the scan on show has it, and the ways to open it.</summary>
         internal static void AddWays(PageMenu m, MainWindow main, string path, bool dir)
         {
-            if (AppState.I.Tree?.FindByPath(path) is int node && node >= 0) m.Add(Words.Get("Show in Explore"), () => Actions.ShowInExplore(AppState.I.Tree?.FindByPath(path) ?? -1), "IcTreemap");
-            AddOpening(m, main, path, dir);
+            if (AppState.I.Tree?.FindByPath(path) is int node && node >= 0) m.Add(Words.Get("Show in Disk usage"), () => Actions.ShowInExplore(AppState.I.Tree?.FindByPath(path) ?? -1), "IcTreemap");
+            var other = More();
+            AddOpening(new PageMenu(other.Items), main, path, dir, primary: m);
+            m.Items.Add(other);
+        }
+
+        /// <summary>The way to Files: a folder is opened there, a file picked in its folder.</summary>
+        /// <param name="names">Several of one folder are picked there together.</param>
+        static void AddFilesPage(PageMenu m, MainWindow main, string path, bool dir, Func<string[]> names = null)
+        {
+            string folder = dir ? path : FileTree.FolderOf(path);
+            m.Add(Words.Get("Open in File manager"), () => At(main, path, folder, () => main.ShowInCommander(folder, dir ? new string[0] : names?.Invoke() ?? new[] { FileTree.NameIn(path) })), "IcColumns");
         }
 
         /// <summary>The ways to open one item that is on the disk, in the program for it, in File Explorer and at a prompt.</summary>
-        internal static void AddOpening(PageMenu m, MainWindow main, string path, bool dir)
+        /// <param name="map">Of the short menu, which has the way to Files already.</param>
+        internal static void AddOpening(PageMenu m, MainWindow main, string path, bool dir, bool map = false, PageMenu primary = null, bool hasOpen = false)
         {
             string folder = dir ? path : FileTree.FolderOf(path);
             Action There(Action act) => () => At(main, path, folder, act);
             if (!dir)
             {
-                m.Add(Words.Get("Open"), () => Actions.Open(path), "IcFile");
-                m.Add(Words.Get("Open with…"), There(() => ShellOps.OpenWith(path)));
+                if (!hasOpen) (primary ?? m).Add(Words.Get("Open"), () => Actions.Open(path), "IcFile");
+                if (!map) m.Add(Words.Get("Open with…"), There(() => ShellOps.OpenWith(path)), "IcApps");
             }
+            if (!map && main?.InUse is not CommanderView) AddFilesPage(primary ?? m, main, path, dir);
             m.Add(Words.Get("Open in File Explorer"), () => { if (dir) Actions.OpenFolder(path); else Actions.ShowInExplorer(path); }, "IcOpenExternal");
+            if (map) return;
             var prompts = m.Sub(Words.Get("PowerShell here"), "IcTerminal");
-            prompts.Add(Words.Get("PowerShell"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.PowerShell, folder)));
-            prompts.Add(Words.Get("PowerShell as administrator"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Administrator, folder)));
+            prompts.Add(Words.Get("PowerShell"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.PowerShell, folder)), "IcTerminal");
+            prompts.Add(Words.Get("PowerShell as administrator"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Administrator, folder)), "IcShield");
             // (the Command Prompt cannot stand in a folder of the network)
-            prompts.Add(Words.Get("Command Prompt"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Command, folder)), enabled: !folder.StartsWith(@"\\", StringComparison.Ordinal));
-            if (File.Exists(ShellOps.Terminal)) prompts.Add(Words.Get("Windows Terminal"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Terminal, folder)));
+            prompts.Add(Words.Get("Command Prompt"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Command, folder)), "IcTerminal", enabled: !folder.StartsWith(@"\\", StringComparison.Ordinal));
+            if (File.Exists(ShellOps.Terminal)) prompts.Add(Words.Get("Windows Terminal"), There(() => ShellOps.OpenPrompt(ShellOps.Prompt.Terminal, folder)), "IcTerminal");
         }
 
         static async void At(MainWindow main, string path, string folder, Action act)
@@ -221,7 +304,7 @@ namespace Spacetide.UI.Views
             item() is { Node: >= 0, Tree: { } tree } picked && tree.Source == AppState.I.Tree ? (tree, new[] { picked.Node }) : default));
         internal static Func<(FileTree Tree, IList<int> Nodes)> GetPicked(DependencyObject list) => (Func<(FileTree Tree, IList<int> Nodes)>)list.GetValue(PickedProperty);
 
-        static Act ActOf(KeyEventArgs e) => Keyboard.Modifiers switch
+        internal static Act ActOf(KeyEventArgs e) => Keyboard.Modifiers switch
         {
             ModifierKeys.None when e.Key == Key.F2 => Act.Name,
             ModifierKeys.Alt when e.Key == Key.System && e.SystemKey == Key.Enter => Act.Properties,

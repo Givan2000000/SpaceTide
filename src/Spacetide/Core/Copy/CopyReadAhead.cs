@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +17,7 @@ namespace Spacetide.Core.Copy
         sealed class Request
         {
             internal readonly CancellationTokenSource Cancel = new CancellationTokenSource();
+            internal Timer Delay;
             internal string[] Files;
             internal int Started;
         }
@@ -31,6 +31,7 @@ namespace Spacetide.Core.Copy
             var request = Interlocked.Exchange(ref _pending, null);
             if (request == null) return false;
             request.Cancel.Cancel();
+            request.Delay?.Dispose();
             request.Cancel.Dispose();
             return Volatile.Read(ref request.Started) == request.Files.Length;
         }
@@ -73,18 +74,20 @@ namespace Spacetide.Core.Copy
             // queue can change several times while the user is selecting files.
             var request = new Request { Files = files };
             var token = request.Cancel.Token;
+            // Arm the one-shot timer before publishing the request so Stop can
+            // always dispose it. A callback already queued still checks the token.
+            if (!paste) request.Delay = new Timer(_ => Start(), null, 200, Timeout.Infinite);
             Volatile.Write(ref _pending, request);
-            _ = Task.Run(() => Prepare(request, paste, token, ahead));
-        }
+            if (paste) Start();
 
-        static async Task Prepare(Request request, bool paste, CancellationToken ct, VolumeAhead ahead)
-        {
-            try
+            void Start()
             {
-                if (!paste) await Task.Delay(200, ct).ConfigureAwait(false);
-                Warm(request.Files, ct, () => Interlocked.Increment(ref request.Started), ahead);
+                if (!token.IsCancellationRequested) _ = Task.Run(() =>
+                {
+                    try { Warm(request.Files, token, () => Interlocked.Increment(ref request.Started), ahead); }
+                    catch (OperationCanceledException) { }
+                });
             }
-            catch (OperationCanceledException) { }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -101,6 +104,13 @@ namespace Spacetide.Core.Copy
         static extern unsafe bool PrefetchVirtualMemory(IntPtr process, UIntPtr count, IntPtr* ranges, uint flags);
 
         internal static bool HasHeadroom() => Budget() >= (256L << 20);
+
+        /// <summary>What Windows could give out at once; 0 where it does not say.</summary>
+        internal static long FreeMemory()
+        {
+            var status = new Memory { Length = (uint)Marshal.SizeOf<Memory>() };
+            return GlobalMemoryStatusEx(ref status) ? (long)status.Free : 0;
+        }
 
         internal static long Budget()
         {
@@ -145,39 +155,42 @@ namespace Spacetide.Core.Copy
                     using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.RandomAccess);
                     if (file.Length < end) end = file.Length;
                     if (end < CopyRun.LargeFrom) return;
-                    using var map = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, true);
-                    // Keep one read-only view per selected file. Each hint stays bounded and
-                    // cancelable without asking Windows to build and retire a view for every slice.
-                    using var view = map.CreateViewAccessor(0, end, MemoryMappedFileAccess.Read);
-                    for (long at = 0; at < end && !ct.IsCancellationRequested; at += slice)
+                    // One read-only view per file. The view holds the mapping alive
+                    // until it is unmapped, even after the mapping handle is closed.
+                    const uint PageReadOnly = 0x02;
+                    IntPtr map = Native.CreateFileMappingW(file.SafeFileHandle.DangerousGetHandle(), IntPtr.Zero, PageReadOnly, 0, 0, null);
+                    if (map == IntPtr.Zero) return;
+                    IntPtr view;
+                    try { view = Native.MapViewOfFile(map, Native.FILE_MAP_READ, 0, 0, (UIntPtr)(ulong)end); }
+                    finally { Native.CloseHandle(map); }
+                    if (view == IntPtr.Zero) return;
+                    try
                     {
-                        if (Budget() == 0 || IgnoredPaths.Current.Hides(path)) return;
-                        long length = Math.Min(end - at, slice);
-                        if (!Hint(view, at, length)) return;
-                        Interlocked.Add(ref total, length);
-                        if (at == 0) firstRange?.Invoke();
+                        for (long at = 0; at < end && !ct.IsCancellationRequested; at += slice)
+                        {
+                            if (Budget() == 0 || IgnoredPaths.Current.Hides(path)) return;
+                            long length = Math.Min(end - at, slice);
+                            if (!Hint(view, at, length)) return;
+                            Interlocked.Add(ref total, length);
+                            if (at == 0) firstRange?.Invoke();
+                        }
                     }
+                    finally { Native.UnmapViewOfFile(view); }
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException ||
                     ex is NotSupportedException || ex is EntryPointNotFoundException || ex is System.Security.SecurityException) { }
             }
             if (files.Length == 1) WarmFile(files[0]);
-            else Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i => WarmFile(files[i]));
+            else CopyRun.ForEach(files.Length, 2, i => WarmFile(files[i]));
             return total;
         }
 
-        static unsafe bool Hint(MemoryMappedViewAccessor view, long offset, long length)
+        static unsafe bool Hint(IntPtr view, long offset, long length)
         {
-            byte* data = null;
-            view.SafeMemoryMappedViewHandle.AcquirePointer(ref data);
-            try
-            {
-                IntPtr* range = stackalloc IntPtr[2];
-                range[0] = (IntPtr)(data + offset);
-                range[1] = (IntPtr)length;
-                return PrefetchVirtualMemory(new IntPtr(-1), (UIntPtr)1, range, 0);
-            }
-            finally { view.SafeMemoryMappedViewHandle.ReleasePointer(); }
+            IntPtr* range = stackalloc IntPtr[2];
+            range[0] = (IntPtr)((byte*)view + offset);
+            range[1] = (IntPtr)length;
+            return PrefetchVirtualMemory(new IntPtr(-1), (UIntPtr)1, range, 0);
         }
     }
 }

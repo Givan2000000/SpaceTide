@@ -21,13 +21,13 @@ namespace Spacetide.UI.Controls
         Action _closed;
         internal event Action Changed;
         internal readonly string Page;
-        internal Views.CopyView Transfer;
+        internal FrameworkElement Transfer;
         /// <summary>The part of its page that the task is putting together, such as a list: the card stands there, and the rest
         /// of the page stays free. Null: it lies over the page.</summary>
         internal ContentControl Place;
         internal readonly bool HoldsResults;
         /// <summary>The task's Pause (null when it cannot pause: then <see cref="NoPause"/> says why).</summary>
-        internal readonly WorkPause Pause;
+        internal WorkPause Pause { get; private set; }
         internal readonly string NoPause;
         /// <summary>The card can go down into the footer, its row there (<see cref="Row"/>) bringing it back; its page
         /// is then free to use, but for the parts the task <see cref="Holds"/>.</summary>
@@ -58,16 +58,11 @@ namespace Spacetide.UI.Controls
             HoldsResults = holdsResults;
             _cancel = cancel;
             _closed = closed;
-            Pause = cancel == null ? null : pause;
             NoPause = noPause;
             BusyText.Text = _title = text;
             BusyCancel.Content = cancelLabel;
             BusyCancel.Visibility = cancel == null ? Visibility.Collapsed : Visibility.Visible;
-            BusyPause.Visibility = cancel != null && (Pause != null || noPause != null) ? Visibility.Visible : Visibility.Collapsed;
-            BusyPause.IsEnabled = Pause != null;
-            // (with a pause, its words - Pause or Resume - are the tooltip, through the style)
-            if (Pause == null) BusyPause.ToolTip = noPause;
-            if (Pause != null) Pause.Changed += PauseChanged;
+            SetPause(pause);
             CanMinimize = minimize;
             BusyMinimize.Visibility = CanMinimize ? Visibility.Visible : Visibility.Collapsed;
             BusyAbout.Text = about ?? "";
@@ -81,6 +76,29 @@ namespace Spacetide.UI.Controls
                 _clock.IsEnabled = IsVisible && _closed != null;
                 ShowSpent();
             };
+        }
+
+        void SetPause(WorkPause pause)
+        {
+            if (Pause != null) Pause.Changed -= PauseChanged;
+            Pause = _cancel == null ? null : pause;
+            BusyPause.Visibility = _cancel != null && (Pause != null || NoPause != null) ? Visibility.Visible : Visibility.Collapsed;
+            BusyPause.IsEnabled = Pause != null;
+            if (Pause == null) BusyPause.ToolTip = NoPause;
+            else
+            {
+                BusyPause.ClearValue(ToolTipProperty);   // the style supplies Pause or Resume
+                Pause.Changed += PauseChanged;
+            }
+        }
+
+        /// <summary>Keep the same card and task row when the list is ready, even if the card was minimized.</summary>
+        internal void BeginTransfer(string text, WorkPause pause)
+        {
+            _working.Restart();
+            SetPause(pause);
+            ShowSpent();
+            Update(text, -1);
         }
 
         /// <summary>The time it has worked, pauses left out: large while nobody can know how far it is, else beside the counts.</summary>

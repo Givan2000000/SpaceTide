@@ -24,7 +24,7 @@ namespace Spacetide.UI.Views
                 _main.Toast(Words.Get("The scan changed. Select the files again."));
                 return false;
             }
-            Picked.Scanned = new ScanFiles(tree, nodes, _queue);
+            Picked.Scanned = new ScanFiles(tree, nodes);
             Picked.Refresh();
             return true;
         }
@@ -42,6 +42,7 @@ namespace Spacetide.UI.Views
             if (Picked.Total > 0 && !Dialogs.Confirm(_main, Words.Get("Start a new move?"),
                 string.Format(Words.Get("Replace the Copy / Move list ({0}) with these files? This only changes the list."), ToolList.Count(Picked.Total, "item", "items")),
                 Words.Get("Replace list"), review: true)) return false;
+            _main.EndUndo(ToolList.Cleared);
             Picked.Scanned = null;
             _queue.Clear();
             Picked.ResetFilters();
@@ -103,31 +104,29 @@ namespace Spacetide.UI.Views
         {
             internal readonly FileTree Tree;
             readonly int _version;
-            readonly Dictionary<string, Item> _added;
-            Item[] _more = Array.Empty<Item>();
+            IPickedItem[] _more = Array.Empty<IPickedItem>();
             List<int> _nodes;
             BitArray _included;
 
-            internal ScanFiles(FileTree tree, IList<int> nodes, Dictionary<string, Item> added)
+            internal ScanFiles(FileTree tree, IList<int> nodes)
             {
                 Tree = tree;
                 _version = tree.Version;
                 _nodes = nodes as List<int> ?? nodes.ToList();
-                _added = added;
             }
 
             internal override int Count => _nodes.Count + _more.Length;
             internal override bool Empty => _nodes.Count == 0;
             internal override int FromScan => _nodes.Count;
-            internal override PickedItems Now()
+            internal override PickedItems Now(IPickedItem[] added)
             {
-                _more = _added.Values.ToArray();
+                _more = added;
                 return (PickedItems)MemberwiseClone();   // (its lists are replaced, never changed)
             }
 
             /// <summary>The file of the scan behind a number; -1 for what was added by path.</summary>
             internal int Node(int i) => i < _nodes.Count ? _nodes[i] : -1;
-            Item More(int i) => _more[i - _nodes.Count];
+            Item More(int i) => (Item)_more[i - _nodes.Count];
 
             internal override IPickedItem this[int i]
             {
@@ -139,6 +138,11 @@ namespace Spacetide.UI.Views
             }
             internal override string Path(int i) => Node(i) < 0 ? More(i).Path : Tree.GetPath(Node(i));
             internal override string Name(int i) => Node(i) < 0 ? More(i).Name : Tree.GetName(Node(i));
+            internal override bool NameMatches(int i, NameSearch.Query filter)
+            {
+                int node = Node(i);
+                return node < 0 ? base.NameMatches(i, filter) : NameSearch.Matches(Tree, node, filter, null);
+            }
             internal override string Folder(int i) => FileTree.FolderOf(Path(i));
             internal override bool IsFolder(int i) => Node(i) < 0 && More(i).IsFolder;
             internal override long Bytes(int i) => Node(i) < 0 ? More(i).Bytes : Tree.Size[Node(i)];
@@ -175,11 +179,23 @@ namespace Spacetide.UI.Views
                 _included = null;
             }
 
-            internal override void Remove(IEnumerable<IPickedItem> items)
+            internal override void Restore(IEnumerable<string> added)
+            {
+                ExcludeIgnored();
+                BitArray replaced = null;
+                foreach (string path in added)
+                {
+                    int node = Tree.FindByPath(path);
+                    if (node >= 0) (replaced ??= new BitArray(Tree.Count))[node] = true;
+                }
+                if (replaced != null) Remove(replaced);
+            }
+
+            internal override void Remove(IEnumerable<IPickedItem> items, Func<string, bool> removeAdded)
             {
                 var removed = new BitArray(Tree.Count);
                 foreach (Item item in items)
-                    if (item.Node < 0) _added.Remove(item.Path);
+                    if (item.Node < 0) removeAdded(item.Path);
                     else removed[item.Node] = true;
                 Remove(removed);
             }

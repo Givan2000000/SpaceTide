@@ -23,7 +23,7 @@ namespace Spacetide.UI.Views
         , IRenderPrep
 #endif
     {
-        static readonly string[] Groups = { "Windows", "Browsers", "Apps", "Developers", CleanRow.Builds, CleanRow.Tools };
+        static readonly string[] Groups = { "Windows", "Browsers", "Apps", "Developers", CleanRow.Builds, "winapp2.ini", "winapp3.ini", WinappStore.Registry, CleanRow.Tools, CleanRow.Done };
 
         readonly MainWindow _main;
         readonly DriveRoom _drives = new DriveRoom();
@@ -36,7 +36,7 @@ namespace Spacetide.UI.Views
         readonly Figure _amount = new Figure(Words.Get("Suggested")), _all = new Figure(Words.Get("Can be cleaned")), _free = new Figure(Words.Get("Free after"));
         readonly HeaderSort _sort, _toolSort;
         readonly GridColumns _widths, _toolWidths;
-        readonly Dictionary<string, CleanRow> _headings = Groups.ToDictionary(group => group, group => new CleanRow(group));
+        readonly Dictionary<string, CleanRow> _headings = Groups.ToDictionary(group => group, group => new CleanRow(group) { Folded = group == CleanRow.Done });
         readonly List<CleanRow> _rows = new List<CleanRow>();
         List<CleanRow> _builds = new List<CleanRow>();
         CleanRow[] _shown = Array.Empty<CleanRow>();
@@ -64,7 +64,7 @@ namespace Spacetide.UI.Views
             _sort = new HeaderSort(Items, (key, down) => Refilter()).Column(NameColumn, "name", false).Column(SizeColumn, "size", true)
                 .Column(NoteColumn, "note", false).Column(WhatColumn, "what", false).Column(ActColumn, "action", false).Column(PlaceColumn, "folder", false);
             _sort.Set("size", true);
-            _widths = new GridColumns(Items, "clean").Marks(MarkColumn).Add(NameColumn, "name", min: 240, least: 180, max: 300, texts: () => Listed(row => row.Also is string also ? row.Name + "    " + also : row.Name), pad: 48)
+            _widths = new GridColumns(Items, "clean").Marks(MarkColumn, step: 22).Add(NameColumn, "name", min: 240, least: 180, max: 300, texts: () => Listed(row => row.Also is string also ? row.Name + "    " + also : row.Name), pad: 48)
                 .Add(SizeColumn, "size", min: 76, max: 130, texts: () => Listed(row => row.Size), semiBold: true)
                 .Add(NoteColumn, "note", min: 70, max: 150, texts: () => Listed(row => row.Note))
                 .Add(WhatColumn, "what", min: 200)
@@ -82,7 +82,7 @@ namespace Spacetide.UI.Views
                 .Add(ToolActColumn, "action", min: 100, max: 190, texts: () => ToolRows().Select(row => row.Act), pad: GridColumns.ButtonPad - 8)
                 .Fill(ToolColumn).Whole(ToolColumn, 260).GiveWay(ToolNoteColumn, ToolActColumn).BarsTo(ToolSizeColumn);
 
-            _filter.FilterChanged += (s, e) => Refilter();
+            _filter.FilterChanged += (s, e) => FilterChanged();
             _filter.LeadsTo(Items, match: row => row is CleanRow { Heading: false });
             Panes.SideChanged += PanesChanged;
             Stack.LowerChanged += PanesChanged;
@@ -90,6 +90,7 @@ namespace Spacetide.UI.Views
             Chosen.SizeChanged += (s, e) => { if (e.WidthChanged) MakeRoom(); };   // (its text has other lines then)
             _drives.Known += () => { if (_result != null) Outcome.ShowDrive(_drives); Later(); };
             Map.Picked += Choose;
+            RowOnChart.Follow(Items, row => row is CleanRow item ? Map.BoxOf(item) : -1, Map.Point);
             Map.Left += Unchoose;
             Map.MenuWanted += (row, at) =>
             {
@@ -109,6 +110,7 @@ namespace Spacetide.UI.Views
                 PathCopy.Keys(list, () => list.SelectedItems.Cast<CleanRow>().Select(row => row.Path).Where(path => path != null));
             }
             InitProjects();
+            InitLists();
             main.Activated += Main_Activated;
         }
 
@@ -140,6 +142,7 @@ namespace Spacetide.UI.Views
 
         public void Activated()
         {
+            if (_items == null && _asked) return;   // Explorer opened the bin directly. Measure other items after the review.
 #if TESTS
             if (NothingRunningForScreenshots) { Load(); return; }   // (a picture is taken of the page as it is right after this)
 #endif
@@ -157,6 +160,7 @@ namespace Spacetide.UI.Views
             _drives.Forget();
             if ((DateTime.Now - _measuredAt).TotalSeconds > 30) Measure(force: false);
             FindBuilds();
+            UpdateLists();
             Later();
         }
 
@@ -168,9 +172,10 @@ namespace Spacetide.UI.Views
         {
             Panes.Offer(menu);
             menu.Add(Words.Get("Windows' own tools"), () => Stack.LowerOpen = !Stack.LowerOpen, on: Stack.LowerOpen);
+            menu.Add(Words.Get("Cleaning lists"), () => OpenLists(!_listsOpen), on: _listsOpen, tip: Words.Get("Turn on winapp2.ini and winapp3.ini"));
             menu.Line();
-            menu.Add(Words.Get("Expand all"), () => FoldAll(false), enabled: _headings.Values.Any(heading => heading.Folded));
-            menu.Add(Words.Get("Collapse all"), () => FoldAll(true), enabled: _headings.Values.Any(heading => !heading.Folded));
+            menu.Add(Words.Get("Expand all"), () => FoldAll(false), "IcChevronDown", enabled: _headings.Values.Any(heading => heading.Folded && heading.Under.Count > 0));
+            menu.Add(Words.Get("Collapse all"), () => FoldAll(true), "IcChevronUp", enabled: _headings.Values.Any(heading => !heading.Folded));
             menu.Line();
             // (measuring again has its button over the list, and Refresh in this row)
             menu.Add(Words.Get("Action log"), () => _main.ShowView("log"), "IcHistory", tip: Words.Get("File changes made by SpaceTide on this PC"));
@@ -189,7 +194,7 @@ namespace Spacetide.UI.Views
 
         // ---- the list
 
-        IEnumerable<CleanRow> Everything() => _rows.Concat(_builds);
+        IEnumerable<CleanRow> Everything() => _rows.Concat(_ruled).Concat(_builds);
 
         IEnumerable<CleanRow> ToolRows() => _rows.Where(row => row.Group == CleanRow.Tools);
 
@@ -200,7 +205,30 @@ namespace Spacetide.UI.Views
         IEnumerable<string> Listed(Func<CleanRow, string> text) =>
             _headings.Values.Concat(Everything()).Where(row => row.Group != CleanRow.Tools || ToolsInList).Take(150).Select(text);
 
+        /// <summary>The names that a row's section is found by: of the heading it is under and of what it is; for a registry entry also that of the list it comes from.</summary>
+        static string SectionOf(CleanRow row) => Words.Get(row.Group) + (row.Clean ? "\n" + Words.Get(CleanRow.Done) : "") + (row.Keys ? "\n" + row.Rule.List.Name : "");
+
         Func<CleanRow, bool> _fits = row => true;   // whether the filter leaves a row in the list
+
+        // A new search opens the matching sections. While looking through the results they fold
+        // as usual, without changing how the list was left before the search.
+        bool[] _foldsBeforeFilter;
+
+        void FilterChanged()
+        {
+            if (!string.IsNullOrWhiteSpace(_filter.Text))
+            {
+                _foldsBeforeFilter ??= Array.ConvertAll(Groups, group => _headings[group].Folded);
+                FoldAll(false);
+                return;
+            }
+            if (_foldsBeforeFilter != null)
+            {
+                for (int i = 0; i < Groups.Length; i++) _headings[Groups[i]].Folded = _foldsBeforeFilter[i];
+                _foldsBeforeFilter = null;
+            }
+            Refilter();
+        }
 
         /// <param name="still">Rows that are listed keep their places.</param>
         void Refilter(bool still = false)
@@ -211,27 +239,37 @@ namespace Spacetide.UI.Views
                 foreach (var row in _shown) places.Add(row, places.Count);
             var filter = _filter.ReadQuery();
             bool filtered = !string.IsNullOrWhiteSpace(_filter.Text);
-            _fits = row => !filtered || NameSearch.Matches(new NameSearch.Row
-                { Name = row.Name, Text = row.Name + "\n" + row.What, Folder = row.Path ?? "", Size = row.Bytes, Modified = row.Folder?.LastChange ?? 0 }, filter);
+            _fits = row =>
+            {
+                if (!filtered) return true;
+                string name = filter.ReadsName ? row.Name : "";
+                return NameSearch.Matches(new NameSearch.Row
+                {
+                    Name = name, Text = filter.ReadsText ? name + "\n" + row.What + "\n" + SectionOf(row) : null,
+                    Folder = row.Path ?? "", Size = row.Bytes, Modified = row.Folder?.LastChange ?? 0
+                }, filter);
+            };
+            var sections = Everything().ToLookup(row => row.Section);
             var shown = new List<CleanRow>();
             long most = 0;
             int fitting = 0, counted = 0;
             foreach (string group in Groups)
             {
-                if (group == CleanRow.Tools && !ToolsInList) continue;
-                var all = Everything().Where(row => row.Group == group).ToList();
-                var rows = all.Where(_fits).ToList();
-                counted += all.Count;
+                // (what is typed finds the tools here too, so that nothing on the page is said not to be there; their table stays as it is)
+                bool twice = group == CleanRow.Tools && !ToolsInList;
+                if (twice && !(filtered && Stack.LowerOpen)) continue;
+                var all = sections[group];
+                var rows = filtered ? all.Where(_fits).ToList() : all.ToList();
+                counted += all.Count();
                 fitting += rows.Count;
                 var heading = _headings[group];
+                heading.Under = rows;
                 if (rows.Count == 0 && (filtered || group != CleanRow.Builds)) continue;
-                heading.Sum = rows.Count == 0 ? -1 : rows.Sum(row => Math.Max(0, row.Bytes));
                 heading.Aside = group == CleanRow.Builds ? _source == null ? null : string.Format(Words.Get("in {0}"), SourceName) :
                     ToolList.Count(rows.Count, "item", "items");
                 shown.Add(heading);
-                heading.Changed();
-                foreach (var row in rows) most = Math.Max(most, row.Bytes);
-                if (heading.Folded && !filtered) continue;
+                foreach (var row in twice && rows.Count > 0 ? all : rows) most = Math.Max(most, row.Bytes);
+                if (heading.Folded) continue;
                 var sorted = Sorted(rows, _sort);
                 shown.AddRange(still ? sorted.OrderBy(row => places.TryGetValue(row, out int place) ? place : int.MaxValue) : sorted);
             }
@@ -246,17 +284,22 @@ namespace Spacetide.UI.Views
             Empty.Show(filtered && shown.Count == 0, filter.Problem);
             Filtered.Say(fitting, counted, _filter.PatternNotice);
             Filtered.Show(_filter.Clear, (filtered ? ActiveFilterBar.Typed(_filter.Text.Trim()) : null, _filter.Clear, null));
+            Total();
             _widths.ContentChanged();
             ShowTools();
-            Total();
         }
 
         void ShowTools()
         {
             if (ToolsInList || !Stack.LowerOpen) return;
             var tools = ToolRows().ToList();
-            long most = tools.Count == 0 ? 0 : tools.Max(row => row.Bytes);
-            foreach (var row in tools) row.Most = most;
+            // (those that a filter has in the list as well have one bar in both)
+            long most = _shown.FirstOrDefault(row => row.Group == CleanRow.Tools)?.Most ?? (tools.Count == 0 ? 0 : tools.Max(row => row.Bytes));
+            foreach (var row in tools.Where(row => row.Most != most))
+            {
+                row.Most = most;
+                row.Changed();
+            }
             var sorted = Sorted(tools, _toolSort).ToArray();
             if (Tools.ItemsSource is not IEnumerable<CleanRow> now || !now.SequenceEqual(sorted)) Relist(Tools, sorted);
             _toolWidths.ContentChanged();
@@ -341,13 +384,8 @@ namespace Spacetide.UI.Views
             long suggested = 0, can = 0, bytes = 0, more = 0;
             int marked = 0;
             bool wanted = false;
-            if (_measuring)
-                foreach (var heading in _headings.Values)
-                    if (!heading.Folded) heading.Sum = -1;
             foreach (var row in Everything())
             {
-                if (_measuring && _headings.TryGetValue(row.Group, out var heading) && !heading.Folded)
-                    heading.Sum = Math.Max(0, heading.Sum) + Math.Max(0, row.Bytes);
                 if (row.Suggested && row.CanMark) suggested += row.Bytes;
                 if (Counts(row)) can += row.Bytes;
                 if (row.HasBox && row.NeedsRights) more += row.Bytes;
@@ -357,9 +395,16 @@ namespace Spacetide.UI.Views
                 marked++;
                 bytes += row.MarkedBytes;
             }
-            if (_measuring)
-                foreach (var heading in _headings.Values)
-                    if (!heading.Folded && heading.Sum >= 0) heading.Changed();
+            can -= Twice(Counts);
+            more -= Twice(row => row.HasBox && row.NeedsRights);
+            bytes -= Twice(row => row.Wanted && row.Marked != false);
+            // A heading counts only its matching rows, also while new measurements come in.
+            foreach (var heading in _headings.Values)
+            {
+                heading.CountMarks();
+                heading.Sum = heading.Under.Count == 0 ? -1 : SumOf(heading.Under);
+                heading.Changed();
+            }
             ClearMarks.IsEnabled = wanted;
             Found.Text = _measuring ? _queued ? Words.Get("Measurement queued") : string.Format(Words.Get("Measuring… {0}"), Format.Bytes(suggested)) :
                 string.Format(Words.Get("{0} suggested"), Format.Bytes(suggested));
@@ -373,27 +418,27 @@ namespace Spacetide.UI.Views
                 AsAdmin.ToolTip = Words.Get("Run SpaceTide as administrator to include the items marked Needs administrator.");
             }
 
-            ShowStrip(marked, bytes);
+            ShowStrip(marked, bytes, onlyKeys: marked > 0 && bytes == 0 && Everything().All(row => row.Marked == false || row.Keys));
             if (Panes.SideShown) ShowFigures(suggested, can, marked, bytes);
         }
 
-        void ShowStrip(int marked, long bytes)
+        void ShowStrip(int marked, long bytes, bool onlyKeys)
         {
             // marked, but in use by a running app: say so, or the sum looks smaller than expected for no reason
             var waiting = Waiting();
             var apps = waiting.Select(row => row.Item.BlockingName).Distinct().ToArray();
-            var wait = apps.Length == 0 ? null : new Fact(Format.Bytes(waiting.Sum(row => row.Bytes)), apps.Length == 1 ? string.Format(Words.Get("Once {0} is closed"), apps[0]) :
+            var wait = apps.Length == 0 ? null : new Fact(Format.Bytes(SumOf(waiting)), apps.Length == 1 ? string.Format(Words.Get("Once {0} is closed"), apps[0]) :
                 string.Format(Words.Get("Once {0} are closed"), string.Format(Words.Get("{0} and {1}"), string.Join(", ", apps.Take(apps.Length - 1)), apps.Last())));
             if (marked == 0) Marked.Say(Words.Get("Nothing marked"), wait);
             else Marked.Show(ItemSymbol.Sign("IcBroom", "DangerText"), string.Format(Words.Get(marked == 1 ? "1 item marked" : "{0} items marked"), marked.ToString("N0")),
-                Words.Get("Deleted permanently, not moved to the Recycle Bin"), new Fact(Format.Bytes(bytes), Words.Get("Frees")), wait);
+                Words.Get(onlyKeys ? "Registry entries, saved to a backup first" : "Deleted permanently, not moved to the Recycle Bin"), onlyKeys ? null : new Fact(Format.Bytes(bytes), Words.Get("Frees")), wait);
             Clean.IsEnabled = marked > 0 && !_measuring;
             Clean.Content = marked == 0 ? Words.Get("Clean marked items…") : marked == 1 ? Words.Get("Clean 1 marked item…") :
                 string.Format(Words.Get("Clean {0} marked items…"), marked.ToString("N0"));
         }
 
         /// <summary>Marked, but an app that uses them is running.</summary>
-        List<CleanRow> Waiting() => _rows.Where(row => row.Wanted && row.Blocked && row.HasBox && !row.NeedsRights).ToList();
+        List<CleanRow> Waiting() => _rows.Concat(_ruled).Where(row => row.Wanted && row.Blocked && row.HasBox && !row.NeedsRights).ToList();
 
         void ShowFigures(long suggested, long can, int marked, long bytes)
         {
@@ -403,12 +448,12 @@ namespace Spacetide.UI.Views
             else if (unknown) _amount.Show(Format.Unknown, Words.Get("not measured yet"));
             else _amount.Show(Format.Bytes(suggested), Words.Get("safe to delete now"), suggested > 0 ? "Success" : "Text");
             _all.Visibility = marks || _measuring || can != suggested ? Visibility.Visible : Visibility.Collapsed;   // (the same number twice says nothing)
-            _all.Show(unknown ? Format.Unknown : Format.Bytes(can), can == suggested ? "" : Words.Get("with the ones to review") + "|");   // (whole or not at all)
+            _all.Show(unknown ? Format.Unknown : Format.Bytes(can), can == suggested ? "" : Words.Get("including items to review") + "|");   // (whole or not at all)
             _all.Picture.Meter(can > 0 ? (marks ? bytes : suggested) / (double)can : 0, V.Res("SuccessFill"));
 
             // the drive most of it is on; the Recycle Bin holds files of every drive, and is left out here
             var most = Everything().Where(row => row.Path != null && (marks ? row.Marked != false : row.Suggested && row.CanMark))
-                .GroupBy(row => char.ToUpperInvariant(row.Path[0])).Select(on => (on.First().Path, Bytes: on.Sum(row => marks ? row.MarkedBytes : row.Bytes)))
+                .GroupBy(row => char.ToUpperInvariant(row.Path[0])).Select(on => (on.First().Path, Bytes: SumOf(on.ToList(), marks)))
                 .OrderByDescending(on => on.Bytes).FirstOrDefault();
             var drive = _drives.Of(most.Path ?? Environment.SystemDirectory);
             _free.Visibility = drive == null ? Visibility.Collapsed : Visibility.Visible;
@@ -417,6 +462,7 @@ namespace Spacetide.UI.Views
                 _free.Caption = string.Format(Words.Get("Free on {0} after"), DriveRoom.Short(drive));
                 var (after, before) = Format.Apart(drive.FreeBytes + most.Bytes, drive.FreeBytes);
                 _free.Show(after, string.Format(Words.Get("{0} free now"), before));
+                _free.Picture.FreeRoom(drive.FreeBytes, most.Bytes);
             }
             MapKey.Say(Words.Get(can > 0 ? "Click a box to see what it is" : _queued ? "Measurement queued" : _measuring ? "Measuring cleanup items" : "Nothing to clean right now"), can == 0 ? 0 : 2);
             if (can > 0) MapKey.Add(CleanMap.Key(), Words.Get(marks ? "Marked" : "Suggested"), 0);
@@ -440,8 +486,20 @@ namespace Spacetide.UI.Views
         /// <summary>Marks a row, or takes its mark off; one of several that are selected stands for all of them.</summary>
         void Toggle(CleanRow row)
         {
+            if (row.Heading) { MarkSection(row, !row.FullyMarked); return; }
             bool on = row.Marked != true;
-            Mark(Items.SelectedItems.Contains(row) ? Items.SelectedItems.Cast<CleanRow>().Where(other => other.CanMark).ToList() : new List<CleanRow> { row }, on);
+            Mark(Items.SelectedItems.Contains(row) ? Items.SelectedItems.Cast<CleanRow>().Where(other => !other.Heading && other.CanMark).ToList() : new List<CleanRow> { row }, on);
+        }
+
+        /// <summary>Marks what is listed under a heading, or clears all marks there.  It says so when rules of a list are left out.</summary>
+        void MarkSection(CleanRow heading, bool on)
+        {
+            Mark(on ? heading.Under.Where(row => row.WithSection).ToList() : heading.Under, on);
+            var left = heading.Under.Where(row => on && row.CanMark && row.Marked == false).ToList();
+            int expert = left.Count(row => row.Rule?.List == WinappStore.Three);
+            if (left.Count > expert) _main.Toast(ToolList.Say(left.Count - expert, "1 rule was left unmarked: it has a warning or may contain sign-ins or settings. You can still mark it yourself.",
+                "{0} rules were left unmarked: they have a warning or may contain sign-ins or settings. You can still mark them yourself."));
+            else if (expert > 0) _main.Toast(Words.Get("Rules of winapp3.ini are marked one by one."));
         }
 
         // (what waits for an app to be closed is marked too: the strip says so)
@@ -461,7 +519,7 @@ namespace Spacetide.UI.Views
                 items.Add(text, () => Mark(rows.ToList(), true), keys: some.Count > 0 ? Format.Bytes(some.Sum(row => row.Bytes)) : null, enabled: some.Count > 0);
             }
             Offer(Words.Get("Suggested"), SuggestedRows());
-            Offer(Words.Get("Build folders untouched for 3+ months"), _builds.Where(row => row.Old));
+            Offer(Words.Get("Build folders unused for 3+ months"), _builds.Where(row => row.Old));
             items.Line();
             items.Add(Words.Get("Clear marks"), () => Mark(Everything().ToList(), false), enabled: Everything().Any(row => row.Wanted));
             return menu;
@@ -496,7 +554,8 @@ namespace Spacetide.UI.Views
         {
             var list = (ListView)sender;
             if (list.SelectedItem is not CleanRow row || Keyboard.Modifiers != ModifierKeys.None) return;
-            if (row.Heading)
+            if (row.Heading && e.Key == Key.Space && row.HasBox) { if (row.CanMark) Toggle(row); }
+            else if (row.Heading)
             {
                 var key = Reading.Along(e.Key);
                 if (key is not (Key.Left or Key.Right or Key.Enter or Key.Space)) return;
@@ -508,7 +567,7 @@ namespace Spacetide.UI.Views
             {
                 if (e.Held()) { }
                 else if (list.SelectedItems.Count == 1) Act(row);
-                else if (list.SelectedItems.Cast<CleanRow>().Where(other => other.CanMark && other.Part?.Files != 0).ToList() is { Count: > 0 } some) _ = Run(some);
+                else if (list.SelectedItems.Cast<CleanRow>().Where(other => !other.Heading && !other.Measuring && other.CanMark && other.Part?.Files != 0).ToList() is { Count: > 0 } some) _ = Run(some);
                 else _main.Toast(Words.Get("Nothing to clean right now"));
             }
             else if (e.Key == Key.Escape && _chosen != null) CloseChosen_Click(null, null);
@@ -533,9 +592,14 @@ namespace Spacetide.UI.Views
         // Back from closing an app: what waited for it can be cleaned now.
         async void Main_Activated(object sender, EventArgs e)
         {
-            var blocked = IsVisible ? _rows.Where(row => row.Blocked).ToArray() : Array.Empty<CleanRow>();
+            var blocked = IsVisible ? _rows.Concat(_ruled).Where(row => row.Blocked).ToArray() : Array.Empty<CleanRow>();
             if (blocked.Length == 0 || _measuring) return;
-            var still = await Task.Run(() => Array.ConvertAll(blocked, InUse));
+            var still = await Task.Run(() =>
+            {
+                // (an app is asked for once, however many rows wait for it)
+                var known = new Dictionary<string, bool>();
+                return Array.ConvertAll(blocked, row => known.TryGetValue(row.Item.BlockingName, out bool runs) ? runs : known[row.Item.BlockingName] = InUse(row));
+            });
             for (int i = 0; i < blocked.Length; i++)
                 if (!still[i])
                 {
@@ -548,8 +612,27 @@ namespace Spacetide.UI.Views
         void Rows_ContextMenuOpening(object sender, ContextMenuEventArgs e)
         {
             var list = (ListView)sender;
-            if (!ToolList.PickRowAt(list, e) || list.SelectedItem is not CleanRow { Heading: false } row) { e.Handled = true; return; }
-            list.ContextMenu = RowMenu(list, row);
+            if (!ToolList.PickRowAt(list, e) || list.SelectedItem is not CleanRow row) { e.Handled = true; return; }
+            list.ContextMenu = row.Heading ? SectionMenu(row) : RowMenu(list, row);
+        }
+
+        /// <summary>What can be done with all that is listed under a heading.</summary>
+        ContextMenu SectionMenu(CleanRow heading)
+        {
+            var menu = new ContextMenu();
+            var items = new PageMenu(menu.Items);
+            bool boxes = heading.Under.Any(row => row.HasBox);
+            if (boxes)
+            {
+                items.Add(Words.Get("Mark all in this section"), () => MarkSection(heading, true), "IcCheck", enabled: heading.CanMark && !heading.FullyMarked, keys: heading.FullyMarked ? null : "Space",
+                    tip: heading.Group == WinappStore.Three.Name ? Words.Get("Rules of winapp3.ini are marked one by one.") : null);
+                items.Add(Words.Get("Clear marks in this section"), () => MarkSection(heading, false), "IcClose", enabled: heading.Under.Any(row => row.Wanted), keys: heading.FullyMarked ? "Space" : null);
+                items.Line();
+            }
+            items.Add(Words.Get(heading.Folded ? "Expand" : "Collapse"), () => Fold(heading, !heading.Folded), heading.Folded ? "IcChevronDown" : "IcChevronUp", enabled: heading.Under.Count > 0);
+            items.Add(Words.Get("Expand all"), () => FoldAll(false), "IcChevronDown", enabled: _headings.Values.Any(other => other.Folded && other.Under.Count > 0));
+            items.Add(Words.Get("Collapse all"), () => FoldAll(true), "IcChevronUp", enabled: _headings.Values.Any(other => !other.Folded));
+            return menu;
         }
 
         void OpenMenu(ListView list, CleanRow row, bool atMouse, bool leave = false, Point? onMap = null)
@@ -578,12 +661,13 @@ namespace Spacetide.UI.Views
             var boxes = rows.Where(other => other.CanMark).ToList();
             if (rows.Count == 1 && row.Act != null) items.Add(row.Act, () => Act(row), enabled: row.CanAct, tip: row.ActTip).FontWeight = FontWeights.SemiBold;
             if (boxes.Count > 0) items.Add(Words.Get("Marked"), () => Mark(boxes, boxes.Any(other => other.Marked != true)), on: boxes.All(other => other.Marked == true), keys: "Space");
+            if (rows.Count == 1 && row.Rule != null) items.Add(Words.Get("Show the rule"), () => ShowRule(row), "IcList");
             var paths = rows.SelectMany(PathsOf).ToList();
             if (paths.Count == 0) return menu;
             items.Line();
             if (rows.Count == 1)
             {
-                if (InTree(row) >= 0) items.Add(Words.Get("Show in Explore"), () => ShowInExplore(row), "IcTreemap");
+                if (InTree(row) >= 0) items.Add(Words.Get("Show in Disk usage"), () => ShowInExplore(row), "IcTreemap");
                 ItemMenu.AddOpening(items, _main, row.Path, true);
                 items.Line();
             }

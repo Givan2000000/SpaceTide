@@ -121,7 +121,7 @@ namespace Spacetide.Core.Drives
 
         /// <summary>A temperature attribute's raw value: degrees in its lowest byte (the bytes above are the lowest
         /// and highest seen, on drives that keep them).</summary>
-        static int? Celsius(long raw)
+        internal static int? Celsius(long raw)
         {
             int t = (int)(raw & 0xFF);
             return t > 0 && t < 100 ? t : (int?)null;

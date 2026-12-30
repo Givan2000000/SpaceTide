@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -36,6 +37,7 @@ namespace Spacetide.UI
             Application.Current.Resources["TaskAnimationChoice"] = s.Animation;
             Application.Current.Resources["ProgressMotionChoice"] = s.ProgressStyle != BarMotion.Automatic ? s.ProgressStyle :
                 s.Animation == TaskAnimation.Still ? BarMotion.Still : BarMotion.Sweep;
+            BackgroundTasks.ShowSign();
         }
 
         void TaskAnimation_Click(object sender, RoutedEventArgs e)
@@ -49,6 +51,25 @@ namespace Spacetide.UI
         /// <summary>Something runs that the person or the schedule began: not a page that reads what it shows whenever it is opened, which
         /// can take minutes on a drive that does not answer.</summary>
         internal bool Works => IsBusy || Tasks.Any() || _slots.Any(slot => Array.IndexOf(OnlyReads, slot.Key) < 0);
+
+        /// <summary>The scan in view is of other places: a check of the results that were there before has no need to wait for it.</summary>
+        internal bool ScansElsewhere(string target) => AppState.I.IsScanning && !_refreshing && !HoldingResults && !ScanSet.Overlaps(_scanPath, target);
+
+        /// <summary>What a scheduled scan has to wait for: a task that works on one of its disks, or does not say where it works ("" when it has
+        /// no name either).  What works elsewhere is no reason to: then null.</summary>
+        internal async Task<string> HoldsBack(string target, string[] disks)
+        {
+            // (the scan on screen is not replaced under a refresh or a deletion)
+            if (IsBusy && !ScansElsewhere(target) && (AppState.I.Tree is { } shown && ScanSet.Overlaps(shown.Target, target) || !_slots.Any(slot => !slot.Waiting && slot.Resource != WorkResource.Independent))) return AppState.I.IsScanning ? string.Format(Words.Get("Scan {0}"), Words.Label(_scanPath)) : "";
+            var slots = _slots.Where(slot => !slot.GivesWay && Array.IndexOf(OnlyReads, slot.Key) < 0).ToArray();
+            if (Tasks.FirstOrDefault(row => !slots.Any(slot => slot.Page == row.Page && (slot.Key == row.Key || slot.Transfer != null))) is { } other) return other.Title;
+            foreach (var slot in slots)
+            {
+                var theirs = await slot.Disks();
+                if (_slots.Contains(slot) && (theirs == null || theirs.Intersect(disks).Any())) return slot.Title;
+            }
+            return null;
+        }
 
         void PageLoadChanged(string page, Loading load, bool started)
         {
@@ -107,44 +128,53 @@ namespace Spacetide.UI
         /// in a sentence what it does, on the card only: the card is the long view of the task, its row the short one.
         /// With a <paramref name="place"/> the card stands in that part of the page and leaves the rest of it free.
         /// Work that only prepares what its page is there for (<paramref name="prepares"/>) goes by <paramref name="text"/>
-        /// everywhere: nobody is to think that files are being deleted while they are only listed.</summary>
+        /// everywhere: nobody is to think that files are being deleted while they are only listed.  Its row is called
+        /// <paramref name="row"/> instead, and one that starts <paramref name="minimized"/> leaves its page free from the start.</summary>
         internal BusyCard ShowBusy(string page, string text, Action cancel = null, string cancelLabel = null, bool holdsResults = true,
-            WorkPause pause = null, string noPause = null, Views.CopyView transfer = null, bool minimize = true, string about = null, ContentControl place = null, bool prepares = false)
+            WorkPause pause = null, string noPause = null, FrameworkElement transfer = null, bool minimize = true, string about = null, ContentControl place = null, bool prepares = false, string row = null, bool minimized = false)
         {
             BusyCard card = null;
-            var row = AddActivity(page, transfer: transfer, open: () => OpenCard(card), title: prepares ? text : null);
+            var line = AddActivity(page, transfer: transfer, open: () => OpenCard(card), title: row ?? (prepares ? text : null));
             card = new BusyCard(page, text, cancel, cancelLabel ?? Words.Get("Stop"), holdsResults, () =>
             {
                 _cards.Remove(card);
                 if (place?.Content == card) place.Content = null;
-                RemoveActivity(row);
+                RemoveActivity(line);
                 ShowCurrentCard();
-            }, pause, noPause, minimize && place == null, about) { Transfer = transfer, Row = row, Place = place };
+            }, pause, noPause, minimize && place == null, about) { Transfer = transfer, Row = line, Place = place, Minimized = minimized };
             if (place != null) place.Content = card;
-            card.Minimize = () =>
-            {
-                card.Minimized = true;
-                ShowCurrentCard();
-            };
+            card.Minimize = () => MinimizeJob(card, !prepares && holdsResults == false);
             void Report()
             {
                 var (done, now) = card.Detail;
-                row.Update(card.BusyText.Text, card.Stop, card.Stopping, card.BusyProgress.IsIndeterminate ? -1 : card.BusyProgress.Value,
+                line.Update(card.BusyText.Text, card.Stop, card.Stopping, card.BusyProgress.IsIndeterminate ? -1 : card.BusyProgress.Value,
                     pause: card.Pause, noPause: card.NoPause, done: done, now: now, speed: card.BusySpeed.Text, time: card.BusyTime.Text);
-                if (card.HasBar) row.MirrorBar(card.BusyParts, card.BarText);
+                if (card.HasBar) line.MirrorBar(card.BusyParts, card.BarText);
             }
             card.Changed += Report;
             Report();
             _cards.Add(card);
             ShowCurrentCard();
             RefreshActivityCounts();
+            if (minimized) TaskAdded();
             return card;
+        }
+
+        /// <summary>Shows at the foot of the list that files are copied or moved into that it has begun, and how far it is.  Null where there is no such list on screen.</summary>
+        internal Arrival Arriving(string folder, BusyCard card, string title)
+        {
+            var at = ViewHost.Content is CommanderView files ? files.Receiving(folder).Arrivals : (ViewHost.Content as ExploreView)?.Arrivals;
+            if (at?.IsVisible == true) return new Arrival(at, card, title);
+            if (IsVisible) Toast(title);
+            return null;
         }
 
         /// <summary>A click on a task's row in the footer: its page, with its card over it again.</summary>
         void OpenCard(BusyCard card)
         {
             if (card == null || IsClosed) return;
+            // (the one that was up goes back to its row)
+            foreach (var other in _cards) if (other != card && other.CanMinimize && other.Page == card.Page && other.Transfer == card.Transfer) other.Minimized = true;
             card.Minimized = false;
             if (card.Transfer != null) SelectTransfer(card.Transfer);
             else ShowView(card.Page);
@@ -155,9 +185,6 @@ namespace Spacetide.UI
         {
             if (_undoPage != InUse) EndUndo();   // (its page was left)
             var card = _cards.LastOrDefault(c => !c.Minimized && c.Place == null && c.Page == _current && (c.Transfer == null || c.Transfer == InUse));
-            // the card on screen is the task: its row in the footer comes back when the card goes down there or away
-            foreach (var c in _cards)
-                if (c.Row != null) c.Row.Visibility = c == card || c.Place != null && c.Page == _current ? Visibility.Collapsed : Visibility.Visible;
             UpdateTransferBar();
             BusyOverlay.Content = card;
             BusyOverlay.Visibility = card == null ? Visibility.Collapsed : Visibility.Visible;
@@ -169,9 +196,9 @@ namespace Spacetide.UI
             ShowPeek();
         }
 
-        ToolActivity AddActivity(string page, string key = null, Views.CopyView transfer = null, Action open = null, string title = null)
+        ToolActivity AddActivity(string page, string key = null, FrameworkElement transfer = null, Action open = null, string title = null)
         {
-            var row = new ToolActivity(key, page, title ?? transfer?.JobName ?? _navMap[page].Content.ToString(), open ?? (() =>
+            var row = new ToolActivity(key, page, title ?? JobName(transfer) ?? NameOf(page), open ?? (() =>
             {
                 if (transfer != null) SelectTransfer(transfer);
                 else ShowView(page);
@@ -236,16 +263,17 @@ namespace Spacetide.UI
         void RefreshActivityCounts()
         {
             if (IsClosed) return;
+            BackgroundTasks.ShowWorking();
             int running = 0, paused = 0, waiting = 0, recovery = 0, drives = 0;
             bool scanPaused = _progress?.Pause?.Paused == true;
             foreach (var entry in _navMap)
             {
-                bool ownsScan = entry.Key == _scanPage;
+                bool ownsScan = entry.Key == TabOf(_scanPage);
                 int active = ownsScan && !scanPaused ? 1 : 0, held = ownsScan && scanPaused ? 1 : 0,
-                    queued = _slots.Count(slot => slot.Waiting && slot.Page == entry.Key);
+                    queued = _slots.Count(slot => slot.Waiting && TabOf(slot.Page) == entry.Key);
                 foreach (ToolActivity row in ToolActivities.Children)
                 {
-                    if (row.Page != entry.Key) continue;
+                    if (TabOf(row.Page) != entry.Key) continue;
                     if (row.Paused) held++;
                     else
                     {
@@ -351,7 +379,13 @@ namespace Spacetide.UI
         FrameworkElement StripAt(double x)
         {
             var strip = FindResource("PageStrip");
-            var at = VisualTreeHelper.HitTest(HostInUse, new Point(x, HostInUse.ActualHeight - 6))?.VisualHit;
+            // (what is not shown is hit all the same, where it stood last)
+            DependencyObject at = null;
+            VisualTreeHelper.HitTest(HostInUse, part => part is UIElement { IsVisible: false } ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue, hit =>
+            {
+                at = hit.VisualHit;
+                return HitTestResultBehavior.Stop;
+            }, new PointHitTestParameters(new Point(x, HostInUse.ActualHeight - 6)));
             while (at != null && (at as Border)?.Style != strip) at = VisualTreeHelper.GetParent(at);
             return at as FrameworkElement;
         }
@@ -514,13 +548,17 @@ namespace Spacetide.UI
         }
 
         // (a card that was minimized is not on its page any more, and Overview does not show its own)
+        // An open progress card replaces the small preview. Its row stays available in Tasks.
+        bool NeedsPreview(ToolActivity row) => row.Visibility == Visibility.Visible &&
+            !_cards.Any(c => c.Row == row && (BusyOverlay.Content == c || c.Place != null && c.Page == _current));
+
         bool OnItsPage(ToolActivity row) => row.Page == _current && row.Page != "home" && !_cards.Any(card => card.Row == row);
 
         /// <summary>The bar at the top of the page: the same one on every page for whatever loads there, and on all of them while
         /// drives are scanned or refreshed.  What it is and how far, the status line says.</summary>
         void ShowWork()
         {
-            bool Runs(ToolActivity row) => row.Visibility == Visibility.Visible && !row.Paused && (row.Page == PageUnder || row.Page == "home");
+            bool Runs(ToolActivity row) => NeedsPreview(row) && !row.Paused && (row.Page == PageUnder || row.Page == "home");
             bool works = ScanFooter.Visibility == Visibility.Visible && PauseScan.IsChecked != true || ToolActivities.Children.OfType<ToolActivity>().Any(Runs) ||
                 ViewHost.Content is DependencyObject page && Loading.GetShowBar(page);
             WorkBar.Visibility = works && !PageLoadingBar.IsVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -531,7 +569,7 @@ namespace Spacetide.UI
         void ShowPeek()
         {
             ShowWork();
-            var rows = ScanInPeek || _tasksOpen ? null : ToolActivities.Children.OfType<ToolActivity>().Where(row => row.Visibility == Visibility.Visible).ToList();
+            var rows = ScanInPeek || _tasksOpen ? null : ToolActivities.Children.OfType<ToolActivity>().Where(NeedsPreview).ToList();
             var task = rows?.LastOrDefault(row => !OnItsPage(row)) ?? rows?.LastOrDefault();
             bool here = task != null && task.Page == PageUnder && !_cards.Any(card => card.Row == task);
             PageSign.Visibility = here ? Visibility.Collapsed : Visibility.Visible;   // (it would say the same twice)

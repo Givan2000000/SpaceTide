@@ -1,0 +1,176 @@
+1 file is only in the cloud and was left out	1 fichier est uniquement dans le nuage et a été laissé de côté
+3D pie	Secteurs 3D
+4 KB anywhere in the file, 32 waiting in each of 16 threads: the most a fast SSD can do (RND4K Q32T16)	4 KB n’importe où dans le fichier, 32 en attente dans chacun des 16 fils d’exécution : le maximum d’un SSD rapide (RND4K Q32T16)
+Allow background writes?	Autoriser l’écriture en arrière-plan?
+App	Appli
+Badges	Insignes
+Cached web pages and images. Clear them from the browser's own settings (Privacy > Clear browsing data > Cached images and files).	Pages Web et images en cache. Effacez-les depuis les paramètres du navigateur (Confidentialité > Effacer les données de navigation > Images et fichiers en cache).
+Cached web pages and images. Your history, passwords and logins are not touched.	Pages Web et images en cache. Votre historique, vos mots de passe et vos connexions ne sont pas touchés.
+Cached web pages, images and scripts for every profile. History, passwords, cookies, logins and offline site data are not touched.	Pages Web, images et scripts en cache pour chaque profil. L’historique, les mots de passe, les témoins, les connexions et les données de sites hors ligne ne sont pas touchés.
+Check the spelling, or try one of these:	Veuillez vérifier l’orthographe ou essayer l’une de ces options :
+Checked: {0} complete ({1}; {2} of them from restore points), {3} partial, {4} cannot be checked, {5} unavailable.	Vérifiés : {0} complets ({1}; dont {2} issus de points de restauration), {3} partiels, {4} impossibles à vérifier, {5} indisponibles.
+Chomper	Glouton
+Clean about {0}?	Nettoyer environ {0}?
+Clean {0}?	Nettoyer {0}?
+Cleaning "{0}" needs administrator rights. Restart SpaceTide as administrator?	Le nettoyage de « {0} » nécessite des droits d’administrateur. Relancer SpaceTide en administrateur?
+Clear (Esc)	Effacer (Échap)
+Clear recent searches?	Effacer les recherches récentes?
+Clear speed test results?	Effacer les résultats des tests de vitesse?
+Close (Esc)	Fermer (Échap)
+Close these files first. Protected, encrypted and cloud-only files are skipped.	Fermez d’abord ces fichiers. Les fichiers protégés, chiffrés ou présents seulement dans le nuage sont ignorés.
+Close this list?	Fermer cette liste?
+Cloud	Nuage
+Cloud file, not stored on this PC.	Fichier en nuage, non stocké sur ce PC.
+Cloud-only or compressed files here use much less space on disk than their size.	Les fichiers présents seulement dans le nuage ou compressés utilisent ici beaucoup moins d’espace disque que leur taille.
+Copies in OneDrive, Dropbox and other cloud folders also disappear from the cloud and your other devices.	Les copies dans OneDrive, Dropbox et d’autres dossiers infonuagiques disparaissent aussi du nuage et de vos autres appareils.
+Deck	Platine
+Delete 1 copy permanently?	Supprimer définitivement 1 copie?
+Delete all saved scans?	Supprimer toutes les analyses enregistrées?
+Delete color preset?	Supprimer le préréglage de couleurs?
+Delete older snapshots?	Supprimer les anciens instantanés?
+Delete originals before the copies are safely on the drive?	Supprimer les originaux avant que les copies soient en sécurité sur le lecteur?
+Delete preset?	Supprimer le préréglage?
+Delete the history of {0}?	Supprimer l’historique de {0}?
+Delete the whole scan history?	Supprimer tout l’historique des analyses?
+Delete this saved scan?	Supprimer cette analyse enregistrée?
+Delete {0} copies permanently?	Supprimer définitivement {0} copies?
+Delete {0} permanently?	Supprimer définitivement {0}?
+Delete {0}?	Supprimer {0}?
+Delete “{0}”? The current rules and files are not changed.	Supprimer « {0} »? Les règles et fichiers actuels resteront tels quels.
+Deleted {0}; last changed {1}	Supprimé {0}; dernière modification {1}
+DirectX and graphics shader caches	Caches de nuanceurs DirectX et graphiques
+Down	Bas
+EXIF date digitized (may be the scan date)	Date EXIF de numérisation (peut être celle du passage au numériseur)
+Eject {0}?	Éjecter {0}?
+Empty the Recycle Bin?	Vider la Corbeille?
+Enable faster rescans in SpaceTide?	Activer des réanalyses plus rapides dans SpaceTide?
+Esc or F11 leaves full screen	Échap ou F11 quitte le mode plein écran
+Exit full screen (Esc)	Quitter le mode plein écran (Échap)
+Finish arranging (Esc). SpaceTide saves changes automatically.	Terminer l’arrangement (Échap). SpaceTide enregistre automatiquement les modifications.
+Global NuGet packages and HTTP cache. Free the space with 'dotnet nuget locals all --clear'; projects restore them on the next build.	Paquets NuGet globaux et cache HTTP. Libérez l’espace avec 'dotnet nuget locals all --clear'; les projets les restaurent à la prochaine compilation.
+Higher: larger.  Further left: longer untouched	Plus haut : plus grand. Plus loin à gauche : plus longtemps intact
+Import preferences?	Importer les préférences?
+Is this still the same server?	Est-ce toujours le même serveur?
+Is this the right server?	Est-ce le bon serveur?
+It lost power without warning {0} times in {1} starts. To protect your data, shut down from Start instead of holding the power button, and use a battery backup (UPS) if the power often goes out.	Il a perdu l’alimentation sans avertissement {0} fois en {1} démarrages. Pour protéger vos données, arrêtez le PC depuis Démarrer au lieu de maintenir le bouton d’alimentation, et utilisez une batterie de secours (UPS) si les pannes de courant sont fréquentes.
+It read {0} MB/s; a SATA SSD normally reads 500 MB/s or more. Check its port and cable, and test it again when the PC is quiet.	Il a lu à {0} MB/s; un SSD SATA lit normalement à 500 MB/s ou plus. Vérifiez son port et son câble, et testez-le à nouveau quand le PC est au calme.
+It read {0} MB/s; a hard disk normally reads 100 MB/s or more. A drive this slow may be struggling, so keep its backup current.	Il a lu à {0} MB/s; un disque dur lit normalement à 100 MB/s ou plus. Un lecteur aussi lent est peut-être en difficulté : gardez sa sauvegarde à jour.
+Keep SpaceTide running in the system tray?	Garder SpaceTide actif dans la barre d’état système?
+Keep fewer Undo records?	Conserver moins de données d’annulation?
+Keep fewer of the older snapshots?	Conserver moins d’anciens instantanés?
+Leave without adding 1 item?	Quitter sans ajouter 1 élément?
+Leave without adding {0} items?	Quitter sans ajouter {0} éléments?
+Let File Explorer, or the copy program you use with it, paste here?	Laisser l’Explorateur de fichiers, ou le programme de copie que vous utilisez avec lui, coller ici?
+Limit transfer history?	Limiter l’historique des transferts?
+Move 1 marked copy to the Recycle Bin?	Déplacer 1 copie marquée vers la Corbeille?
+Move {0} marked copies to the Recycle Bin?	Déplacer {0} copies marquées vers la Corbeille?
+Move {0} to Recycle Bin?	Déplacer {0} vers la Corbeille?
+Moves finish sooner, but a power loss could cost you files. Has no effect while moves are verified.	Les déplacements finissent plus tôt, mais une panne de courant peut vous coûter des fichiers. Sans effet tant que les déplacements sont vérifiés.
+No eligible files found here.	Aucun fichier admissible trouvé ici.
+No eligible files in this selection	Aucun fichier admissible dans cette sélection
+No matching files in this location.	Aucun fichier correspondant dans cet emplacement.
+No matching folders in this location.	Aucun dossier correspondant dans cet emplacement.
+No matching items in this location.	Aucun élément correspondant dans cet emplacement.
+Only ordinary files on this PC can be added. Links, system files and cloud-only files are skipped.	Seuls les fichiers ordinaires de ce PC peuvent être ajoutés. Les liens, les fichiers système et les fichiers présents seulement dans le nuage sont ignorés.
+Overwrite and delete {0}?	Écraser et supprimer {0}?
+Permanently delete all snapshots ({0}) from Disk changes?	Supprimer définitivement tous les instantanés ({0}) de Modifications du disque?
+Permanently delete {0} recorded snapshots for {1}?	Supprimer définitivement {0} instantanés enregistrés pour {1}?
+Pie	Secteurs
+Queued #{0}	En file d’attente nº {0}
+Reading small blocks, 16 threads	Lecture des petits blocs, 16 fils
+Reads at 100 places from the start of the disk to its end. A hard disk is fastest at its start; a sharp drop is a place it has trouble reading.	Lit à 100 endroits, du début du disque à sa fin. Un disque dur est plus rapide au début; un creux profond est un endroit qu’il lit difficilement.
+Remove the results of {0} from Drive health? The error counts noted for each drive are removed too.	Retirer les résultats de {0} de la page État du disque? Les nombres d’erreurs notés pour chaque lecteur seront aussi retirés.
+Remove these registry entries?	Supprimer ces entrées du registre?
+Remove {0} from the suggestions of the search box?	Retirer {0} des suggestions de la zone de recherche?
+Remove {0} of saved scan results from this PC?	Retirer {0} de résultats d’analyse enregistrés de ce PC?
+Remove {0} queued tasks?	Retirer {0} tâches en attente?
+Removed from queue.	Retiré de la file d’attente.
+Rename {0}?	Renommer {0}?
+Replace 1 copy with a hard link?	Remplacer 1 copie par un lien physique?
+Replace preset?	Remplacer le préréglage?
+Replace the Copy / Move list ({0}) with these files? This only changes the list.	Remplacer la liste Copier / Déplacer ({0}) par ces fichiers? Seule la liste change.
+Replace the existing file?	Remplacer le fichier existant?
+Replace the saved rules in “{0}”?	Remplacer les règles enregistrées dans « {0} »?
+Replace {0} copies with hard links?	Remplacer {0} copies par des liens physiques?
+Replace {0}?	Remplacer {0}?
+Reset zoom to 100%	Réinitialiser le zoom à 100 %
+Restart SpaceTide now?	Relancer SpaceTide maintenant?
+Restart as administrator?	Redémarrer en tant qu’administrateur?
+Restore default settings?	Restaurer les paramètres par défaut?
+Restore {0} items from the Recycle Bin?	Restaurer {0} éléments de la Corbeille?
+Restore {0}?	Remettre {0} en place?
+Return to the folder list (Esc)	Retour à la liste des dossiers (Échap)
+Search again?	Rechercher à nouveau?
+Search {0} for deleted files again?	Rechercher à nouveau les fichiers supprimés sur {0}?
+See each item’s share of the folder as a slice of a raised pie.	Voyez la part de chaque élément dans le dossier sous forme de secteur d’un graphique circulaire en relief.
+Show suggestions the next time you search?	Afficher les suggestions lors de votre prochaine recherche?
+Show the chart full screen (F11). Press Esc to return.	Afficher le graphique en plein écran (F11). Appuyez sur Échap pour revenir.
+Show this reminder the next time SpaceTide starts?	Afficher ce rappel au prochain démarrage de SpaceTide?
+Small blocks, 16 threads	Petits blocs, 16 fils
+SpaceTide is open source under the GNU General Public License (GPL-3.0). You can report bugs and suggest changes on GitHub.	SpaceTide est un logiciel à code source ouvert, sous la GNU General Public License (GPL-3.0). Vous pouvez signaler des bogues et proposer des modifications sur GitHub.
+SpaceTide keeps its own data on this drive, so from a search until you leave Recover it saves nothing there.	SpaceTide garde ses propres données sur ce lecteur; dès qu’une recherche commence et jusqu’à ce que vous quittiez Récupérer, il n’y enregistre rien.
+SpaceTide may delete originals before the destination drive confirms the write. A crash, power loss or delayed write error could leave you with no usable copy. Only use this if you have a backup. This affects future moves in SpaceTide and File Explorer until you turn it off or enable move verification.	SpaceTide pourrait supprimer les originaux avant que le lecteur de destination confirme l’écriture. Un plantage, une panne de courant ou une erreur d’écriture tardive pourrait vous laisser sans copie utilisable. N’utilisez cette option que si vous avez une sauvegarde. Elle s’applique aux prochains déplacements dans SpaceTide et l’Explorateur de fichiers jusqu’à ce que vous la désactiviez ou activiez la vérification des déplacements.
+Spinner	Rotation
+Start a new move?	Commencer un nouveau déplacement?
+Stop all transfers?	Arrêter tous les transferts?
+Stop and rescan	Arrêter et réanalyser
+Stop the transfer?	Arrêter le transfert?
+Sunburst	Rayons de soleil
+Test the speed of {0}:?	Tester la vitesse de {0}:?
+The drive's power-loss protection has failed	La mémoire qui protège ses données lors d’une panne de courant est défaillante
+The extension changes from {0} to {1}. The contents stay the same.	L’extension passe de {0} à {1}. Le contenu reste le même.
+The folder is only available in the cloud.	Le dossier n’est disponible que dans le nuage.
+The scan starts at this folder. To rename it, open the folder above it first.	L’analyse commence à ce dossier. Pour le renommer, ouvrez d’abord le dossier au-dessus.
+The treemap is zoomed to this folder	La mosaïque est zoomée sur ce dossier
+This file could not be compared through Google Drive. It may not be uploaded yet.	Ce fichier n’a pas pu être comparé via Google Drive. Il n’est peut-être pas encore téléversé.
+This file is the virtual disk of the Linux distro {0} (WSL) and contains all of its files. To remove the distro, use "wsl --unregister {1}"; to see what is in it, use its card on Overview.	Ce fichier est toute la distribution Linux {0} (WSL) : chacun de ses fichiers se trouve dans celui-ci. Pour supprimer la distribution, utilisez « wsl --unregister {1} »; pour voir son contenu, utilisez sa carte dans Vue d’ensemble.
+Treemap	Mosaïque
+Treemap brightness	Luminosité de la mosaïque
+Treemap folder names	Noms de dossiers dans la mosaïque
+Treemap free space	Espace libre dans la mosaïque
+Treemap gradient	Dégradé de la mosaïque
+Treemap gradient strength	Intensité du dégradé de la mosaïque
+Treemap grid	Grille de la mosaïque
+Treemap inner tile height	Hauteur des tuiles intérieures de la mosaïque
+Treemap legend	Légende de la mosaïque
+Treemap levels	Niveaux de la mosaïque
+Treemap light direction	Direction de la lumière de la mosaïque
+Treemap lighting defaults	Éclairage par défaut de la mosaïque
+Treemap options	Options de la mosaïque
+Treemap selection outline	Contour de sélection de la mosaïque
+Treemap tile height	Hauteur des tuiles de la mosaïque
+Treemap unaccounted space	Espace non comptabilisé dans la mosaïque
+Turn off move verification?	Désactiver la vérification des déplacements?
+Turn on winapp3.ini?	Activer winapp3.ini?
+Undo this?	Annuler cette action?
+Unexpected power loss count	Nombre de pannes de courant inattendues
+Uninstall {0}?	Désinstaller {0}?
+Virtual memory. Windows sizes it automatically; only change it if you know you need to (Advanced > Virtual memory).	Mémoire virtuelle. Windows la dimensionne automatiquement; ne la modifiez que si vous savez que c’est nécessaire (Avancé > Mémoire virtuelle).
+WSL 1: Linux files kept as ordinary files in a folder of the Windows drive	WSL 1 : fichiers Linux conservés comme des fichiers ordinaires dans un dossier du lecteur Windows
+WSL 2: a Linux file system inside one disk file on the Windows drive	WSL 2 : un système de fichiers Linux dans un fichier disque sur le lecteur Windows
+WSL could not be started ({0}). Is the Windows Subsystem for Linux installed?	Impossible de démarrer WSL ({0}). Le Sous-système Windows pour Linux est-il installé?
+Web cache of Windows and some apps	Cache Web de Windows et de certaines applis
+Web cache, not settings or extensions	Cache Web, ni réglages ni extensions
+Web cache, not your account or messages	Cache Web, ni compte ni messages
+Web caches and cached extension installers of VS Code. Settings and extensions are not touched.	Caches Web et programmes d’installation d’extensions mis en cache de VS Code. Les paramètres et extensions ne sont pas touchés.
+Web caches of the app. Close the app, then delete the Cache, Code Cache and GPUCache folders inside.	Caches Web de l’application. Fermez l’application, puis supprimez les dossiers Cache, Code Cache et GPUCache qu’elle contient.
+Web caches of the app. Your account, messages and settings are not touched.	Caches Web de l’application. Votre compte, vos messages et vos paramètres ne sont pas touchés.
+Web friendly	Adapté au Web
+What should change in the names?	Que faut-il changer dans les noms?
+Which SpaceTide should File Explorer use?	Quel SpaceTide l’Explorateur de fichiers doit-il utiliser?
+Windows already keeps track of what changes on this drive. Let SpaceTide use that to scan faster? This applies to every drive that supports it.	Windows note déjà ce qui change sur ce lecteur. Laisser SpaceTide s’en servir pour analyser plus vite? Cela vaut pour tous les lecteurs qui le permettent.
+Windows can't move this folder to the Recycle Bin. Something in it has a very long path, or a name that ends in a dot or a space. You can delete it permanently instead.	Windows ne peut pas déplacer ce dossier vers la Corbeille. Un élément qu’il contient a un chemin très long, ou un nom qui se termine par un point ou une espace. Vous pouvez le supprimer définitivement à la place.
+Windows may still be writing after SpaceTide finishes. A crash or power loss could corrupt the new copy.	Windows peut encore écrire après la fin de l’opération dans SpaceTide. Un plantage ou une panne de courant pourrait corrompre la nouvelle copie.
+Writing small blocks, 16 threads	Écriture des petits blocs, 16 fils
+files in a cloud folder cannot be hard links	les fichiers d’un dossier infonuagique ne peuvent pas être des liens physiques
+only in the cloud: moving it to another drive would download it	uniquement dans le nuage : le déplacer vers un autre lecteur le téléchargerait
+only in the cloud: open it once first, or move it in your cloud app	uniquement dans le nuage : ouvrez-le d’abord une fois, ou déplacez-le dans votre application infonuagique
+the folder name cuts a character in two (an emoji or another symbol)	le nom du dossier coupe un caractère en deux (un émoji ou un autre symbole)
+the new name cuts a character in two (an emoji or another symbol)	le nouveau nom coupe un caractère en deux (un émoji ou un autre symbole)
+this file is now only available in the cloud	ce fichier n’est désormais disponible que dans le nuage
+this file is only in the cloud, and reading its details would download it	ce fichier est uniquement dans le nuage, et lire ses informations le téléchargerait
+{0} files are only in the cloud and were left out	{0} fichiers sont uniquement dans le nuage et ont été laissés de côté
+{0} has {1} free, but these files need {2}.	{0} a {1} libres; ces fichiers y ont besoin de {2}.
+↑ ↓  Select      Tab or Enter  Insert      Esc  Close	↑ ↓  Sélectionner      Tab ou Entrée  Insérer      Échap  Fermer
+Folders use the color of the file type that takes up the most space (at least 45%).	Les dossiers prennent la couleur du type de fichier qui y occupe le plus d’espace (au moins 45 %).
+Folders use the color of the most common file type (at least 45% of files).	Les dossiers prennent la couleur du type de fichier le plus fréquent dans chacun d’eux (au moins 45 % des fichiers).

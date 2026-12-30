@@ -254,6 +254,9 @@ namespace Spacetide.Cli
             s.TreemapLight.SelectionColour = 0xFFFF8000;
             s.Bars = BarColoring.Levels;
             s.BarLevels[2] = 0xFF123456;
+            s.FolderColors = FolderColoring.Count;
+            s.FolderInks[(int)FileCategory.Folder] = 0xFF000000;
+            s.FolderInks[(int)FileCategory.Video] = 0xFF123456;
             s.ScanPriority = ScanPriority.Low;
             var f0 = s.ExploreFilter;
             f0.HideFolders = "node_modules\r\nC:\\Windows\\WinSxS";
@@ -275,6 +278,8 @@ namespace Spacetide.Cli
             check(Math.Abs(g.X - 0.5) < 1e-3 && Math.Abs(g.Y + 0.25) < 1e-3 && Math.Abs(c.X + 0.75) < 1e-3 && Math.Abs(c.Y - 1) < 1e-3 &&
                   l.Brightness == 120 && l.Height == 30 && l.Falloff == 90 && l.Grid && l.GridColour == 0xFF102030 && l.SelectionColour == 0xFFFF8000,
                 "the treemap's light, brightness, heights, grid and outline are kept");
+            check(back.FolderColors == FolderColoring.Count && back.FolderInk == 0xFF000000 && s.FolderInks.SequenceEqual(back.FolderInks),
+                "folder colors by count keep custom colors including black and leave unedited types on the theme");
             check(back.Bars == BarColoring.Levels && back.BarLevels[2] == 0xFF123456 && back.BarLevels[0] == 0 && back.ScanPriority == ScanPriority.Low,
                 "the bar colours and the scan priority are kept");
             check(ItemFilter.Split(f1.HideFolders).SequenceEqual(new[] { "node_modules", @"C:\Windows\WinSxS" }) && f1.HideFiles == "*.tmp; Thumbs.db" &&

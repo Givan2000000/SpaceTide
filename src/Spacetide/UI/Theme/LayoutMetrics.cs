@@ -70,20 +70,25 @@ namespace Spacetide.UI
             Space("SectionEdge", new Thickness(0), new Thickness(1));
             Space("SettingMargin", new Thickness(0, 8, 0, 8), new Thickness(0, 6, 0, 6));
             Space("HeadingActionMargin", new Thickness(0), new Thickness(0, 3, 0, 0));
-            bool round = Theme.Look.Shape == ButtonShape.Pill, edged = Theme.Look.Edged;   // (round ends need room beside the words)
+            // Buttons are as wide and stand as far apart in every look: another theme moves nothing.
+            bool edged = Theme.Look.Edged;
             // (the letters reach further up from their line than down: a unit more under them brings the capitals to the middle)
-            Space("ActionPadding", new Thickness(round ? 15 : 12, 4, round ? 15 : 12, 5), new Thickness(9, 3, 9, 4));
-            Space("GhostPadding", new Thickness(round ? 12 : 8, 4, round ? 12 : 8, 5), new Thickness(6, 3, 6, 4));
-            // two commands of a line beside each other: without an edge round them their own room is gap enough
-            metrics["CommandGap"] = edged ? 8d : 2d;
-            metrics["ButtonGap"] = new Thickness(0, 0, edged ? 8 : 2, 0);
+            Space("ActionPadding", new Thickness(12, 4, 12, 5), new Thickness(9, 3, 9, 4));
+            Space("GhostPadding", new Thickness(8, 4, 8, 5), new Thickness(6, 3, 6, 4));
             const double between = 4, side = between / 2;   // (the gap comes out of the choices' own room: a switch is as wide as without it, and in every button style)
-            Space("SegmentPadding", new Thickness(10 - side, edged ? 2 : 4, 10 - side, edged ? 3 : 5), new Thickness(9 - side, edged ? 2 : 4, 9 - side, edged ? 3 : 5));
+            Space("SegmentPadding", new Thickness(10 - side, 4, 10 - side, 5), new Thickness(9 - side, 4, 9 - side, 5));
+            // two commands of a line beside each other: enough between two edges, and close where there are none
+            metrics["CommandGap"] = between;
+            metrics["ButtonGap"] = new Thickness(0, 0, between, 0);
             // (what is chosen and what is pointed at never touch; the last choice's gap is taken back by its row)
             metrics["SegmentGap"] = new Thickness(0, 0, between, 0);
-            metrics["SegmentRowMargin"] = new Thickness(0, 0, -between, 0);
+            // (the frame some looks draw round the choices takes no room: the row lies over it, and what marks a choice stands inside it)
+            double frame = classic ? 2 : 3, framed = edged ? frame : 0;
+            metrics["SegmentRowMargin"] = new Thickness(-framed, -framed, -between - framed, -framed);
             metrics["SegmentEdge"] = new Thickness(edged ? 1 : 0);
-            metrics["SegmentFramePadding"] = new Thickness(edged ? classic ? 1 : 2 : 0);
+            metrics["SegmentFramePadding"] = new Thickness(edged ? frame - 1 : 0);
+            metrics["SegmentInset"] = new Thickness(framed);
+            metrics["SettingChoiceMargin"] = new Thickness(frame, 0, frame, 0);
             Corners("SegmentCorners", edged ? new CornerRadius(System.Math.Min(6, most)) : new CornerRadius(button));
             Space("InputPadding", new Thickness(8, 4, 8, 4), new Thickness(6, 3, 6, 3));
             // (a cell starts 6 units into its column, WPF's own margin: with these the headings start on the same line)
@@ -96,7 +101,7 @@ namespace Spacetide.UI
             metrics["RowChipPadding"] = room < 2 ? new Thickness(6, -2, 6, 0) : new Thickness(7, 0, 7, 2);   // (a small button never touches the one in the next row)
             Space("TreeOutline", new Thickness(2), new Thickness(2, 1, 2, 1));
             metrics["FieldHeight"] = 28d;
-            metrics["IconButtonSize"] = classic ? 27d : 28d;
+            metrics["IconButtonSize"] = 28d;
             metrics["StripHeight"] = classic ? 42d : 46d;
 
             var dictionaries = Application.Current.Resources.MergedDictionaries;

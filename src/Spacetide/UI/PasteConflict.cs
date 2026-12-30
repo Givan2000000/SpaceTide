@@ -16,13 +16,17 @@ namespace Spacetide.UI
         const uint Command = 0x111, Init = 0x110, Close = 0x10, Timer = 0x113;
         const uint SetFont = 0x30, Check = 0xf1, Checked = 0xf0;
         const uint Child = 0x50000000, Tab = 0x10000, Literal = 0x80;
+        const uint DrawnButton = 11 | 0x4000;   // BS_OWNERDRAW | BS_NOTIFY
         readonly CopyConflict _item;
+        /// <summary>Asked instead of what to do with two files (<see cref="Ask"/>).</summary>
+        (string Title, string Place, string Text, string Yes, bool No) _question;
         readonly bool _all;
         readonly CancellationToken _token;
         readonly List<IntPtr> _fonts = new List<IntPtr>();
         ConflictChoice _answer;
         IntPtr _check;
         bool _background;
+        IntPtr _owner;
 
         PasteConflict(CopyConflict item, bool all, CancellationToken token)
         {
@@ -39,8 +43,18 @@ namespace Spacetide.UI
         internal static unsafe ConflictChoice Show(IntPtr owner, CopyConflict item, bool all, CancellationToken token)
         {
             if (token.IsCancellationRequested) return ConflictChoice.Cancel;
-            var dialog = new PasteConflict(item, all, token);
-            dialog._background = owner == IntPtr.Zero || GetForegroundWindow() != owner;
+            return new PasteConflict(item, all, token) { _background = owner == IntPtr.Zero || GetForegroundWindow() != owner }.Run(owner);
+        }
+
+        /// <summary>A question about one place in the same window, answered by one button or by Cancel.</summary>
+        /// <param name="no">Cancel is the initial choice.</param>
+        internal static bool Ask(IntPtr owner, string title, string place, string text, string yes, bool no = false) =>
+            new PasteConflict(null, false, default) { _question = (title, place, text, yes, no) }.Run(owner) == ConflictChoice.Skip;
+
+        unsafe ConflictChoice Run(IntPtr owner)
+        {
+            var dialog = this;
+            _owner = owner;
             // Empty DLGTEMPLATE with caption, system menu and modal frame.
             var layout = new int[6];
             layout[0] = unchecked((int)0x80C80080);
@@ -96,9 +110,20 @@ namespace Spacetide.UI
                 else if (message == Timer && _hot != IntPtr.Zero && GetCursorPos(out var at) && WindowFromPoint(at) != _hot) Point(IntPtr.Zero);
                 if (message == Close || message == Timer && _token.IsCancellationRequested)
                     return Finish(hwnd, ConflictChoice.Cancel);
-                if (message == Command && (w.ToInt64() >> 16) == 0)
+                if (message == 0x2E0 && _dpi > 0)   // WM_DPICHANGED: Windows scales the controls and their fonts.
                 {
-                    int id = (int)w;
+                    int dpi = (int)(w.ToInt64() & 0xffff);
+                    _scale *= (double)dpi / _dpi;
+                    _dpi = dpi;
+                    InvalidateRect(hwnd, IntPtr.Zero, true);
+                }
+                if (message == Command)
+                {
+                    int id = (int)(w.ToInt64() & 0xffff), notice = (int)(w.ToInt64() >> 16);
+                    // Windows does not change the default answer on Tab for owner-drawn buttons.
+                    if (notice is 6 or 7 && Caption(id) != null)   // BN_SETFOCUS, BN_KILLFOCUS
+                        SendMessageW(hwnd, 0x401, (IntPtr)(notice == 6 ? id : Preferred), IntPtr.Zero);
+                    if (notice != 0) return IntPtr.Zero;
                     if (id == Cancel) return Finish(hwnd, ConflictChoice.Cancel);
                     if (id == Replace || id == Skip || id == Both)
                     {
@@ -126,9 +151,9 @@ namespace Spacetide.UI
             var work = new Monitor { Size = Marshal.SizeOf<Monitor>() };
             if (!GetMonitorInfoW(MonitorFromWindow(hwnd, 2), ref work)) throw new IOException();
             int width = work.Area.Right - work.Area.Left, height = work.Area.Bottom - work.Area.Top;
-            int dpi;
-            try { dpi = (int)GetDpiForWindow(hwnd); }
-            catch (EntryPointNotFoundException) { dpi = 96; }
+            try { _dpi = (int)GetDpiForWindow(hwnd); }
+            catch (EntryPointNotFoundException) { _dpi = 96; }
+            int dpi = _dpi;
 #if TESTS
             // (the developer build's pictures at twice the size, as the paste window's: ST_DPI=192)
             if (int.TryParse(Environment.GetEnvironmentVariable("ST_DPI"), out int forced)) dpi = Math.Min(Math.Max(forced, 96), 384);
@@ -144,7 +169,6 @@ namespace Spacetide.UI
             var normal = Font(14, 400);
             var strong = Font(14, 600);
             var title = Font(19, 600);
-            _buttonFont = normal;
             Palette(hwnd);
             IntPtr Add(string kind, string label, uint style, IntPtr font, int x, int y, int cx, int cy,
                 int id = 0, uint ink = DefaultInk)
@@ -155,9 +179,14 @@ namespace Spacetide.UI
                 var h = CreateWindowExW(path && Core.Region.TextsFromRight ? 0x2000u : 0, kind, path ? label : Core.TextRuns.Embedded(label),
                     Child | style, Px(x), Px(y), Px(cx), Px(cy), hwnd, (IntPtr)id, IntPtr.Zero, IntPtr.Zero);
                 if (h == IntPtr.Zero) throw new IOException();
-                _colors[h] = ink == DefaultInk ? Ink : ink;
+                _colors.Add((h, ink == DefaultInk ? Ink : ink));
                 SendMessageW(h, SetFont, font, IntPtr.Zero);
                 return h;
+            }
+            if (_item == null)
+            {
+                Question();
+                return;
             }
             SetWindowTextW(hwnd, Get("Replace the existing file?"));
             Add("STATIC", Path.GetFileName(_item.Destination), Literal | 0x4000, title, Margin, 15, Content, 28);
@@ -283,24 +312,73 @@ namespace Spacetide.UI
             {
                 var (id, text) = answers[i];
                 _buttons[id] = text;
-                uint style = _surface != IntPtr.Zero ? 11u : id == Skip ? 1u : 0u;
+                uint style = _surface != IntPtr.Zero ? DrawnButton : id == Skip ? 1u : 0u;
                 var button = Add("BUTTON", text, Tab | style, normal, place, _band + Rule + 10, places[i], 32, id);
                 if (id == Skip) skip = button;
                 place += places[i] + 8;
             }
-            var rect = new Rect { Right = Px(Content + 2 * Margin), Bottom = Px(_band + Band) };
-            if (!AdjustWindowRectEx(ref rect, 0x80C80080, false, 0)) throw new IOException();
-            int cx = rect.Right - rect.Left, cy = rect.Bottom - rect.Top;
-            MoveWindow(hwnd, work.Area.Left + (width - cx) / 2, work.Area.Top + (height - cy) / 2, cx, cy, false);
+            Center(Content + 2 * Margin);
             if (SetTimer(hwnd, (UIntPtr)1, 120, IntPtr.Zero) == UIntPtr.Zero) throw new IOException();
-            // Skip file is the answer Enter gives: it loses nothing, and the rest goes on.
+            // Skip file is the initial answer: it loses nothing, and the rest goes on.
+            SendMessageW(hwnd, 0x401, (IntPtr)Skip, IntPtr.Zero);  // DM_SETDEFID
             if (!_background) SetFocus(skip);
             else
             {
                 // Leave typing in the foreground app. Skip file remains the default button.
-                SendMessageW(hwnd, 0x401, (IntPtr)Skip, IntPtr.Zero);  // DM_SETDEFID
                 const uint showInactive = 0x0040 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
                 if (!SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, showInactive)) throw new IOException();
+            }
+
+            void Center(int wide)
+            {
+                var rect = new Rect { Right = Px(wide), Bottom = Px(_band + Band) };
+                bool sized;
+                try { sized = AdjustWindowRectExForDpi(ref rect, 0x80C80080, false, 0, (uint)_dpi); }
+                catch (EntryPointNotFoundException) { sized = AdjustWindowRectEx(ref rect, 0x80C80080, false, 0); }
+                if (!sized) throw new IOException();
+                int cx = rect.Right - rect.Left, cy = rect.Bottom - rect.Top;
+                // over the app's window as its other questions; a paste window is smaller than this one, which then has the middle of the screen
+                var over = work.Area;
+                if (_owner != IntPtr.Zero && GetWindowRect(_owner, out var app) && app.Right - app.Left >= cx && app.Bottom - app.Top >= cy) over = app;
+                int left = over.Left + (over.Right - over.Left - cx) / 2, top = over.Top + (over.Bottom - over.Top - cy) / 2;
+                MoveWindow(hwnd, Math.Max(work.Area.Left, Math.Min(left, work.Area.Right - cx)), Math.Max(work.Area.Top, Math.Min(top, work.Area.Bottom - cy)), cx, cy, false);
+            }
+
+            // The question in a section of its own, what it is about below, and the two answers in the band.
+            void Question()
+            {
+                const int inner = 420;
+                SetWindowTextW(hwnd, "SpaceTide");
+                int tall = Units(Measure(hwnd, _question.Title, title, inner).Bottom), down = 15;
+                Add("STATIC", _question.Title, Literal, title, Margin, down, inner, tall);
+                _boxBottom = down + tall + 11;
+                down = _boxBottom + Rule + 14;
+                tall = Units(Measure(hwnd, "Ag", normal).Bottom);
+                Add("STATIC", _question.Place, Literal | 0x8000, strong, Margin, down, inner, tall);   // (a long one gives up folders in its middle)
+                down += tall + 14;
+                if (_question.Text != null)
+                {
+                    tall = Units(Measure(hwnd, _question.Text, normal, inner).Bottom);
+                    Add("STATIC", _question.Text, Literal, normal, Margin, down - 6, inner, tall, ink: Subtle);
+                    down += tall + 8;
+                }
+                _band = down;
+                var first = IntPtr.Zero;
+                int end = inner + 2 * Margin - 12, preferred = Preferred;
+                int[] wide = { Math.Max(82, Width(Get("Cancel")) + 30), Math.Max(82, Width(_question.Yes) + 30) };
+                foreach (int id in new[] { Cancel, Skip })
+                {
+                    _buttons[id] = id == Cancel ? Get("Cancel") : _question.Yes;
+                    uint style = _surface != IntPtr.Zero ? DrawnButton : id == preferred ? 1u : 0u;
+                    var button = Add("BUTTON", _buttons[id], Tab | style, normal, id == Skip ? end - wide[1] : end - wide[1] - 8 - wide[0], _band + Rule + 10, wide[id == Skip ? 1 : 0], 32, id);
+                    if (id == preferred) first = button;
+                }
+                Center(inner + 2 * Margin);
+                if (SetTimer(hwnd, (UIntPtr)1, 120, IntPtr.Zero) == UIntPtr.Zero) throw new IOException();
+                SendMessageW(hwnd, 0x401, (IntPtr)preferred, IntPtr.Zero);  // DM_SETDEFID
+                SetFocus(first);
+
+                int Width(string text) => Units(Measure(hwnd, text, normal).Right) + 2;
             }
         }
 
@@ -344,10 +422,13 @@ namespace Spacetide.UI
         // accessibility names, tab order and keyboard behavior. Respect High Contrast.
         const uint DefaultInk = 0xffffffff;
         uint Surface, Bar, Line, Ink, Subtle, Good, Accent, Main, MainInk, Button, ButtonLine, RedButton, RedInk;
-        readonly Dictionary<IntPtr, uint> _colors = new Dictionary<IntPtr, uint>();
-        readonly Dictionary<int, string> _buttons = new Dictionary<int, string>();
-        IntPtr _surface, _bandBrush, _buttonFont, _hot;
-        int _corner;
+        // A few labels and four buttons. The button IDs run up to Both.
+        readonly List<(IntPtr Control, uint Ink)> _colors = new List<(IntPtr, uint)>(24);
+        readonly string[] _buttons = new string[Both + 1];
+        string Caption(int id) => (uint)id < _buttons.Length ? _buttons[id] : null;
+        int Preferred => _question.No ? Cancel : Skip;
+        IntPtr _surface, _bandBrush, _hot;
+        int _corner, _dpi;
         double _scale;
         int Px(int value) => (int)Math.Round(value * _scale);
 
@@ -416,16 +497,26 @@ namespace Spacetide.UI
                     int plate = (int)(100 * Math.Min(Math.Max(n - away + 0.5, 0), 1)), body = (int)(100 * Math.Min(Math.Max(n - 1 - away + 0.5, 0), 1));
                     if (body == 100) continue;
                     uint color = Mix(outside, body > 0 ? Mix(line, fill, body) : line, plate);
-                    foreach (int left in new[] { r.Left + x, r.Right - 1 - x })
-                        foreach (int top in new[] { r.Top + y, r.Bottom - 1 - y }) SetPixelV(dc, left, top, color);
+                    int left = r.Left + x, right = r.Right - 1 - x, top = r.Top + y, bottom = r.Bottom - 1 - y;
+                    SetPixelV(dc, left, top, color);
+                    SetPixelV(dc, left, bottom, color);
+                    SetPixelV(dc, right, top, color);
+                    SetPixelV(dc, right, bottom, color);
                 }
         }
 
         void Point(IntPtr at)
         {
             if (at == _hot) return;
-            foreach (var one in new[] { _hot, _hot = at })
-                if (one != IntPtr.Zero && _buttons.ContainsKey(GetDlgCtrlID(one))) InvalidateRect(one, IntPtr.Zero, false);
+            var before = _hot;
+            _hot = at;
+            Refresh(before);
+            Refresh(at);
+
+            void Refresh(IntPtr control)
+            {
+                if (control != IntPtr.Zero && Caption(GetDlgCtrlID(control)) != null) InvalidateRect(control, IntPtr.Zero, false);
+            }
         }
 
         IntPtr Paint(IntPtr hwnd, uint message, IntPtr w, IntPtr l)
@@ -436,25 +527,35 @@ namespace Spacetide.UI
                 FillRect(w, ref bounds, _surface);
                 bounds.Top = Px(_band);
                 FillRect(w, ref bounds, _bandBrush);
-                foreach (int top in new[] { 0, BoxTop, _boxBottom, _band }) Fill(w, 0, Px(top), bounds.Right, Px(top) + Px(Rule), Line);
+                void Separator(int top) => Fill(w, 0, Px(top), bounds.Right, Px(top) + Px(Rule), Line);
+                Separator(0);
+                Separator(_boxBottom);
+                Separator(_band);
+                if (_item == null) return (IntPtr)1;
+                Separator(BoxTop);
                 Fill(w, Px(Half), Px(BoxTop), Px(Half) + Px(Rule), Px(_boxBottom), Line);
                 return (IntPtr)1;
             }
             if (message == 0x138 || message == 0x135 || message == 0x133) // STATIC, BUTTON, EDIT
             {
-                if (!_colors.TryGetValue(l, out uint ink)) return IntPtr.Zero;
-                SetTextColor(w, ink);
-                bool low = l == _check && _checkInBand;
-                SetBkColor(w, low ? Bar : Surface);
-                return low ? _bandBrush : _surface;
+                foreach (var (control, ink) in _colors)
+                {
+                    if (control != l) continue;
+                    SetTextColor(w, ink);
+                    bool low = l == _check && _checkInBand;
+                    SetBkColor(w, low ? Bar : Surface);
+                    return low ? _bandBrush : _surface;
+                }
+                return IntPtr.Zero;
             }
             if (message == 0x2b) // WM_DRAWITEM
             {
                 var item = DrawItem.At(l);
-                if (!_buttons.TryGetValue(item.Id, out string caption)) return IntPtr.Zero;
-                // (Skip file, which loses nothing, is the filled one, and Replace the red one. A veil lies on the one under the
-                // mouse; the line inside is the keyboard's mark, once the keyboard is in use.)
-                bool red = item.Id == Replace, main = item.Id == Skip, pressed = (item.State & 1) != 0;
+                string caption = Caption(item.Id);
+                if (caption == null) return IntPtr.Zero;
+                // (The initial answer is the filled one. Replace is the red one. A veil lies on
+                // the one under the mouse; the line inside is the keyboard's mark, once the keyboard is in use.)
+                bool red = item.Id == Replace, main = item.Id == Preferred, pressed = (item.State & 1) != 0;
                 uint plate = main ? Main : red ? RedButton : Button, words = main ? MainInk : red ? RedInk : Ink;
                 uint fill = pressed ? Mix(plate, Ink, 19) : item.Window == _hot ? Mix(plate, Ink, 10) : plate;
                 Box(item.Dc, item.Area, 7, Bar, fill, main || red || ButtonLine == Button ? fill : ButtonLine);
@@ -466,7 +567,7 @@ namespace Spacetide.UI
                 }
                 SetBkColor(item.Dc, fill);
                 SetTextColor(item.Dc, words);
-                var prior = SelectObject(item.Dc, _buttonFont);
+                var prior = SelectObject(item.Dc, SendMessageW(item.Window, 0x31, IntPtr.Zero, IntPtr.Zero));   // WM_GETFONT
                 DrawTextW(item.Dc, caption, -1, ref item.Area, 0x825); // centered, single line, literal
                 SelectObject(item.Dc, prior);
                 return (IntPtr)1;
@@ -537,10 +638,12 @@ namespace Spacetide.UI
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr h, UIntPtr id, uint ms, IntPtr callback);
         [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
         [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
         [DllImport("user32.dll")] static extern bool GetMonitorInfoW(IntPtr monitor, ref Monitor info);
         [DllImport("user32.dll")] static extern bool MoveWindow(IntPtr h, int x, int y, int cx, int cy, bool repaint);
         [DllImport("user32.dll")] static extern bool AdjustWindowRectEx(ref Rect rect, uint style, bool menu, uint extended);
+        [DllImport("user32.dll")] static extern bool AdjustWindowRectExForDpi(ref Rect rect, uint style, bool menu, uint extended, uint dpi);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern bool SetWindowTextW(IntPtr h, string text);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]

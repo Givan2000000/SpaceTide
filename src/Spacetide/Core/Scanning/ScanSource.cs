@@ -21,7 +21,8 @@ namespace Spacetide.Core.Scanning
             _original = Open(path);
             RawFiles.BY_HANDLE_FILE_INFORMATION info = default;
             _hasIdentity = !_original.IsInvalid && RawFiles.GetFileInformationByHandle(_original, out info);
-            if (_hasIdentity && info.VolumeSerialNumber != 0 && (info.IndexHigh | info.IndexLow) != 0)
+            // (the top folder of a FAT drive has the number 0)
+            if (_hasIdentity && info.VolumeSerialNumber != 0 && ((info.IndexHigh | info.IndexLow) != 0 || ScanSet.IsDriveRoot(path)))
                 Identity = (info.VolumeSerialNumber, ((ulong)info.IndexHigh << 32) | info.IndexLow, info.CreationTime, info.LastWriteTime);
             Present = _hasIdentity ? (info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 : Directory.Exists(path);
         }

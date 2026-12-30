@@ -108,26 +108,37 @@ namespace Spacetide.Cli
         // ------------------------------------------------------------------ duplicates
 
         /// <summary>--bench-dupes: a duplicate search as the Duplicates page runs it, with the time of each stage.</summary>
-        public static bool Duplicates(StringBuilder sb, string path, long minBytes, bool withSystem, bool fromDrive = false, int threads = 0, bool check = false, bool repeat = false, bool reverse = false, bool hashSpeeds = false)
+        public static bool Duplicates(StringBuilder sb, string path, long minBytes, bool withSystem, bool fromDrive = false, int threads = 0, bool check = false, bool repeat = false, bool reverse = false, bool hashSpeeds = false, bool early = false, bool samples = false, int probes = 0, string also = null)
         {
-            var t = ScanReport.Scan(ScanEngine.NormalizePath(path), ScanMethod.Auto);
-            int scope = t.FindByPath(t.RequestedPath);
+            var paths = (also == null ? new[] { path } : new[] { path }.Concat(also.Split('|')).ToArray()).Select(ScanEngine.NormalizePath).ToArray();
+            var t = ScanReport.Scan(paths.Length == 1 ? paths[0] : ScanSet.Canonical(paths), ScanMethod.Auto);
+            int scope = t.FindByPath(paths.Length == 1 ? t.RequestedPath : paths[0]);
             if (scope < 0) scope = t.Root;
-            var vols = new[] { VolumeInfo.ForPath(t.GetPath(scope)) };
+            var scopes = paths.Length == 1 ? new[] { scope } : paths.Select(p => t.FindByPath(p)).ToArray();
+            var vols = scopes.Select(s => VolumeInfo.ForPath(t.GetPath(s))).GroupBy(v => v.Root, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToArray();
             var opt = Spacetide.Core.Duplicates.DupOptions.For(vols, minBytes, !withSystem);
             opt.ReadFromDrive = fromDrive;
             if (threads > 0) opt.Threads = threads;
+            if (probes > 0) opt.ProbeThreads = probes;
+            opt.Early = early || samples;
+            opt.SamplesOnly = samples;
             var p = new Spacetide.Core.Duplicates.DupProgress();
             var sw = Stopwatch.StartNew();
             long firstMs = -1;
-            opt.MatchFound = (first, copy, newSet) => { if (firstMs < 0) firstMs = sw.ElapsedMilliseconds; };
-            var sets = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scope, opt, p, System.Threading.CancellationToken.None);
+            long lastLikely = -1;
+            opt.MatchFound = (first, copy, newSet) =>
+            {
+                if (firstMs < 0) firstMs = sw.ElapsedMilliseconds;
+                if (copy.Likely) lastLikely = sw.ElapsedMilliseconds;
+            };
+            var sets = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scopes, opt, p, System.Threading.CancellationToken.None);
             sw.Stop();
             sb.AppendLine($"=== Duplicates in {t.GetPath(scope)}: files of {Format.Bytes(minBytes)} and more{(withSystem ? "" : ", system folders skipped")} ===");
-            sb.AppendLine($"Scan: {t.Elapsed.TotalSeconds:0.0} s, {t.Files[scope]:N0} files; search: {sw.Elapsed.TotalSeconds:0.00} s with {opt.Threads} threads ({opt.ProbeThreads} for the first pass)");
+            sb.AppendLine($"Scan: {t.Elapsed.TotalSeconds:0.0} s, {scopes.Sum(s => t.Files[s]):N0} files; search: {sw.Elapsed.TotalSeconds:0.00} s with {opt.Threads} threads ({opt.ProbeThreads} for the first pass)");
             sb.AppendLine($"Search time {sw.Elapsed.TotalMilliseconds:F2} ms, {p.BytesHashed:N0} bytes hashed");
             sb.AppendLine(p.Summary);
             if (firstMs >= 0) sb.AppendLine($"the first match was ready after {firstMs:N0} ms");
+            if (lastLikely >= 0) sb.AppendLine($"every set the samples found was listed after {lastLikely:N0} ms");
             if (repeat)
             {
                 string[] Keys(List<Spacetide.Core.Duplicates.DuplicateGroup> groups) => groups.Select(g =>
@@ -139,7 +150,7 @@ namespace Spacetide.Cli
                     var next = new Spacetide.Core.Duplicates.DupProgress();
                     firstMs = -1;
                     sw.Restart();
-                    var again = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scope, opt, next, System.Threading.CancellationToken.None);
+                    var again = Spacetide.Core.Duplicates.DuplicateFinder.Find(t, scopes, opt, next, System.Threading.CancellationToken.None);
                     sw.Stop();
                     sb.AppendLine($"Repeat (cache {reuse}) {sw.Elapsed.TotalMilliseconds:F2} ms, first {firstMs} ms, {next.BytesHashed:N0} bytes hashed, {next.Reused} reused");
                     if (!expected.SequenceEqual(Keys(again))) throw new System.IO.IOException("Duplicate sets changed on repeat.");
@@ -336,6 +347,77 @@ namespace Spacetide.Cli
             sb.AppendLine($"Totals identical: {same}; {checkedPaths:N0} random paths checked, {mismatches} mismatches");
             if (deleteAfter) System.IO.File.Delete(info.File);
             return same && mismatches == 0;
+        }
+
+        /// <summary>One saved scan written and opened in the format before this one and in this one, in turn.</summary>
+        public static bool SavedForms(StringBuilder sb, string file, string folder, int repeat)
+        {
+            string plain = System.IO.Path.Combine(folder, "plain.scan"), formed = System.IO.Path.Combine(folder, "formed.scan"), again = System.IO.Path.Combine(folder, "again.scan");
+            var tree = ScanCache.Load(file, 30);
+            var times = new Dictionary<string, List<double>>();
+            double Timed(string what, Action run)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                var clock = Stopwatch.StartNew();
+                run();
+                double took = clock.Elapsed.TotalMilliseconds;
+                if (!times.TryGetValue(what, out var list)) times[what] = list = new List<double>();
+                list.Add(took);
+                return took;
+            }
+            void Write(string to, bool old, bool remember)
+            {
+                ScanCache.SavePlainForTests = old;
+                try { ScanCache.SaveFile(tree, to, remember); }
+                finally { ScanCache.SavePlainForTests = false; }
+            }
+            bool same = true;
+            try
+            {
+                Write(formed, false, false);   // (nothing is timed before it was done once)
+                Write(plain, true, false);
+                ScanCache.Load(formed, 30);
+                ScanCache.Load(plain, 30);
+                times.Clear();
+                for (int i = 0; i < repeat; i++)
+                    foreach (bool old in new[] { i % 2 == 0, i % 2 != 0 })
+                    {
+                        string name = old ? "before" : "now", to = old ? plain : formed;
+                        Timed("write " + name, () => Write(to, old, false));
+                        FileTree opened = null;
+                        Timed("open " + name, () => opened = ScanCache.Load(to, 30));
+                        // (the scan that was opened, with one more date: most of its blocks are in the file already)
+                        var kept = tree;
+                        tree = opened;
+                        opened.Modified[opened.Count / 2]++;
+                        Timed("write after a change " + name, () => Write(again, old, true));
+                        tree = kept;
+                    }
+                // what was written now, opened and written as before, is what was written as before
+                byte[] expected = System.IO.File.ReadAllBytes(plain);
+                var first = tree;
+                tree = ScanCache.Load(formed, 30);
+                Write(again, true, false);
+                tree = first;
+                same = System.IO.File.ReadAllBytes(again).SequenceEqual(expected);
+                sb.AppendLine($"{System.IO.Path.GetFileName(file)}: {tree.Count:N0} entries, {new System.IO.FileInfo(plain).Length:N0} bytes before, {new System.IO.FileInfo(formed).Length:N0} now ({100.0 * new System.IO.FileInfo(formed).Length / new System.IO.FileInfo(plain).Length:N1} %)");
+                foreach (string what in new[] { "write", "open", "write after a change" })
+                {
+                    string Middle(string of)
+                    {
+                        var list = times[of].OrderBy(x => x).ToList();
+                        return $"{list[list.Count / 2]:N0} ms ({list[0]:N0}-{list[list.Count - 1]:N0})";
+                    }
+                    sb.AppendLine($"  {what}: before {Middle(what + " before")}, now {Middle(what + " now")}");
+                }
+                sb.AppendLine(same ? "  every byte is the same after it was opened" : "  IT IS NOT THE SAME");
+            }
+            finally
+            {
+                foreach (string made in new[] { plain, formed, again }) System.IO.File.Delete(made);
+            }
+            return same;
         }
 
         static bool SameName(FileTree a, FileTree b, int i)

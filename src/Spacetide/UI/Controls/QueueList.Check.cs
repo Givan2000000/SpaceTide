@@ -100,8 +100,8 @@ namespace Spacetide.UI.Controls
                 went = newlyGone;
                 if (!went) main.Toast(Words.Get("Checked again. The list is up to date."), kind: NoteKind.Done);
             }
-            catch (OperationCanceledException) { if (!main.IsClosed) main.Toast(Words.Get("Stopped. The list is as it was.")); }
-            catch (Exception ex) { if (!main.IsClosed) main.Toast(string.Format(Words.Get("That could not be read: {0}"), CopyStatus.Reason(ex.Message)), kind: NoteKind.Problem); }
+            catch (OperationCanceledException) { if (!main.IsClosed) main.Toast(Words.Get("Stopped. The list was not changed.")); }
+            catch (Exception ex) { if (!main.IsClosed) main.Toast(string.Format(Words.Get("The items could not be read: {0}"), CopyStatus.Reason(ex.Message)), kind: NoteKind.Failure); }
             finally
             {
                 timer.Stop();
@@ -413,7 +413,7 @@ namespace Spacetide.UI.Controls
             if (gone.Count == 0 || !more) return;
             string title = ToolList.Gone(gone.Count);
             (Window.GetWindow(this) as MainWindow)?.Toast(Words.Get("Checked again.") + " " + title + ".", kind: NoteKind.Done);
-            Missing.Show(title, gone.Take(100).Select(i => (_items.Path(i), _items.IsFolder(i), Words.Get("It was moved, renamed or deleted since it was listed."))).ToList(), gone.Count,
+            Missing.Show(title, gone.Take(100).Select(i => (_items.Path(i), _items.IsFolder(i), Words.Get("This item was moved, renamed or deleted after it was listed."))).ToList(), gone.Count,
                 Words.Get("Remove from list"), () =>
                 {
                     Missing.Visibility = Visibility.Collapsed;

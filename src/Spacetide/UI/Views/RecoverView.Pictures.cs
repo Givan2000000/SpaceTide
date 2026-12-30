@@ -59,7 +59,6 @@ namespace Spacetide.UI.Views
                 AddFiles(main, ssd, several, poses.Contains("slides"));
                 if (several) AddFiles(_sources[0], true, true);
                 _madeUpPreview = Look;
-                _searchedTarget = _target;
                 _searchTook = TimeSpan.FromSeconds(several ? 14.2 : 6.8);
                 _automaticChecks = true;
                 _runs = _sources.Select(source => new DriveSearch(source)).ToArray();
@@ -164,7 +163,6 @@ namespace Spacetide.UI.Views
             long now = DateTime.UtcNow.ToFileTimeUtc();
             var files = new DeletedFiles(64) { Root = source.Volume.Root, Folders = new List<string>(), FolderDeleted = new List<bool>() };
             var outcomes = new List<(int File, Recovery.Outcome Outcome)>();
-            string pointDay = Format.MonthDay(DateTime.Now.AddDays(-2));
             int Add(string name, long bytes, double hoursAgo, string folder, bool deletedKnown, Recovery.Outcome outcome)
             {
                 string at = source.Volume.Root + folder;
@@ -197,15 +195,15 @@ namespace Spacetide.UI.Views
             {
                 var blanks = new FileChecks.Blanks(Cluster);
                 foreach (long at in zeros) blanks.Add(at / Cluster * Cluster);
-                return new Recovery.Outcome { Proof = Proof.Partly, Kind = kind, Left = left, Share = left.Share, Blanks = blanks, Unavailable = lost, What = "part of it was written over or erased" };
+                return new Recovery.Outcome { Proof = Proof.Partly, Kind = kind, Left = left, Share = left.Share, Blanks = blanks, Unavailable = lost, What = "part of its space was overwritten by another file" };
             }
             Add("Budget 2025.xlsx", 84_210, 0.4, @"Documents\Household", true, erased ? InPoint(true) : Of(Proof.EveryByte));
             Add("Thesis - final draft.docx", 2_480_113, 0.4, @"Documents\University", true, erased ? InPoint(false) : Of(Proof.EveryByte));
             Add("IMG_20241106_184212.jpg", 4_812_330, 0.5, @"Pictures\2024\Lisbon", true, Of(Proof.Structure));
             Add("IMG_20241106_184219.jpg", 5_120_872, 0.5, @"Pictures\2024\Lisbon", true, Of(Proof.Structure));
             Add(Photo, 4_655_190, 0.5, @"Pictures\2024\Lisbon", true, erased ? Of(Proof.Erased)
-                : Part("jpeg", new Salvage.Left { Kept = 81, Of = 100, Share = 81, What = "JPEG picture: the top 81% of it; the rest is gray" }, new long[] { 3_772_416, 4_018_176 }, 4_505_600));
-            if (slides) Add(Slides, 17_204_881, 0.5, @"Documents", true, Part("zip", new Salvage.Left { Kept = 60, Of = 66, Share = 90, What = "ZIP archive: 60 of its 66 entries are whole, each proven by its check sum" },
+                : Part("jpeg", new Salvage.Left { Kept = 81, Of = 100, Share = 81, What = "JPEG image: the top 81% of the image; the rest is gray" }, new long[] { 3_772_416, 4_018_176 }, 4_505_600));
+            if (slides) Add(Slides, 17_204_881, 0.5, @"Documents", true, Part("zip", new Salvage.Left { Kept = 60, Of = 66, Share = 90, What = "ZIP archive: 60 of its 66 entries are intact and have the correct checksum" },
                 new long[] { 4_718_592, 5_242_880, 11_534_336, 12_058_624 }));
             Add("Lisbon - harbor at dusk.png", 9_340_556, 0.5, @"Pictures\2024\Lisbon", true, Of(Proof.EveryByte));
             Add("VID_20241106_190455.mp4", 1_288_490_188, 0.6, @"Pictures\2024\Lisbon", true, Of(Proof.Structure));
@@ -213,9 +211,9 @@ namespace Spacetide.UI.Views
             if (several && erased) goto Done;
             Add("Tax return 2024.pdf", 1_203_998, 2.5, @"Documents\Household", true, erased ? InPoint(true) : Of(Proof.Structure));
             Add("interview-recording.wav", 188_412_044, 3, "Recordings", true, Of(Proof.Structure));
-            Add(Archive, 734_003_201, 26, "Backups", false, Part("zip", new Salvage.Left { Kept = 2411, Of = 2480, Share = 97, What = "ZIP archive: 2,411 of its 2,480 entries are whole, each proven by its check sum" },
+            Add(Archive, 734_003_201, 26, "Backups", false, Part("zip", new Salvage.Left { Kept = 2411, Of = 2480, Share = 97, What = "ZIP archive: 2,411 of its 2,480 entries are intact and have the correct checksum" },
                 new long[] { 212_017_152, 223_174_656, 387_973_120, 396_361_728, 602_931_200, 609_222_656 }));
-            Add("camera-card-copy.avi", 1_844_220_928, 27, "Videos", false, Of(Proof.Broken, "does not begin as a file of its type does"));
+            Add("camera-card-copy.avi", 1_844_220_928, 27, "Videos", false, Of(Proof.Broken, "the contents do not match the file type"));
             Add("database.bak", 52_428_800, 30, "Backups", false, Of(Proof.NoCheck));
             int checking = Add("Kitchen plans v3.pdf", 3_887_120, 49, @"Documents\House", false, null);
             Add("song-ideas.flac", 41_200_776, 72, @"Music\Drafts", false, null);
@@ -340,7 +338,7 @@ namespace Spacetide.UI.Views
             }
             SavedFiles.Note = "These files were only partly recovered.\r\nThe notes below describe what could be saved from each file.\r\n\r\nPictures\\2024\\Lisbon\\" + Photo +
                 "\r\n    Rebuilt from the parts that could be read. JPEG picture: the top 81% of it; the rest is gray.\r\n    Unavailable from byte 3,772,416 to 4,018,175 (245,760 bytes)\r\n    Reads as zero from byte 4,505,600 to 4,509,695 (4,096 bytes)\r\n\r\nBackups\\" + Archive +
-                "\r\n    Rebuilt from the parts that could be read. ZIP archive: 2,411 of its 2,480 entries are whole, each proven by its check sum.\r\n    Unavailable from byte 212,017,152 to 223,174,655 (11,157,504 bytes)";
+                "\r\n    Rebuilt from the parts that could be read. ZIP archive: 2,411 of its 2,480 entries are intact and have the correct checksum.\r\n    Unavailable from byte 212,017,152 to 223,174,655 (11,157,504 bytes)";
             _saved = new SavedFiles(_main, rows, 0, 2, @"E:\Rescued", TimeSpan.FromSeconds(4.1), row => LookOf(row, default), () => { });
             _columns.ContentChanged();
             UpdateBar();
@@ -364,9 +362,9 @@ namespace Spacetide.UI.Views
             var bar = busy.Bar;
             bar.Show(new long[] { 420, 610, 170 }, new long[] { 905, 960 });
             bar.Fill(0.62);
-            busy.BarSays(string.Format(Words.Get("{0} of {1} (piece {2} of {3})"), Format.Bytes(744L << 20), Format.Bytes(1_288_490_188), 2, 3) + ". " + Words.Get("Marked bytes were unavailable on the drive."));
+            busy.BarSays(string.Format(Words.Get("{0} of {1} (piece {2} of {3})"), Format.Bytes(744L << 20), Format.Bytes(1_288_490_188), 2, 3) + ". " + Words.Get("The marked parts could not be recovered."));
             _work = new TaskCompletionSource<bool>().Task;
-            busy.Holds(Searches, RestoreHold);
+            busy.Holds(ClearList, ScanActions, RestoreHold);
             UpdateBar();
             if (minimized) busy.Minimize();
         }
@@ -424,7 +422,7 @@ namespace Spacetide.UI.Views
             Work.Report(ToolList.Count(37, "file found", "files found"), 0.46, string.Format(Words.Get("{0} of {1} of the drive searched"), Format.Bytes(source.Volume.TotalBytes * 46 / 100), Format.Bytes(source.Volume.TotalBytes)),
                 Words.Get("Stop keeps everything found so far."));
             var activity = _main.StartActivity("recover", title, () => { });
-            activity.Report(title, 0.46, done: ToolList.Count(37, "file found", "files found"), time: string.Format(Words.Get("about {0} left"), "12 min"));
+            activity.Report(title, 0.46, done: ToolList.Count(37, "file found", "files found"), time: Words.Alone(string.Format(Words.Get("about {0} left"), "12 min")));
             UpdateBar();
         }
     }

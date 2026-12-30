@@ -11,8 +11,10 @@ using Spacetide.Core;
 namespace Spacetide.UI.Controls
 {
     /// <summary>
-    /// The text box that filters a list: a funnel (a magnifier for the search of Explore), the hint (its Tag) while it is empty,
-    /// and a cross that empties it again - as Esc does.  It looks like the segmented filters next to it (Theme.xaml).
+    /// The text box over a list, in one of two roles.  A filter narrows the list it stands over: a funnel, "Filter by name".  A
+    /// search looks through a place and everything below it: a magnifier, and a hint that names the place (<see cref="Searches"/>).
+    /// While it is empty it shows the hint (its Tag), else a cross that empties it again - as Esc does.  It looks like the
+    /// segmented filters next to it (Theme.xaml).
     /// </summary>
     public sealed class SearchBox : TextBox
     {
@@ -39,14 +41,30 @@ namespace Spacetide.UI.Controls
         /// <summary>The guide to what can be asked is open beside the box.</summary>
         public static readonly DependencyProperty GuideOpenProperty = DependencyProperty.Register(
             nameof(GuideOpen), typeof(bool), typeof(SearchBox), new PropertyMetadata(false));
+        internal FrameworkElement GuideButton => GetTemplateChild("PART_Guide") as FrameworkElement;
         public bool GuideOpen { get => (bool)GetValue(GuideOpenProperty); set => SetValue(GuideOpenProperty, value); }
 
-        /// <summary>The box searches everything that was scanned, and has the guide to what can be asked.  The box over any other list
-        /// only narrows that list and needs no explaining: part of a name is typed.</summary>
+        /// <summary>The box looks for the words in a place at every depth, instead of narrowing the list it stands over.</summary>
+        public bool Searches { get => _searches || HasGuide; set => _searches = value; }
+        bool _searches;
+
+        /// <summary>A search: it also has the guide to what can be asked.  In a list's filter part of a name is typed, and that needs no
+        /// explaining.</summary>
         public bool HasGuide { get; set; }
+
+        /// <summary>The search lists files alone: folders are not offered.</summary>
+        internal bool FilesAlone { get; set; }
+
+        /// <summary>Lists at once what is in the box, where something chosen was put there and nothing more is typed.</summary>
+        internal Action Now { get; set; }
+
+        /// <summary>The hint of a box that searches: which place.  Without its name where there is little room.</summary>
+        internal static string SearchOf(string place) =>
+            (string.IsNullOrEmpty(place) ? "" : string.Format(Words.Get("Search {0}"), place) + "|") + Words.Get("Search");
 
         /// <summary>The hint of a box over a list of files: what it goes by, and that a pattern works.  Without the example where there is little room.</summary>
         public static string OfFiles => Words.Get("Filter by name, or *.mp4") + "|" + Words.Get("Filter by name");
+        public static string OfFileTypes => Words.Get("Filter by name or path") + "   ·   video:   pic:   ext:jpg;png|" + Words.Get("Filter by name or path");
         public static string OfPaths => Words.Get("Filter by name, path, or *.mp4") + "|" + Words.Get("Filter by name or path");
 
         /// <summary>The box is a line at the top of the page's list (ListTop).</summary>
@@ -86,7 +104,7 @@ namespace Spacetide.UI.Controls
             // (one that took too long, which the box did not know, is tried again)
             if (_expression != null && (_expression.Problem == null || PatternProblem != null)) return _expression;
             var query = new NameSearch.Query(Text, RegexEnabled, Words.Get, Answers);
-            if (query.IsRegex && !query.LooksAtPaths) _expression = query;
+            if (query.IsRegex && !query.LooksAtPaths && (query.Asked & NameSearch.RowFacts.Date) == 0) _expression = query;
             Inspect(query.Regex, query.Problem);
             return query;
         }
@@ -118,6 +136,10 @@ namespace Spacetide.UI.Controls
             _alert.ToolTip = message;
             _alert.SetResourceReference(Shape.FillProperty, PatternProblem == null ? "Warning" : "DangerBrush");
         }
+
+        /// <summary>The box was emptied by hand, with its cross or with keys, for other words.  Escape empties it too, and is the way out.</summary>
+        internal event Action Emptied;
+        bool _held;     // there were words in it when a key went down
 
         public event EventHandler FilterChanged;
         void Changed()
@@ -158,7 +180,7 @@ namespace Spacetide.UI.Controls
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
-            if (HasGuide) (GetTemplateChild("Sign") as Path)?.SetResourceReference(Path.DataProperty, "IcSearch");
+            if (Searches) (GetTemplateChild("Sign") as Path)?.SetResourceReference(Path.DataProperty, "IcSearch");
             if (HasGuide) _line = (GetTemplateChild("PART_ContentHost") as FrameworkElement)?.Parent as Grid;
             ShowTerms();
             _alert = GetTemplateChild("PART_PatternAlert") as Path;
@@ -168,6 +190,7 @@ namespace Spacetide.UI.Controls
                 {
                     Clear();
                     Focus();
+                    Emptied?.Invoke();
                 };
             // A click on the regular expression switch changes how the text is read, not where you type: the text keeps
             // the keyboard (and its caret).  Space on the switch, reached with Tab, leaves the keyboard on the switch.
@@ -203,7 +226,16 @@ namespace Spacetide.UI.Controls
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None && Terms?.TakeMeant() == true) e.Handled = true;
+            _held |= Text.Length > 0;   // (a key held down goes on over an empty box)
             base.OnPreviewKeyDown(e);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            base.OnKeyUp(e);
+            bool emptied = _held && Text.Length == 0 && e.Key != Key.Escape;
+            _held = Text.Length > 0;
+            if (emptied) Emptied?.Invoke();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

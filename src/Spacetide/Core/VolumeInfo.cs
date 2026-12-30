@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace Spacetide.Core
 {
@@ -18,13 +19,23 @@ namespace Spacetide.Core
         public long TotalBytes, FreeBytes;
         public uint ClusterSize, SectorSize;
         internal uint Serial;
+        internal uint MaxTransfer;         // storage adapter limit in bytes, zero if unknown
         public DriveKind Kind;
         public bool? SeekPenalty;         // true = rotational disk
         public bool? Trim;                // true = the drive erases clusters Windows reports as freed (an SSD)
         public string BusType = "";       // NVMe / SATA / USB / ...
         public string Model = "";
+        bool _hotplug;                    // Windows expects that it is unplugged
         public bool IsReady;
+        /// <summary>Still to answer: its letter is all that is known of it.</summary>
+        internal bool Waits;
+        int _answered;                    // when
+        /// <summary>A program shows it, such as Google Drive: there is no disk behind it, whatever file system it names.</summary>
+        internal bool FromProgram;
         internal Drives.DriveReader.EjectTarget Eject;
+        /// <summary>It can be unplugged while Windows runs: a stick, a card, or a drive outside the PC, on USB, Thunderbolt,
+        /// eSATA or FireWire.</summary>
+        internal bool CanUnplug => Kind == DriveKind.Removable || BusType == "USB" || BusType == "1394" || _hotplug;
         internal bool? JournalActive;
         internal long JournalTargetBytes;
         internal string JournalVolumeName;  // remembers which volume the drive card offered to configure
@@ -43,7 +54,8 @@ namespace Spacetide.Core
         }
 
         /// <summary>Less than a tenth of it is free.</summary>
-        internal bool AlmostFull => TotalBytes > 0 && FreeBytes < TotalBytes * 0.1;
+        internal bool AlmostFull => TotalBytes > 0 && IsFull(UsedBytes / (double)TotalBytes);
+        internal static bool IsFull(double used) => used > 0.9;
         public long UsedBytes => Math.Max(0, TotalBytes - FreeBytes);
         public bool IsNtfs => string.Equals(FileSystem, "NTFS", StringComparison.OrdinalIgnoreCase);
 
@@ -68,7 +80,7 @@ namespace Spacetide.Core
         public string DisplayName => DisplayNameIn(null);
 
         /// <summary><see cref="DisplayName"/> in the reader's language (see <see cref="DisplayLabelIn"/>).</summary>
-        public string DisplayNameIn(Func<string, string> say) => Letter != '\0' ? $"{DisplayLabelIn(say)} ({Letter}:)" : $"{DisplayLabelIn(say)} ({Root})";
+        public string DisplayNameIn(Func<string, string> say) => Waits ? Root : Letter != '\0' ? $"{DisplayLabelIn(say)} ({Letter}:)" : $"{DisplayLabelIn(say)} ({Root})";
 
         public string DeviceDescription
         {
@@ -100,11 +112,16 @@ namespace Spacetide.Core
         static extern unsafe uint QueryDosDeviceW(string name, char* target, int length);
 
         /// <summary>The device behind a drive letter, or "".</summary>
-        internal static unsafe string DeviceName(char letter)
+        internal static string DeviceName(char letter) => DeviceName(letter + ":");
+
+        internal static unsafe string DeviceName(string name)
         {
             char* device = stackalloc char[1024];
-            return QueryDosDeviceW(letter + ":", device, 1024) == 0 ? "" : new string(device);
+            return QueryDosDeviceW(name, device, 1024) == 0 ? "" : new string(device);
         }
+
+        /// <summary>What a program shows as a drive.  (a disk's drives are \Device\HarddiskVolumeN)</summary>
+        internal static bool OfProgram(char letter) => DeviceName(letter).StartsWith(@"\Device\Volume{", StringComparison.OrdinalIgnoreCase);
 
         // On a deep path GetVolumePathName opens each ancestor several times. A successful
         // no-reparse open on a real local volume proves that no mounted folder intervened.
@@ -183,7 +200,7 @@ namespace Spacetide.Core
         }
 
         /// <summary>The letters in use, one bit for each.</summary>
-        static uint Letters()
+        internal static uint Letters()
         {
             uint mask = Native.GetLogicalDrives();
 #if TESTS
@@ -220,13 +237,40 @@ namespace Spacetide.Core
         static Drives.DriveQuestion<VolumeInfo> Question(string root, bool journal) =>
             Drives.DriveQuestion<VolumeInfo>.Ask(journal ? root + "journal" : root, known =>
             {
+#if TESTS
+                BeforeAnswer?.Invoke(root);
+#endif
                 var v = Query(root, null, known);
                 if (journal && v.IsReady && v.IsLocal && v.IsNtfs) v.ReadChangeJournal();
+                v._answered = Environment.TickCount;
+                Volatile.Write(ref Answers[root[0] - 'A'], v);
                 return v;
             });
 
+        static readonly VolumeInfo[] Answers = new VolumeInfo[26];
+
+        /// <summary>What a drive with a letter answered last, ready or not, and how many milliseconds ago; null while it never did.</summary>
+        internal static VolumeInfo LastAnswer(string root, out int ago)
+        {
+            var last = Volatile.Read(ref Answers[root[0] - 'A']);
+            ago = last == null ? int.MaxValue : Environment.TickCount - last._answered;
+            return last;
+        }
+
+        /// <summary>A drive came or went: another one can have the letter now.</summary>
+        internal static void ForgetGone()
+        {
+            uint mask = Letters();
+            for (int i = 0; i < 26; i++)
+                if ((mask & (1u << i)) == 0) Volatile.Write(ref Answers[i], null);
+        }
+
+        /// <summary>One that is still to answer, for its place in a list.</summary>
+        internal static VolumeInfo Waiting(string root) =>
+            new VolumeInfo { Root = root, Letter = root[0], Kind = Native.GetDriveTypeW(root) == 2 ? DriveKind.Removable : DriveKind.Fixed, Waits = true };
+
         /// <summary>One drive with a letter, in its own time.</summary>
-        internal static System.Threading.Tasks.Task<VolumeInfo> Ask(string root) => Question(root, journal: true).Answer;
+        internal static System.Threading.Tasks.Task<VolumeInfo> Ask(string root, bool journal = true) => Question(root, journal).Answer;
 
         /// <summary>The letters <see cref="GetAll"/> leaves out with localOnly: shares of other PCs and disc drives.  Each is then
         /// asked by itself (<see cref="Query(string)"/>), so that one that does not answer keeps none of the others waiting.</summary>
@@ -311,6 +355,7 @@ namespace Spacetide.Core
 #if TESTS
                 BeforeDevice?.Invoke(root);
 #endif
+                v.FromProgram = OfProgram(v.Letter);
                 QueryDevice(v);
             }
             return v;
@@ -339,7 +384,8 @@ namespace Spacetide.Core
         struct STORAGE_PROPERTY_QUERY { public int PropertyId; public int QueryType; public int Additional; }
 
 #if TESTS
-        internal static Action<string> BeforeDevice;   // (a drive that keeps its answer to itself)
+        internal static Action<string> BeforeDevice, BeforeAnswer;   // (a drive that keeps its answer to itself: in part, or all of it)
+        internal static void ForgetForTest(string root) => Answers[root[0] - 'A'] = null;
 #endif
 
         static unsafe void QueryDevice(VolumeInfo v)
@@ -356,6 +402,12 @@ namespace Spacetide.Core
                 if (Native.DeviceIoControl(h, Native.IOCTL_STORAGE_QUERY_PROPERTY, &q, (uint)sizeof(STORAGE_PROPERTY_QUERY), buf, 1024, out ret, IntPtr.Zero) && ret >= 9)
                     v.Trim = buf[8] != 0;
 
+                // Of the drives outside the PC only those on USB say so by how they are connected. (The drive Windows runs
+                // from stays, whatever its connector could do.)
+                if (v.Kind == DriveKind.Fixed && v.Letter != char.ToUpperInvariant(Environment.SystemDirectory[0]) &&
+                    Native.DeviceIoControl(h, Native.IOCTL_STORAGE_GET_HOTPLUG_INFO, null, 0, buf, 8, out ret, IntPtr.Zero) && ret >= 7)
+                    v._hotplug = buf[6] != 0;     // STORAGE_HOTPLUG_INFO.DeviceHotplug
+
                 q.PropertyId = 0; // StorageDeviceProperty
                 if (Native.DeviceIoControl(h, Native.IOCTL_STORAGE_QUERY_PROPERTY, &q, (uint)sizeof(STORAGE_PROPERTY_QUERY), buf, 1024, out ret, IntPtr.Zero) && ret >= 36)
                 {
@@ -371,6 +423,15 @@ namespace Spacetide.Core
                     string vendor = ReadAnsi(buf, vendorOfs, ret);
                     string product = ReadAnsi(buf, productOfs, ret);
                     v.Model = (vendor + " " + product).Trim();
+
+                    // Ask once on the open volume. A missing limit keeps the usual copy settings.
+                    if (bus == 17 && v.Kind == DriveKind.Fixed)
+                    {
+                        q.PropertyId = 1; // StorageAdapterProperty
+                        if (Native.DeviceIoControl(h, Native.IOCTL_STORAGE_QUERY_PROPERTY, &q, (uint)sizeof(STORAGE_PROPERTY_QUERY),
+                            buf, 1024, out ret, IntPtr.Zero) && ret >= 12 && *(uint*)(buf + 4) >= 12)
+                            v.MaxTransfer = *(uint*)(buf + 8);
+                    }
                 }
             }
         }

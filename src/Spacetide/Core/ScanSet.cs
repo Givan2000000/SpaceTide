@@ -61,6 +61,62 @@ namespace Spacetide.Core
             return paths;
         }
 
+        /// <summary>
+        /// The full paths in a copied text: one in each line, or several with quotes or semicolons between them, also as the address of a
+        /// file (file:///C:/...). Null when it has none.
+        /// </summary>
+        /// <param name="whole">Only of a text that is nothing but paths; else lines with anything else are left out.</param>
+        internal static string[] PathsIn(string text, bool whole = false)
+        {
+            var paths = new List<string>();
+            foreach (string line in (text ?? "").Split('\r', '\n'))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                int before = paths.Count;
+                string[] spans = line.Split('"');
+                for (int i = 0; i < spans.Length; i++)
+                {
+                    bool quoted = (i & 1) == 1;
+                    string span = quoted || spans.Length == 1 ? spans[i].Trim() : spans[i].Trim(Between);
+                    if (span.Length == 0) continue;
+                    // A semicolon can be part of a name: it is one between paths only where nothing but paths are on its sides.
+                    var parts = quoted ? null : span.Split(Separators, StringSplitOptions.RemoveEmptyEntries);
+                    var full = parts?.Length > 1 ? Array.ConvertAll(parts, FullPath) : null;
+                    if (full == null || Array.IndexOf(full, null) >= 0) full = new[] { FullPath(span) };
+                    if (full[0] != null)
+                    {
+                        paths.AddRange(full);
+                        continue;
+                    }
+                    if (whole) return null;
+                    paths.RemoveRange(before, paths.Count - before);
+                    break;
+                }
+            }
+            return paths.Count == 0 ? null : paths.ToArray();
+        }
+
+        static readonly char[] Separators = { ';', '|' }, Between = { ' ', '\t', ';', '|', ',' };
+        static readonly char[] NoName = { '"', '<', '>', '|', '?', '*' };
+
+        /// <summary>A path as it is written in a text, from its drive or server on; null for anything else.</summary>
+        static string FullPath(string said)
+        {
+            said = said.Trim();
+            if (said.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Uri.TryCreate(said, UriKind.Absolute, out var address) || !address.IsFile) return null;
+                said = address.LocalPath;
+            }
+            if (said.IndexOf('%') >= 0) said = Environment.ExpandEnvironmentVariables(said);
+            if (said.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) said = @"\\" + said.Substring(8);
+            else if (said.StartsWith(@"\\?\", StringComparison.Ordinal)) said = said.Substring(4);
+            bool drive = said.Length >= 2 && said[1] == ':' && (said[0] | 32) is >= 'a' and <= 'z';
+            if (drive) said = said.Length == 2 ? said + "\\" : said.Replace('/', '\\');
+            bool full = drive ? said[2] == '\\' : said.Length > 2 && said.StartsWith(@"\\", StringComparison.Ordinal) && char.IsLetterOrDigit(said[2]);
+            return full && said.IndexOfAny(NoName) < 0 && said.IndexOf(':', 2) < 0 ? said : null;
+        }
+
         public static string Canonical(IEnumerable<string> folders)
         {
             var list = new List<string>();
@@ -105,6 +161,10 @@ namespace Spacetide.Core
         /// <summary>The target with its folders in their one written form (see <see cref="Canonical"/>).</summary>
         public static string Canonical(string target) => Canonical(Parts(target));
 
+        /// <summary>Whether two scans have a drive or folder in common.</summary>
+        internal static bool Overlaps(string one, string other) =>
+            Parts(one).Any(a => Parts(other).Any(b => Contains(a, b) || Contains(b, a)));
+
         /// <summary>True when <paramref name="inner"/> is <paramref name="outer"/> or inside it.</summary>
         public static bool Contains(string outer, string inner)
         {
@@ -120,8 +180,11 @@ namespace Spacetide.Core
         }
 
         /// <summary>Every local drive that is ready (fixed and removable; not network or optical drives).</summary>
-        public static List<VolumeInfo> LocalDrives() =>
-            VolumeInfo.GetAll(localOnly: true).Where(v => v.IsReady && v.Letter != '\0' && v.IsLocal).OrderBy(v => v.Letter).ToList();
+        public static List<VolumeInfo> LocalDrives() => LocalDrives(null);
+
+        /// <param name="late">for a list on screen, which a slow drive does not hold up: gets the roots of those that are still to answer</param>
+        internal static List<VolumeInfo> LocalDrives(List<string> late) =>
+            VolumeInfo.GetAll(localOnly: true, late: late).Where(v => v.IsReady && v.Letter != '\0' && v.IsLocal).OrderBy(v => v.Letter).ToList();
 
         internal static bool IsDriveRoot(string p) => (p.Length == 2 || p.Length == 3 && p[2] == '\\') && p[1] == ':';
 

@@ -20,7 +20,7 @@ namespace Spacetide.UI
         /// View, Units: the page on screen takes them at once. Its sizes and its maps are the same as after leaving the page
         /// and coming back to it. In bytes, the longest way to write them, none is cut. Writes <c>&lt;output&gt;.units.txt</c>, which ends with UNITS PASSED.
         /// </summary>
-        async Task CheckUnits(string output)
+        async Task<bool> CheckUnits(string output)
         {
             var report = new List<string>();
             bool passed = true;
@@ -32,14 +32,14 @@ namespace Spacetide.UI
             }
             List<string> Sizes(DependencyObject page) => Descendants<TextBlock>(page).Where(t => t.IsVisible && units.IsMatch(t.Text)).Select(t => t.Text).OrderBy(t => t, StringComparer.Ordinal).ToList();
             List<(string Name, byte[] Points)> Maps(DependencyObject page) => Descendants<FrameworkElement>(page)
-                .Where(e => e.IsVisible && e.ActualWidth > 0 && e.ActualHeight > 0 && (e is IFolderChart || e is SquareMap || e is ChangeMap || e is Views.CleanMap || e is RoutePicture)).Select(e =>
+                .Where(e => e.IsVisible && e.ActualWidth > 0 && e.ActualHeight > 0 && (e is IFolderChart || e is SquareMap || e is Views.CleanMap || e is RoutePicture)).Select(e =>
                 {
                     var picture = new RenderTargetBitmap((int)Math.Ceiling(e.ActualWidth), (int)Math.Ceiling(e.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                     picture.Render(e);
                     return (e.GetType().Name, Pixels(picture));
                 }).ToList();
 
-            foreach (var (key, action) in new[] { ("dupes", "copies"), ("delete", "chosen"), ("copy", "chosen"), ("clean", "build"), ("recover", "demo") })
+            foreach (var (key, action) in new[] { ("dupes", "copies"), ("delete", "chosen"), ("copy", "chosen"), ("clean", "build"), ("recover", "demo"), ("commander", "view:" + (int)PanelView.Details) })
             {
                 ShowView(key);
                 await Settle();
@@ -49,7 +49,7 @@ namespace Spacetide.UI
             var s = Settings.Current;
             bool dec = s.DecimalUnits, logical = s.LogicalSize;
             int maps = 0;
-            foreach (string key in new[] { "home", "explore", "files", "types", "changes", "dupes", "delete", "copy", "clean", "apps", "recover", "drives" })
+            foreach (string key in new[] { "home", "explore", "files", "types", "changes", "dupes", "delete", "copy", "commander", "clean", "apps", "recover", "drives" })
                 foreach (var (what, change) in new (string, Action)[] { ("1 GB = 1,000 MB", () => s.DecimalUnits = !dec), ("the size of the files", () => s.LogicalSize = !logical), ("both back", () => { s.DecimalUnits = dec; s.LogicalSize = logical; }) })
                 {
                     ShowView(key);
@@ -78,7 +78,7 @@ namespace Spacetide.UI
             // the same rows with longer sizes: their columns have room for them
             var whole = new Regex(@"^\W?\d[\d\W]* B$");
             int unit = s.DisplayUnit, written = 0;
-            foreach (string key in new[] { "home", "explore", "files", "types", "changes", "dupes", "delete", "copy", "clean", "apps", "recover", "drives", "log" })
+            foreach (string key in new[] { "home", "explore", "files", "types", "changes", "dupes", "delete", "copy", "commander", "clean", "apps", "recover", "drives", "log" })
             {
                 ShowView(key);
                 await Settle();
@@ -108,8 +108,7 @@ namespace Spacetide.UI
             passed &= fits;
             report.Add($"{(fits ? "PASS" : "FAIL")} search, bytes: {search.TotalForTest} rows, their sizes {narrow}, then {wide}, then {search.SizeColumn.Width} wide");
             if (maps < 24) { passed = false; report.Add($"FAIL only {maps} maps were there to look at"); }
-            report.Add(passed ? "UNITS PASSED" : "UNITS FAILED");
-            File.WriteAllLines(output + ".units.txt", report);
+            return FinishCheck(output + ".units.txt", report, "UNITS", passed);
         }
     }
 }

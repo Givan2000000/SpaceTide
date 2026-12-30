@@ -88,6 +88,7 @@ namespace Spacetide.UI
         {
             var groups = Settings.Current.ScanSets;
             var saved = groups.ToArray();
+            string withResults = null;
             bool tiles = home.First.IsVisible;
             var scroll = tiles ? home.First : Find<ScrollViewer>(home.Places, _ => true);
             var height = scroll.MaxHeight;
@@ -101,6 +102,8 @@ namespace Spacetide.UI
                 scroll.MaxHeight = 460;
                 groups.Clear();
                 for (int i = 0; i < 12; i++) groups.Add(ScanSet.Canonical(new[] { @"D:\Photos" + i, @"E:\Photos" + i }));
+                withResults = groups.Last();
+                AppState.I.Trees.Add(withResults, AppState.I.Tree);
                 home.Refresh();
                 await Settle();
                 var drive = home.Places.SelectedItem;
@@ -112,6 +115,15 @@ namespace Spacetide.UI
                     item.BringIntoView();
                     await Settle();
                     var remove = Find<Button>(item, b => b.Content as string == Words.Get("Remove"));
+                    if (target == withResults)
+                    {
+                        var actions = Descendants<Button>(item).Where(b => b.IsVisible && b.Content is string).ToArray();
+                        var bounds = actions.Select(b => b.TransformToAncestor(item).TransformBounds(new Rect(b.RenderSize))).ToArray();
+                        check(actions.Length >= 5 && bounds.All(box => box.Width > 0 && box.Left >= -1 && box.Right <= item.ActualWidth + 1) &&
+                            bounds.SelectMany((box, i) => bounds.Skip(i + 1).Select(other => Rect.Intersect(box, other)))
+                                .All(overlap => overlap.IsEmpty || overlap.Width < 1 || overlap.Height < 1),
+                            "The five saved group actions fit without overlapping in " + (tiles ? "Tiles" : "Details"));
+                    }
                     check(remove != null && remove.Focus(), "the Remove button takes focus");
                     await Settle();
                     double offset = scroll.VerticalOffset;
@@ -124,6 +136,7 @@ namespace Spacetide.UI
             }
             finally
             {
+                if (withResults != null) AppState.I.Trees.Remove(withResults);
                 groups.Clear();
                 groups.AddRange(saved);
                 home.Refresh();

@@ -37,18 +37,39 @@ namespace Spacetide.Core.Copy
 
         internal static string FilePath => AppData.Sub(FileName);
 
+        /// <summary>Copied on the Files page out of an archive, or from or to a server.</summary>
+        internal const string Archive = "archive", Server = "server";
+        internal const string Temporary = "SpaceTide-ZIP-";
+
+        // A file made for a paste into a protected folder has no original on a drive.
+        // The helper can run under another account, with a different temporary folder.
+        internal static string SourceOf(string path)
+        {
+            // The program itself supplied the spelling. A normal paste need not load collation tables.
+            int at = path.IndexOf("\\" + Temporary, StringComparison.Ordinal);
+            if (at < 0) return path;
+            int start = at + 1 + Temporary.Length, dash = path.IndexOf('-', start);
+            if (dash <= start || !int.TryParse(path.Substring(start, dash - start), out _) || dash + 9 >= path.Length ||
+                path[dash + 9] != '\\' || !uint.TryParse(path.Substring(dash + 1, 8), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)) return path;
+            int end = path.IndexOf('\\', dash + 10);
+            return end > dash + 10 && int.TryParse(path.Substring(dash + 10, end - dash - 10), out _) ? "" : path;
+        }
+
         /// <summary>One run as the history keeps it.</summary>
         internal sealed class Entry
         {
             internal DateTime When;
             internal bool Move, Verified, Stopped, SkippedMoveFlush, UndoDisabled;
             /// <summary>page (Copy / Move), explorer (the app's Explorer window), paste (Paste in File Explorer) or
-            /// handed (a file manager's copy handler).</summary>
+            /// handed (a file manager's copy handler); explore and commander for files pasted or dropped on those pages;
+            /// <see cref="Archive"/> and <see cref="Server"/>.</summary>
             internal string Origin = "";
             internal long Files, Folders, Bytes, Failed, Skipped, Kept, Replaced, Items;
             internal TimeSpan Took;
-            /// <summary>Where the items went, and the first of them.</summary>
+            /// <summary>Where the items went, and the first of them ("" for files another program gave, which were on no drive).</summary>
             internal string Target = "", Source = "", UndoKey;
+            /// <summary>From drive to drive: how long it took says how fast those are.</summary>
+            internal bool Timed => Source.Length > 0 && Origin != Archive && Origin != Server;
         }
 
         /// <summary>Adds the run that has just ended.  <paramref name="replaced"/>: files that were there and gave way.</summary>
@@ -66,7 +87,7 @@ namespace Spacetide.Core.Copy
                     (r.Stopped ? "s" : "") + (r.SkippedMoveFlush ? "f" : "") + (r.UndoDisabled ? "u" : ""),
                     N(move ? r.Moved + r.Removed : r.Files), N(move ? r.FoldersMoved : r.FoldersMade), N(r.Bytes),
                     N((long)Math.Max(0, took.TotalMilliseconds)), N(r.Failed), N(r.Skipped), N(r.Kept), N(replaced), N(sources.Count),
-                    Field(target), Field(sources[0]),
+                    Field(target), Field(origin == "handed" && !move ? SourceOf(sources[0]) : sources[0]),
                 }) + (r.UndoKey == null ? "" : "\t" + r.UndoKey) + "\r\n";
                 Update(new UTF8Encoding(false).GetBytes(line));
             }
@@ -76,11 +97,11 @@ namespace Spacetide.Core.Copy
         /// <summary>The files that were there and were replaced: those the plan let give way and the run did copy or move.</summary>
         internal static long Replaced(CopyPlan done)
         {
-            if (done == null || done.Replaced == 0) return 0;
+            if (done == null || done.Replaced == done.Again || done.Clash == CopyClash.KeepBoth) return 0;
             long count = 0;
             foreach (var part in done.Parts)
                 for (int i = 0; i < part.Count; i++)
-                    if ((part.Flags[i] & (CopyPlan.There | CopyPlan.Leave | CopyPlan.KeepPair)) == CopyPlan.There &&
+                    if ((part.Flags[i] & (CopyPlan.There | CopyPlan.Leave | CopyPlan.KeepPair | CopyPlan.Mine)) == CopyPlan.There &&
                         (part.Result[i] == CopyPlan.Copied || part.Result[i] == CopyPlan.Moved)) count++;
             return count;
         }
@@ -112,7 +133,7 @@ namespace Spacetide.Core.Copy
         {
             string path = FilePath;
             ulong hash = PathHash(path);
-            using var writer = new Mutex(true, @"Global\Spacetide.Copies." + hash.ToString("x16", CultureInfo.InvariantCulture), out bool owned);
+            using var writer = Elevation.SharedLock(true, @"Global\Spacetide.Copies." + hash.ToString("x16", CultureInfo.InvariantCulture), out bool owned);
             if (!owned)
             {
                 try { if (!writer.WaitOne(2000)) return false; }
@@ -187,6 +208,15 @@ namespace Spacetide.Core.Copy
                 UndoKey = p.Length > 16 && p[2] == "m" ? p[16] : null,
             };
         }
+
+#if !NATIVE_PASTE
+        /// <summary>What the log takes.</summary>
+        internal static long Bytes()
+        {
+            try { return new FileInfo(FilePath) is { Exists: true } log ? log.Length : 0; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return 0; }
+        }
+#endif
 
         /// <summary>Apply the saved preference under the same lock as appends.</summary>
         internal static bool Trim()

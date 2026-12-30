@@ -8,7 +8,7 @@ using System.Threading;
 namespace Spacetide.Core.Cleanup
 {
     public enum Risk { Safe, Review }
-    public enum CleanupAction { CleanFolders, EmptyRecycleBin, RunCommand, Open, Navigate }
+    public enum CleanupAction { CleanFolders, EmptyRecycleBin, RunCommand, Open, Navigate, CleanRegistry }
 
     public sealed class CleanupItem
     {
@@ -36,6 +36,7 @@ namespace Spacetide.Core.Cleanup
         public string OpenTarget = "";
         public Func<FileTree, long> TreeMeasure;      // size from the scan (big system items)
         public long FixedEstimate = -1;               // shown when a size cannot be measured
+        internal WinappMatch Rule;                    // it comes from a cleaning list
 
         // measurement results
         public long Bytes = -1;
@@ -44,6 +45,14 @@ namespace Spacetide.Core.Cleanup
         public bool ShortOfRights;                    // the note says that it takes an administrator
         public string SilentDrives;                   // whose Recycle Bin is not in the size, as they did not answer
         public bool Measured;
+
+        /// <summary>What another measurement of the same rule found.</summary>
+        internal void Take(CleanupItem now)
+        {
+            (Rule, Bytes, Files, NeedsAdmin, Measured) = (now.Rule, now.Bytes, now.Files, now.NeedsAdmin, now.Measured);
+            Folders.Clear();
+            Folders.AddRange(now.Folders);
+        }
 
         public bool Blocked => BlockingProcesses.Any(p => Process.GetProcessesByName(p).Length > 0);
     }
@@ -62,6 +71,13 @@ namespace Spacetide.Core.Cleanup
         static string ProgramData => Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         static string SystemDrive => (Env("SystemDrive").Length > 0 ? Env("SystemDrive") : "C:") + "\\";
 
+        internal static CleanupItem RecycleBin() => new CleanupItem
+        {
+            Id = "recycle", Group = "Windows", Title = "Recycle Bin", Action = CleanupAction.EmptyRecycleBin, ActionLabel = "Empty…",
+            Short = "Deleted files on all drives",
+            Description = "Empty the Recycle Bin on all drives to free space.",
+        };
+
         public static List<CleanupItem> Build()
         {
             var list = new List<CleanupItem>();
@@ -73,8 +89,8 @@ namespace Spacetide.Core.Cleanup
             Add(list, new CleanupItem
             {
                 Id = "temp-user", Group = "Windows", Title = "Temporary files (your account)", Risk = Risk.Review,
-                Short = "Older than a day, may hold unfinished work",
-                Description = "The folder can still hold exports or unfinished work.",
+                Short = "Older than a day, may contain unfinished work",
+                Description = "The folder may still contain exports or unfinished work.",
                 PreviewTempFiles = true, ActionLabel = "Choose folders…",
                 MinAge = TimeSpan.FromDays(1),
             }, userTemp);
@@ -86,12 +102,7 @@ namespace Spacetide.Core.Cleanup
                 PreviewTempFiles = true, ActionLabel = "Choose folders…",
                 MinAge = TimeSpan.FromDays(1),
             }, Path.Combine(WinDir, "Temp"));
-            list.Add(new CleanupItem
-            {
-                Id = "recycle", Group = "Windows", Title = "Recycle Bin", Action = CleanupAction.EmptyRecycleBin, ActionLabel = "Empty…",
-                Short = "Deleted files on all drives",
-                Description = "Empty the Recycle Bin on all drives to free space.",
-            });
+            list.Add(RecycleBin());
             Add(list, new CleanupItem
             {
                 Id = "wu-cache", Group = "Windows", Title = "Windows Update download cache", NeedsAdmin = true,
@@ -108,7 +119,7 @@ namespace Spacetide.Core.Cleanup
             Add(list, new CleanupItem
             {
                 Id = "error-reports", Group = "Windows", Title = "Error reports and crash dumps",
-                Short = "Reports of crashes already handled",
+                Short = "Reports about programs that crashed",
                 Description = "Reports about programs that crashed. They are no longer needed.",
             }, Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(ProgramData, @"Microsoft\Windows\WER\ReportQueue"),
                Path.Combine(Local, @"Microsoft\Windows\WER"), Path.Combine(Local, "CrashDumps"));
@@ -211,7 +222,7 @@ namespace Spacetide.Core.Cleanup
                 {
                     Id = "hibernation", Group = "Bigger wins", Title = "Hibernation file", Risk = Risk.Review, NeedsAdmin = true,
                     Short = "Turns off Fast Startup too",
-                    Description = "Windows keeps this file for hibernation. Turning hibernation off removes it, and Fast Startup goes with it.",
+                    Description = "Windows uses this file for hibernation. Turning off hibernation removes it and also turns off Fast Startup.",
                     Action = CleanupAction.RunCommand, ActionLabel = "Turn off…", CommandFile = "cmd.exe", CommandArgs = "/k powercfg.exe /hibernate off && echo Hibernation is now off.",
                     CommandElevated = true, TreeMeasure = t => RootFileSize(t, "hiberfil.sys"), Folders = { },
                 });
@@ -238,7 +249,7 @@ namespace Spacetide.Core.Cleanup
             {
                 Id = "restore-points", Group = "Bigger wins", Title = "System Restore points", Risk = Risk.Review,
                 Short = "Limit their space in System Protection",
-                Description = "Restore points and shadow copies live in System Volume Information (measurable when scanned as administrator). Limit their space in System Protection.",
+                Description = "Windows keeps restore points so you can go back after a problem. Their size shows after a scan as administrator. Limit their space in System Protection.",
                 Action = CleanupAction.Open, ActionLabel = "Open settings", OpenTarget = "SystemPropertiesProtection.exe",
                 TreeMeasure = t => NodeSize(t, Path.Combine(SystemDrive, "System Volume Information")),
             });
@@ -273,7 +284,7 @@ namespace Spacetide.Core.Cleanup
             {
                 Id = "disk-cleanup", Group = "Bigger wins", Title = "Windows Disk Cleanup", Risk = Risk.Review,
                 Short = "Windows’ built-in cleaner",
-                Description = "Microsoft's built-in cleaner, including Windows Update clean-up and Delivery Optimization files.",
+                Description = "Microsoft's built-in cleaner, including Windows Update Cleanup and Delivery Optimization files.",
                 Action = CleanupAction.RunCommand, ActionLabel = "Open", CommandFile = "cleanmgr.exe", CommandArgs = "/d " + SystemDrive.TrimEnd('\\'),
             });
             return list;
@@ -420,14 +431,17 @@ namespace Spacetide.Core.Cleanup
             item.ShortOfRights = false;
             try
             {
-                if (item.Action == CleanupAction.EmptyRecycleBin)
+                if (item.Rule != null) WinappStore.Measure(item, ct);
+                else if (item.Action == CleanupAction.EmptyRecycleBin)
                 {
+                    item.Bytes = -1;
+                    item.Files = 0;
                     if (RecycleBins.Count(ct, out long bytes, out long count, out item.SilentDrives))
                     {
                         item.Bytes = bytes;
                         item.Files = (int)Math.Min(int.MaxValue, count);
                     }
-                    if (item.SilentDrives != null) item.Note = string.Format(Say("Without the Recycle Bin of {0}, which did not answer."), item.SilentDrives);
+                    if (item.SilentDrives != null) item.Note = string.Format(Say("The Recycle Bin of {0} is not included, because the drive did not answer."), item.SilentDrives);
                 }
                 else if (item.TreeMeasure != null)
                 {
@@ -469,7 +483,7 @@ namespace Spacetide.Core.Cleanup
         public static CleanupRunner.Result Clean(CleanupItem item, CancellationToken ct, CleanupRunner.Progress progress = null)
         {
             var total = new CleanupRunner.Result();
-            if (item.Action != CleanupAction.CleanFolders) return total; // open-only items are never deleted automatically
+            if (item.Action != CleanupAction.CleanFolders || item.Rule != null) return total; // open-only items are never deleted automatically (and of a rule only the files that were shown)
             foreach (var f in item.Folders)
             {
                 var r = CleanupRunner.Clean(f, item.FilePattern, item.MinAge, ct, item.ExcludeDirs, progress);

@@ -549,9 +549,9 @@ namespace Spacetide.UI
                     FinishArrangement.ActualWidth >= 100 && FinishArrangement.ActualHeight >= 32,
                     "Arrange layout, in the menu View, shows Done and Reset on the page.");
                 check(page.TreeGrip.IsVisible && page.ChartGrip.IsVisible && page.Splitter.IsVisible, "Arrange layout exposes both panes and keeps the divider available.");
-                bool Drag(Thumb grip, Point at, bool cancel = false)
+                bool Drag(Thumb grip, Point at, bool cancel = false, double from = .5)
                 {
-                    var start = new Point(grip.ActualWidth / 2, grip.ActualHeight / 2);
+                    var start = new Point(grip.ActualWidth / 2, grip.ActualHeight * from);
                     var delta = at - grip.TranslatePoint(start, page.Body);
                     grip.RaiseEvent(new DragStartedEventArgs(start.X, start.Y));
                     grip.RaiseEvent(new DragDeltaEventArgs(delta.X, delta.Y));
@@ -562,9 +562,9 @@ namespace Spacetide.UI
                 var bottom = new Point(page.Body.ActualWidth / 2, page.Body.ActualHeight - 3);
                 var right = new Point(page.Body.ActualWidth - 3, page.Body.ActualHeight / 2);
                 var top = new Point(page.Body.ActualWidth / 2, 3);
+                check(Panel.GetZIndex(page.DockPreview) > Panel.GetZIndex(page.Splitter), "What is shown while dragging lies over the divider.");
                 bool canceled = Drag(page.ChartGrip, bottom, cancel: true) && s.ExploreChartPosition == atRight;
-                bool outside = !Drag(page.ChartGrip, new Point(-10, -10)) && s.ExploreChartPosition == atRight;
-                check(canceled && outside, "Canceling a chart drag or dropping outside leaves its position intact.");
+                check(canceled, "Canceling a chart drag leaves its position intact.");
                 var gripStart = new Point(page.ChartGrip.ActualWidth / 2, page.ChartGrip.ActualHeight / 2);
                 var origin = page.ChartGrip.TranslatePoint(gripStart, page.Body);
                 page.ChartGrip.RaiseEvent(new DragStartedEventArgs(gripStart.X, gripStart.Y));
@@ -604,7 +604,7 @@ namespace Spacetide.UI
                 bool corner = Drag(page.ChartGrip, new Point(22, 20));
                 await Draw();
                 check(corner && s.ExploreChartPosition == ChartPosition.Top,
-                    "Overlapping drop zones use the nearest edge in screen units.");
+                    "In a corner above and below come before the sides.");
                 bool nearRight = Drag(page.ChartGrip, rightGutter);
                 await Draw();
                 check(nearRight && s.ExploreChartPosition == ChartPosition.Right && Box(page.ChartCard).Left >= Box(page.ListCard).Right,
@@ -617,8 +617,55 @@ namespace Spacetide.UI
                 await Draw();
                 check(nearBottom && s.ExploreChartPosition == ChartPosition.Bottom && Box(page.ChartCard) == bottomCard,
                     "The bottom margin restores the lower chart with its original height.");
-                check(!Drag(page.ChartGrip, new Point(-100, h / 2)) && s.ExploreChartPosition == ChartPosition.Bottom,
-                    "A drop well past the margin does not move a pane.");
+                // Every way out of every layout, and across the page: what is meant follows the way the pointer goes.
+                var odd = new List<string>();
+                foreach (ChartPosition from in Enum.GetValues(typeof(ChartPosition)))
+                    foreach (var grip in new[] { page.ChartGrip, page.TreeGrip })
+                    {
+                        ChartPosition Other(ChartPosition edge) => (ChartPosition)(((int)edge + 2) % 4);
+                        var mine = grip == page.ChartGrip ? from : Other(from);
+                        bool beside = from is ChartPosition.Left or ChartPosition.Right;
+                        async Task Goes(Point to, ChartPosition? wanted, double hold = .5)
+                        {
+                            s.ExploreChartPosition = from;
+                            page.ApplyPaneLayout();
+                            await Draw();
+                            bool moves = Drag(grip, to, from: hold);
+                            await Draw();
+                            var now = grip == page.ChartGrip ? s.ExploreChartPosition : Other(s.ExploreChartPosition);
+                            if (now != (wanted ?? mine) || moves != wanted.HasValue) odd.Add($"{grip.Tag} from {mine} to {to.X / w:0.00},{to.Y / h:0.00}: {(moves ? now.ToString() : "nothing")}");
+                        }
+                        Point Out(ChartPosition edge, double far) => edge switch
+                        {
+                            ChartPosition.Left => new Point(-far, h / 2), ChartPosition.Right => new Point(w + far, h / 2),
+                            ChartPosition.Top => new Point(w / 2, -far), _ => new Point(w / 2, h + far)
+                        };
+                        foreach (double far in new[] { 20.0, 100, 900 })
+                            foreach (ChartPosition edge in Enum.GetValues(typeof(ChartPosition))) await Goes(Out(edge, far), edge);
+                        // the last third belongs to that side from one corner to the other
+                        foreach (double along in new[] { .03, .25, .75, .97 })
+                        {
+                            await Goes(beside ? new Point(w * along, h * .9) : new Point(w * .9, h * along), beside ? ChartPosition.Bottom : ChartPosition.Right);
+                            await Goes(beside ? new Point(w * along, h * .1) : new Point(w * .1, h * along), beside ? ChartPosition.Top : ChartPosition.Left);
+                        }
+                        // on the other one the two change places, on itself it stays
+                        bool low = mine is ChartPosition.Left or ChartPosition.Top;
+                        await Goes(beside ? new Point(w * (low ? .85 : .15), h * .45) : new Point(w * .45, h * (low ? .85 : .15)), Other(mine));
+                        await Goes(beside ? new Point(w * (low ? .1 : .9), h * .45) : new Point(w * .45, h * (low ? .1 : .9)), null);
+                        // straight to the side from near its upper end is to the side, not up
+                        if (beside) await Goes(new Point(w * (low ? .85 : .15), h * .1), Other(mine), .1);
+                        // and back where it was taken hold of, it stays
+                        var held = grip.TranslatePoint(new Point(grip.ActualWidth / 2, grip.ActualHeight * .1), page.Body);
+                        var on = held + new Vector(30, 90);
+                        grip.RaiseEvent(new DragStartedEventArgs(grip.ActualWidth / 2, grip.ActualHeight * .1));
+                        foreach (var to in new[] { new Point(w / 2, h * .95), on, held + new Vector(6, 6) }) grip.RaiseEvent(new DragDeltaEventArgs(to.X - held.X, to.Y - held.Y));
+                        if (page.DockPreview.IsVisible) odd.Add($"{grip.Tag} from {mine} and back: shown elsewhere");
+                        grip.RaiseEvent(new DragCompletedEventArgs(6, 6, true));
+                    }
+                check(odd.Count == 0, "The list and the chart go to the side the pointer goes to, out of the page too: " + string.Join("; ", odd.Take(8)));
+                s.ExploreChartPosition = ChartPosition.Bottom;
+                page.ApplyPaneLayout();
+                await Draw();
                 bool treeMoved = Drag(page.TreeGrip, right);
                 await Draw();
                 check(treeMoved && s.ExploreChartPosition == ChartPosition.Left && Box(page.ChartCard).Right <= Box(page.ListCard).Left,
@@ -668,7 +715,7 @@ namespace Spacetide.UI
             }
         }
 
-        async Task CheckExploreControls(string output)
+        async Task<bool> CheckExploreControls(string output)
         {
             var report = new List<string>();
             void Check(bool ok, string name)
@@ -910,7 +957,11 @@ namespace Spacetide.UI
                 var shortcut = page.ChartShortcuts.Children.OfType<RadioButton>().SingleOrDefault(b => Equals(b.Content, chart.Name));
                 var button = shortcut?.IsVisible == true ? (ToggleButton)shortcut : page.ViewMore;
                 Check(button.IsChecked == true && Equals(button.Foreground, FindResource("OnPick")) &&
-                    page.ChartShortcuts.Children.OfType<RadioButton>().Where(b => b != shortcut).All(b => b.IsChecked != true && Equals(b.Foreground, FindResource("Text2"))) && menu.Count(item => item.IsChecked) == 1 &&
+                    Equals(button.Background, FindResource("SegmentOn")) && Equals(button.BorderBrush, FindResource("SegmentOnLine")) &&
+                    page.ChartShortcuts.Children.OfType<RadioButton>().Where(b => b != shortcut).All(b =>
+                        b.IsChecked != true && Equals(b.Foreground, FindResource("Text")) &&
+                        Equals(b.Background, FindResource("ChoiceBack")) && Equals(b.BorderBrush, FindResource("ChoiceLine"))) &&
+                    menu.Count(item => item.IsChecked) == 1 &&
                     menu.Single(item => Equals(item.Tag, chart.Kind)).IsChecked && (shortcut?.IsVisible == true ? Equals(button.Content, chart.Name) :
                         page.ChartMenuName.IsVisible && page.ChartMenuName.Text == chart.Name),
                     chart.Name + " has a named, highlighted selection and one checked menu entry.");
@@ -1322,7 +1373,7 @@ namespace Spacetide.UI
                 "Recover starts with its own empty location picker and no implied drive or restore action.");
             recovery.PrepareForRender("demo");
             DrivesView.Fake = Cli.DemoDrives.Make(DateTime.Now);
-            foreach (string pageKey in new[] { "home", "files", "types", "apps", "dupes", "rename", "copy", "delete", "recover", "changes", "drives", "clean", "settings", "about", "explore" })
+            foreach (string pageKey in new[] { "home", "files", "types", "apps", "dupes", "rename", "copy", "commander", "delete", "recover", "changes", "drives", "clean", "settings", "about", "explore" })
             {
                 ShowView(pageKey);
                 UpdateLayout();
@@ -1344,10 +1395,21 @@ namespace Spacetide.UI
                 }
                 else
                 {
-                    Check(!ScopeBand.IsVisible && PageLocation.Content == null && LocationNav.Child == NavTools && BackBtn.IsVisible &&
-                        !UpBtn.IsEnabled, pageKey + " has no location of its own in the header, and the way back where it always is.");
+                    bool noLocation = !ScopeBand.IsVisible && PageLocation.Content == null && LocationNav.Child == NavTools;
+                    if (pageKey == "commander")
+                    {
+                        var panels = GetView<CommanderView>(pageKey).PanelsForTest;
+                        Check(noLocation && !LocationNav.IsVisible && !BackBtn.IsVisible && panels.Length > 0 && panels.All(panel =>
+                            panel.Steps.IsVisible && panel.Steps.Children.Count == 5 &&
+                            panel.Steps.Children[0].IsVisible && panel.Steps.Children[0].IsEnabled == panel.CanBack &&
+                            panel.Steps.Children[1].IsEnabled == panel.CanForward && panel.Steps.Children[2].IsVisible &&
+                            panel.Steps.Children[2].IsEnabled == (panel.Folder != null) && panel.Steps.Children[3].IsEnabled && panel.Steps.Children[4].IsEnabled == panel.CanScan),
+                            "Commander has navigation buttons for each panel and no duplicate buttons over all of them.");
+                    }
+                    else Check(noLocation && BackBtn.IsVisible && !UpBtn.IsEnabled,
+                        pageKey + " has no location of its own in the header, and the way back where it always is.");
                     if (pageKey is not ("settings" or "about"))
-                        Check(StatusLeft.Text.StartsWith("Explore scan of " + t.RootPath),
+                        Check(StatusLeft.Text.StartsWith("Disk usage scan of " + t.RootPath),
                             pageKey + " identifies the separate Explore scan in the footer.");
                 }
                 if (pageKey == "recover")
@@ -1373,6 +1435,7 @@ namespace Spacetide.UI
                         drives.Summary.Text == "3 drives" && !drives.ActiveFilters.IsVisible,
                         "Show all restores all drives and holds when returning to Drive health.");
                     drives.CheckDriveChoice(Check);
+                    drives.CheckReadings(Check);
                 }
 
             }
@@ -1474,8 +1537,10 @@ namespace Spacetide.UI
             await CheckFolderMap(page, Check);
             await CheckChartPaneSettings(page, Check, output);
             await CheckResultPaging(Check);
-            report.Add(report.Any(line => line.StartsWith("FAIL")) ? "EXPLORE CONTROLS FAILED" : "EXPLORE CONTROLS PASSED");
+            bool passed = !report.Any(line => line.StartsWith("FAIL"));
+            report.Add(passed ? "EXPLORE CONTROLS PASSED" : "EXPLORE CONTROLS FAILED");
             File.WriteAllLines(output, report);
+            return passed;
         }
 
         static void CheckContinuousFolder(Action<bool, string> check)
@@ -2189,7 +2254,7 @@ namespace Spacetide.UI
             bool half = state.Selected == clip;
             page.WheelAt(60, at, control: true);
             var menu = page.TreemapMenu(clip, at);
-            check(half && state.Selected == nested && Equals(((MenuItem)menu.Items[0]).Header, "Clips") && Command(menu, "Reselect child").IsEnabled,
+            check(half && state.Selected == nested && Equals(((MenuItem)menu.Items[0]).Header, "Clips") && Command(menu, "Select the item inside again").IsEnabled,
                 "Two half steps of the wheel with Ctrl select the enclosing folder and its context menu applies to that folder.");
             menu.PlacementTarget = page;
             menu.IsOpen = true;
@@ -2256,7 +2321,7 @@ namespace Spacetide.UI
             await Draw();
             menu = page.TreemapMenu(archive, Spot(archive));
             check(state.Selected == archive && state.Folder == root && Command(menu, "Open").IsEnabled && !Command(menu, "Zoom out").IsEnabled &&
-                !Command(menu, "Reselect child").IsEnabled, "Right-clicking another file targets its actions and respects the root zoom boundary.");
+                !Command(menu, "Select the item inside again").IsEnabled, "Right-clicking another file targets its actions and respects the root zoom boundary.");
             var capacity = page.TreemapMenu(-2, at);
             check(!capacity.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Open") || Equals(m.Header, "Properties")),
                 "Capacity tiles have chart navigation without filesystem actions.");
@@ -2267,7 +2332,7 @@ namespace Spacetide.UI
             page.ShowChart(ChartKind.Treemap);
             await Draw();
             var more = page.Legend.Children.OfType<Button>().Single();
-            var visible = page.Legend.Children.OfType<StackPanel>().Where(chip => chip.IsVisible).ToArray();
+            var visible = page.Legend.Children.OfType<Border>().Where(chip => chip.IsVisible).ToArray();
             var rows = visible.Select(chip => Math.Round(chip.TranslatePoint(new Point(), page.Legend).Y)).Distinct().Count();
             more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             check(more.IsVisible && rows == 1 && more.ContextMenu.Items.Count + visible.Length == FileTypes.AgeBucketNames.Length &&

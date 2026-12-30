@@ -56,7 +56,9 @@ namespace Spacetide.UI.Views
             };
             head.SetResourceReference(Border.BackgroundProperty, "BarBg");
             head.SetResourceReference(Border.BorderBrushProperty, "CardLine");
-            return new ListBoxItem { IsEnabled = false, Focusable = false, Style = (Style)FindResource("PlaceBox"), Margin = V.Space(top: 22), Content = head };
+            var line = new ListBoxItem { IsEnabled = false, Focusable = false, Style = (Style)FindResource("PlaceBox"), Margin = V.Space(top: 22), Content = head };
+            AutomationProperties.SetName(line, text);
+            return line;
         }
 
         FrameworkElement Block(Place place)
@@ -69,7 +71,7 @@ namespace Spacetide.UI.Views
 
         FrameworkElement NameLine(Place place)
         {
-            var figure = new TextBlock { Text = place.Figure, Style = (Style)FindResource("PlaceNameText"), Margin = V.Space(left: 14), ToolTip = place.FigureTip };
+            var figure = new TextBlock { Text = place.Figure, Style = (Style)FindResource(place.Low ? "PlaceLowText" : "PlaceNameText"), Margin = V.Space(left: 14), ToolTip = place.FigureTip };
             DockPanel.SetDock(figure, Dock.Right);
             var name = new TextBlock { Text = place.Name, Style = (Style)FindResource("PlaceNameText"), ToolTip = place.NameTip ?? place.Name };
             var icon = V.Icon(place.Icon, 14, null);
@@ -182,16 +184,10 @@ namespace Spacetide.UI.Views
                 OneLine.SetDrop(device, 1);
                 buttons.HorizontalAlignment = HorizontalAlignment.Right;
                 if (!group) return new OneLine { Margin = V.Space(place.Used >= 0 ? 5 : 19, 4, 7, 6), Children = { state, device, buttons } };
-                var links = new StackPanel { Orientation = Orientation.Horizontal };
-                foreach (var link in place.Links)
-                {
-                    if (links.Children.Count > 0) link.Margin = V.Space(left: 8);
-                    links.Children.Add(link);
-                }
                 return new StackPanel
                 {
                     Margin = V.Space(19, 2, 7, 8),
-                    Children = { new OneLine { Margin = V.Space(bottom: 7), Children = { state, device } }, new OneLine { Children = { links, buttons } } },
+                    Children = { new OneLine { Margin = V.Space(bottom: 7), Children = { state, device } }, GroupActions(place, buttons) },
                 };
             }
             var first = new DockPanel();
@@ -241,9 +237,52 @@ namespace Spacetide.UI.Views
             foreach (var more in place.More) facts.Children.Add(more);
         }
 
-        static StackPanel Buttons(Place place)
+        // A saved group has five actions. Keep the scan actions together and give them
+        // their own row when the two groups would collide in a narrow tile or list.
+        static FrameworkElement GroupActions(Place place, Panel buttons)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var links = new WrapPanel();
+            foreach (var link in place.Links)
+            {
+                link.Margin = V.Space(right: 8, bottom: 4);
+                links.Children.Add(link);
+            }
+            buttons.Margin = new Thickness();
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+            return new GroupFooter { Children = { links, buttons } };
+        }
+
+        sealed class GroupFooter : Panel
+        {
+            bool _stack;
+            protected override Size MeasureOverride(Size room)
+            {
+                var left = InternalChildren[0];
+                var right = InternalChildren[1];
+                var open = new Size(room.Width, double.PositiveInfinity);
+                left.Measure(open);
+                right.Measure(open);
+                var a = left.DesiredSize;
+                var b = right.DesiredSize;
+                _stack = a.Width + b.Width > room.Width;
+                return _stack ? new Size(Math.Max(a.Width, b.Width), a.Height + b.Height)
+                    : new Size(a.Width + b.Width, Math.Max(a.Height, b.Height));
+            }
+
+            protected override Size ArrangeOverride(Size size)
+            {
+                var left = InternalChildren[0];
+                var right = InternalChildren[1];
+                double y = _stack ? left.DesiredSize.Height : 0;
+                left.Arrange(new Rect(0, 0, _stack ? size.Width : left.DesiredSize.Width, left.DesiredSize.Height));
+                right.Arrange(new Rect(size.Width - right.DesiredSize.Width, y, right.DesiredSize.Width, right.DesiredSize.Height));
+                return size;
+            }
+        }
+
+        static Panel Buttons(Place place)
+        {
+            Panel row = place.Paths?.Length > 1 ? new WrapPanel() : new StackPanel { Orientation = Orientation.Horizontal };
             foreach (var button in place.Buttons)
             {
                 // read out alone, "Scan again" does not say of what
@@ -284,7 +323,8 @@ namespace Spacetide.UI.Views
             var buttons = Buttons(place);
             buttons.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(buttons, Dock.Right);
-            foot.Children.Add(buttons);
+            bool group = place.Paths?.Length > 1;
+            if (!group) foot.Children.Add(buttons);
             var status = StatusLine(place);
             if (place.Drive != null)
             {
@@ -298,13 +338,17 @@ namespace Spacetide.UI.Views
             {
                 words.Children.Add(status);
                 foreach (var more in place.More) words.Children.Add(more);
-                var links = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                foreach (var link in place.Links)
+                if (group) foot.Children.Add(GroupActions(place, buttons));
+                else
                 {
-                    link.Margin = V.Space(right: 8);
-                    links.Children.Add(link);
+                    var links = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+                    foreach (var link in place.Links)
+                    {
+                        link.Margin = V.Space(right: 8);
+                        links.Children.Add(link);
+                    }
+                    foot.Children.Add(links);
                 }
-                foot.Children.Add(links);
             }
             ((FrameworkElement)words.Children[words.Children.Count - 1]).Margin = new Thickness();
             var gauge = Gauge(place);

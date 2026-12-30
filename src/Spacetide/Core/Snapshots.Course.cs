@@ -14,15 +14,12 @@ namespace Spacetide.Core
         {
             /// <summary>What each folder came to: by scan, then by folder; null for a scan that cannot be read.</summary>
             internal long[][] Sizes;
-            /// <summary>The folder that accounts for most of what changed since the scan before, and by how much; null where that is not kept.</summary>
-            internal string[] Movers;
-            internal long[] Moved;
         }
 
         /// <param name="scans">Scans of one location, the oldest first.</param>
         internal static Course Follow(IReadOnlyList<Info> scans, string[] folders, CancellationToken stop)
         {
-            var course = new Course { Sizes = new long[scans.Count][], Movers = new string[scans.Count], Moved = new long[scans.Count] };
+            var course = new Course { Sizes = new long[scans.Count][] };
             if (scans.Count == 0) return course;
             var place = new Dictionary<string, int>(folders.Length, StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < folders.Length; i++) place[folders[i]] = i;
@@ -48,12 +45,7 @@ namespace Spacetide.Core
                     {
                         var step = steps.Pop();
                         if (step.IsKeyframe) known[step.Name] = SizesIn(ReadKeyframe(step), place);
-                        else
-                        {
-                            var body = ReadChanges(step);
-                            known[step.Name] = After(known[step.Base], body, place);
-                            if (i > 0 && steps.Count == 0 && step.Base == scans[i - 1].Name) course.Movers[i] = Mover(body, out course.Moved[i]);
-                        }
+                        else known[step.Name] = After(known[step.Base], ReadChanges(step), place);
                     }
                     course.Sizes[i] = known[scans[i].Name];
                 }
@@ -75,6 +67,40 @@ namespace Spacetide.Core
             if (first < 0) return default;
             bool drive = used > 0 && scans.TrueForAll(s => s.UsedBytes > 0);
             return (scans[first].Taken, scans.Skip(first).Select(s => drive ? s.UsedBytes : s.TotalAlloc).Append(drive ? used : found).ToArray());
+        }
+
+        /// <summary>How a location came to the size it has now, as far as earlier scans know.</summary>
+        internal sealed class Trend
+        {
+            internal DateTime From;
+            internal int Days;
+            /// <summary>At each scan from then on, and now.</summary>
+            internal long[] Sizes;
+            /// <summary>Until its drive is full at the pace of all its scans; infinity where it does not grow, or is no drive.</summary>
+            internal double WeeksLeft = double.PositiveInfinity;
+            internal long Change => Sizes[Sizes.Length - 1] - Sizes[0];
+        }
+
+        /// <summary>
+        /// A whole scan from the last one that is at least so many days older, or else the first there is; null without one from
+        /// two days before.  The sizes and the pace are those Disk changes has.
+        /// </summary>
+        internal static Trend TrendOf(FileTree t, int days, CancellationToken stop)
+        {
+            var (total, free) = t.Capacity(t.Root);
+            long used = total - free;
+            var moments = MomentsOf(t.FullIndex, t.Root, t.Target, stop);
+            if (moments.Count == 0) return null;
+            var from = moments[Math.Max(0, moments.FindLastIndex(moment => moment.Time <= t.ScannedAt.AddDays(-days)))];
+            var trend = new Trend { From = from.Time, Days = (int)Math.Round((t.ScannedAt - from.Time).TotalDays) };
+            if (trend.Days < 2) return null;
+            bool drive = used > 0 && moments.TrueForAll(moment => moment.Used > 0);
+            long Size(Moment moment) => drive ? moment.Used : moment.Alloc;
+            long now = drive ? used : t.FullIndex.Alloc[t.Root];
+            trend.Sizes = moments.Where(moment => moment.Time >= from.Time).Select(Size).Append(now).ToArray();
+            double perWeek = (now - Size(moments[0])) / ((t.ScannedAt - moments[0].Time).TotalDays / 7);
+            if (ScanSet.IsDriveRoot(t.Target) && total > 0 && perWeek > 0) trend.WeeksLeft = free / perWeek;
+            return trend;
         }
 
         static long[] SizesIn(State s, Dictionary<string, int> place)
@@ -100,40 +126,6 @@ namespace Spacetide.Core
             for (int i = 0; i < body.Changed.Length; i++)
                 if (place.TryGetValue(body.Changed[i], out int at)) sizes[at] += body.DA[i];
             return sizes;
-        }
-
-        /// <summary>From the folder that changed most down to the one inside it that still accounts for most of that.</summary>
-        static string Mover(Body body, out long moved)
-        {
-            const double most = 0.6;
-            int best = -1;
-            string under = null;
-            for (int next; ; best = next)
-            {
-                next = -1;
-                for (int i = 0; i < body.Changed.Length; i++)
-                {
-                    string path = body.Changed[i];
-                    long change = body.DA[i];
-                    if (change == 0 || path == SetTop || best >= 0 && (change / (double)body.DA[best] < most || !path.StartsWith(under, StringComparison.OrdinalIgnoreCase))) continue;
-                    long more = next < 0 ? 1 : Math.Abs(change) - Math.Abs(body.DA[next]);
-                    if (more > 0 || more == 0 && path.Length < body.Changed[next].Length) next = i;
-                }
-                if (next < 0) break;
-                under = body.Changed[next] + "\\";
-            }
-            moved = best < 0 ? 0 : body.DA[best];
-            if (best < 0) return null;
-            // a folder that is gone is only named: where one went from here, it is the one
-            string gone = null;
-            if (moved < 0)
-                foreach (string path in body.Removed)
-                    if (path.StartsWith(under, StringComparison.OrdinalIgnoreCase) && path.IndexOf('\\', under.Length) < 0)
-                    {
-                        if (gone != null) return body.Changed[best];
-                        gone = path;
-                    }
-            return gone ?? body.Changed[best];
         }
     }
 }

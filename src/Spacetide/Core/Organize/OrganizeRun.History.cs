@@ -9,7 +9,18 @@ namespace Spacetide.Core.Organize
 {
     public static partial class OrganizeRun
     {
-        internal static volatile int HistoryLimit;   // 0 keeps every run
+        static long _limit;   // (read and written in one piece: runs end on several threads)
+
+        /// <summary>How many runs are kept, or how many MB their records may take on the drive; 0 keeps every run.</summary>
+        internal static Copy.CopyHistory.Limit HistoryLimit
+        {
+            get
+            {
+                long limit = Volatile.Read(ref _limit);
+                return new Copy.CopyHistory.Limit((int)limit, limit >> 32 != 0);
+            }
+            set => Volatile.Write(ref _limit, (value.BySize ? 1L << 32 : 0) + value.Value);
+        }
         static readonly object RetentionLock = new object();
 
         public enum RunKind { Unknown, Rename, Move }
@@ -37,12 +48,36 @@ namespace Spacetide.Core.Organize
         /// because the language may be another one by the time it is read.</summary>
         internal const string MovedTo = "Moved items to ";
 
-        static bool IsUndoRecord(string line) => line.StartsWith("move\t", StringComparison.Ordinal) ||
-            line.StartsWith("copy\t", StringComparison.Ordinal) || line.StartsWith("kept\t", StringComparison.Ordinal) ||
-            line.StartsWith("transfer\t", StringComparison.Ordinal);
+        static bool IsUndoRecord(string line) => ItemStart(line) != 0;
+
+        static int ItemStart(string line)
+        {
+            if (line.Length < 5) return 0;
+            switch (line[0])
+            {
+                case 'm': return line.StartsWith("move\t", StringComparison.Ordinal) ? 5 : 0;
+                case 'c': return line.StartsWith("copy\t", StringComparison.Ordinal) ? 5 : 0;
+                case 'k': return line.StartsWith("kept\t", StringComparison.Ordinal) ? 5 : 0;
+                case 't': return line.StartsWith("transfer\t", StringComparison.Ordinal) ? 9 : 0;
+                default: return 0;
+            }
+        }
+
+        /// <summary>The two names have to be there before the journal can count an item.
+        /// Some records end after the names. There is no size field on those lines.</summary>
+        internal static bool ItemPaths(string line, out int from, out int to, out int size)
+        {
+            from = ItemStart(line);
+            to = size = 0;
+            if (from == 0 || line.IndexOf('\0', from) >= 0) return false;
+            to = line.IndexOf('\t', from) + 1;
+            if (to <= from + 1 || to == line.Length || line[to] == '\t') return false;
+            size = line.IndexOf('\t', to) + 1;
+            return true;
+        }
 
         /// <summary>The item of this line is a folder: a rename says it last, a move by Copy / Move has a number after it.</summary>
-        internal static bool IsFolder(string line) => line.StartsWith("transfer\t", StringComparison.Ordinal)
+        internal static bool IsFolder(string line) => line.Length > 0 && line[0] == 't' && line.StartsWith("transfer\t", StringComparison.Ordinal)
             ? line.IndexOf(Rename.RenameRun.DirectoryMarker, StringComparison.Ordinal) > 0   // (no path begins with that word)
             : line.EndsWith(Rename.RenameRun.DirectoryMarker, StringComparison.Ordinal);
 
@@ -143,31 +178,49 @@ namespace Spacetide.Core.Organize
             return places;
         }
 
-        static void AddPlaces(WorkPlaces places, string file)
+        /// <summary>Where the folders are that a run renamed or moved.</summary>
+        internal static IEnumerable<string> FoldersNow(string file)
         {
-            using var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-            string before = "";
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = UndoLog.Reader(stream);
             for (string line; (line = reader.ReadLine()) != null;)
             {
-                bool item = IsUndoRecord(line);
-                if (!item && !line.StartsWith("folder\t", StringComparison.Ordinal)) continue;
-                int from = line.IndexOf('\t') + 1, end = line.IndexOf('\t', from);
-                if (end < 0) end = line.Length;
-                if (item && end < line.Length)
+                if (IsFolder(line) && ItemPaths(line, out _, out int to, out int size) && size != 0)
+                    yield return UndoLog.Read(line.Substring(to, size - to - 1));
+            }
+        }
+
+        static void AddPlaces(WorkPlaces places, string file)
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = UndoLog.Reader(stream);
+            string before = "";
+            HashSet<string> folders = null;
+            for (string line; (line = reader.ReadLine()) != null;)
+            {
+                if (line.StartsWith("folder\t", StringComparison.Ordinal) && line.IndexOf('\0') < 0)
                 {
-                    int cut = line.LastIndexOf('\\', end - 1), next = line.IndexOf('\t', end + 1);
-                    string to = line.Substring(end + 1, (next < 0 ? line.Length : next) - end - 1);
-                    if (cut > from && to.LastIndexOf('\\') == cut - from && string.CompareOrdinal(line, from, to, 0, cut - from) == 0)
-                    {
-                        // (one after the other in the same folder: hundreds of thousands of them)
-                        if (before.Length == cut - from && string.CompareOrdinal(line, from, before, 0, before.Length) == 0) continue;
-                        before = line.Substring(from, cut - from);
-                        places.Writes(before, through: true);
-                        continue;
-                    }
-                    places.Writes(to);
+                    // A move between drives may also recreate an empty folder at the source.
+                    var fields = UndoLog.Read(line).Split(JournalSeparator);
+                    if (fields.Length >= 2) places.Writes(fields[1]);
+                    if (fields.Length == 9) places.Writes(fields[5]);
+                    continue;
                 }
-                places.Writes(line.Substring(from, end - from));
+                if (!ItemPaths(line, out int from, out int to, out int size) || size == 0) continue;
+                int parent = line.LastIndexOf('\\', to - 2) - from;
+                if (parent > 0 && line.LastIndexOf('\\', size - 2) == to + parent &&
+                    string.CompareOrdinal(line, from, line, to, parent) == 0)
+                {
+                    // One folder can contain hundreds of thousands of renames.
+                    if (before.Length == parent && string.CompareOrdinal(line, from, before, 0, parent) == 0) continue;
+                    before = line.Substring(from, parent);
+                    // Parallel renames can return to the same folder on every other line.
+                    folders ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (folders.Add(before)) places.Writes(UndoLog.Read(before), through: true);
+                    continue;
+                }
+                places.Writes(UndoLog.Read(line.Substring(to, size - to - 1)));
+                places.Writes(UndoLog.Read(line.Substring(from, to - from - 1)));
             }
         }
 
@@ -181,7 +234,7 @@ namespace Spacetide.Core.Organize
             {
                 using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 if (!dated) run.When = File.GetCreationTime(file);
-                using var reader = new StreamReader(stream);
+                using var reader = UndoLog.Reader(stream);
                 string title = ReadTitle(reader);
                 run.Title = title ?? run.Title;
                 bool hasFoldersToClean = false;
@@ -195,19 +248,18 @@ namespace Spacetide.Core.Organize
                     string line = reader.ReadLine();
                     if (i == 1 && title != null) run.Kind = KindOf(title, line);
                     if (line == null) break;
-                    bool item = IsUndoRecord(line);
+                    bool item = ItemPaths(line, out int from, out int to, out int size);
                     bool folder = item && IsFolder(line);
                     pending?.Add(!item ? Pending.None : folder ? Pending.Folder : Pending.File);
                     if (item)
                     {
                         if (folder) { run.Folders++; run.RemainingFolders++; }
                         else run.Files++;
-                        int from = line.IndexOf('\t') + 1, to = line.IndexOf('\t', from) + 1, size = to == 0 ? 0 : line.IndexOf('\t', to) + 1;
                         if (size == 0) continue;
                         before.Add(line, from, to - 1 - from);
                         after.Add(line, to, size - 1 - to);
-                        run.From ??= line.Substring(from, to - 1 - from);
-                        run.To ??= line.Substring(to, size - 1 - to);
+                        run.From ??= UndoLog.Read(line.Substring(from, to - 1 - from));
+                        run.To ??= UndoLog.Read(line.Substring(to, size - 1 - to));
                         int end = line.IndexOf('\t', size);
                         if (ReadNumber(line, size, end < 0 ? line.Length : end, out long bytes)) run.Bytes += bytes;
                     }
@@ -225,8 +277,9 @@ namespace Spacetide.Core.Organize
                     }
                 }
                 run.Unavailable = run.Files + run.Folders == 0 && !hasFoldersToClean;
-                run.Folder = before.Path;
-                run.ToFolder = after.Path;
+                // Journal escapes cannot contain folder separators. Decode only the names we show.
+                run.Folder = before.Path is string source ? UndoLog.Read(source) : null;
+                run.ToFolder = after.Path is string destination ? UndoLog.Read(destination) : null;
                 // the last line was written as the last item was done; an Undo writes more, and a move by Copy / Move writes it all at its end
                 var took = File.GetLastWriteTime(file) - run.When;
                 if (dated && !run.Undone && run.Restored == 0 && took >= TimeSpan.Zero && took < TimeSpan.FromDays(2) &&
@@ -253,19 +306,41 @@ namespace Spacetide.Core.Organize
         }
 #endif
 
+#if !NATIVE_PASTE
+        /// <summary>What all records take on their drive.</summary>
+        /// <param name="unpacked">And how long they are.</param>
+        internal static long HistoryBytes(out long unpacked)
+        {
+            long bytes = unpacked = 0;
+            try
+            {
+                foreach (string file in HistoryFiles())
+                {
+                    bytes += UndoPack.OnDisk(file);
+                    unpacked += new FileInfo(file) is { Exists: true } info ? info.Length : 0;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }   // (what was counted is shown)
+            return bytes;
+        }
+
+        internal static long HistoryBytes() => HistoryBytes(out _);
+#endif
+
         internal static bool TrimHistory()
         {
-            if (HistoryLimit == 0) return true;
+            if (HistoryLimit.Value == 0) return true;
             lock (RetentionLock)
             {
-                int keep = HistoryLimit;
-                if (keep == 0) return true;
+                var limit = HistoryLimit;
+                if (limit.Value == 0) return true;
                 if (AppData.WritesHeld) return false;
                 bool complete = true;
                 try
                 {
                     var files = HistoryFiles();
                     files.RemoveAll(file => !IsManagedHistoryName(Path.GetFileNameWithoutExtension(file)));
+                    int keep = limit.BySize ? Fits(files, (long)limit.Value << 20) : limit.Value;
                     for (int i = files.Count - 1; i >= keep; i--)
                     {
                         string file = files[i];
@@ -281,6 +356,15 @@ namespace Spacetide.Core.Organize
                 catch (UnauthorizedAccessException) { return false; }
                 return complete;
             }
+        }
+
+        // How many of the newest records fit. The last run is always kept, however large its record is, and none before
+        // the first that does not fit: whoever goes back finds every run since then.
+        static int Fits(List<string> files, long room)
+        {
+            int count = 0;
+            while (count < files.Count && ((room -= UndoPack.OnDisk(files[count])) >= 0 || count == 0)) count++;
+            return count;
         }
 
         // yyyyMMdd-HHmmss-fffffff-, then a GUID's 32 letters: what NewLogFile names its files. (Read by hand: DateTime's own
@@ -314,7 +398,8 @@ namespace Spacetide.Core.Organize
         }
 
         /// <summary>Removes a folder the run made, if it is empty. A move between drives says too which folder it was: an empty one is made there again.</summary>
-        static void RemoveCreatedFolder(string record, HashSet<string> made)
+        /// <param name="wanted">It has to be where it was, also while other things are still in the one the run made.</param>
+        static void RemoveCreatedFolder(string record, HashSet<string> made, PutBackSince since, bool wanted)
         {
             string[] parts = record.Split(JournalSeparator);
             // Older records only name a path. An empty replacement folder could have that same name.
@@ -324,10 +409,11 @@ namespace Spacetide.Core.Organize
                 IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS | Native.FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
             if (!folder.IsInvalid && Organizer.GetFileInformationByHandle(folder, out var info) &&
                 (info.Attributes & (Native.FILE_ATTRIBUTE_DIRECTORY | Native.FILE_ATTRIBUTE_REPARSE_POINT)) == Native.FILE_ATTRIBUTE_DIRECTORY &&
-                info.VolumeSerialNumber == volume && (((long)info.IndexHigh << 32) | info.IndexLow) == id && info.CreationTime == created)
+                info.VolumeSerialNumber == volume && info.CreationTime == created &&
+                ((((long)info.IndexHigh << 32) | info.IndexLow) == id || since.MadeAgain(parts[1], ((long)info.IndexHigh << 32) | info.IndexLow)))
             {
                 if (parts.Length == 9 && uint.TryParse(parts[6], out uint origin) && !Directory.Exists(Organizer.Long(parts[5])) &&
-                    (Directory.EnumerateFileSystemEntries(Organizer.Long(parts[1])).Any() || !MakeAgain(parts[5], origin, made))) return;
+                    (!wanted && Directory.EnumerateFileSystemEntries(Organizer.Long(parts[1])).Any() || !MakeAgain(parts[5], origin, made))) return;
                 ScannedDelete.Unlink(folder, (FileAttributes)info.Attributes, out _);   // Windows only removes an empty folder
             }
         }
@@ -371,7 +457,8 @@ namespace Spacetide.Core.Organize
         }
 
         bool Holds(string line, int start, int length) =>
-            length >= _folder.Length && string.Compare(line, start, _folder, 0, _folder.Length, StringComparison.OrdinalIgnoreCase) == 0 &&
-            (length == _folder.Length || _folder[_folder.Length - 1] == '\\' || line[start + _folder.Length] == '\\');
+            length >= _folder.Length && (length == _folder.Length || _folder[_folder.Length - 1] == '\\' || line[start + _folder.Length] == '\\') &&
+            (string.CompareOrdinal(line, start, _folder, 0, _folder.Length) == 0 ||
+             string.Compare(line, start, _folder, 0, _folder.Length, StringComparison.OrdinalIgnoreCase) == 0);
     }
 }

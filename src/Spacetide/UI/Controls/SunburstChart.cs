@@ -237,13 +237,15 @@ namespace Spacetide.UI.Controls
             var entries = Files.In(_tree, node);
             long fileBytes = 0;
             int c = entries.Count, k = 0;
+            // If all the children would disappear into one slice, keep the largest few at their true angles.
+            bool dense = depth == 0 && c > 0 && span * Files.Bytes(_tree, entries[0]) / total < minSweep;
             for (; k < c; k++)
             {
                 int ch = entries[k];
                 long m = Files.Bytes(_tree, ch);
                 if (m <= 0) break;
                 double sweep = span * m / total;
-                if (sweep < minSweep) break;
+                if (sweep < minSweep && (!dense || k >= 24)) break;
                 bool isFolder = _tree.IsDir(ch);
                 if (foldersOnly && !isFolder)
                 {
@@ -307,6 +309,15 @@ namespace Spacetide.UI.Controls
         }
 
         // ------------------------------------------------------------------ drawing
+
+        Spotlight _lit;
+
+        public void Spot(uint? color)
+        {
+            if (!_lit.Set(color) || _dirty) return;   // (the next frame draws it)
+            DrawBase();
+            DrawOverlay();
+        }
 
         Brush BrushFor(uint argb)
         {
@@ -388,8 +399,8 @@ namespace Spacetide.UI.Controls
                 path.ArcTo(first + drop, ellipse, 0, false, SweepDirection.Counterclockwise, true, false);
             }
             side.Freeze();
-            var wall = new LinearGradientBrush(Visuals.FromArgb(Visuals.Shade(slice.Color, -0.28)),
-                Visuals.FromArgb(Visuals.Shade(slice.Color, -0.62)), 90);
+            var wall = new LinearGradientBrush(Visuals.FromArgb(Visuals.Shade(_lit.Seen(slice.Color), -0.28)),
+                Visuals.FromArgb(Visuals.Shade(_lit.Seen(slice.Color), -0.62)), 90);
             wall.Freeze();
             dc.DrawGeometry(wall, null, side);
         }
@@ -421,7 +432,7 @@ namespace Spacetide.UI.Controls
                 foreach (var s in _segs)
                 {
                     RingRadii(s.Depth, out double rIn, out double rOut);
-                    dc.DrawGeometry(BrushFor(s.Color), sep, SegmentGeometry(rIn, rOut, s.A0, s.A1));
+                    dc.DrawGeometry(BrushFor(_lit.Seen(s.Color)), s.A1 - s.A0 < 0.5 ? null : sep, SegmentGeometry(rIn, rOut, s.A0, s.A1));
                 }
                 if (!ShowNames) return;
                 // Reject slices too small for text before measuring file names. Every ring can carry a label.
@@ -438,7 +449,7 @@ namespace Spacetide.UI.Controls
                     double line = s.Depth == 0 ? innerLine : outerLine;
                     if (ring < line + 2 || sweep * rOut < 18) continue;
                     string name = s.Node == DirectFiles ? Words.Get(DirectFilesLabel) : _tree.ShownName(s.Node);
-                    var ft = Reading.Drawn(name, face, s.Depth == 0 ? innerFont : outerFont, Theme.LettersOn(s.Color), ppd,
+                    var ft = Reading.Drawn(name, face, s.Depth == 0 ? innerFont : outerFont, _lit.LettersOn(s.Color), ppd,
                         PieOpening.HasValue ? null : TextFormattingMode.Ideal);   // (along a ring they are turned)
                     ft.MaxLineCount = 1;
                     ft.Trimming = TextTrimming.CharacterEllipsis;
@@ -456,7 +467,7 @@ namespace Spacetide.UI.Controls
                         double h = twoLines ? lineHeight : lineHeight / 2;
                         double max = 2 * Math.Sqrt(Math.Max(0, safe * safe - h * h / (_tilt * _tilt)));
                         if (max < 26) continue;
-                        var percent = Reading.Drawn(Amount?.Invoke(s.Bytes) ?? Format.Percent(sweep / (2 * Math.PI)), face, 12, Theme.LettersOn(s.Color), ppd);
+                        var percent = Reading.Drawn(Amount?.Invoke(s.Bytes) ?? Format.Percent(sweep / (2 * Math.PI)), face, 12, _lit.LettersOn(s.Color), ppd);
                         if (!twoLines && ft.Width > max) ft = percent;
                         if (ft.Width > max && max < 52) continue;
                         ft.MaxTextWidth = max;

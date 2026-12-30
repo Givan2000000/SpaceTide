@@ -19,12 +19,12 @@ namespace Spacetide.UI
         {
             var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                "DisplayLanguage", "RegionalFormat", "StartPage", "Keys", "KeyBar", "Simple", "Theme", "ThemeChosen", "DarkTheme", "LightTheme", "ThemePreset", "ColorBlind", "IconTheme",
+                "DisplayLanguage", "RegionalFormat", "StartPage", "PageOrder", "Keys", "KeyBar", "Simple", "Theme", "ThemeChosen", "DarkTheme", "LightTheme", "ThemePreset", "ColorBlind", "IconTheme",
                 "SidebarIcons", "PagesAtSide", "KeepTasksOpen", "TasksHeight", "QueueRows", "SidebarWidth", "ClassicLayout", "UiScale", "Zoom", "ShowMemory", "MemoryAsShare", "PageIcons", "Movement", "Animations",
                 "TaskAnimation", "ProgressStyle", "PasteTheme", "PasteBar", "PasteLookDark", "PasteLookLight", "LogicalSize", "DecimalUnits",
-                "DisplayUnit", "DecimalPlaces", "FileDates", "HideEmptyFolders", "TreeFreeSpace", "TreeUnaccounted",
+                "DisplayUnit", "DecimalPlaces", "FileDates", "PathsOnHover", "HideEmptyFolders", "TreeFreeSpace", "TreeUnaccounted",
                 "TreeHardLinks", "ExploreMeasure", "ExploreColumns", "ExploreSort", "ExploreDescending", "ExploreDefaultSort", "ExploreKeepSort",
-                "BarColoring", "WashAway", "RowBars", "FolderColors", "AccentColor", "AccentColors", "SelectionColor", "SelectionColors", "ShallowColor", "ShallowColors", "DeepColor", "DeepColors", "Font", "LetterEdges", "TextColor", "ChartTextColor", "ButtonShape", "Corners", "ItemMarks", "RowRoom", "MovingCharts", "ShowNotes", "ExploreTreeVisible", "BarComparison", "BoldFolderPercent", "BarLevelColours",
+                "BarColoring", "WashAway", "RowBars", "FolderColors", "FolderIconColors", "AccentColor", "AccentColors", "SelectionColor", "SelectionColors", "ShallowColor", "ShallowColors", "DeepColor", "DeepColors", "Font", "LetterEdges", "TextColor", "ChartTextColor", "ButtonShape", "Corners", "ItemMarks", "RowRoom", "MovingCharts", "ShowNotes", "SearchSuggestions", "ExploreTreeVisible", "BarComparison", "FolderLevels", "BoldFolderPercent", "BarLevelColours",
                 "Chart", "ChartOrder", "ExtraCharts", "ChartNames", "SunburstColorGrouping", "ExploreChartVisible",
                 "ExploreChartPosition", "ExploreTreeWidth", "FolderMapLevels", "FolderMapFreeSpace",
                 "Defaults", "TreemapTheme", "TreemapExtensions", "TreemapHeadings", "TreemapFreeSpace", "TreemapOtherSpace", "TreemapLegend",
@@ -32,9 +32,10 @@ namespace Spacetide.UI
                 "TreemapGlowLight", "TreemapCushionLight", "TreemapBrightness", "TreemapCushionHeight",
                 "TreemapCushionFalloff", "TreemapGrid", "TreemapGridColour", "TreemapSelectionColour",
             };
+            keys.UnionWith(PageChartKeys());
             keys.Add("Cols.panes");
             keys.Add("Cols.types.list");   // (which of its two lists)
-            foreach (string list in new[] { "search", "log", "scans" })   // (lists without a divider of their own)
+            foreach (string list in new[] { "search", "log", "scans", "errors", "notifications" })   // (lists without a divider of their own)
             {
                 keys.Add("Cols." + list);
                 keys.Add("Cols." + list + ".columns");

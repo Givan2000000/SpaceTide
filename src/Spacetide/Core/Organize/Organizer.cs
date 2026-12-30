@@ -75,6 +75,8 @@ namespace Spacetide.Core.Organize
         public bool CrossDrive;
         /// <summary>The name was taken: " (2)" or the like was added.</summary>
         public bool Numbered;
+        /// <summary>It did not go, or its original stayed, for lack of rights, which an administrator may have.</summary>
+        public bool Locked;
     }
 
     /// <summary>What a move would do, file by file, before anything is done.</summary>
@@ -284,13 +286,17 @@ namespace Spacetide.Core.Organize
                         return "the new name cuts a character in two (an emoji or another symbol)";
             char last = name[name.Length - 1];
             if (last == '.' || last == ' ') return "the new name ends in a dot or a space";
-            if (char.IsWhiteSpace(last) && name.Trim().Length == 0) return "the new name has no letters";
+            if (char.IsWhiteSpace(last) && name.Trim().Length == 0) return "the new name is only spaces";
+            if (ReservedName(name)) return "the new name is one Windows keeps for itself (" + name + ")";
+            return null;
+        }
+
+        internal static bool ReservedName(string name)
+        {
             int dot = name.IndexOf('.');
             int first = dot < 0 ? name.Length : dot;
             while (first > 0 && name[first - 1] == ' ') first--;
-            if ((first == 3 || first == 4 || first == 6 || first == 7) && IsReservedName(name, first))
-                return "the new name is one Windows keeps for itself (" + name + ")";
-            return null;
+            return (first == 3 || first == 4 || first == 6 || first == 7) && IsReservedName(name, first);
         }
 
         static bool IsReservedName(string name, int len)
@@ -335,15 +341,15 @@ namespace Spacetide.Core.Organize
 
         static readonly string[] TagNames = { "taken", "camera", "artist", "title", "album", "track" };
 
-        /// <summary>Why a file's own notes cannot fill in what a rule asks of them ("when it was taken", "its artist").</summary>
+        /// <summary>Why a file's own notes cannot fill in what a rule asks of them ("Missing date taken").</summary>
         internal static string NotSaid(FileTags tags, string what) =>
-            tags != null && tags.CloudOnly ? CloudNote : "it does not say " + what;
+            tags != null && tags.CloudOnly ? CloudNote : what;
 
-        const string CloudNote = "it is only in the cloud: what it says of itself is not read, as that would download it";
+        const string NoSize = "File size unavailable", CloudNote = "this file is only in the cloud, and reading its details would download it";
 
         /// <summary>The reason is one <see cref="NotSaid"/> gives: the file does not say what a rule asks, or is only in the cloud.</summary>
-        internal static bool IsNotSaid(string note) => note != null && (note.StartsWith("it does not say ", StringComparison.Ordinal) ||
-            note == CloudNote || note == MissingModified || note == MissingCreated);
+        internal static bool IsNotSaid(string note) => note != null && (note.StartsWith("Missing ", StringComparison.Ordinal) ||
+            note == CloudNote || note == NoSize);
 
         /// <summary>Formats a local DateTime for common numeric formats directly into <paramref name="dst"/> with zero
         /// string allocations; returns -1 for any custom format that needs .NET's formatter.</summary>
@@ -413,11 +419,19 @@ namespace Spacetide.Core.Organize
             readonly Part[] _parts;
             internal IReadOnlyList<Part> Parts => _parts;
             public readonly string CompileError;
+            readonly bool _name, _ext, _folder;
 
             CompiledTemplate(Part[] parts, string error)
             {
                 _parts = parts;
                 CompileError = error;
+                if (parts == null) return;
+                foreach (var p in parts)
+                {
+                    if (p.Kind == PartKind.Name) _name = true;
+                    if (p.Kind == PartKind.Ext) _ext = true;
+                    if (p.Kind == PartKind.Folder) _folder = true;
+                }
             }
 
             /// <summary><paramref name="say"/> puts <see cref="CompileError"/> into the reader's language; without it the error is in English.</summary>
@@ -455,7 +469,7 @@ namespace Spacetide.Core.Organize
                         _ => key
                     };
                     if (!allowTags && Array.IndexOf(TagNames, key) >= 0)
-                        return new CompiledTemplate(null, string.Format(Say("{0} is for the Rename page, which reads what each file says of itself"), "{" + key + "}"));
+                        return new CompiledTemplate(null, string.Format(Say("{0} works only on the Rename page, because only that page reads the details inside each file"), "{" + key + "}"));
                     switch (key)
                     {
                         case "name": parts.Add(new Part { Kind = PartKind.Name }); break;
@@ -475,7 +489,7 @@ namespace Spacetide.Core.Organize
                         case "taken":
                             string fmt = string.IsNullOrEmpty(arg) ? "yyyy-MM-dd" : arg;
                             try { DateTime.MinValue.ToString(fmt, CultureInfo.InvariantCulture); }
-                            catch (FormatException) { return new CompiledTemplate(null, string.Format(Say("{0} has a date format .NET does not understand"), "{" + token + ":...}")); }
+                            catch (FormatException) { return new CompiledTemplate(null, string.Format(Say("{0} has a date format SpaceTide does not understand"), "{" + token + ":...}")); }
                             var date = key switch
                             {
                                 "date" => PartKind.Date, "created" => PartKind.Created, "taken" => PartKind.Taken,
@@ -578,7 +592,7 @@ namespace Spacetide.Core.Organize
                             len += originalLength;
                             break;
                         case PartKind.Size:
-                            if (size < 0) { error = "it does not say its file size"; return 0; }
+                            if (size < 0) { error = NoSize; return 0; }
                             AppendSanitized(ref buf, ref len, size.ToString(CultureInfo.InvariantCulture));
                             break;
                         case PartKind.Ext:
@@ -604,14 +618,14 @@ namespace Spacetide.Core.Organize
                             if (p.Kind == PartKind.Taken || p.Kind == PartKind.TakenOrModified)
                             {
                                 if (tags.Taken != 0) time = tags.Taken;
-                                else if (p.Kind == PartKind.Taken) { error = NotSaid(tags, "when it was taken"); return 0; }
+                                else if (p.Kind == PartKind.Taken) { error = NotSaid(tags, "Missing date taken"); return 0; }
                             }
-                            if (tags != null && !HasFileDate(time))
+                            if (!HasFileDate(time))
                             {
                                 error = p.Kind == PartKind.Created ? MissingCreated : MissingModified;
                                 return 0;
                             }
-                            var when = time > 0 && time <= LastFileTime ? DateTime.FromFileTimeUtc(time).ToLocalTime() : DateTime.MinValue;
+                            var when = DateTime.FromFileTimeUtc(time).ToLocalTime();
                             if (len + 32 > buf.Length) Array.Resize(ref buf, Math.Max(buf.Length * 2, len + 32));
                             int wrote = FormatDateFast(when, p.Text, buf, len);
                             if (wrote >= 0) len += wrote;
@@ -625,23 +639,23 @@ namespace Spacetide.Core.Organize
                             AppendSanitized(ref buf, ref len, FileTypes.ShortName(kind));
                             break;
                         case PartKind.Camera:
-                            if (tags.Camera == null) { error = NotSaid(tags, "the camera it was taken with"); return 0; }
+                            if (tags.Camera == null) { error = NotSaid(tags, "Missing camera model"); return 0; }
                             AppendSanitized(ref buf, ref len, tags.Camera);
                             break;
                         case PartKind.Artist:
-                            if (tags.Artist == null) { error = NotSaid(tags, "its artist"); return 0; }
+                            if (tags.Artist == null) { error = NotSaid(tags, "Missing artist"); return 0; }
                             AppendSanitized(ref buf, ref len, tags.Artist);
                             break;
                         case PartKind.Title:
-                            if (tags.Title == null) { error = NotSaid(tags, "its title"); return 0; }
+                            if (tags.Title == null) { error = NotSaid(tags, "Missing title"); return 0; }
                             AppendSanitized(ref buf, ref len, tags.Title);
                             break;
                         case PartKind.Album:
-                            if (tags.Album == null) { error = NotSaid(tags, "its album"); return 0; }
+                            if (tags.Album == null) { error = NotSaid(tags, "Missing album"); return 0; }
                             AppendSanitized(ref buf, ref len, tags.Album);
                             break;
                         case PartKind.Track:
-                            if (tags.Track == 0) { error = NotSaid(tags, "its track"); return 0; }
+                            if (tags.Track == 0) { error = NotSaid(tags, "Missing track number"); return 0; }
                             AppendNumber(ref buf, ref len, tags.Track, p.Digits);
                             break;
                     }
@@ -652,19 +666,27 @@ namespace Spacetide.Core.Organize
                 return len;
             }
 
-            public string Expand(Source s, int number, int digits, out string error)
+            public string Expand(Source s, string name, string dir, int number, int digits, out string error)
             {
-                string name = s.Name;
-                int dot = name.LastIndexOf('.');
-                int stemLen = dot <= 0 ? name.Length : dot;
-                var tmp = stemLen <= 256 ? (_stemScratch ?? (_stemScratch = new char[256])) : new char[stemLen];
-                name.CopyTo(0, tmp, 0, stemLen);
-                string ext = dot <= 0 ? "" : name.Substring(dot);
-                string dir = s.Dir;
-                int dEnd = dir.Length;
-                while (dEnd > 0 && dir[dEnd - 1] == '\\') dEnd--;
-                int dSlash = dEnd > 0 ? dir.LastIndexOf('\\', dEnd - 1) : -1;
-                string folder = dEnd == 0 ? "" : dSlash < 0 ? dir.Substring(0, dEnd) : dir.Substring(dSlash + 1, dEnd - dSlash - 1);
+                // Sorting by kind or date needs none of these pieces of the path.
+                int dot = _name || _ext ? name.LastIndexOf('.') : -1;
+                int stemLen = 0;
+                char[] tmp = null;
+                if (_name)
+                {
+                    stemLen = dot <= 0 ? name.Length : dot;
+                    tmp = stemLen <= 256 ? (_stemScratch ?? (_stemScratch = new char[256])) : new char[stemLen];
+                    name.CopyTo(0, tmp, 0, stemLen);
+                }
+                string ext = _ext && dot > 0 ? name.Substring(dot + 1) : null;
+                string folder = null;
+                if (_folder)
+                {
+                    int end = dir.Length;
+                    while (end > 0 && dir[end - 1] == '\\') end--;
+                    int start = end > 0 ? dir.LastIndexOf('\\', end - 1) + 1 : 0;
+                    folder = dir.Substring(start, end - start);
+                }
                 var buf = _scratch ?? (_scratch = new char[256]);
                 int len = Write(ref buf, tmp, stemLen, ext, s.Modified, folder, s.Kind, number, digits, null, out error);
                 if (buf.Length <= 4096) _scratch = buf;
@@ -681,62 +703,12 @@ namespace Spacetide.Core.Organize
         /// </summary>
         public static string Expand(string template, string stem, string ext, long modified, string folder, FileCategory kind, int number, int digits, FileTags tags, out string error)
         {
-            error = null;
-            var sb = new StringBuilder();
-            for (int i = 0; i < template.Length; i++)
-            {
-                char c = template[i];
-                if (c == '{' && i + 1 < template.Length && template[i + 1] == '{') { sb.Append('{'); i++; continue; }
-                if (c == '}' && i + 1 < template.Length && template[i + 1] == '}') { sb.Append('}'); i++; continue; }
-                if (c != '{') { sb.Append(c); continue; }
-                int end = template.IndexOf('}', i + 1);
-                if (end < 0) { error = "a { without its }"; return null; }
-                string token = template.Substring(i + 1, end - i - 1);
-                string arg = null;
-                int colon = token.IndexOf(':');
-                if (colon >= 0) { arg = token.Substring(colon + 1); token = token.Substring(0, colon); }
-                string value;
-                string key = token.Trim().ToLowerInvariant();
-                if (tags == null && Array.IndexOf(TagNames, key) >= 0) { error = "{" + key + "} is for the Rename page, which reads what each file says of itself"; return null; }
-                switch (key)
-                {
-                    case "name": value = stem; break;
-                    case "ext": value = ext.TrimStart('.'); break;
-                    case "n":
-                        int d = digits;
-                        if (arg != null && (!int.TryParse(arg, out d) || d < 1 || d > 9)) { error = "{n:...} takes a number of digits from 1 to 9"; return null; }
-                        value = number.ToString(CultureInfo.InvariantCulture).PadLeft(d, '0');
-                        break;
-                    case "date":
-                        var when = modified > 0 && modified <= LastFileTime ? DateTime.FromFileTimeUtc(modified).ToLocalTime() : DateTime.MinValue;
-                        try { value = when.ToString(string.IsNullOrEmpty(arg) ? "yyyy-MM-dd" : arg, CultureInfo.InvariantCulture); }
-                        catch (FormatException) { error = "{date:...} has a date format .NET does not understand"; return null; }
-                        break;
-                    case "folder": value = folder ?? ""; break;
-                    case "kind": value = FileTypes.ShortName(kind); break;
-                    case "taken":
-                        if (tags.Taken == 0) { error = NotSaid(tags, "when it was taken"); return null; }
-                        try { value = DateTime.FromFileTimeUtc(tags.Taken).ToLocalTime().ToString(string.IsNullOrEmpty(arg) ? "yyyy-MM-dd" : arg, CultureInfo.InvariantCulture); }
-                        catch (FormatException) { error = "{taken:...} has a date format .NET does not understand"; return null; }
-                        break;
-                    case "camera": case "artist": case "title": case "album":
-                        value = key == "camera" ? tags.Camera : key == "artist" ? tags.Artist : key == "title" ? tags.Title : tags.Album;
-                        if (value == null) { error = NotSaid(tags, (key == "camera" ? "the camera it was taken with" : "its " + key)); return null; }
-                        break;
-                    case "track":
-                        if (tags.Track == 0) { error = NotSaid(tags, "its track"); return null; }
-                        int t = 2;
-                        if (arg != null && (!int.TryParse(arg, out t) || t < 1 || t > 9)) { error = "{track:...} takes a number of digits from 1 to 9"; return null; }
-                        value = tags.Track.ToString(CultureInfo.InvariantCulture).PadLeft(t, '0');
-                        break;
-                    default:
-                        error = "{" + token + "} is not a placeholder (use {name} {n} {date} {folder} {kind} {ext}" + (tags != null ? " {taken} {camera} {artist} {title} {album} {track}" : "") + ")";
-                        return null;
-                }
-                sb.Append(value.Replace('\\', '-').Replace('/', '-').Replace(':', '-'));
-                i = end;
-            }
-            return sb.ToString();
+            var compiled = CompiledTemplate.Compile(template, tags != null);
+            var buf = new char[256];
+            stem ??= "";
+            int len = compiled.Write(ref buf, stem.ToCharArray(), stem.Length, ext, modified, folder, kind, number, digits, tags,
+                out error, original: stem, originalLength: stem.Length);
+            return error == null ? new string(buf, 0, len) : null;
         }
 
         // ------------------------------------------------------------------ plans
@@ -797,9 +769,9 @@ namespace Spacetide.Core.Organize
             var compiledSub = subTemplate != null ? CompiledTemplate.Compile(subTemplate, allowTags: false, say) : null;
             var protectedDirs = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             // Each file on its own: most of it is asking the disk where a file is and where it would go, so a long list
-            // is gone through on all cores.  The steps keep the files' order, and a template's error is the first file's.
+            // is gone through on all cores. The steps keep the files' order.
             var steps = new Step[sources.Count];
-            var errors = new string[sources.Count];
+            string templateError = null;
             Each(sources.Count, i =>
             {
                 var s = sources[i];
@@ -808,7 +780,7 @@ namespace Spacetide.Core.Organize
                 if (Refuse(step, world)) return;
                 if (CannotBeOpened(s.Path)) { step.Status = StepStatus.Invalid; step.Note = NotAllowed; return; }   // (that one, not the whole plan)
 
-                string sDir = s.Dir;
+                string sDir = s.Dir, name = s.Name;
                 string dir = dest.Length == 0 ? sDir : dest;
                 if (move.KeepStructure && dest.Length > 0 && common != null)
                 {
@@ -817,11 +789,15 @@ namespace Spacetide.Core.Organize
                 }
                 if (compiledSub != null)
                 {
-                    string sub = compiledSub.Expand(s, offset + i + 1, digits, out string error);
+                    string sub = compiledSub.Expand(s, name, sDir, offset + i + 1, digits, out string error);
                     if (error != null)
                     {
-                        errors[i] = error;
-                        step.Status = StepStatus.Invalid;
+                        if (error == MissingModified) step.Status = StepStatus.Skipped;
+                        else
+                        {
+                            step.Status = StepStatus.Invalid;
+                            System.Threading.Interlocked.CompareExchange(ref templateError, error, null);
+                        }
                         step.Note = error;
                         return;
                     }
@@ -839,7 +815,7 @@ namespace Spacetide.Core.Organize
                     if (badPart != null) { step.Status = StepStatus.Invalid; step.Note = badPart.Replace("new name", "folder name"); return; }
                     if (sub.Length > 0) dir = System.IO.Path.Combine(dir, sub);
                 }
-                step.To = System.IO.Path.Combine(dir, s.Name);
+                step.To = System.IO.Path.Combine(dir, name);
                 if (IgnoredPaths.Current.Hides(step.To)) { step.Status = StepStatus.Protected; step.Note = IgnoredPaths.Reason; return; }
 
                 if (!string.Equals(dir, sDir, StringComparison.OrdinalIgnoreCase))
@@ -849,28 +825,27 @@ namespace Spacetide.Core.Organize
                     if (step.CrossDrive)
                     {
                         if (s.CloudOnly) { step.Status = StepStatus.Skipped; step.Note = "only in the cloud: moving it to another drive would download it"; return; }
-                        if (s.Reparse) { step.Status = StepStatus.Skipped; step.Note = "a link or a specially stored file: moved only within its own drive"; return; }
+                        if (s.Reparse) { step.Status = StepStatus.Skipped; step.Note = "a link or a specially stored file can only be moved within its own drive"; return; }
                         if (world.Links(s.Path) > 1) { step.Status = StepStatus.Skipped; step.Note = "the file has other names (hard links): moving one of them to another drive frees nothing"; return; }
                     }
                     else if (s.CloudOnly)
                     {
                         step.Status = StepStatus.Skipped;
-                        step.Note = "only in the cloud: move it with OneDrive, or open it once first";
+                        step.Note = "only in the cloud: open it once first, or move it in your cloud app";
                         return;
                     }
                 }
                 step.Status = StepStatus.Ready;
             });
             plan.Steps.AddRange(steps);
-            string firstError = errors.FirstOrDefault(e => e != null);
-            if (firstError != null) plan.Problem = plan.Problem ?? string.Format(Say("The folders to sort into: {0}."), say == null ? firstError : say(firstError));
+            if (templateError != null) plan.Problem = plan.Problem ?? string.Format(Say("The folders to sort into: {0}."), say == null ? templateError : say(templateError));
             Settle(plan, clash, world);
             // room on each drive the files go to (they arrive there before they leave here)
             foreach (var g in plan.Steps.Where(x => x.Status == StepStatus.Ready && x.CrossDrive).GroupBy(x => world.DriveOf(x.To), StringComparer.OrdinalIgnoreCase))
             {
                 long need = g.Sum(x => x.From.Size), free = world.FreeBytes(g.Key);
                 if (free >= 0 && need > free - (64L << 20))
-                    plan.Problem = plan.Problem ?? string.Format(Say("{0} has {1} free; these files need {2} there."), g.Key, Format.Bytes(Math.Max(0, free)), Format.Bytes(need));
+                    plan.Problem = plan.Problem ?? string.Format(Say("{0} has {1} free, but these files need {2}."), g.Key, Format.Bytes(Math.Max(0, free)), Format.Bytes(need));
             }
             return plan;
         }
@@ -963,7 +938,7 @@ namespace Spacetide.Core.Organize
         static bool Refuse(Step step, World world)
         {
             var s = step.From;
-            if (s.Folder) { step.Status = StepStatus.Skipped; step.Note = "a folder: only files are moved here"; return true; }
+            if (s.Folder) { step.Status = StepStatus.Skipped; step.Note = "this is a folder, and only files are moved here"; return true; }
             if (s.HiddenSystem) { step.Status = StepStatus.Protected; step.Note = "a hidden file Windows uses (such as desktop.ini)"; return true; }
             if (world.Protected(s.Path) is string why) { step.Status = StepStatus.Protected; step.Note = why; return true; }
             return false;
@@ -992,30 +967,32 @@ namespace Spacetide.Core.Organize
                 if (!leaving.Add(st.From.Path))
                 {
                     st.Status = StepStatus.Skipped;
-                    st.Note = "the same source path is already in the list";
+                    st.Note = "this file is already in the list";
                 }
             if (leaving.Count != ready.Count) ready.RemoveAll(x => x.Status == StepStatus.Skipped);
             // every name that stays where it is - the files not changed, refused or failing - is taken
             var staying = new HashSet<string>(plan.Steps.Where(x => x.Status != StepStatus.Ready && !leaving.Contains(x.From.Path)).Select(x => x.From.Path), cmp);
-            // whether each new name is there on the disk already - a question to the disk each - asked beforehand, on all
-            // cores for a long list (a name leaving or staying is not asked: the answer would not count)
-            var onDisk = new bool[ready.Count];
+            // Ask the disk once, on all cores for a long list. A source moving out of
+            // the way is free, but the two moves may have to run in a particular order.
+            var occupied = new bool[ready.Count];
+            bool needsOrder = false;
             Each(ready.Count, r =>
             {
                 string to = ready[r].To;
-                if (!staying.Contains(to) && !leaving.Contains(to)) onDisk[r] = world.Exists(to);
+                if (leaving.Contains(to))
+                {
+                    if (!cmp.Equals(to, ready[r].From.Path)) System.Threading.Volatile.Write(ref needsOrder, true);
+                }
+                else occupied[r] = staying.Contains(to) || world.Exists(to);
             });
             bool clear = false;
             if (ready.Count >= 2048)
             {
-                // Most moves to a new tree have no collisions. The exact destinations and their
-                // dependencies are already known when none is occupied or wanted twice.
-                var destinations = new HashSet<string>(cmp);
+                var destinations = new HashSet<string>(ready.Count, cmp);
                 clear = true;
                 for (int r = 0; r < ready.Count; r++)
                 {
-                    string to = ready[r].To;
-                    if (onDisk[r] || staying.Contains(to) || !destinations.Add(to)) { clear = false; break; }
+                    if (occupied[r] || !destinations.Add(ready[r].To)) { clear = false; break; }
                 }
             }
             if (!clear && mode == ClashMode.AddNumber && ready.Count >= 2048 && Environment.ProcessorCount > 1)
@@ -1032,13 +1009,13 @@ namespace Spacetide.Core.Organize
                 }
                 Each(lanes, lane =>
                 {
-                    if (first[lane] < ready.Count) ResolveNames(ready, onDisk, staying, leaving, mode, world, first[lane], next);
+                    if (first[lane] < ready.Count) ResolveNames(ready, occupied, staying, leaving, mode, world, first[lane], next);
                 }, parallelAt: 2);
             }
-            else if (!clear) ResolveNames(ready, onDisk, staying, leaving, mode, world, 0, null);
-            // a name taken twice in the plan cannot happen any more; now the order
-            ready = plan.Steps.Where(x => x.Status == StepStatus.Ready).ToList();
-            if (!ready.Any(st => leaving.Contains(st.To) && !cmp.Equals(st.To, st.From.Path)))
+            else if (!clear) ResolveNames(ready, occupied, staying, leaving, mode, world, 0, null);
+            // Numbered alternatives never take a leaving name, so cannot add dependencies.
+            if (!clear) ready.RemoveAll(st => st.Status != StepStatus.Ready);
+            if (!needsOrder)
             {
                 plan.Order.AddRange(ready);
                 return;
@@ -1055,7 +1032,7 @@ namespace Spacetide.Core.Organize
                 else if (leaving.Contains(st.To))
                 {
                     st.Status = StepStatus.Clash;
-                    st.Note = "the file with this name is staying in place";
+                    st.Note = "another file in that folder already has this name";
                     ring.Add(st);
                 }
             }
@@ -1084,7 +1061,7 @@ namespace Spacetide.Core.Organize
                     if (ring.Contains(p) || done.Contains(p)) continue;
                     if (waitsFor.TryGetValue(p, out var w) && ring.Contains(w))
                     {
-                        p.Note = w.Note.Length == 0 ? "" : "the file with this name is staying in place";
+                        p.Note = w.Note.Length == 0 ? "" : "another file in that folder already has this name";
                         ring.Add(p);
                         continue;
                     }
@@ -1095,11 +1072,11 @@ namespace Spacetide.Core.Organize
             foreach (var r in ring)
             {
                 r.Status = StepStatus.Clash;
-                if (r.Note.Length == 0) r.Note = "these files would take each other's places: move them in two goes";
+                if (r.Note.Length == 0) r.Note = "these files would swap places, so move them in two steps";
             }
         }
 
-        static void ResolveNames(List<Step> ready, bool[] onDisk, HashSet<string> staying, HashSet<string> leaving,
+        static void ResolveNames(List<Step> ready, bool[] occupied, HashSet<string> staying, HashSet<string> leaving,
             ClashMode mode, World world, int first, int[] next)
         {
             var cmp = StringComparer.OrdinalIgnoreCase;
@@ -1108,11 +1085,7 @@ namespace Spacetide.Core.Organize
             for (int r = first; r < ready.Count; r = next == null ? r + 1 : next[r])
             {
                 var st = ready[r];
-                bool caseOnly = cmp.Equals(st.To, st.From.Path);   // photo.JPG -> photo.jpg: the same file
-                bool Free(string p) => !taken.Contains(p) && !staying.Contains(p) && (caseOnly && cmp.Equals(p, st.From.Path) || leaving.Contains(p) || !world.Exists(p));
-                // (the name wanted is Free(st.To), with the disk's answer from above: a name the same but for letter case
-                // is the file's own, and leaving)
-                if (!taken.Contains(st.To) && !staying.Contains(st.To) && (leaving.Contains(st.To) || !onDisk[r])) { taken.Add(st.To); continue; }
+                if (!occupied[r] && taken.Add(st.To)) continue;
                 if (mode == ClashMode.Skip)
                 {
                     st.Status = StepStatus.Clash;
@@ -1129,7 +1102,8 @@ namespace Spacetide.Core.Organize
                 for (; k < 10000 && found == null; k++)
                 {
                     string candidate = System.IO.Path.Combine(dir, stem + " (" + k + ")" + ext);
-                    if (!IgnoredPaths.Current.Hides(candidate) && Free(candidate) && !leaving.Contains(candidate)) found = candidate;
+                    if (!IgnoredPaths.Current.Hides(candidate) && !taken.Contains(candidate) && !staying.Contains(candidate) &&
+                        !leaving.Contains(candidate) && !world.Exists(candidate)) found = candidate;
                 }
                 nextNumber[st.To] = k;
                 if (found == null || BadName(System.IO.Path.GetFileName(found)) != null)

@@ -276,7 +276,7 @@ namespace Spacetide.UI.Controls
             {
                 var c = Cells[l.Cell];
                 double r = c.Box.Width / 2, cx = c.Box.X + r, cy = c.Box.Y + r;
-                var ink = Theme.LettersOn(c.Color);
+                var ink = Lit.LettersOn(c.Color);
                 if (l.Title)
                 {
                     // above the circles inside: as wide as the disc is, that far from its top

@@ -140,7 +140,7 @@ namespace Spacetide.UI.Views
                 if (names) Resolve(data);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!current.IsCancellationRequested) { Status.Text = ""; Message.Say(CopyStatus.Reason(ex.GetBaseException().Message)); } }
+            catch (Exception ex) { if (!current.IsCancellationRequested) { Status.Text = ""; Message.Say(CopyStatus.Sentence(ex.GetBaseException().Message)); } }
             finally
             {
                 timer.Stop();
@@ -224,7 +224,7 @@ namespace Spacetide.UI.Views
             {
                 if (current.IsCancellationRequested) return;
                 Results.ItemsSource = null;
-                Message.Say(CopyStatus.Reason(ex.Message));
+                Message.Say(CopyStatus.Sentence(ex.Message));
                 Status.Text = "";
             }
             finally { if (_filter == current) _filter = null; }
@@ -307,7 +307,7 @@ namespace Spacetide.UI.Views
             var rules = acl?.Entries.Where(rule => _report.Matches(rule, _matches.Filter)).ToArray() ?? Array.Empty<FilePermissions.Entry>();
             foreach (var rule in rules) if (rule.Identity != null) rule.SetAccount(_report.Name(rule.Identity));
             RulesTitle.Text = string.Format(Words.Get(_matches.Filter.HasRuleFilter ? "Matching rules ({0})" : "Access rules ({0})"), rules.Length.ToString("N0"));
-            RuleMessage.Text = CopyStatus.Reason(row.Profile.Error ?? acl?.EmptyMessage ?? "");
+            RuleMessage.Text = CopyStatus.Sentence(row.Profile.Error ?? acl?.EmptyMessage ?? "");
             RuleMessage.Visibility = RuleMessage.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             Preview.ItemsSource = rules;
         }
@@ -339,7 +339,7 @@ namespace Spacetide.UI.Views
                 Status.Text = string.Format(Words.Get("Saved {0}"), Path.GetFileName(file));
             }
             catch (OperationCanceledException) { Status.Text = Words.Get("Export stopped."); }
-            catch (Exception ex) { if (_window.IsVisible) Dialogs.Info(_window, Words.Get("Could not export permissions"), CopyStatus.Reason(ex.Message)); }
+            catch (Exception ex) { if (_window.IsVisible) Dialogs.Failure(_window, Words.Get("Could not export permissions"), CopyStatus.Sentence(ex.Message)); }
             finally
             {
                 _export = null;

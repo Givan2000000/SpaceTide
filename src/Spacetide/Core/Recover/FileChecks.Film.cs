@@ -43,31 +43,31 @@ namespace Spacetide.Core.Recover
         /// </summary>
         static Result Matroska(Stream s, long len, Blanks blank, out string what)
         {
-            const string Name = "film or sound (Matroska, WebM)";
+            const string Name = "video or audio (Matroska, WebM)";
             var r = new Reader(s, 0);
             EbmlNumber(r, true);
             long size = EbmlNumber(r, false);
-            if (size < 0 || r.Position + size > len) { what = Name + ": its header does not fit in the file"; return Result.Broken; }
+            if (size < 0 || r.Position + size > len) { what = Name + ": its header extends past the end of the file"; return Result.Broken; }
             r.Skip(size);
-            if (EbmlNumber(r, true) != 0x18538067) { what = Name + ": the film itself is not where it should begin"; return Result.Broken; }
+            if (EbmlNumber(r, true) != 0x18538067) { what = Name + ": the video data does not start where it should"; return Result.Broken; }
             size = EbmlNumber(r, false);
             long end = size < 0 ? len : r.Position + size;
-            if (end > len) { what = Name + ": says it is longer than what is there"; return Result.Broken; }
+            if (end > len) { what = Name + ": the file is shorter than its header says"; return Result.Broken; }
             long clusters = 0, blocks = 0, holes = 0;
             while (r.Position < end)
             {
                 long id = EbmlNumber(r, true);
                 size = EbmlNumber(r, false);
-                if (!MkvTop(id)) { what = Name + ": something else where one of its parts should begin"; return Result.Broken; }
+                if (!MkvTop(id)) { what = Name + ": invalid data where a part should begin"; return Result.Broken; }
                 if (id != MkvCluster)
                 {
-                    if (size < 0 || r.Position + size > end) { what = Name + ": one of its parts runs past the end"; return Result.Broken; }
+                    if (size < 0 || r.Position + size > end) { what = Name + ": a part extends past the end of the file"; return Result.Broken; }
                     r.Skip(size);
                     continue;
                 }
                 clusters++;
                 long from = r.Position, until = size < 0 ? end : from + size;
-                if (until > end) { what = Name + ": one of its parts runs past the end"; return Result.Broken; }
+                if (until > end) { what = Name + ": a part extends past the end of the file"; return Result.Broken; }
                 while (r.Position < until)
                 {
                     long at = r.Position, inner = EbmlNumber(r, true);
@@ -75,15 +75,15 @@ namespace Spacetide.Core.Recover
                     if (size < 0 && inner != MkvVoid && inner != MkvCrc && MkvTop(inner)) { r.Seek(at); break; }
                     long innerSize = EbmlNumber(r, false);
                     bool known = inner == 0xE7 || inner == 0xA7 || inner == 0xAB || inner == 0xA3 || inner == 0xA0 || inner == 0xAF || inner == 0x5854 || inner == MkvVoid || inner == MkvCrc;
-                    if (!known || innerSize < 0 || r.Position + innerSize > until) { what = $"{Name}: a block in part {clusters:N0} does not fit"; return Result.Broken; }
+                    if (!known || innerSize < 0 || r.Position + innerSize > until) { what = $"{Name}: a block in part {clusters:N0} has the wrong size"; return Result.Broken; }
                     if (inner == 0xA3 || inner == 0xA0) blocks++;
                     r.Skip(innerSize);
                 }
                 if (blank != null) holes += blank.In(from, r.Position);
             }
-            what = $"{Name}: all {clusters:N0} parts of film and the {blocks:N0} blocks in them add up to its length";
+            what = $"{Name}: all {clusters:N0} video parts and their {blocks:N0} blocks match the file size";
             if (holes == 0) return Result.Structure;
-            what = $"{Name}: its parts add up, but {holes:N0} clusters of the film itself are blank: erased, or silence of its own";
+            what = $"{Name}: the structure is intact, but {holes:N0} clusters of the video data are blank: either erased or originally blank";
             return Result.Unsure;
         }
 
@@ -100,18 +100,18 @@ namespace Spacetide.Core.Recover
         /// </summary>
         static Result Asf(Stream s, long len, out string what)
         {
-            const string Name = "film or sound (Windows Media)";
+            const string Name = "video or audio (Windows Media)";
             var r = new Reader(s, 0);
             var b = new byte[104];
             r.Take(b, 0, 30);
             long header = LE64(b, 16), packet = 0;
-            if (header < 30 || header > len) { what = Name + ": its header does not fit in the file"; return Result.Broken; }
+            if (header < 30 || header > len) { what = Name + ": its header extends past the end of the file"; return Result.Broken; }
             for (long p = 30; p + 24 <= header;)
             {
                 r.Seek(p);
                 r.Take(b, 0, 24);
                 long size = LE64(b, 16);
-                if (size < 24 || p + size > header) { what = Name + ": the parts of its header do not add up"; return Result.Broken; }
+                if (size < 24 || p + size > header) { what = Name + ": the header is damaged"; return Result.Broken; }
                 if (Begins(b, 16, AsfProperties) && size >= 104)
                 {
                     r.Take(b, 24, 80);
@@ -122,9 +122,9 @@ namespace Spacetide.Core.Recover
             r.Seek(header);
             r.Take(b, 0, 50);
             long data = LE64(b, 16), packets = LE64(b, 40);
-            if (!Begins(b, 16, AsfData)) { what = Name + ": the film itself is not where its header ends"; return Result.Broken; }
+            if (!Begins(b, 16, AsfData)) { what = Name + ": the video data does not follow the header"; return Result.Broken; }
             if (data == 0) data = len - header;         // written as it was broadcast: the rest of the file
-            if (data < 50 || header + data > len) { what = Name + ": says it is longer than what is there"; return Result.Broken; }
+            if (data < 50 || header + data > len) { what = Name + ": the file is shorter than its header says"; return Result.Broken; }
             long looked = 0;
             if (packet > 0 && packets > 0 && 50 + packets * packet <= data)
             {
@@ -134,19 +134,19 @@ namespace Spacetide.Core.Recover
                 for (long i = 1; first == 0x82 && i < packets; i++, looked = i)
                 {
                     r.Seek(header + 50 + i * packet);
-                    if (r.Next() != first) { what = $"{Name}: something else where packet {i + 1:N0} should begin"; return Result.Broken; }
+                    if (r.Next() != first) { what = $"{Name}: invalid data where packet {i + 1:N0} should begin"; return Result.Broken; }
                 }
             }
             for (long p = header + data; p < len;)
             {
-                if (p + 24 > len) { what = Name + ": its parts do not add up to the file's length"; return Result.Broken; }
+                if (p + 24 > len) { what = Name + ": the total size of its parts does not match the file size"; return Result.Broken; }
                 r.Seek(p);
                 r.Take(b, 0, 24);
                 long size = LE64(b, 16);
-                if (size < 24 || p + size > len) { what = Name + ": its parts do not add up to the file's length"; return Result.Broken; }
+                if (size < 24 || p + size > len) { what = Name + ": the total size of its parts does not match the file size"; return Result.Broken; }
                 p += size;
             }
-            what = looked > 0 ? $"{Name}: its parts add up to the file's length, and all {looked:N0} packets begin as they must" : Name + ": its parts add up to the file's length";
+            what = looked > 0 ? $"{Name}: the parts match the file size, and all {looked:N0} packets start correctly" : Name + ": the parts match the file size";
             return Result.Structure;
         }
 
@@ -172,9 +172,9 @@ namespace Spacetide.Core.Recover
             for (long p = first; p < len; p += size, packets++)
             {
                 r.Seek(p);
-                if (r.Next() != 0x47) { what = $"film (MPEG transport stream): something else where packet {packets + 1:N0} should begin"; return Result.Broken; }
+                if (r.Next() != 0x47) { what = $"video (MPEG transport stream): invalid data where packet {packets + 1:N0} should begin"; return Result.Broken; }
             }
-            what = $"film (MPEG transport stream): all {packets:N0} packets begin with their mark";
+            what = $"video (MPEG transport stream): all {packets:N0} packets start correctly";
             return Result.Structure;
         }
 
@@ -188,7 +188,7 @@ namespace Spacetide.Core.Recover
             while (len - r.Position >= 4)
             {
                 r.Take(b, 0, 4);
-                if (b[0] != 0 || b[1] != 0 || b[2] != 1 || b[3] < 0xB9) { what = $"film (MPEG): something else where part {parts + 1:N0} should begin"; return Result.Broken; }
+                if (b[0] != 0 || b[1] != 0 || b[2] != 1 || b[3] < 0xB9) { what = $"video (MPEG): invalid data where part {parts + 1:N0} should begin"; return Result.Broken; }
                 parts++;
                 if (b[3] == 0xB9) continue;                     // the end mark (another film may follow)
                 if (b[3] == 0xBA)
@@ -196,14 +196,14 @@ namespace Spacetide.Core.Recover
                     int c = r.Next();
                     if ((c & 0xC0) == 0x40) { r.Skip(8); r.Skip(r.Next() & 7); }    // MPEG-2: fourteen bytes and some stuffing
                     else if ((c & 0xF0) == 0x20) r.Skip(7);                        // MPEG-1: twelve bytes
-                    else { what = $"film (MPEG): part {parts:N0} is damaged"; return Result.Broken; }
+                    else { what = $"video (MPEG): part {parts:N0} is damaged"; return Result.Broken; }
                     continue;
                 }
                 int size = r.Next() << 8 | r.Next();
                 if (r.Position + size > len) break;             // the recording stopped in the middle of its last packet
                 r.Skip(size);
             }
-            what = $"film (MPEG): all {parts:N0} parts follow one another to the end";
+            what = $"video (MPEG): all {parts:N0} parts are in sequence to the end";
             return Result.Structure;
         }
 
@@ -212,7 +212,7 @@ namespace Spacetide.Core.Recover
         /// <summary>Flash video (.flv): a short header, then tags (sound, picture, notes) that each say their length.</summary>
         static Result Flv(Stream s, byte[] h, int n, long len, out string what)
         {
-            what = "film (Flash video): its header is damaged";
+            what = "Flash video: its header is damaged";
             if (n < 9) return Result.Broken;
             var r = new Reader(s, BE32(h, 5));
             var b = new byte[11];
@@ -222,14 +222,14 @@ namespace Spacetide.Core.Recover
                 r.Skip(4);                                      // the length of the tag before, once more
                 r.Take(b, 0, 11);
                 int type = b[0] & 0x1F;
-                if ((type != 8 && type != 9 && type != 18) || b[8] != 0 || b[9] != 0 || b[10] != 0) { what = $"film (Flash video): something else where tag {tags + 1:N0} should begin"; return Result.Broken; }
+                if ((type != 8 && type != 9 && type != 18) || b[8] != 0 || b[9] != 0 || b[10] != 0) { what = $"Flash video: invalid data where tag {tags + 1:N0} should begin"; return Result.Broken; }
                 long size = b[1] << 16 | b[2] << 8 | b[3];
                 if (r.Position + size > len) break;             // the recording stopped in the middle of its last tag
                 r.Skip(size);
                 tags++;
             }
             if (tags == 0) return Result.Broken;
-            what = $"film (Flash video): all {tags:N0} tags follow one another to the end";
+            what = $"Flash video: all {tags:N0} tags are in sequence to the end";
             return Result.Structure;
         }
     }

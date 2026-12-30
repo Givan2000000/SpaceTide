@@ -33,9 +33,9 @@
                         <Setter.Value>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="{DynamicResource IcShield}" Width="13" Height="13" Stretch="Uniform" Margin="0,1,6,-1" VerticalAlignment="Center"
+                                    <Path Data="{DynamicResource IcShield}" Width="13" Height="13" Stretch="Uniform" Style="{StaticResource SmallMark}" VerticalAlignment="Center"
                                           Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                                    <TextBlock Text="{Binding}" />
+                                    <TextBlock Text="{Binding}" Margin="2,0,0,0" />
                                 </StackPanel>
                             </DataTemplate>
                         </Setter.Value>
@@ -63,8 +63,10 @@
                             <c:OneLine x:Name="ListTools">
                                 <Button x:Name="MarkSuggested" Style="{StaticResource StripButton}" Tag="{DynamicResource IcSparkle}" Content="{ui:Tr 'Mark suggested'}" Click="MarkSuggested_Click"
                                         ToolTip="{ui:Tr 'Mark what Windows and your apps make again by themselves'}" />
-                                <Button x:Name="MarkMenu" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcCheck}" Content="{ui:Tr 'Mark'}" />
-                                <Button x:Name="ColumnsButton" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
+                                <Button x:Name="ListsButton" c:OneLine.Drop="1" Style="{StaticResource StripButton}" Tag="{DynamicResource IcList}" Content="{ui:Tr 'Cleaning lists…'}" Click="ListsButton_Click"
+                                        ToolTip="{ui:Tr 'Turn on winapp2.ini and winapp3.ini'}" />
+                                <Button x:Name="MarkMenu" c:OneLine.Drop="2" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcCheck}" Content="{ui:Tr 'Mark'}" />
+                                <Button x:Name="ColumnsButton" c:OneLine.Drop="3" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
                                         ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
                             </c:OneLine>
                         </c:ListTop>
@@ -87,10 +89,14 @@
                                     <GridView>
                                         <GridViewColumn x:Name="MarkColumn">
                                             <GridViewColumn.CellTemplate>
+                                                <!-- a row's box stands a step (22, as in the code) further in than its section's, and its icon under the section's name -->
                                                 <DataTemplate>
-                                                    <CheckBox x:Name="Box" IsChecked="{Binding Marked, Mode=OneWay}" IsEnabled="{Binding CanMark}" Click="Box_Click" Focusable="False" HorizontalAlignment="Left" Margin="0,-2"
-                                                              AutomationProperties.Name="{Binding Name}" ToolTip="{Binding NoteTip}" ToolTipService.ShowOnDisabled="True" />
+                                                    <CheckBox x:Name="Box" IsChecked="{Binding Marked, Mode=OneWay}" IsEnabled="{Binding CanMark}" Click="Box_Click" Focusable="False" HorizontalAlignment="Left" Margin="22,-2,0,-2"
+                                                              AutomationProperties.Name="{Binding Name}" ToolTip="{Binding BoxTip}" ToolTipService.ShowOnDisabled="True" />
                                                     <DataTemplate.Triggers>
+                                                        <DataTrigger Binding="{Binding Heading}" Value="True">
+                                                            <Setter TargetName="Box" Property="Margin" Value="0,-2" />
+                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding HasBox}" Value="False">
                                                             <Setter TargetName="Box" Property="Visibility" Value="Collapsed" />
                                                         </DataTrigger>
@@ -101,7 +107,7 @@
                                         <GridViewColumn x:Name="NameColumn" Header="{ui:Tr 'Name'}" Width="240">
                                             <GridViewColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <DockPanel>
+                                                    <DockPanel x:Name="Cell">
                                                         <Path x:Name="Arrow" DockPanel.Dock="Left" Style="{x:Static ui:Reading.Shapes}" Data="{Binding Sign}" Width="9" Height="9" Stretch="Uniform"
                                                               Fill="{DynamicResource Text2}" Margin="3,1,10,-1" Visibility="Collapsed" />
                                                         <c:ItemIcon x:Name="Icon" DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
@@ -112,6 +118,7 @@
                                                     </DockPanel>
                                                     <DataTemplate.Triggers>
                                                         <DataTrigger Binding="{Binding Heading}" Value="True">
+                                                            <Setter TargetName="Cell" Property="Margin" Value="-22,0,0,0" />
                                                             <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
                                                             <Setter TargetName="Icon" Property="Visibility" Value="Collapsed" />
                                                             <Setter TargetName="Title" Property="FontWeight" Value="SemiBold" />
@@ -120,9 +127,9 @@
                                                 </DataTemplate>
                                             </GridViewColumn.CellTemplate>
                                         </GridViewColumn>
-                                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
+                                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
                                         <GridViewColumn x:Name="NoteColumn" Header="{ui:Tr 'Note'}" Width="84" CellTemplate="{StaticResource NoteCell}" />
-                                        <GridViewColumn x:Name="WhatColumn" Header="{ui:Tr 'What it is'}" Width="280">
+                                        <GridViewColumn x:Name="WhatColumn" Header="{ui:Tr 'Description'}" Width="280">
                                             <GridViewColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <TextBlock Text="{Binding What}" Foreground="{DynamicResource Text2}" TextTrimming="CharacterEllipsis" ToolTip="{Binding WhatTip}" />
@@ -175,11 +182,12 @@
                                         <Button x:Name="MorePlaces" Style="{StaticResource Chip}" Click="MorePlaces_Click" Margin="10,0,0,0" />
                                         <Button HorizontalAlignment="Right" c:OneLine.Drop="1" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolderOpen}" Content="{ui:Tr 'Open in File Explorer'}" Click="OpenPlace_Click" Margin="8,0,0,0" />
                                         <Button HorizontalAlignment="Right" c:OneLine.Drop="2" Style="{StaticResource StripButton}" Tag="{DynamicResource IcCopy}" Content="{ui:Tr 'Copy path'}" Click="CopyPlace_Click" Margin="8,0,0,0" />
-                                        <Button x:Name="InExplore" HorizontalAlignment="Right" c:OneLine.Drop="3" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolder}" Content="{ui:Tr 'Show in Explore'}" Click="InExplore_Click" />
+                                        <Button x:Name="InExplore" HorizontalAlignment="Right" c:OneLine.Drop="3" Style="{StaticResource StripButton}" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Show in Disk usage'}" Click="InExplore_Click" />
                                     </c:OneLine>
                                     <c:OneLine x:Name="ChosenActs" Margin="14,8,12,6">
                                         <Button x:Name="ChosenAct" Click="ChosenAct_Click" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True" />
-                                        <TextBlock x:Name="ActHint" c:OneLine.Drop="1" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                        <Button x:Name="ChosenRule" c:OneLine.Drop="1" Click="ChosenRule_Click" Content="{ui:Tr 'Show the rule'}" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed" />
+                                        <TextBlock x:Name="ActHint" c:OneLine.Drop="2" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
                                     </c:OneLine>
                                     <Border Height="2" Margin="0,4,0,0" Background="{DynamicResource SectionLine}" />
                                 </StackPanel>
@@ -193,6 +201,7 @@
                                     </DockPanel>
                                     <v:CleanupFolders x:Name="Folders" Visibility="Collapsed" />
                                     <v:CleanupOutcome x:Name="Outcome" Visibility="Collapsed" />
+                                    <v:CleanupLists x:Name="Lists" Visibility="Collapsed" />
                                 </Grid>
                             </DockPanel>
                         </c:SideStack.Upper>
@@ -218,7 +227,7 @@
                                                     </DataTemplate>
                                                 </GridViewColumn.CellTemplate>
                                             </GridViewColumn>
-                                            <GridViewColumn x:Name="ToolSizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
+                                            <GridViewColumn x:Name="ToolSizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84" CellTemplate="{StaticResource SizeCell}" />
                                             <GridViewColumn x:Name="ToolNoteColumn" Header="{ui:Tr 'Note'}" Width="76" CellTemplate="{StaticResource NoteCell}" />
                                             <GridViewColumn x:Name="ToolActColumn" Header="{ui:Tr 'Windows tool'}" Width="130">
                                                 <GridViewColumn.CellTemplate>

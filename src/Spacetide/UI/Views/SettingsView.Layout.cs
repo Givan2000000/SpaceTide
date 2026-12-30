@@ -8,10 +8,13 @@ namespace Spacetide.UI.Views
     public sealed partial class SettingsView
     {
         TextBlock _zoomShown;
+        Button _orderReset;
 
         /// <summary>Layout: where the pages and the tools stand, how close everything is, and the status line.</summary>
         void AddLayout(Panel page)
         {
+            _orderReset = V.Button(Words.Get("Reset order"), (s, e) => _main.SetPageOrder(""));
+            PagesOrdered();
             page.Children.Add(Section("Pages and panes",
                 Row("Page names", "Ctrl+B switches between the two.",
                     Choice("pages", S.PagesAtSide, v =>
@@ -19,6 +22,7 @@ namespace Spacetide.UI.Views
                         _main.SetPagesAtSide(v);
                         Dispatcher.BeginInvoke(new Action(Rebuild));   // the width of the list is only asked for while it shows
                     }, (Words.Get("Title row"), false), (Words.Get("At the side"), true))),
+                Row("Order of the pages", "Drag a page’s name to where you want it, or right-click it.", _orderReset),
                 !S.PagesAtSide ? null : Row("Width of the page list", "Or just drag its edge.",
                     Choice("sidebar", S.SidebarWidth, v => _main.SetSidebarWidth(v),
                         (Words.Get("Narrow"), MainWindow.SidebarMin), (Words.Get("Standard"), MainWindow.SidebarStandard), (Words.Get("Wide"), 260), (Words.Get("Widest"), MainWindow.SidebarMax))),
@@ -28,7 +32,7 @@ namespace Spacetide.UI.Views
                         S.ClassicLayout = v;
                         _main.ApplyLayout();
                     })),
-                Row("Simple view", "Just Overview, Explore and Rename. The rest is under More tools.",
+                Row("Simple view", "Just Overview, Disk usage and Rename. The rest is under More tools.",
                     Toggle(S.Simple, v =>
                     {
                         S.Simple = v;
@@ -44,7 +48,14 @@ namespace Spacetide.UI.Views
                         _main.ApplyMemoryUse();
                     }, (Words.Get("Amount"), 1), (Words.Get("Share of this PC"), 2), (Words.Get("Off"), 0))),
                 Row("Notes above lists", "Small tips on some pages. ✕ hides one until next time.",
-                    Toggle(S.ShowNotes, v => S.ShowNotes = v))));
+                    Toggle(S.ShowNotes, v => S.ShowNotes = v)),
+                Row("Search suggestions", "Recent searches and filters under an empty search box.",
+                    Toggle(S.SearchSuggestions, v => S.SearchSuggestions = v))));
+        }
+
+        internal void PagesOrdered()
+        {
+            if (_orderReset != null) _orderReset.IsEnabled = S.PageOrder.Length > 0;
         }
 
         /// <summary>The zoom in tenths, a step down and up on either side of it, and a way back to 100%.</summary>

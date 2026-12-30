@@ -27,11 +27,18 @@ namespace Spacetide.UI.Views
             name.Children.Add(V.Text(Branding.AppName, size: 30, weight: FontWeights.SemiBold));
             name.Children.Add(V.Text(Words.Get(Branding.Tagline), size: 14));
             var version = V.Text(string.Format(Words.Get("Version {0}"), typeof(AboutView).Assembly.GetName().Version.ToString(3)), brush: V.Res("Muted"));
-            version.Margin = V.Space(top: 4);
-            name.Children.Add(version);
-            var title = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(right: 24, bottom: 18), Children = { V.Icon("IcLogo", 76, V.Res("Water")), name } };
+            version.VerticalAlignment = VerticalAlignment.Center;
+            version.Margin = new Thickness(0, -2, 0, 2);   // (on one line with the words of the button)
+            var news = Link(Words.Get("What’s new"), Branding.NewsIn(Words.Code), null, "RowChip");
+            var guide = Link(Words.Get("Guide"), Branding.GuideIn(Words.Code), null, "RowChip");
+            var tip = Link(Words.Get("Leave a tip"), Branding.SupportIn(Words.Code), null, "RowChip");
+            news.Focusable = guide.Focusable = tip.Focusable = true;   // (not in a list, whose rows have the keyboard)
+            name.Children.Add(new WrapPanel { Margin = V.Space(top: 6), Children = { version, news, guide, tip } });
+            FrameworkElement logo = TrayIcon.AppPicture() is ImageSource picture ? new Image { Width = 76, Height = 76, Source = picture } : V.Icon("IcLogo", 76, V.Res("Water"));
+            RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
+            var title = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(right: 24, bottom: 18), Children = { logo, name } };
             var links = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(bottom: 18),
-                Children = { Link(Words.Get("Report a problem"), Branding.IssuesUrl, "IcAlert"), Link(Words.Get("Source code"), Branding.RepoUrl, "IcCode") } };
+                Children = { Share(), Link(Words.Get("Report a problem"), Branding.IssuesUrl, "IcAlert"), Link(Words.Get("Source code"), Branding.RepoUrl, "IcCode") } };
             // the links stand at the end of the title's line, or under it where that has no room for both
             var head = new WrapPanel { Children = { title, links } };
             head.SizeChanged += (s, e) =>
@@ -44,9 +51,10 @@ namespace Spacetide.UI.Views
                 Part("This PC", _pc),
                 Part("How scanning works", Prose("Fast scan reads the drive's own list of files, which is by far the quickest way. It needs administrator rights. " +
                     "Without them, SpaceTide goes through your folders instead.")),
-                Part("Source code", Prose("SpaceTide's source code is public under the Functional Source License (FSL-1.1-MIT). " +
+                Part("Source code", Prose("SpaceTide is open source under the GNU General Public License (GPL-3.0). " +
                     "You can report bugs and suggest changes on GitHub.")),
-                Part("Credits", Prose("Icons from Material Design Icons by Pictogrammers (Apache License 2.0). xxHash by Yann Collet (BSD 2-Clause). ChainHash by Thomas Dybdahl Ahle (MIT).")))
+                Part("Credits", Prose("Icons from Material Design Icons by Pictogrammers (Apache License 2.0). xxHash by Yann Collet (BSD 2-Clause). ChainHash by Thomas Dybdahl Ahle (MIT).",
+                    "Cleaning lists winapp2.ini and winapp3.ini by the Winapp2 project (CC BY-SA 4.0).")))
             { Margin = V.Space(top: 14) };
 
             var page = new StackPanel { Margin = new Thickness(Side, 30, Side, 24), MaxWidth = 940, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { head, parts } };
@@ -94,7 +102,7 @@ namespace Spacetide.UI.Views
             Grid.SetColumn(fact, 1);
         }
 
-        static TextBlock Prose(string text) => new TextBlock { Text = Words.Get(text), Foreground = V.Res("Text2"), TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
+        static TextBlock Prose(params string[] texts) => new TextBlock { Text = string.Join(" ", texts.Select(text => Words.Get(text))), Foreground = V.Res("Text2"), TextWrapping = TextWrapping.Wrap, LineHeight = 20 };
 
         /// <summary>A line of the sheet: its name at the left, what there is to say beside it.</summary>
         static FrameworkElement Part(string title, FrameworkElement body)
@@ -107,9 +115,23 @@ namespace Spacetide.UI.Views
             return new Border { BorderBrush = V.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 14, 0, 16), Child = new DockPanel { Children = { name, body } } };
         }
 
-        static Button Link(string text, string url, string icon)
+        /// <summary>One click puts a few words and the address on the clipboard, to be pasted into any message.</summary>
+        static Button Share()
         {
-            var b = V.Button(text, (s, e) => ShellOps.OpenWithShell(url), "Quiet", icon);
+            var b = V.Button(Words.Get("Share with a friend"), (s, e) =>
+            {
+                var window = Window.GetWindow((Button)s);
+                if (Actions.CopyText(Words.Get("I use SpaceTide to look after my files and drives on Windows. It’s small and really fast:") + " " + Branding.SiteUrl, window))
+                    (window as MainWindow)?.Toast(Words.Get("Copied. Paste it into a message to your friend."));
+            }, "Quiet", "IcShare");
+            b.ToolTip = Words.Get("Copies a short message with the link.");
+            b.Margin = V.Space(left: 8);
+            return b;
+        }
+
+        static Button Link(string text, string url, string icon, string style = "Quiet")
+        {
+            var b = V.Button(text, (s, e) => ShellOps.OpenWithShell(url), style, icon);
             b.ToolTip = url;
             b.Margin = V.Space(left: 8);
             return b;

@@ -15,7 +15,7 @@ namespace Spacetide.UI
     /// Takes a finished run back: a move or rename by its journal, what went to the Recycle Bin from the bin.  The same from the
     /// action log and from the page that did it.
     /// </summary>
-    internal static class UndoRuns
+    internal static partial class UndoRuns
     {
         // The button of the question before it: another word where Undo is the same one as Cancel beside it (French, Italian).
         static string Answer => Words.Get(Words.Get("Undo") == Words.Get("Cancel") ? "Restore" : "Undo");
@@ -24,7 +24,8 @@ namespace Spacetide.UI
 
         /// <summary>Asks at once, then waits for the turn: nothing that waits stands still for the answer.  A run that is being taken
         /// back, or waits for it, is not taken back a second time.</summary>
-        static async Task<int> Once(MainWindow main, string page, string file, string title, string question, string about, Func<WorkPlaces> places, Func<MainWindow.WorkSlot, Task<int>> run, bool ask = true)
+        /// <param name="sure">Asks whether to go on.</param>
+        static async Task<int> Once(MainWindow main, string page, string file, string title, Func<Task<bool>> sure, Func<WorkPlaces> places, Func<MainWindow.WorkSlot, Task<int>> run)
         {
             if (_underWay.TryGetValue(file, out var other))
             {
@@ -35,7 +36,7 @@ namespace Spacetide.UI
             _underWay[file] = null;
             try
             {
-                if (ask && !Dialogs.Confirm(main, question, about, Answer)) return -1;
+                if (!await sure()) return -1;
                 using var turn = _underWay[file] = main.ScheduleWork(page, string.Format(Words.Get("Undo: {0}"), title), resource: MainWindow.WorkResource.FileChanges, places: places);
                 return await turn.Ready ? await run(turn) : -1;
             }
@@ -54,19 +55,19 @@ namespace Spacetide.UI
         internal static async Task<int> Recycled(MainWindow main, string page, string file, DateTime when, string title, Action done = null, bool ask = true)
         {
             int left = ask && await Task.Run(() => FileHistory.ReadRemoval(file, default)) is FileHistory.Removal run ? run.Recycled - run.Restored : 0;
-            return await Once(main, page, file, title, Question(ToolList.Count(left, "item", "items"), left), title + "\n" +
-                Words.Get("Items return to their original locations. If a name is already in use, that item stays in the Recycle Bin."),
+            return await Once(main, page, file, title, () => Task.FromResult(!ask || Dialogs.Confirm(main, Question(ToolList.Count(left, "item", "items"), left), title + "\n" +
+                Words.Get("Items return to their original locations. If a name is already in use, that item stays in the Recycle Bin."), Answer)),
                 () =>
                 {
                     var places = new WorkPlaces();
                     foreach (var item in FileHistory.RecycledItems(file)) places.Writes(item.Path);
                     return places;
                 },
-                turn => Recycled(main, page, file, when, done, turn), ask);
+                turn => Recycled(main, page, file, when, done, turn));
         }
 
         /// <summary>The same question for every run: what is still to go back, not what the run did once.</summary>
-        static string Question(string items, int count) => count > 0 ? string.Format(Words.Get("Put {0} back?"), items) : Words.Get("Undo this?");
+        static string Question(string items, int count) => count > 0 ? string.Format(Words.Get("Restore {0}?"), items) : Words.Get("Undo this?");
 
         static async Task<int> Recycled(MainWindow main, string page, string file, DateTime when, Action done, MainWindow.WorkSlot turn)
         {
@@ -75,7 +76,7 @@ namespace Spacetide.UI
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 turn.Dispose();
-                Dialogs.Info(main, Words.Get("Some items could not be restored"), ex.Message);
+                Dialogs.Failure(main, Words.Get("Some items could not be restored"), ex.Message);
                 return -1;
             }
             int back = 0, went = 0;
@@ -106,7 +107,7 @@ namespace Spacetide.UI
                             pause.Wait(stop.Token);
                             if (stop.IsCancellationRequested) break;
                             Interlocked.Increment(ref went);
-                            if (RecycleBinList.OfRun(bin[path], at, began) is not RecycleBinList.Item item) { notBack.Add(path + ": " + Words.Get("its contents are no longer in the bin")); continue; }
+                            if (RecycleBinList.OfRun(bin[path], at, began) is not RecycleBinList.Item item) { notBack.Add(path + ": " + Words.Get("its contents are no longer in the Recycle Bin")); continue; }
                             if (!RecycleBinList.PutBack(item, out string why)) { notBack.Add(path + ": " + CopyStatus.Reason(why)); continue; }
                             back++;
                             restored.Add((path, size));
@@ -115,6 +116,7 @@ namespace Spacetide.UI
                         }
                     }
                     FileHistory.NoteRestored(file, restored);
+                    if (back > 0) ShellOps.BinChanged();
                 });
             turn.Dispose();   // (what waits behind it goes on while the result is read)
             done?.Invoke();
@@ -133,13 +135,25 @@ namespace Spacetide.UI
         /// <param name="journal">The run's journal (<see cref="OrganizeRun.LogFolder"/>).</param>
         /// <returns>How many items are back; -1 when nothing was done.</returns>
         /// <param name="ask">As with <see cref="Recycled"/>.</param>
-        internal static Task<int> Moved(MainWindow main, string page, string journal, string title, int total, Action done = null, int folders = -1, bool ask = true) =>
-            Once(main, page, journal, title, Question(folders < 0 ? ToolList.Count(total, "item", "items") : ToolList.Items(total, Math.Min(total, folders)), total),
-                title + "\n" + Words.Get("Each item gets its original name and location back. SpaceTide reports any it skips."),
-                () => OrganizeRun.Places(journal), turn => Moved(main, page, journal, total, done, turn, folders), ask);
-
-        static async Task<int> Moved(MainWindow main, string page, string journal, int total, Action done, MainWindow.WorkSlot turn, int folders)
+        internal static Task<int> Moved(MainWindow main, string page, string journal, string title, int total, Action done = null, int folders = -1, bool ask = true)
         {
+            Way[] ways = null;
+            var journals = new[] { journal };
+            return Once(main, page, journal, title,
+                async () => (ways = await Agree(main, journals, title, total, folders, ask)) != null,
+                () => OrganizeRun.Places(Way.Files(journal, ways[0].Steps)),
+                async turn =>
+                {
+                    // the answer may have taken a while, and so may what went ahead of it
+                    if ((ask || turn.Waited) && (ways = await Agree(main, journals, title, total, folders, ask, ways)) == null) return -1;
+                    return await Moved(main, page, journal, ways[0].Steps, total, done, turn, folders);
+                });
+        }
+
+        static async Task<int> Moved(MainWindow main, string page, string journal, OrganizeRun.WayBack way, int total, Action done, MainWindow.WorkSlot turn, int folders)
+        {
+            var files = Way.Files(journal, way);
+            int steps = way?.Steps ?? total;
             using var stop = new CancellationTokenSource();
             var pause = new WorkPause();
             // (stopped, the journal keeps what is not back yet, for another Undo)
@@ -150,10 +164,17 @@ namespace Spacetide.UI
             using (CopyView.Every(150, () =>
             {
                 int went = Volatile.Read(ref progress.Done) + Volatile.Read(ref progress.Failed);
-                busy.Update(null, total > 0 ? went / (double)total : -1,
-                    (total > 0 ? string.Format(Words.Get("{0} of {1}"), went.ToString("N0"), total.ToString("N0")) : went.ToString("N0")) + "\n" + progress.Current);
+                busy.Update(null, steps > 0 ? went / (double)steps : -1,
+                    (steps > 0 ? string.Format(Words.Get("{0} of {1}"), went.ToString("N0"), steps.ToString("N0")) : went.ToString("N0")) + "\n" + progress.Current);
             }))
-                try { back = await Task.Run(() => WorkPause.Run(pause, () => OrganizeRun.Undo(journal, progress, stop.Token, out problems))); }
+                try
+                {
+                    back = await Task.Run(() =>
+                    {
+                        foreach (string file in files) FolderWatch.LetGo(OrganizeRun.FoldersNow(file));
+                        return WorkPause.Run(pause, () => way == null ? OrganizeRun.Undo(journal, progress, stop.Token, out problems) : OrganizeRun.Undo(way, progress, stop.Token, out problems));
+                    });
+                }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                 catch (Exception ex) { problems = new List<string> { ex.Message }; }
             busy.Dispose();
@@ -163,13 +184,16 @@ namespace Spacetide.UI
             string restored = folders < 0 || back < total && folders > 0 && folders < total
                 ? ToolList.Count(back, "item", "items") : ToolList.Items(back, Math.Min(back, folders));
             if (back > 0) main.RefreshAfterFileChanges(progress.Folders());   // the folders it changed, not every location
-            if ((back > 0 || progress.AlreadyBack > 0) && !main.IsClosed)
-                await main.FollowMoveUndo(journal, progress.PutBack.Values.Where(path => path != null));
+            foreach (string file in files)
+                if ((file == journal ? back > 0 || progress.AlreadyBack > 0 : !File.Exists(file)) && !main.IsClosed)
+                    await main.FollowMoveUndo(file, progress.PutBack.Values.Where(path => path != null));
+            int stayed = way == null || problems == null ? 0 : problems.RemoveAll(new HashSet<string>(way.Problems).Contains);   // (said before it began)
             if (problems != null && problems.Count > 0)
                 Dialogs.UndoProblems(main, back, progress.AlreadyBack, problems.ConvertAll(CopyStatus.Reason));
-            else if (progress.AlreadyBack > 0) main.Toast(string.Format(Words.Get("Restored {0}. Already back in place {1}."), back.ToString("N0"), progress.AlreadyBack.ToString("N0")), kind: NoteKind.Done);
-            else if (stop.IsCancellationRequested) main.Toast(Words.Get("Stopped.") + (back > 0 ? " " + string.Format(Words.Get("Put {0} back"), restored) : ""));
-            else main.Toast(back > 0 ? string.Format(Words.Get("Put {0} back"), restored) : Words.Get("Undo completed"), kind: NoteKind.Done);
+            else if (progress.AlreadyBack > 0) main.Toast(string.Format(Words.Get("Restored {0}. {1} already in place."), back.ToString("N0"), progress.AlreadyBack.ToString("N0")), kind: NoteKind.Done);
+            else if (stop.IsCancellationRequested) main.Toast(Words.Get("Stopped.") + (back > 0 ? " " + string.Format(Words.Get("{0} restored"), restored) : ""));
+            else if (stayed > 0) main.Toast(string.Format(Words.Get("{0} restored, {1} left"), restored, stayed.ToString("N0")), kind: NoteKind.Done);
+            else main.Toast(back > 0 ? string.Format(Words.Get("{0} restored"), restored) : Words.Get("Undo completed"), kind: NoteKind.Done);
             return back;
         }
     }

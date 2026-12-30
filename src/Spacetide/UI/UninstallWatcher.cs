@@ -53,7 +53,8 @@ namespace Spacetide.UI
             (Application.Current?.MainWindow as MainWindow)?.Toast(string.Format(Words.Get("{0} was uninstalled, about {1} freed"), app.Name, Format.Bytes(size)), kind: NoteKind.Done);
         }
 
-        public static void Watch(InstalledApp app)
+        /// <param name="ours">SpaceTide started its uninstaller: the action log has it then.</param>
+        public static void Watch(InstalledApp app, bool ours = false)
         {
             // AppListWatcher watches the launcher manifests and Windows entries. Only their disappearance proves
             // which game was removed when two installations share files or the launcher keeps the game folder.
@@ -83,6 +84,12 @@ namespace Spacetide.UI
                 timer.Stop();
                 Watching.Remove(key);
             }
+            void Note(long freed)
+            {
+                if (!ours) return;
+                using var history = Actions.History("Apps");
+                history.Record(FileHistory.Uninstalled, app.Name, freed);
+            }
             timer.Tick += (s, e) =>
             {
                 var main = Application.Current?.MainWindow as MainWindow;
@@ -103,6 +110,7 @@ namespace Spacetide.UI
                         AppState.I.NotifyDataChanged();
                     }
                     bool folderOnly = watchReg && !regGone;
+                    Note(size);
                     main?.Toast(size > 0
                         ? string.Format(Words.Get(folderOnly ? "{0}'s folder was removed, about {1} freed" : "{0} was uninstalled, about {1} freed"), app.Name, Format.Bytes(size))
                         : string.Format(Words.Get(folderOnly ? "{0}'s folder was removed" : "{0} was uninstalled"), app.Name), kind: NoteKind.Done);
@@ -119,6 +127,7 @@ namespace Spacetide.UI
                     if (!watchFolder)
                     {
                         Done();
+                        Note(-1);
                         main?.Toast(string.Format(Words.Get("{0} was uninstalled"), app.Name), kind: NoteKind.Done);
                         return;
                     }
@@ -127,6 +136,8 @@ namespace Spacetide.UI
                     if (!reportedLeftover && (DateTime.Now - regGoneAt.Value).TotalMinutes >= 2)
                     {
                         reportedLeftover = true;
+                        Note(-1);
+                        ours = false;
                         if (main != null) TellLeft(main, app, folder, size);
                     }
                 }

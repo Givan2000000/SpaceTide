@@ -6,7 +6,7 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    /// <summary>The Kind filter that Largest files and Recover share: "All", then a check box for each kind of file.
+    /// <summary>The Kind filter that Largest files, Recover and Duplicates share: "All", then a check box for each kind of file.
     /// The kinds checked are kept as bits, one for each <see cref="FileCategory"/>.</summary>
     static class KindFilter
     {

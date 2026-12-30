@@ -36,6 +36,7 @@ namespace Spacetide.Core
             view.RefreshFolders = RefreshFolders;
             view.LastRefreshElapsed = LastRefreshElapsed;
             view.RefreshDrives = RefreshDrives;
+            view._drivesBehind = _drivesBehind;
             if (Version == RefreshDrivesVersion) view.RefreshDrivesVersion = view.Version;
             return view;
         }
@@ -194,6 +195,7 @@ namespace Spacetide.Core
                 view.ScanThreads = ScanThreads;
                 view.FromCache = FromCache;
                 view.FastScanFailed = FastScanFailed;
+                view.WhyStandard = WhyStandard;
                 view.OrphanCount = OrphanCount;
                 view.Parts = Parts;
                 view.MissingParts = MissingParts;

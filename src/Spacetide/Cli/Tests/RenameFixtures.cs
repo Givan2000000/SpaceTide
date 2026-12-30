@@ -25,6 +25,15 @@ namespace Spacetide.Cli
             JournalRows(check);
             Plans(check);
             var filtered = Some(@"C:\Example", new[] { "one.txt", "kept.txt", "two.txt" });
+            var visible = new[] { 0, 2 };
+            var withoutRules = RenamePlan.Make(filtered, Array.Empty<Rule>(), ClashMode.Skip, default, visible, null, previewOnly: true);
+            var complete = RenamePlan.Make(filtered, Array.Empty<Rule>(), ClashMode.Skip, included: visible);
+            check(withoutRules.IsEmpty && !withoutRules.CanApply && withoutRules.Unchanged == 2 && withoutRules.NewName == null &&
+                complete.NewName.Length == filtered.Count && complete.NewName.All(name => name == null) && complete.State.SequenceEqual(withoutRules.State),
+                "the empty filter preview needs no name slots and keeps the same rows as the complete plan");
+            var numbered = RenamePlan.Make(filtered, new[] { new Rule(RuleKind.Number) }, ClashMode.Skip, default, visible, null, previewOnly: true);
+            check(numbered.CanApply && numbered.NewName[0] == "one 1.txt" && numbered.NewName[1] == null && numbered.NewName[2] == "two 2.txt",
+                "turning a rule on gives the preview names only for visible rows");
             var plan = RenamePlan.Make(filtered, new[] { new Rule(RuleKind.Name) { Text = "kept" } },
                 ClashMode.Skip, included: new[] { 0, 2 });
             check(plan.Ready == 0 && plan.Taken == 2 && plan.State[1] == FileState.Unchanged,
@@ -61,6 +70,7 @@ namespace Spacetide.Cli
             }
             StepExamples(check);
             Lists(check);
+            FilterFindsHeadings(check);
             NamesFromLinux(check);
             Differences(check);
             Directory.CreateDirectory(dir);
@@ -798,6 +808,29 @@ namespace Spacetide.Cli
             check(Names(p) == "same.txt, same (2).txt, same (3).txt", "rename: files given the same name: the first gets it, the others (2), (3) (" + Names(p) + ")");
             p = RenamePlan.Make(ListOf(Folder(@"C:\D", "x.txt"), Folder(@"C:\E", "y.txt")), new[] { new Rule(RuleKind.Name) { Text = "same" } }, ClashMode.Skip);
             check(p.Ready == 2, "rename: the same name in two folders is no clash");
+            foreach (string beside in new[] { "0.txt", "b.txt" })   // (one is asked before the file that only changes its letters, the other after it)
+            {
+                var pair = ListOf(Folder(@"C:\D", "A.txt", beside));
+                int letters = pair.Name[0] == "A.txt" ? 0 : 1;
+                p = RenamePlan.Make(pair, new[] { new Rule(RuleKind.Name) { Text = "a" } }, ClashMode.Skip);
+                check(p.State[letters] == FileState.Ready && p.NewName[letters] == "a.txt" && p.State[1 - letters] == FileState.Taken && p.Ready == 1,
+                    "rename: a file that only changes the case of its letters keeps its name, and " + beside + " that wants it is left out (" + Names(p) + ")");
+                p = RenamePlan.Make(pair, new[] { new Rule(RuleKind.Name) { Text = "a" } }, ClashMode.AddNumber);
+                check(p.NewName[letters] == "a.txt" && p.NewName[1 - letters] == "a (2).txt" && p.Ready == 2, "rename: ... or gets a number (" + Names(p) + ")");
+            }
+
+            var scattered = ListOf(Enumerable.Range(0, 24).Select(i => Folder(@"C:\D" + i, "a.txt", "b.txt", "c.txt")).ToArray());
+            var few = new[] { 0, 1, 6, 30, 69 };
+            var shared = new[] { new Rule(RuleKind.Name) { Text = "b" } };
+            scattered.Flags[31] |= FileFlags.Gone;
+            p = RenamePlan.Make(scattered, shared, ClashMode.Skip, included: few);
+            check(p.Ready == 1 && p.Taken == 3 && p.Unchanged == 1 && p.Order.Count(order => order != null) == 1 &&
+                p.Order[scattered.Folder[30]].SequenceEqual(new[] { 30 }),
+                "rename: only the folder with a missing b.txt can take that name, even when the list hides most folders");
+            p = RenamePlan.Make(scattered, shared, ClashMode.AddNumber, included: few);
+            check(p.Ready == 4 && p.Numbered == 3 && p.Order.Count(order => order != null) == 4 &&
+                p.Order.Where(order => order != null).SelectMany(order => order).OrderBy(i => i).SequenceEqual(new[] { 0, 6, 30, 69 }),
+                "rename: the order includes each affected folder once and no row outside the filter");
 
             p = RenamePlan.Make(ListOf(Folder(@"C:\D", "a.JPG")), new[] { new Rule(RuleKind.Extension) }, ClashMode.Skip);
             check(p.Ready == 1 && p.NewName[0] == "a.jpg", "rename: .JPG to .jpg is a rename of the same file, not a clash with itself");
@@ -815,6 +848,13 @@ namespace Spacetide.Cli
             check(p.Ready == 1 && p.State[1] == FileState.Unchanged && p.State[2] == FileState.Taken &&
                 p.NewName[0] == second && p.Order[0].SequenceEqual(new[] { 0 }),
                 "rename: a filtered-out name blocks an exact match even when another target has the same hash");
+            collision.Flags[1] |= FileFlags.Gone;
+            p = RenamePlan.Make(collision, collide, ClashMode.Skip, included: new[] { 0, 2 });
+            check(p.Ready == 2 && p.Taken == 0 && p.Gone == 0 && p.State[1] == FileState.Unchanged && p.Order[0].SequenceEqual(new[] { 0, 2 }),
+                "rename: a missing hidden row does not reserve its name or change the visible counts");
+            p = RenamePlan.Make(collision, collide, ClashMode.AddNumber, included: new[] { 2 });
+            check(p.Ready == 1 && p.Numbered == 0 && p.NewName[2] == first && p.Order[0].SequenceEqual(new[] { 2 }),
+                "rename: a single visible row can take the name of a missing hidden item without a suffix");
 
             // a chain: 1 -> 2 while 2 -> 3: 2 has to go first
             var chain = ListOf(Folder(@"C:\D", "1.txt", "2.txt"));
@@ -867,6 +907,28 @@ namespace Spacetide.Cli
         }
 
         // ------------------------------------------------------------------ the list
+
+        /// <summary>The filter decides what is renamed: a heading brings all that is under it, and nothing else does.</summary>
+        static void FilterFindsHeadings(Action<bool, string> check)
+        {
+            const FolderUse files = FolderUse.Files;
+            var list = RenameList.Empty.Plus(new[] { @"C:\Loose\one.jpg" }, int.MaxValue, out _)
+                .With(new[] { Folder(@"C:\Photos", "a.jpg", "b.txt"), Folder(@"C:\Work", "note.txt", "photos.jpg") }, addFiles: true, null)
+                .AddedWithFolders(1, new[] { new AddedFolder(@"C:\Photos", files), new AddedFolder(@"C:\Work", files), new AddedFolder(@"C:\Old photos", files) }, default);
+            string Found(RenameList of, string words, bool regex = false) => string.Join(" ",
+                UI.Views.RenameView.Matching(of, UI.Views.RenameView.Headings(of), new NameSearch.Query(words, regex), default).Select(i => of.Name[i]).OrderBy(name => name, StringComparer.Ordinal));
+            string Bare(string words) => string.Join(" ", UI.Views.RenameView.Bare(list, UI.Views.RenameView.Headings(list), new NameSearch.Query(words, false)) ?? new HashSet<int>());
+            check(Found(list, "photos") == "a.jpg b.txt photos.jpg" && Found(list, "phot*") == "a.jpg b.txt photos.jpg" && Found(list, "work") == "note.txt photos.jpg" && Found(list, "added") == "one.jpg",
+                "rename: the filter finds a folder's heading, by words or a pattern, with all that is under it");
+            check(Found(list, "photos jpg") == "a.jpg photos.jpg" && Found(list, "work|one") == "note.txt one.jpg photos.jpg" && Found(list, "!photos") == "note.txt one.jpg" && Found(list, "loose") == "",
+                "rename: ... with a word for the name besides, one or the other, and all but a heading; a folder that has no heading is not found");
+            check(Found(list, "^photos", true) == "photos.jpg" && Found(list, "^(?!a)", true) == "b.txt note.txt one.jpg photos.jpg",
+                "rename: ... and an expression reads the names alone, so that one saying what a name is not leaves out what it says");
+            var sorted = list.Sorted(new[] { 4, 2, 0, 3, 1 });
+            check(sorted.IsSorted && new[] { "photos", "phot*", "photos jpg", "work", "added", "!photos" }.All(words => Found(sorted, words) == Found(list, words)),
+                "rename: ... the same names in a sorted list, which shows no headings");
+            check(Bare("photos") == "3" && Bare("old") == "3" && Bare("work") == "" && Bare("photos jpg") == "", "rename: ... and an added folder with nothing to rename keeps its heading when the filter finds it");
+        }
 
         static void Lists(Action<bool, string> check)
         {
@@ -1283,6 +1345,18 @@ namespace Spacetide.Cli
                 }
             check(same, "rename: a long list sorted on all cores is in exactly the order one thread gives (File Explorer's order of names)" + where);
 
+            // Commander has shorter lists sorted on several cores too.
+            bool alike = true;
+            foreach (int n in new[] { 1023, 1024, 1025, 5000, ParallelSort.Min - 1 })
+            {
+                var some = Enumerable.Range(0, n).Select(i => $"file {i * 7919L % n} {i % 5}.txt").ToArray();
+                int By(int a, int b) => Core.Organize.Organizer.LogicalComparer.Instance.Compare(some[a], some[b]) is var c && c != 0 ? c : a.CompareTo(b);
+                var plain = Enumerable.Range(0, n).ToArray();
+                Array.Sort(plain, By);
+                alike &= plain.SequenceEqual(ParallelSort.Order(n, By, least: 1024));
+            }
+            check(alike, "a shorter list sorted on several cores is in exactly the order one thread gives");
+
             // The same index sorter serves the picker, Explore, Recover and the file lists.
             int count = ParallelSort.Min * 2 + 3;
             int[] positions = ParallelSort.Positions(count);
@@ -1578,9 +1652,9 @@ namespace Spacetide.Cli
                 using (File.Open(Path.Combine(late, "open.txt"), FileMode.Open, FileAccess.Read, FileShare.Read))
                     log = RenameRun.Apply(plan, "test late", progress, CancellationToken.None);
                 string Note(string name) => plan.Note[Array.IndexOf(plan.List.Name, name + ".txt")] ?? "";
-                check(File.ReadAllText(Path.Combine(late, "new taken.txt")) == "someone else's" && File.Exists(Path.Combine(late, "taken.txt")) && Note("taken").Contains("has its new name"),
+                check(File.ReadAllText(Path.Combine(late, "new taken.txt")) == "someone else's" && File.Exists(Path.Combine(late, "taken.txt")) && Note("taken") == "the new name is now taken",
                     how + "a new name taken after the preview is never overwritten (" + Note("taken") + ")");
-                check(File.Exists(Path.Combine(late, "grown.txt")) && Note("grown").Contains("changed") && Note("gone").Contains("no longer there") &&
+                check(File.Exists(Path.Combine(late, "grown.txt")) && Note("grown").Contains("changed") && Note("gone") == "this file no longer exists" &&
                       File.Exists(Path.Combine(late, "open.txt")) && Note("open").Length > 0,
                     how + "a file that changed, went, or is held open by a program is left alone, each with its reason (" + Note("open") + ")");
                 check(log != null && File.Exists(Path.Combine(late, "new fine.txt")) && plan.State.Count(s => s == FileState.Renamed) == 1 && plan.State.Count(s => s == FileState.Failed) == 4 &&
@@ -1589,7 +1663,7 @@ namespace Spacetide.Cli
                 // undo of a file that was changed since: it stays, and is named
                 File.AppendAllText(Path.Combine(late, "new fine.txt"), "!");
                 back = OrganizeRun.Undo(log, progress, CancellationToken.None, out problems);
-                check(back == 0 && problems.Count == 1 && problems[0].Contains("changed since") && File.Exists(Path.Combine(late, "new fine.txt")) && File.Exists(log),
+                check(back == 0 && problems.Count == 1 && problems[0].EndsWith("new fine.txt: this file was changed or replaced since then") && File.Exists(Path.Combine(late, "new fine.txt")) && File.Exists(log),
                     how + "undo leaves a file that was changed since where it is, says so, and keeps the run for another try");
 
                 string exact = Path.Combine(dir, "exact");

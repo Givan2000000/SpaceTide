@@ -14,18 +14,19 @@ namespace Spacetide.Core.Duplicates
             ct.ThrowIfCancellationRequested();
             if (work.Count == 0) return;
             stats.Clock.Start();
-            var lanes = Lanes(work, mode == HashMode.Full, opt);
+            bool wholeFiles = mode == HashMode.Full || mode == HashMode.Sum;
+            var lanes = Lanes(work, wholeFiles, opt);
             int readers = lanes.Length;
             var active = new DupFile[readers];
             progress.Reading = active;
-            progress.Stage = mode == HashMode.Full ? "Comparing full contents"
+            progress.Stage = mode == HashMode.Sum ? Checksums : wholeFiles ? "Comparing full contents"
                 : mode == HashMode.Middle ? "Checking the middle of large files" : "Checking file starts and ends";
             long before = Interlocked.Read(ref progress.BytesHashed);
             long planned = 0;
             // Use the largest candidate across batches so each new file size
             // cannot force every reader to grow its buffer again.
-            int probeCapacity = (int)Math.Min(largest, 2 * Probe) + Page;
-            int fullCapacity = (int)Math.Min(largest, mode == HashMode.Full ? 1 << 20 : limits.Whole) + 4096;
+            int probeCapacity = limits.Disk ? 2 * Probe + 4 * Page : (int)Math.Min(largest, 2 * Probe) + Page;
+            int fullCapacity = (int)Math.Min(largest, wholeFiles ? 1 << 20 : limits.Whole) + 4096;
             string gone = null;
             Parallel.For(0, readers, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = readers }, slot =>
             {
@@ -43,16 +44,21 @@ namespace Spacetide.Core.Duplicates
                         WorkPause.Point(ct);   // between files
                         ct.ThrowIfCancellationRequested();
                         var file = work[index];
+                        bool away = file.InCloud;
                         Volatile.Write(ref active[slot], file);
                         var hashMode = mode == HashMode.Ends && file.Size > 2L * Probe && file.Size <= limits.Whole ? HashMode.Full : mode;
                         if (mode == HashMode.Ends && file.Spread) hashMode = HashMode.Spread;
-                        if (mode == HashMode.Middle && limits.LocalSsd) hashMode = HashMode.Interior;
-                        int capacity = hashMode == HashMode.Full ? fullCapacity : probeCapacity;
+                        if (mode == HashMode.Middle && limits.Interior) hashMode = HashMode.Interior;
+                        if (limits.Disk) hashMode = mode == HashMode.Middle ? HashMode.Deep : hashMode == HashMode.Ends && file.Size > limits.Whole ? HashMode.Head : hashMode;
+                        bool complete = wholeFiles || hashMode == HashMode.Full || file.Size <= 2L * Probe, sum = complete && file.BySum;
+                        bool all = wholeFiles || hashMode == HashMode.Full || sum;
+                        int capacity = all ? fullCapacity : probeCapacity;
                         if (reader.Buf == null || reader.Buf.Length < capacity) reader.Buf = new byte[capacity];
-                        opt.ReadForTests?.Invoke(file, hashMode == HashMode.Full);
-                        expected += hashMode == HashMode.Full ? file.Size : mode == HashMode.Middle ? limits.MiddleBytes(file.Size) : FirstBytes(file.Size, file.Spread);
-                        bool complete = hashMode == HashMode.Full || file.Size <= 2L * Probe;
-                        if (TryHash(file, file.Size, hashMode, reader, raw, cache, progress, ct, out ulong hash))
+                        bool noted = sum && file.Online;     // (its record has been read, and there is no more to it)
+                        if (!noted) opt.ReadForTests?.Invoke(file, all);
+                        expected += noted ? 0 : all ? file.Size : mode == HashMode.Middle ? limits.MiddleBytes(file.Size) : limits.First(file.Size, file.Spread);
+                        if (sum ? GoogleDrive.TryHash(file, reader.Buf, cache, progress, ct, out ulong hash)
+                                : TryHash(file, file.Size, hashMode, reader, file.Online ? null : raw, cache, progress, ct, out hash))
                         {
                             if (complete)
                             {
@@ -67,7 +73,9 @@ namespace Spacetide.Core.Duplicates
                             ct.ThrowIfCancellationRequested();   // (a read the stop broke off says nothing of the file)
                             file.Error = "unreadable";
                             // (a sample that fails is made up for: the file is read whole)
-                            if (complete || mode == HashMode.Ends && !file.Spread) Interlocked.Increment(ref progress.Unread);
+                            if (file.InCloud) { if (!away) Interlocked.Increment(ref progress.InCloud); }
+                            else if (file.Online) { }     // (its checksum is known)
+                            else if (complete || mode == HashMode.Ends && !file.Spread) Interlocked.Increment(ref progress.Unread);
                             // Its drive may be gone, and then no other file of it can be read. Asked at the first, second, fourth...
                             if ((++failed & (failed - 1)) == 0 && Gone(file.Path, places) is string place)
                             {
@@ -160,7 +168,7 @@ namespace Spacetide.Core.Duplicates
             // Its unknown sample could match any of the other files.
             HashSet<int> retry = null;
             foreach (var file in work)
-                if (file.Error != null && (mode == HashMode.Middle || file.Spread))
+                if (file.Error != null && (mode == HashMode.Middle || file.Spread || file.Online))
                     (retry ??= new HashSet<int>()).Add(file.Bucket);
             // Only the first seven peers matter. Count by position in this batch, so we
             // don't need another hash table indexed by potentially sparse node numbers.
@@ -173,14 +181,15 @@ namespace Spacetide.Core.Duplicates
                 if (file.Size <= limits.Whole) continue;
                 int parent = file.Bucket;
                 file.Bucket = -1;
-                if (mode == HashMode.Ends && file.Error != null && !file.Spread) continue;
-                ulong hash = retry?.Contains(parent) == true ? 0UL : keys.Sample(i);
+                if (mode == HashMode.Ends && file.Error != null && !file.Spread && !file.Online) continue;
+                file.Unsure = retry?.Contains(parent) == true;
+                ulong hash = file.Unsure ? 0UL : keys.Sample(i);
                 int match = keys.First(i, parent, hash, singleWriter: true);
                 if (match >= 0)
                 {
                     var first = work[match];
                     file.Bucket = first.Bucket = match;
-                    if (mode == HashMode.Ends && !file.Spread && file.Size >= limits.Middle && file.Size < MiddleProbeSize)
+                    if (mode == HashMode.Ends && !file.Spread && file.Size >= limits.Middle && file.Size < MiddleProbeSize && !limits.Disk && !limits.SamplesOnly)
                     {
                         peers ??= new byte[work.Count];
                         if (peers[match] < MiddlePeers) peers[match]++;
@@ -197,12 +206,12 @@ namespace Spacetide.Core.Duplicates
                 if (file.Bucket < 0)
                 {
                     done++;
-                    skipped += file.Size + (needsMiddle ? limits.MiddleBytes(file.Size) : 0);
+                    skipped += (file.Online ? 0 : file.Size) + (needsMiddle ? limits.MiddleBytes(file.Size) : 0);
                 }
                 else
                 {
                     file.Error = null;
-                    if (needsMiddle && file.Size < MiddleProbeSize && peers[file.Bucket] < MiddlePeers)
+                    if (peers != null && needsMiddle && file.Size < MiddleProbeSize && peers[file.Bucket] < MiddlePeers)
                     {
                         needsMiddle = false;
                         skipped += limits.MiddleBytes(file.Size);
@@ -215,6 +224,25 @@ namespace Spacetide.Core.Duplicates
             }
             Interlocked.Add(ref progress.Done, done);
             Interlocked.Add(ref progress.BytesSkipped, skipped);
+        }
+
+        /// <summary>The sets the samples make of the files that are large enough to be told of now.</summary>
+        static List<DuplicateGroup> Likely(List<DupFile> files, Matches matches)
+        {
+            var firsts = new Dictionary<int, DupFile>();
+            var buckets = new int[files.Count];
+            for (int i = 0; i < buckets.Length; i++) buckets[i] = files[i].Bucket;
+            foreach (var file in files) file.Likely = file.Size >= LikelySize && !file.Unsure;
+            for (int i = 0; i < buckets.Length; i++)
+            {
+                var file = files[i];
+                if (!file.Likely) continue;
+                if (firsts.TryGetValue(buckets[i], out var first)) matches.Add(first, file, 0);
+                else firsts.Add(buckets[i], file);
+            }
+            var sets = matches.Finish();
+            for (int i = 0; i < buckets.Length; i++) files[i].Bucket = buckets[i];
+            return sets;
         }
 
         // The work list is fixed during a pass. Each reader owns one entry at a

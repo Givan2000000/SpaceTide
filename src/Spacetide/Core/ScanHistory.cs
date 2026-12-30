@@ -46,6 +46,11 @@ namespace Spacetide.Core
         }
 
         internal const string Scheduled = "Scheduled scans";
+        const string Lacks = "Unavailable: ";
+        internal const string Asked = "Drive or folder scan", Again = "Check saved scan";   // by someone in the window: a new one, one brought up to date
+
+        /// <summary>SpaceTide is closing, or Windows is: what that stops was cut off, nobody stopped it.</summary>
+        internal static volatile bool Closing;
 
         internal ScanHistory(string kind, string target)
         {
@@ -115,6 +120,7 @@ namespace Spacetide.Core
         internal void Finish(string status, string detail)
         {
             if (_writer == null) return;
+            if (Closing && status == "Stopped") status = "Interrupted";
             try
             {
                 _writer.Write(_clock.Elapsed.Ticks);
@@ -137,12 +143,63 @@ namespace Spacetide.Core
             var text = new StringBuilder(Format.ScanName(tree.ScanMethod)).Append(". ")
                 .AppendFormat("{0:N0} files in {1:N0} folders, {2} on disk", tree.Files[tree.Root], tree.Dirs[tree.Root], Format.Bytes(tree.Alloc[tree.Root]));
             if (tree.DeniedCount > 0) text.AppendFormat(". {0:N0} folders could not be read", tree.DeniedCount);
-            if (tree.MissingParts.Length > 0) text.AppendLine().Append("Unavailable: ").Append(string.Join(", ", tree.MissingParts));
-            if (tree.DriveTimes != null)
-                foreach (var drive in tree.DriveTimes) text.AppendLine().Append(drive.Drive).Append("  ").Append(Format.Duration(drive.Elapsed));
+            var (ways, all, reason) = Ways(tree);
+            if ((WhyStandard(tree) ?? reason) is string why) text.AppendLine().Append(why);
+            if (tree.MissingParts.Length > 0) text.AppendLine().Append(Lacks).Append(string.Join(", ", tree.MissingParts));
+            foreach (var drive in ways)
+            {
+                text.AppendLine().Append(drive.Drive).Append("  ").Append(Format.Duration(drive.Elapsed));
+                if (all != null) continue;
+                text.Append("  ").Append(drive.Way);
+                if (drive.Why != null) text.Append(". ").Append(drive.Why);
+            }
             foreach (string note in tree.Notes)
-                if (note.Contains("checked against the change journal") || note.Contains(" read in full: ")) text.AppendLine().Append(note);
+            {
+                // (a drive, two spaces and a sentence: how the log takes a line apart to put it into the reader's language)
+                int quick = note.IndexOf(" checked against the change journal", StringComparison.Ordinal), full = note.IndexOf(" read in full: ", StringComparison.Ordinal);
+                if (quick < 0 && full < 0) continue;
+                text.AppendLine();
+                if (tree.IsSet) text.Append(note, 0, quick >= 0 ? quick : full).Append("  ");
+                text.Append(quick >= 0 ? "Only what had changed was read." : Scanning.ScanEngine.WhyFull(note.Substring(full + 15).TrimEnd('.')));
+            }
             return text.ToString();
+        }
+
+        /// <summary>The line that says what a refresh found, before the <see cref="Summary"/>.</summary>
+        internal static string Found(FileTree tree, bool unchanged) =>
+            unchanged ? "No changes found." + Environment.NewLine
+            : tree.RefreshFolders == 0 ? "" : tree.RefreshFolders.ToString("N0") + (tree.RefreshFolders == 1 ? " folder" : " folders") + " had changed." + Environment.NewLine;
+
+        /// <summary>How each drive of a set was read and, for a standard scan, why.  Where it is the same for all of them,
+        /// that is given once: <c>All</c> and <c>WhyAll</c>.</summary>
+        internal static ((string Drive, TimeSpan Elapsed, string Way, string Why)[] Drives, string All, string WhyAll) Ways(FileTree tree)
+        {
+            var drives = (tree.DriveTimes ?? Array.Empty<(string Drive, TimeSpan Elapsed)>()).Select(drive =>
+            {
+                FileTree.DriveFacts facts = null;
+                tree.FactsByDrive?.TryGetValue(drive.Drive, out facts);
+                var names = (facts?.Methods ?? Array.Empty<string>()).Select(Format.ScanName).Distinct().ToArray();
+                string way = Format.ScanName(names.Length > 1 ? Scanning.ScanEngine.MixedMethod : names.Length == 1 ? facts.Methods[0] : tree.ScanMethod);
+                return (drive.Drive, drive.Elapsed, Way: way, Why: way == "Fast scan" ? null : facts?.WhyStandard);
+            }).ToArray();
+            return drives.Length > 0 && drives.All(drive => drive.Way == drives[0].Way && drive.Why == drives[0].Why) ? (drives, drives[0].Way, drives[0].Why)
+                : (drives, drives.Length == 0 ? Format.ScanName(tree.ScanMethod) : null, null);
+        }
+
+        /// <summary>Why one location was read by a standard scan, where Fast scan reads such drives.</summary>
+        static string WhyStandard(FileTree tree)
+        {
+            if (tree.IsSet) return null;
+            if (tree.WhyStandard != null) return tree.WhyStandard;
+            if (Scanning.ScanEngine.FastScanFailed(tree))
+            {
+                string note = tree.Notes.FirstOrDefault(n => n.Contains("Fast ") && n.Contains(" failed (") && n.Contains("); used "));
+                int from = note?.IndexOf(" failed (", StringComparison.Ordinal) + 9 ?? 0;
+                return Scanning.ScanEngine.FailedReason.TrimEnd(':', ' ') + (note == null ? "" : ": " + note.Substring(from, note.LastIndexOf("); used ", StringComparison.Ordinal) - from));
+            }
+            if (tree.FileSystem != "NTFS" || Format.ScanName(tree.ScanMethod) != "Standard scan") return null;
+            return !ScanSet.IsDriveRoot(tree.RootPath) ? Scanning.ScanEngine.FolderReason
+                : Elevation.IsAdministrator ? null : Scanning.ScanEngine.NeedsAdministrator;
         }
 
         internal sealed class Entry
@@ -150,6 +207,10 @@ namespace Spacetide.Core
             public DateTime Start;
             public TimeSpan? Duration;
             public string Kind, Target, Status, Detail;
+
+            /// <summary>The drives and folders of it that its results do not have.</summary>
+            internal string[] Missing => Detail?.Split('\n').FirstOrDefault(line => line.StartsWith(Lacks, StringComparison.Ordinal)) is string line
+                ? line.Substring(Lacks.Length).Trim().Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
         }
 
         static void ReadEntry(BinaryReader reader, Entry entry, bool importing = false)

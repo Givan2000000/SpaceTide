@@ -215,12 +215,13 @@ namespace Spacetide.Core
         }
 
         /// <summary>Positions in the requested order, or null if no rearrangement is needed.</summary>
-        internal static int[] Order(int count, Comparison<int> compare, CancellationToken token = default)
+        /// <param name="least">From how many items on it is worth several threads: fewer where each comparison is a call into Windows.</param>
+        internal static int[] Order(int count, Comparison<int> compare, CancellationToken token = default, int least = Min)
         {
             int direction = Direction(count, compare, token);
             if (direction > 0) return null;
             var order = Positions(count, direction < 0);
-            if (direction == 0) Sort(order, compare, Environment.ProcessorCount);
+            if (direction == 0) Sort(order, compare, Environment.ProcessorCount, least: least);
             return order;
         }
 
@@ -237,12 +238,12 @@ namespace Spacetide.Core
 
         /// <summary>As <see cref="Sort(int[], Comparison{int})"/> with at most <paramref name="threads"/> threads (the
         /// fixtures try several).</summary>
-        internal static void Sort(int[] items, Comparison<int> compare, int threads, int[] scratch = null)
+        internal static void Sort(int[] items, Comparison<int> compare, int threads, int[] scratch = null, int least = Min)
         {
             int n = items.Length;
             int pieces = 1;
-            if (n >= Min)
-                while (pieces * 2 <= threads && n / (pieces * 2) >= PerPiece) pieces *= 2;
+            if (n >= least)
+                while (pieces * 2 <= threads && n / (pieces * 2) >= Math.Min(PerPiece, least / 4)) pieces *= 2;
             if (pieces < 2)
             {
                 Array.Sort(items, compare);

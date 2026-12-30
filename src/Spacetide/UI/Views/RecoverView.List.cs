@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,8 +44,9 @@ namespace Spacetide.UI.Views
             internal RecoverySource[] Sources;
             internal bool[] Listed;             // of these, the drives that are shown
             internal bool[] States;
-            internal Func<NameSearch.Row, bool> Names;
-            internal bool InFolders;           // the words ask for the folder, which is put together from the records
+            internal readonly NameSearch.Query Filter;
+            readonly int _kinds;
+            internal readonly bool Filtered, ReadName;
             internal bool Ignored;              // some places are never listed
             internal long From, Through;
             internal string Sort;
@@ -54,8 +54,19 @@ namespace Spacetide.UI.Views
             internal List<RecoverRow> Loose;
             internal Func<bool> Stale;
 
+            internal Query(NameSearch.Query filter, int kinds)
+            {
+                Filter = filter;
+                _kinds = kinds;
+                Filtered = kinds != 0 || !filter.IsEmpty;
+                ReadName = kinds != 0 || filter.ReadsName;
+            }
+
+            internal bool Matches(in NameSearch.Row row) =>
+                (_kinds == 0 || !row.IsFolder && (_kinds & KindFilter.Bit(FileTypes.OfName(row.Name))) != 0) && NameSearch.Matches(row, Filter);
+
             /// <summary>About how much work it is, in records that are only copied.</summary>
-            internal long Work => Sources.Where((s, i) => Listed[i]).Sum(s => (long)s.Candidates.Count + s.Gone.Count + (s.Free?.Count ?? 0)) * (Names != null || Ignored || Sort != "when" ? 10 : 1);
+            internal long Work => Sources.Where((s, i) => Listed[i]).Sum(s => (long)s.Candidates.Count + s.Gone.Count + (s.Free?.Count ?? 0)) * (Filtered || Ignored || Sort != "when" ? 10 : 1);
         }
 
         static string NameOf(RecoverySource source, int key)
@@ -77,6 +88,7 @@ namespace Spacetide.UI.Views
             var result = new Listing { Sources = q.Sources, Loose = q.Loose };
             var runs = new List<(int Source, int[] Keys)>();
             var found = new List<long>();
+            bool allRecords = !q.Filtered && !q.Ignored && Array.TrueForAll(q.States, wanted => wanted);
             for (int s = 0; s < q.Sources.Length; s++)
             {
                 var source = q.Sources[s];
@@ -86,7 +98,14 @@ namespace Spacetide.UI.Views
                 // The drive's files are newest first: a span of dates is a stretch of them.
                 if (q.Through != long.MaxValue) first = NewerThan(source, q.Through);
                 if (q.From != long.MinValue) last = NewerThan(source, q.From - 1);
-                runs.Add((s, Passing(q, source, first, last, i => files[i])));
+                if (allRecords && last > first)
+                {
+                    // The dates already selected a contiguous range of these records.
+                    var keys = new int[last - first];
+                    files.CopyTo(first, keys, 0, keys.Length);
+                    runs.Add((s, keys));
+                }
+                else runs.Add((s, Passing(q, source, first, last, i => files[i])));
                 var gone = source.Gone;
                 runs.Add((s, Passing(q, source, 0, gone.Count, i => -2 - gone[i])));
                 int free = source.Free?.Count ?? 0;
@@ -130,10 +149,16 @@ namespace Spacetide.UI.Views
             bool Passes(int key)
             {
                 if (!q.States[(int)source.StateOf(key)]) return false;
-                if (key < 0) { long when = WhenOf(source, key); if (when < q.From || when > q.Through) return false; }
-                if (q.Names != null && !q.Names(new NameSearch.Row { Name = NameOf(source, key), Size = source.BytesOf(key), Modified = WhenOf(source, key),
-                    Folder = !q.InFolders || key < int.MinValue / 2 ? "" : FileTree.FolderOf(PathOf(source, key)) ?? "" })) return false;
-                return !q.Ignored || key < int.MinValue / 2 || !IgnoredPaths.Current.Hides(PathOf(source, key));
+                long when = key < 0 || q.Filter.ReadsDate ? WhenOf(source, key) : 0;
+                if (key < 0 && (when < q.From || when > q.Through)) return false;
+                // The folder may be unknown. Trace it at most once, even when ignored paths and a path filter both need it.
+                string path = q.Filter.LooksAtPaths ? PathOf(source, key) : null;
+                if (q.Filtered && !q.Matches(new NameSearch.Row
+                {
+                    Name = q.ReadName ? NameOf(source, key) : "", Size = q.Filter.ReadsSize ? source.BytesOf(key) : -1, Modified = when,
+                    Folder = q.Filter.LooksAtPaths && path != null ? FileTree.FolderOf(path) : ""
+                })) return false;
+                return !q.Ignored || !IgnoredPaths.Current.Hides(q.Filter.LooksAtPaths ? path : PathOf(source, key));
             }
             const int Part = 8192;
             var parts = new List<int>[(last - first + Part - 1) / Part];
@@ -147,13 +172,14 @@ namespace Spacetide.UI.Views
                     if (Passes(key)) keys.Add(key);
                 }
             }
-            if (parts.Length == 1 || q.Names == null && !q.Ignored) for (int p = 0; p < parts.Length; p++) Fill(p);
+            if (parts.Length == 1 || !q.Filtered && !q.Ignored) for (int p = 0; p < parts.Length; p++) Fill(p);
             else Parallel.For(0, parts.Length, Fill);
             return parts.Where(part => part != null).SelectMany(part => part).ToArray();
         }
 
         static string PathOf(RecoverySource source, int key)
         {
+            if (key < int.MinValue / 2) return null;   // a file found in free space has no original folder
             var files = source.Search.Files;
             string path = key >= 0 ? files.PathOf(key, out int kind) : Recovery.PathOfGone(files, -2 - key, out kind);
             return kind == DeletedFiles.PathLost ? null : path;
@@ -164,6 +190,14 @@ namespace Spacetide.UI.Views
         {
             runs.RemoveAll(run => run.Keys.Length == 0);
             var all = new long[runs.Sum(run => run.Keys.Length)];
+            bool reverse = q.Sort == "when" && !q.Descending;
+            if (runs.Count == 1)
+            {
+                // One list is already in date order. No need to read the dates again.
+                var (source, keys) = runs[0];
+                for (int i = 0; i < keys.Length; i++) all[i] = Entry(source, keys[reverse ? keys.Length - 1 - i : i]);
+                return all;
+            }
             long When(int run, int at) => runs[run].Source == Loose ? q.Loose[runs[run].Keys[at]].When : WhenOf(q.Sources[runs[run].Source], runs[run].Keys[at]);
             var next = new int[runs.Count];
             var heads = new long[runs.Count];
@@ -176,7 +210,7 @@ namespace Spacetide.UI.Views
                 all[at] = Entry(runs[best].Source, runs[best].Keys[next[best]]);
                 if (++next[best] < runs[best].Keys.Length) heads[best] = When(best, next[best]);
             }
-            if (q.Sort == "when" && !q.Descending) Array.Reverse(all);
+            if (reverse) Array.Reverse(all);
             return all;
         }
 
@@ -197,7 +231,9 @@ namespace Spacetide.UI.Views
             {
                 "size" => By(e => BytesOf(q.Sources, q.Loose, e), Comparer<long>.Default),
                 "state" => By(e => (int)Of(e, row => row.State, (source, key) => source.StateOf(key)), Comparer<int>.Default),
-                "folder" => By(e => Of(e, row => row.Folder, (source, key) => FileTree.FolderOf(key < int.MinValue / 2 ? null : PathOf(source, key)) ?? source.Volume.Root),
+                "type" => By(e => Of(e, row => row.IsFolder ? null : FolderContents.FileEnding(row.Name),
+                    (source, key) => FolderContents.FileEnding(NameOf(source, key))), StringComparer.OrdinalIgnoreCase, true),
+                "folder" => By(e => Of(e, row => row.Folder, (source, key) => PathOf(source, key) is string path ? FileTree.FolderOf(path) : source.Volume.Root),
                     Core.Organize.Organizer.LogicalComparer.Instance, true),
                 _ => By(e => Of(e, row => row.Name, NameOf), Core.Organize.Organizer.LogicalComparer.Instance, true),
             };
@@ -241,7 +277,7 @@ namespace Spacetide.UI.Views
             row.Set(state, RecoverStates.Saved(state) && o?.Path != null ? WrittenTip(o) : o != null ? TipOf(o)
                 : (why = Recovery.WhyNot(d, i)) == null ? Words.Get("The file's space is free. A check will show what can be recovered.")
                 : (why = Recovery.WhyNot(d, i, true)) == null ? Words.Get("Another file uses part of its space. Reading the rest will show how much is left.")
-                : string.Format(Words.Get("The drive itself no longer holds it ({0}). A check looks for a copy in restore points."), why), o?.Share ?? -1, o == null ? null : AsOf(o));
+                : string.Format(Words.Get("This file cannot be recovered from the drive itself ({0}). A check looks for a copy in restore points."), why), o?.Share ?? -1, o == null ? null : AsOf(o));
             return row;
         }
 
@@ -267,25 +303,28 @@ namespace Spacetide.UI.Views
             bool picture = FoundMeta.IsPicture(free.Type[k]), film = !picture && FoundMeta.IsFilm(free.Type[k]);
             var row = RowOf(source, free.FileName(k), free.Bytes[k], made);
             row.Found = k;
-            row.WhenText = made <= 0 ? Words.Get("Unknown") : string.Format(Words.Get(picture ? "taken {0}" : film ? "recorded {0}" : "made {0}"), Words.Age(made));
+            row.WhenText = made <= 0 ? Words.Get("Unknown") : Words.Alone(string.Format(Words.Get(picture ? "taken {0}" : film ? "recorded {0}" : "made {0}"), Words.Age(made)));
             row.WhenTip = (made > 0 ? string.Format(Words.Get(picture ? "Taken {0}, by what the file itself says." : film ? "Recorded {0}, by what the file itself says."
                 : "Made {0}, by what the file itself says."), RecoverRow.Moment(made)) + " " : "") + Words.Get("The deletion date is unknown.");
             row.Folder = string.Format(Words.Get("{0} (found in free space)"), source.Volume.Root);
             row.Set(source.StateOf(row.Key), Words.Get("Found in free space and read in full.") + " " +
-                Words.Get(free.Proof[k] == Proof.EveryByte ? "Checksums passed for all its contents." : "It looks fine, but parts of it may belong to another file.") +
+                Words.Get(free.Proof[k] == Proof.EveryByte ? "The file's own check data shows no damage." : "This file looks fine, but parts of it may belong to another file.") +
                 " " + char.ToUpper(free.What[k][0]) + free.What[k].Substring(1) + ".");
             return row;
         }
 
-        RecoverRow RowOfItem(RecoverySource source, RecycleBinList.Item item)
+        RecoverRow RowOfItem(RecoverySource source, RecycleBinList.Item item, Query query = null)
         {
-            string path = item.Original.TrimEnd('\\');
-            var row = RowOf(source, Path.GetFileName(path), item.Size, item.RecycledAt);
+            string path = item.Original.Replace('/', '\\').TrimEnd('\\');
+            string name = FileTree.NameIn(path), folder = FileTree.FolderOf(path);
+            if (query?.Filtered == true && !query.Matches(new NameSearch.Row
+                { Name = name, Folder = folder, IsFolder = item.IsFolder, Size = item.Size, Modified = item.RecycledAt })) return null;
+            var row = RowOf(source, name, item.Size, item.RecycledAt);
             row.BinItem = item;
             row.IsFolder = item.IsFolder;
-            row.WhenText = item.RecycledAt > 0 ? string.Format(Words.Get("recycled {0}"), Words.Age(item.RecycledAt)) : Words.Get("Unknown");
+            row.WhenText = item.RecycledAt > 0 ? Words.Alone(string.Format(Words.Get("recycled {0}"), Words.Age(item.RecycledAt))) : Words.Get("Unknown");
             row.WhenTip = string.Format(Words.Get("Moved to the Recycle Bin {0}"), DeletedFiles.Day(item.RecycledAt, true));
-            row.Folder = Path.GetDirectoryName(path);
+            row.Folder = folder;
             row.Mark = MarkChanged;
             row.Set(RecoverState.InBin, Words.Get("The item is in the Recycle Bin and can be restored to its original location."));
             if (_binMarks.Contains(BinKey(row))) row.Remark(true);
@@ -301,7 +340,6 @@ namespace Spacetide.UI.Views
             bool ready = _sources.Length > 0;
             if (!live)
             {
-                ShowResultLocation();
                 System.Windows.Automation.AutomationProperties.SetName(List, Words.Get(ShowBin.IsChecked == true ? "Recycle Bin" : "Deleted files"));
                 SetDriveChoices();
                 ReadDateFilter();
@@ -319,17 +357,16 @@ namespace Spacetide.UI.Views
             }
             _problem = null;
             bool bin = ShowBin.IsChecked == true;
-            var names = WithKinds(matcher);
             var states = new bool[RecoverStates.Count];
             for (int state = 0; state < states.Length; state++) states[state] = Wanted((RecoverState)state);
-            var query = new Query
+            var query = new Query(matcher, KindFilter.Checked(Kinds))
             {
-                Sources = bin ? Array.Empty<RecoverySource>() : _sources.ToArray(), States = states, Names = names, InFolders = (matcher.Asked & NameSearch.RowFacts.Path) != 0, Ignored = IgnoredPaths.Current.Active,
+                Sources = bin ? Array.Empty<RecoverySource>() : _sources.ToArray(), States = states, Ignored = IgnoredPaths.Current.Active,
                 From = _fromTime, Through = _throughTime, Sort = _sort.Key, Descending = _sort.Descending,
             };
             query.Listed = Array.ConvertAll(query.Sources, OnResultDrive);
-            query.Loose = bin ? BinRows(names) : PreviewRows(names, states);
-            bool filtered = names != null || _fromTime != long.MinValue || _throughTime != long.MaxValue || !bin && StateAll.IsChecked != true;
+            query.Loose = bin ? BinRows(query) : PreviewRows(query);
+            bool filtered = query.Filtered || _fromTime != long.MinValue || _throughTime != long.MaxValue || !bin && StateAll.IsChecked != true;
             if (query.Work <= AtOnce) Show(Collect(query));
             else
             {
@@ -356,27 +393,27 @@ namespace Spacetide.UI.Views
             }
         }
 
-        List<RecoverRow> BinRows(Func<NameSearch.Row, bool> names)
+        List<RecoverRow> BinRows(Query query)
         {
             var rows = new List<RecoverRow>();
             foreach (var source in VisibleSources)
                 foreach (var item in source.Bin.Items)
                     if (item.Present && InDateRange(item.RecycledAt) && source.Includes(item.Original) && IgnoredPaths.Current.Block(item.Original, item.IsFolder) == null &&
-                        (names == null || names(new NameSearch.Row { Name = Path.GetFileName(item.Original.TrimEnd('\\')), Folder = FileTree.FolderOf(item.Original.TrimEnd('\\')), Size = item.Size, Modified = item.RecycledAt }))) rows.Add(RowOfItem(source, item));
+                        RowOfItem(source, item, query) is RecoverRow row) rows.Add(row);
             return rows.OrderByDescending(row => row.When).ToList();
         }
 
         /// <summary>The names a search reads right now, of the drives it is not done with.</summary>
-        List<RecoverRow> PreviewRows(Func<NameSearch.Row, bool> names, bool[] states)
+        List<RecoverRow> PreviewRows(Query query)
         {
             var rows = new List<RecoverRow>();
-            if (_runs == null || !states[(int)RecoverState.FoundRecord] || VisibleSources.Sum(source => source.Candidates.Count) >= Preview) return rows;
+            if (_runs == null || !query.States[(int)RecoverState.FoundRecord] || VisibleSources.Sum(source => source.Candidates.Count) >= Preview) return rows;
             foreach (var run in _runs)
             {
                 if (run.Done || !OnResultDrive(run.Source)) continue;
                 foreach (var file in run.Progress.Names())
                 {
-                    if (!InDateRange(file.Modified) || names != null && !names(new NameSearch.Row { Name = file.Name, Folder = run.Source.Volume.Root, Size = file.Bytes, Modified = file.Modified })) continue;
+                    if (!InDateRange(file.Modified) || query.Filtered && !query.Matches(new NameSearch.Row { Name = file.Name, Folder = run.Source.Volume.Root, Size = file.Bytes, Modified = file.Modified })) continue;
                     var row = RowOf(run.Source, file.Name, file.Bytes, file.Modified);
                     row.WhenTip = file.Modified > 0 ? string.Format(Words.Get("Last changed {0}"), RecoverRow.Moment(file.Modified)) : null;
                     row.Folder = run.Source.Volume.Root;
@@ -426,9 +463,9 @@ namespace Spacetide.UI.Views
             UpdateBar();
         }
 
-        // Record numbers are local to a drive. A preview and its finished row share the same identity.
-        static (string Drive, int Key) Identity(RecoverRow row) => (row.Source.Volume.Root,
-            row.PreviewRecord >= 0 ? row.PreviewRecord : row.File >= 0 ? row.Source.Search?.Files.Record[row.File] ?? row.File : row.BinItem.Note?.GetHashCode() ?? row.Key);
+        // A preview and its finished record share the drive and record number. Bin items keep their full note path.
+        static (string Drive, int Key) Identity(RecoverRow row) => (BinKey(row) ?? row.Source.Volume.Root,
+            row.PreviewRecord >= 0 ? row.PreviewRecord : row.File >= 0 ? row.Source.Search?.Files.Record[row.File] ?? row.File : row.Key);
 
         static (string Drive, int Key) Identity(Listing list, long entry)
         {
@@ -446,7 +483,7 @@ namespace Spacetide.UI.Views
             bool bin = ShowBin.IsChecked == true;
             bool unmatched = bin ? _listing.Filtered : VisibleSources.Any(s => s.Candidates.Count + s.Gone.Count + (s.Free?.Count ?? 0) > 0);
             var (title, text) =
-                _sources.Length == 0 ? ("Choose where to look for deleted files", "Select a local drive or folder to see its Recycle Bin items.")
+                _sources.Length == 0 ? ("Choose where to look for deleted files", "Choose folders and drives")
                 : _dateProblem != null ? ("Check the date range", _dateProblem)
                 : _problem != null ? (NoMatches.Faulty, _problem)
                 : unmatched ? (NoMatches.Title, NoMatches.Help)
@@ -454,7 +491,7 @@ namespace Spacetide.UI.Views
                     ? "Choose \"Look for deleted files\" to search the drive's file records. The search is read-only."
                     : "Choose \"Permanently deleted\" to search outside the Recycle Bin.")
                 : _scanStop != null && _runs?.Any(run => !run.Done && OnResultDrive(run.Source)) == true ? ("Looking for deleted files…", "Matching files appear here as the drives are read.")
-                : _runs != null && !VisibleSources.Any(s => s.Search != null) ? ("No results from this search", "The drives searched say why.")
+                : _runs != null && !VisibleSources.Any(s => s.Search != null) ? ("No results from this search", "See “Drives searched” for the reason.")
                 : !HasSearch ? ("Search for permanently deleted files", MayRead ? "Choose \"Look for deleted files\" to search the drive's file records. The search is read-only."
                     : "Restart as administrator to search this drive.")
                 : ("Nothing to show", "No recoverable file matched these locations.");

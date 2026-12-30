@@ -26,7 +26,7 @@ namespace Spacetide.UI
     {
         // --view home --action exclusions-check. A folder put on the ignore list leaves every page at once, the one on screen and
         // those opened after it, with its sizes and counts; taken off the list again it is back where a scan is shown.
-        async Task CheckExclusions(string image)
+        async Task<bool> CheckExclusions(string image)
         {
             string report = image + ".exclusions.txt";
             int failed = 0;
@@ -168,6 +168,7 @@ namespace Spacetide.UI
                 if (Directory.Exists(folder)) Directory.Delete(folder, true);
             }
             File.AppendAllText(report, failed == 0 ? "EXCLUSIONS PASSED" : "EXCLUSIONS FAILED");
+            return failed == 0;
         }
     }
 }

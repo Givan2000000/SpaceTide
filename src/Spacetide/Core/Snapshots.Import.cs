@@ -96,6 +96,17 @@ namespace Spacetide.Core
                         if (name.Equals(h.Name, StringComparison.OrdinalIgnoreCase)) copied.Add(name);
                         added++;
                     }
+                    // What changed file by file goes by the times of the scans, whatever their files are called.
+                    foreach (var file in folder.EnumerateFiles("*" + StepEnding))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if (!(Named(file.FullName) is Step step) || File.Exists(Path.Combine(target, file.Name))) continue;
+                        using var input = OpenSource(file.FullName);
+                        if (input == null) continue;
+                        try { Read(step); }
+                        catch (Exception ex) when (Unreadable(ex)) { continue; }
+                        Add(target, file.Name, input.CopyTo);
+                    }
                 }
             var compare = new Duplicates.DuplicateFinder.CopyVerifier();
             if (Directory.Exists(runs))

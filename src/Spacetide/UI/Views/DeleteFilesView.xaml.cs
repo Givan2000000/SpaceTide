@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Spacetide.Core;
+using Spacetide.Core.Cleanup;
 using Spacetide.UI.Controls;
 using static Spacetide.Core.FileErasure;
 
@@ -18,7 +19,7 @@ namespace Spacetide.UI.Views
 #endif
     {
         readonly MainWindow _main;
-        readonly Dictionary<string, Target> _queue = new Dictionary<string, Target>(StringComparer.Ordinal);
+        Dictionary<ListedPath, Target> _queue = new Dictionary<ListedPath, Target>();
         readonly DriveRoom _drives = new DriveRoom();
         readonly Figure _amount = new Figure(Words.Get("To delete")), _free = new Figure(Words.Get("Free after")), _old = new Figure(Words.Get("Not changed for 6 months"));
         CancellationTokenSource _stop, _reviewStop;
@@ -27,6 +28,8 @@ namespace Spacetide.UI.Views
         (string File, DateTime When, string Title) _undo;
         /// <summary>What it took off the list, which its Undo gives back.</summary>
         Target[] _taken;
+        /// <summary>That run, where it moved something to the Recycle Bin, and what it left: the result is told anew once the bin is emptied from here.</summary>
+        (Went Went, HashSet<string> Left) _recycled;
         /// <summary>Windows cannot move to the Recycle Bin what that run left: it can only be deleted for good.</summary>
         bool _noBin;
         /// <summary>What that run deleted is not in the Recycle Bin.</summary>
@@ -43,12 +46,22 @@ namespace Spacetide.UI.Views
         internal StackPanel EmptyPreview => Picked.EmptyPreview;
         internal GridViewColumn SizeColumn => Picked.SizeColumn;
 #endif
-        Method Choice => (Method)MethodPicker.Choices.IndexOf(MethodPicker.Choices.First(c => c.IsChecked == true));
+        Method Choice => ToBin.IsChecked == true ? Method.Recycle : Method.Delete + MethodPicker.Choices.IndexOf(MethodPicker.Choices.First(c => c.IsChecked == true));
+
+#if TESTS
+        /// <summary>Chooses as two clicks do: where the items go, and then the method.</summary>
+        internal void Choose(Method method)
+        {
+            (method == Method.Recycle ? ToBin : ForGood).IsChecked = true;
+            if (method != Method.Recycle) MethodPicker.Choices[method - Method.Delete].IsChecked = true;
+        }
+#endif
 
         internal DeleteFilesView(MainWindow main)
         {
-            Target.Say = Words.Get;     // the list's "3 files, 1 subfolder", in the reader's language
+            Target.Say = (files, folders) => files < 0 ? Words.Get("File") : ToolList.Contents(files, folders);     // the list's "3 files, 1 subfolder", in the reader's language
             InitializeComponent();
+            DeleteChoice.Fill(MethodPicker);
             ToolList.NoSecondClick(After);
             UndoRun.ToolTip += " (Ctrl+Z)";
             Bar.Undo = () => UndoRun;
@@ -57,18 +70,22 @@ namespace Spacetide.UI.Views
             Figures.Children.Add(_free);
             Figures.Children.Add(_old);
             // the list is the one Copy / Move has: what is picked is kept here, what is seen and done in it is there
-            Picked.Init(this, "delete", _queue, () => !_adding && _stop == null);
+            Picked.ResultActions(After);
+            Picked.Init(this, "delete", _queue, queue => _queue = queue, () => !_adding && _stop == null, item => item.Key, path => path, StringComparer.Ordinal);
             Picked.CheckWith(Look, busy => { _adding = busy; UpdateBar(); }, takeAll: true, known: FromScan, from: (item, tree, node) => PreviewFolder(tree, node, tree.GetPath(node)));
             Picked.AddRequested += () => Add_Click(null, null);
             Picked.PathsGiven += paths => { _ = AddPaths(paths); };
             Picked.OfferCleared(_main);
-            Picked.OfferAction(Review);
+            Picked.OfferAction(Review, "IcTrash");
             Picked.Changed += UpdateBar;
+            // Make room for the next filter immediately, before its results arrive.
+            Picked.Filters.Changed += () => _figuresTurn++;
             Picked.Missing.InsideWanted += folder => { SearchLocation = folder; Add_Click(null, null); };
-            foreach (var choice in MethodPicker.Choices.Skip((int)Method.Zero))
-                choice.ToolTip += " " + Words.Get("Each pass writes the whole file. SSDs, remapped sectors, snapshots and backups can retain earlier copies.");
-            foreach (var choice in MethodPicker.Choices) choice.Checked += (s, e) => ShowOptions();
+            foreach (var choice in MethodPicker.Choices.Skip(Method.Zero - Method.Delete))
+                choice.ToolTip += " " + Words.Get("Each pass writes the whole file. SSDs, worn hard disks, restore points and backups can keep earlier copies.");
+            foreach (var choice in MethodPicker.Choices.Append(ToBin).Append(ForGood)) choice.Checked += (s, e) => ShowOptions();
             Passes.TextChanged += (s, e) => UpdateBar();
+            OverwriteOptions.FillMenu = OptionsMenu;
             SizeFilter.ToolTip = Words.Get("Filter the listed items by size. A folder’s size includes its contents.");
             Panes.SideChanged += UpdateBar;
             Map.Closed += () => Panes.SideOpen = false;
@@ -83,10 +100,15 @@ namespace Spacetide.UI.Views
                 if (Map.Tree.IsDir(node)) Map.Open(node);
                 else _ = AddFromMap(node);
             };
+            RowOnChart.Follow(Picked.Files, row => row is QueueRow item && Map.Tree is FileTree tree ? tree.FindByPath(item.Path) : -1, Map.Point);
             Map.MenuOf = node => Picked.MenuAt(Map.Tree.GetPath(node)) ?? Map.ItemCommands(_main, node);
             _unwatch = AppState.I.Watch(onTree: FiguresLater);
             _drives.Known += FiguresLater;
-            IsVisibleChanged += (s, e) => FiguresLater();
+            IsVisibleChanged += (s, e) =>
+            {
+                if (IsVisible) FiguresLater();
+                else _figuresTurn++;   // stop a map lookup that is already running
+            };
             ShowOptions();
             Refilter();
         }
@@ -118,6 +140,9 @@ namespace Spacetide.UI.Views
 
         readonly Action _unwatch;
 
+        internal int JobNumber;
+        internal string JobSummary;
+        internal bool ListBusy => _stop != null || _adding;
         public bool HoldsWork => Picked.Total > 0 || Picked.Outcome != null;
 
         public void Detach()
@@ -128,11 +153,28 @@ namespace Spacetide.UI.Views
             Picked.StopCheck();
         }
 
+        /// <summary>What stands beside the method, as a menu.</summary>
+        void OptionsMenu(ItemCollection entries)
+        {
+            var menu = new PageMenu(entries);
+            if (PassOptions.Visibility == Visibility.Visible)
+            {
+                TryPasses(out int now);
+                var passes = menu.Sub($"{Words.Get("Overwrite passes")} ({Passes.Text})");
+                foreach (int count in new[] { 1, 2, 3, 5, 7, 10, 20, MaxPasses }.Append(now).Where(count => count is > 0 and <= MaxPasses).Distinct().OrderBy(count => count))
+                    passes.Choice(count.ToString(), count == now, () => Passes.Text = count.ToString());
+            }
+            if (Verify.Visibility == Visibility.Visible)
+                menu.Add((string)Verify.Content, () => Verify.IsChecked = Verify.IsChecked != true, on: Verify.IsChecked == true, tip: (string)Verify.ToolTip);
+            else menu.Add(RequiredVerify.Text, () => { }, on: true, tip: (string)RequiredVerify.ToolTip, enabled: false);
+        }
+
         void ShowOptions()
         {
             var method = Choice;
             bool overwrite = method >= Method.Zero;
-            MethodPicker.ToolTip = MethodPicker.Choices[(int)method].ToolTip;
+            MethodPicker.Visibility = method == Method.Recycle ? Visibility.Collapsed : Visibility.Visible;
+            if (method != Method.Recycle) MethodPicker.ToolTip = MethodPicker.Choices[method - Method.Delete].ToolTip;
             Verify.Visibility = overwrite && method != Method.ThreePass ? Visibility.Visible : Visibility.Collapsed;
             RequiredVerify.Visibility = method == Method.ThreePass ? Visibility.Visible : Visibility.Collapsed;
             PassOptions.Visibility = overwrite && FixedPasses(method) == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -144,29 +186,29 @@ namespace Spacetide.UI.Views
         /// <summary>The page with something in its list, for a picture: "preview", or one of its states.</summary>
         public void PrepareForRender(string action)
         {
-            if (action is not ("preview" or "chosen" or "filtered" or "permanent" or "overwrite" or "confirm" or "confirm-recycle" or "done" or "in-part" or "left-out") || AppState.I.Tree == null) return;
+            if (action is not ("preview" or "chosen" or "filtered" or "permanent" or "overwrite" or "confirm" or "confirm-recycle" or "done" or "emptied" or "in-part" or "left-out") || AppState.I.Tree == null) return;
             var tree = AppState.I.Tree;
             var files = Enumerable.Range(1, tree.Count - 1).Where(n => tree.IsAlive(n) && !tree.IsDir(n) && Safety.CanDelete(tree, n, out _))
                 .OrderByDescending(n => tree.Size[n]).Skip(20).Where((n, i) => i % 3 == 0).Take(9);
             foreach (int n in files) Add(new Target(tree.GetPath(n), Info(tree.Size[n], tree.Modified[n]), tree.Alloc[n]));
             int folder = Enumerable.Range(1, tree.Count - 1).Where(n => tree.IsDir(n) && tree.IsAlive(n) && tree.Files[n] > 100 && tree.Size[n] > 1L << 30 && Safety.CanDelete(tree, n, out _))
                 .OrderBy(n => tree.Size[n]).First();
-            Add(new Target(tree.GetPath(folder), default(ScannedDelete.Stamp), tree, folder));
+            Add(Target.Preview(tree.GetPath(folder), default, tree, folder));
             Refilter();
             if (action == "chosen") Files.Pick(Enumerable.Range(0, Files.Items.Count).Where(i => i % 3 == 0));
             if (action == "filtered") Filter.Text = "*.mp4";
-            if (action == "permanent") MethodPicker.Choices[(int)Method.Delete].IsChecked = true;
-            if (action == "overwrite") MethodPicker.Choices[(int)Method.Random].IsChecked = true;
-            if (action == "confirm") MethodPicker.Choices[(int)Method.ThreePass].IsChecked = true;
-            if (action is "confirm" or "confirm-recycle") Asked(Picked.Batch<Target>().ToArray(), 0, 0, Choice, action == "confirm" ? 3 : 0, verify: true);
+            if (action == "permanent") Choose(Method.Delete);
+            if (action == "overwrite") Choose(Method.Random);
+            if (action == "confirm") Choose(Method.ThreePass);
+            if (action is "confirm" or "confirm-recycle") Asked(Picked.Batch<Target>().ToArray(), 0, 0, new DeleteChoice(Choice, action == "confirm" ? 3 : 1, verify: true));
             if (action == "left-out")
                 Picked.ShowLeftOut(new List<(string, bool, string)>
                 {
-                    (@"C:\Windows", true, CopyStatus.Reason(Safety.WhyKept(Safety.WindowsDir, true))),
-                    (@"C:\Users\Alex\Documents", true, CopyStatus.Reason("SpaceTide protects this Windows or profile folder. Open it and select individual items inside.")),
+                    (@"C:\Windows", true, CopyStatus.Sentence(Safety.WhyKept(Safety.WindowsDir, true))),
+                    (@"C:\Users\Alex\Documents", true, CopyStatus.Sentence("SpaceTide protects this Windows or profile folder. Open it and select individual items inside.")),
                 }, 2, true, _main);
             Picked.DrawMenu(this);
-            if (action is not ("done" or "in-part")) return;
+            if (action is not ("done" or "emptied" or "in-part")) return;
             var items = _queue.Values.OrderByDescending(item => item.Bytes).ToArray();
             var part = _queue[tree.GetPath(folder)];
             _queue.Clear();
@@ -185,11 +227,13 @@ namespace Spacetide.UI.Views
                 return;
             }
             _undo = ("-", DateTime.Now, "");
-            Show(Result(new Went
+            var went = new Went
             {
                 Done = items.Skip(2).ToArray(), Permanent = items.Take(1).ToArray(), Left = items.Skip(1).Take(1).ToArray(),
                 Reason = item => ShellRecycle.InUse, Took = TimeSpan.FromMilliseconds(604)
-            }), null);
+            };
+            Show(Result(went), null, recycled: went);
+            if (action == "emptied") ShowEmptied(went, null);
 
             void Add(Target item) => _queue[item.Path] = item;
             Core.Duplicates.RawFiles.BY_HANDLE_FILE_INFORMATION Info(long size, long modified) =>
@@ -201,7 +245,7 @@ namespace Spacetide.UI.Views
         {
             if (_stop != null || _adding) return;   // (done after that)
             var rules = IgnoredPaths.Current;
-            foreach (string path in _queue.Keys.Where(rules.Below).ToList()) _queue.Remove(path);
+            foreach (var key in _queue.Keys.Where(k => rules.Below(k.Full)).ToList()) _queue.Remove(key);
             Picked.Relist();
         }
 
@@ -222,20 +266,10 @@ namespace Spacetide.UI.Views
             bool valid = TryPasses(out _);
             int count = Picked.BatchCount;
             Review.IsEnabled = count > 0 && valid && !_adding;
-            Review.Content = count == 0 ? Words.Get(Choice switch
-            {
-                Method.Recycle => "Move to Recycle Bin…",
-                Method.Delete => "Delete permanently…",
-                _ => "Overwrite and delete…"
-            }) : string.Format(Words.Get(Choice switch
-            {
-                Method.Recycle => "Move {0} to Recycle Bin…",
-                Method.Delete => "Delete {0} permanently…",
-                _ => "Overwrite and delete {0}…"
-            }), Picked.BatchLabel);
+            Review.Content = count == 0 ? Words.Get("Delete…") : string.Format(Words.Get("Delete {0}…"), Picked.BatchLabel);   // (how is chosen beside it, and the question says it)
             PassProblem.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
             bool done = Picked.Outcome != null;
-            if (!done) _taken = null;
+            if (!done) (_taken, _recycled) = (null, default);
             Before.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
             After.Visibility = done ? Visibility.Visible : Visibility.Collapsed;
             FiguresLater();
@@ -249,14 +283,15 @@ namespace Spacetide.UI.Views
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 _figuresDue = false;
-                if (_stop == null) ShowFigures();
+                // A scan can change just before another page opens, in the same turn of the dispatcher.
+                if (IsVisible && _stop == null) ShowFigures();
             }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         /// <summary>What the figures and the map say of a batch.</summary>
         sealed class Figured
         {
-            internal double[] Largest;
+            internal Target[] Largest;
             internal (string Path, long OnDisk) Most;     // the drive most of it is on
             internal int Old;
             internal long Untouched;
@@ -277,17 +312,17 @@ namespace Spacetide.UI.Views
 
         (PickedItems Of, WeakReference In, int Version, int[] Found) _places;
 
-        static Figured Figure(Target[] batch, FileTree tree, int[] numbers, int[] places)
+        Figured Figure(Target[] batch, FileTree tree, int[] numbers, int[] places, int turn)
         {
-            var largest = new List<double>();
+            var largest = new List<Target>();
             var all = new Figured { Most = MostOn(batch) };
             long since = DateTime.UtcNow.AddMonths(-6).ToFileTimeUtc();
             foreach (var item in batch)
             {
                 if (item.Modified > 0 && item.Modified < since) { all.Old++; all.Untouched += item.Bytes; }
                 int at = largest.Count;
-                while (at > 0 && largest[at - 1] < item.Bytes) at--;
-                if (at < 12) largest.Insert(at, item.Bytes);
+                while (at > 0 && largest[at - 1].Bytes < item.Bytes) at--;
+                if (at < 12) largest.Insert(at, item);
                 if (largest.Count > 12) largest.RemoveAt(12);
             }
             all.Largest = largest.ToArray();
@@ -298,7 +333,25 @@ namespace Spacetide.UI.Views
                 if (place == 0) place = (tree.FindByPath(batch[i].Path) is int node && node >= 0 && tree.IsAlive(node) ? node : -1) + 2;
                 return place - 2;
             }
-            if (batch.Length >= Many) Parallel.For(0, batch.Length, i => Of(i));
+            if (batch.Length >= Many)
+            {
+                const int block = 256;
+                Parallel.For(0, 1 + (batch.Length - 1) / block, (part, state) =>
+                {
+                    if (turn != _figuresTurn) { state.Stop(); return; }
+                    int start = part * block, end = start + Math.Min(block, batch.Length - start);
+                    string folder = null;
+                    int parent = -1;
+                    for (int i = start; i < end; i++)
+                    {
+                        ref int place = ref places[numbers[i]];
+                        if (place != 0) continue;
+                        int node = batch[i].Key.FindIn(tree, ref folder, ref parent);
+                        place = node >= 0 && tree.IsAlive(node) ? node + 2 : 1;
+                    }
+                });
+                if (turn != _figuresTurn) return null;
+            }
             all.There = Enumerable.Range(0, batch.Length).Select(Of).Where(node => node >= 0).ToArray();
             all.Absent = batch.Where((item, i) => Of(i) < 0).ToArray();
             if (all.There.Length > 0) (all.Folder, all.Lit) = (FolderOf(tree, all.There), MapPane.Gather(tree, tree.Root, all.There));
@@ -306,7 +359,7 @@ namespace Spacetide.UI.Views
         }
 
         const int Many = 4096;
-        int _figuresTurn;
+        volatile int _figuresTurn;   // changed only on the window thread, read by lookup workers
 
         /// <summary>How much it is, what the drive has free afterwards, and how much of it nobody touched for long.</summary>
         async void ShowFigures()
@@ -320,7 +373,11 @@ namespace Spacetide.UI.Views
             Figured all = null;
             // (hundreds of thousands take a moment, which the window must not stand still for)
             Task<T> Away<T>(Func<T> work) => numbers.Length < Many ? Task.FromResult(work()) : Task.Run(work);
-            if (numbers.Length >= Many) await Dispatcher.Yield(DispatcherPriority.Loaded);   // (once the list is drawn)
+            if (numbers.Length >= Many)
+            {
+                await Dispatcher.Yield(DispatcherPriority.Loaded);   // (once the list is drawn)
+                if (turn != _figuresTurn || _stop != null || items != Picked.Items) return;
+            }
             var batch = await Away(() => Array.ConvertAll(numbers, i => (Target)items[i]));
             // Clear or another selection can finish while the rows are gathered. Do not
             // put the previous list back into the map cache after it has been released.
@@ -329,7 +386,7 @@ namespace Spacetide.UI.Views
             {
                 int version = tree?.Version ?? 0;
                 var places = tree == null ? null : PlacesIn(tree, items);
-                all = await Away(() => Figure(batch, tree, numbers, places));
+                all = await Away(() => Figure(batch, tree, numbers, places, turn));
                 if (turn != _figuresTurn || _stop != null) return;
                 if (tree != null && tree.Version != version) { FiguresLater(); return; }
                 var other = all.There?.Length == 0 ? ToolFileSource.FindIndexed(FileTree.FolderOf(batch[0].Path), null, out _) : null;
@@ -346,7 +403,7 @@ namespace Spacetide.UI.Views
                 return;
             }
             _amount.Show(sum.Size, ToolList.Items(sum.Count, sum.Folders) + (sum.Folders > 0 ? ", " + ToolList.Count(sum.Files, "file", "files") : ""));
-            _amount.Picture.Bars(all.Largest);
+            _amount.Picture.Bars(Array.ConvertAll(all.Largest, item => (double)item.Bytes), inks: Array.ConvertAll(all.Largest, item => Visuals.CategoryBrush(QueueRow.KindOf(item, out _))));
 
             var (drive, after) = Freeing(all.Most);
             bool bin = Choice == Method.Recycle;
@@ -357,7 +414,7 @@ namespace Spacetide.UI.Views
                 _free.Caption = string.Format(bin ? Words.Get("Free on {0} when emptied") + "|" + Words.Get("Free on {0} after") : Words.Get("Free on {0} after"), letter);
                 _free.Show(Format.Bytes(after), string.Format(Words.Get("{0} free now"), now), "Success",
                     bin ? string.Format(Words.Get("Free on {0} once the Recycle Bin is empty"), letter) : null);
-                _free.Picture.Meter(1 - after / (double)drive.TotalBytes, V.Res("Text2"));
+                _free.Picture.FreeRoom(drive.FreeBytes, after - drive.FreeBytes);
                 // (beside the figures the strip need not say it again)
                 Freed.Text = Panes.SideShown ? "" : RoomText(all.Most);
             }
@@ -380,16 +437,18 @@ namespace Spacetide.UI.Views
             var on = new Dictionary<char, (string Path, long OnDisk)>();
             foreach (var item in batch)
             {
-                char drive = char.ToUpperInvariant(item.Path[0]);
+                char drive = char.ToUpperInvariant(item.Key.First);
                 on[drive] = on.TryGetValue(drive, out var sum) ? (sum.Path, sum.OnDisk + item.OnDisk) : (item.Path, item.OnDisk);
             }
             return on.Values.OrderByDescending(sum => sum.OnDisk).First();
         }
 
-        string RoomText((string Path, long OnDisk) most)
+        string RoomText((string Path, long OnDisk) most) => RoomText(most, Choice == Method.Recycle);
+
+        string RoomText((string Path, long OnDisk) most, bool bin)
         {
             var (drive, after) = Freeing(most);
-            return drive == null ? null : DriveRoom.After(drive, after - drive.FreeBytes, Choice == Method.Recycle);
+            return drive == null ? null : DriveRoom.After(drive, after - drive.FreeBytes, bin);
         }
 
         string _clicked;        // on the map, last
@@ -403,7 +462,7 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>The batch in colour on the map of the open scan, or of another one that has it, opened at the folder all of the
-        /// list is in: in the map of a whole drive a few files would not be seen.</summary>
+        /// list is in: in the map of a whole drive a few files would not be seen.  With none of them left it shows everything again.</summary>
         void ShowMap(Target[] batch, FileTree tree, Figured all)
         {
             Map.Visibility = tree != null ? Visibility.Visible : Visibility.Collapsed;
@@ -413,14 +472,20 @@ namespace Spacetide.UI.Views
             bool hidden = batch.Length == 0 && Picked.Total > 0 && Picked.Outcome == null;   // (by the filters: the list is not empty)
             Map.Title = there == 0 && !hidden ? Map.BrowseTitle : Words.Get("Where the listed items are");
             Map.Lights = Words.Get(Picked.Chosen ? "In color: what is chosen in the list" : "In color: what is in the list. Click another file to add it.");
-            if (Map.Tree != tree || there == 0 && !hidden) _framed = -1;
+            if (Map.Tree != tree) _framed = -1;
             Map.Show(tree, tree.Root);
             Map.Show(hidden ? MapPane.Gather(tree, tree.Root, Array.Empty<int>()) : all?.Lit);
             // (it does not move for a choice among the listed, nor under the pointer of who adds from it)
             if (there > 0 && batch.Length == Picked.Total && all.Folder != _framed)
             {
                 _framed = all.Folder;
-                if (_clicked == null || !Array.Exists(batch, item => item.Path == _clicked)) Map.Open(all.Folder);
+                if (_clicked == null || !Array.Exists(batch, item => item.Key.Equals(_clicked))) Map.Open(all.Folder);
+            }
+            // (once, when the last of them leaves the list: who looks for something to add may zoom in with the list empty)
+            else if (there == 0 && batch.Length == Picked.Total && _framed >= 0)
+            {
+                _framed = -1;
+                Map.OpenAll();
             }
             if (there > 0) _clicked = null;
 
@@ -458,7 +523,7 @@ namespace Spacetide.UI.Views
             string Label(Target[] items) => ToolList.Items(items.Length, items.Count(item => item.IsFolder));
             string notDone = Words.Get(bin ? "Not moved" : "Not deleted");
             string Was(IPickedItem item) => FileTree.FolderOf(item.Path);
-            var outcome = new Outcome { Took = went.Took, Places = Words.Get("Folder it was in") };
+            var outcome = new Outcome { Took = went.Took, Places = Words.Get("Original location") };
             // (with a folder that went in part, it is the files that count)
             var some = parts.Where(part => part.Still != part.Was).ToArray();
             if (some.Length > 0) outcome.Title = (stopped ? Words.Get("Stopped.") + " " : "") + string.Format(Words.Get("Deleted {0}, {1}"), ToolList.Count(went.Files, "file", "files"), Format.Bytes(went.Bytes));
@@ -472,7 +537,7 @@ namespace Spacetide.UI.Views
             // of a folder, the files in it that could not go
             var why = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var (path, reason) in went.Stayed) why[path] = reason;
-            string Why(IPickedItem item) => CopyStatus.Reason(why.TryGetValue(item.Path, out string reason) ? reason : went.Reason(item));
+            string Why(IPickedItem item) => CopyStatus.Sentence(why.TryGetValue(item.Path, out string reason) ? reason : went.Reason(item));
             var stayed = left.Concat(went.Stayed.Select(item => (IPickedItem)new CopyView.Item(item.Path, false, -1))).ToArray();
             if (stayed.Length > 0)
                 outcome.Groups.Add(new Outcome.Group(notDone, went.StayedCount == 0 ? Label(left) : ToolList.Count(left.Length + went.StayedCount, "item", "items"), notDone, "IcAlert", "DangerText", true,
@@ -484,22 +549,25 @@ namespace Spacetide.UI.Views
                     some.Select(part => new CopyView.Item(part.Was.Path, true, part.Bytes)).ToArray(), item => amounts[item.Path], Was));
             }
             if (went.Gone.Length > 0)
-                outcome.Groups.Add(new Outcome.Group(Words.Get("No longer there"), Label(went.Gone), Words.Get("Gone"), "IcInfo", "Text2", false, went.Gone,
-                    item => Words.Get("It was moved, renamed or deleted since it was listed."), Was));
+                outcome.Groups.Add(new Outcome.Group(Words.Get("Not found"), Label(went.Gone), Words.Get("Gone"), "IcInfo", "Text2", false, went.Gone,
+                    item => Words.Get("This item was moved, renamed or deleted after it was listed."), Was));
             if (permanent.Length > 0)
                 outcome.Groups.Add(new Outcome.Group(Words.Get("Deleted permanently"), Label(permanent), Words.Get("Deleted permanently"), "IcTrash",
                     "DangerText", true, permanent, item => Words.Get("Windows could not keep it in the Recycle Bin and deleted it. This cannot be undone."), Was));
             if (done.Length > 0)
-                outcome.Groups.Add(new Outcome.Group(Words.Get(bin ? "In the Recycle Bin" : "Deleted"), Label(done), Words.Get(bin ? "Moved" : "Deleted"),
+                outcome.Groups.Add(new Outcome.Group(Words.Get(bin ? "In the Recycle Bin" : "Deleted"), Label(done), Words.Get(bin ? "Recycled" : "Deleted"),
                     "IcCheck", "Success", false, done, null, Was));
             return outcome;
         }
 
         /// <summary>The result, in the place of the list; in a passing word while another page is open.</summary>
         /// <param name="parts">A folder went in part, so it is the files that count.</param>
-        void Show(Outcome outcome, HashSet<string> left, bool parts = false)
+        /// <param name="recycled">The run, where something of it is in the Recycle Bin now.</param>
+        void Show(Outcome outcome, HashSet<string> left, bool parts = false, Went recycled = null)
         {
             Picked.ShowOutcome(outcome, left);
+            _recycled = (recycled, left);
+            EmptyBin.Visibility = recycled != null ? Visibility.Visible : Visibility.Collapsed;
             Retry.Visibility = Picked.Left != null ? Visibility.Visible : Visibility.Collapsed;
             // (of a folder only the files that are still there)
             var rest = _queue.Values.Where(item => item.IsFolder && left?.Contains(item.Path) == true).ToArray();
@@ -510,8 +578,10 @@ namespace Spacetide.UI.Views
             UndoRun.Content = Words.Get("Undo");
             AsAdmin.Visibility = outcome.LacksRights ? Visibility.Visible : Visibility.Collapsed;
             UpdateBar();
+            _main.RememberResult(this, outcome);
+            outcome.Record("delete");
             if (_main.ViewHost.Content != this && !_main.IsClosed)
-                _main.Toast(outcome.Problem == null ? outcome.Title : outcome.Title + ". " + outcome.Problem, Words.Get("Show"), () => _main.ShowView("delete"), kind: outcome.Problem == null ? NoteKind.Done : NoteKind.Problem);
+                _main.Toast(outcome.Problem == null ? outcome.Title : outcome.Title + ". " + outcome.Problem, Words.Get("Show"), () => _main.SelectTransfer(this), kind: outcome.Problem == null ? NoteKind.Done : NoteKind.Problem);
         }
 
         void ShowFreed()
@@ -530,17 +600,51 @@ namespace Spacetide.UI.Views
 
         internal Task FollowUndo(string file, IEnumerable<string> restored) =>
             string.Equals(_undo.File, file, StringComparison.OrdinalIgnoreCase)
-                ? ToolList.ListAgain(_queue, _taken, restored, Picked) : Task.CompletedTask;
+                ? ToolList.ListAgain(_queue, _taken, restored, Picked, item => item.Key, path => path) : Task.CompletedTask;
 
         async void UndoRun_Click(object sender, RoutedEventArgs e)
         {
-            UndoRun.IsEnabled = false;
+            UndoRun.IsEnabled = EmptyBin.IsEnabled = false;
             try
             {
                 await UndoRuns.Recycled(_main, "delete", _undo.File, _undo.When, _undo.Title);
             }
-            finally { UndoRun.IsEnabled = true; }
+            finally { UndoRun.IsEnabled = EmptyBin.IsEnabled = true; }
         }
+
+        /// <summary>The question, the work and the progress are those of Cleanup.</summary>
+        async void EmptyBin_Click(object sender, RoutedEventArgs e)
+        {
+            var shown = Picked.Outcome;
+            var (went, left) = _recycled;
+            bool? emptied;
+            UndoRun.IsEnabled = EmptyBin.IsEnabled = false;
+            try { emptied = await CleanupView.EmptyBin(_main, this, "delete", CleanupCatalog.RecycleBin()); }
+            finally { UndoRun.IsEnabled = EmptyBin.IsEnabled = true; }
+            if (_main.IsClosed) return;
+            _drives.Forget();
+            // (another run may have been started while this one waited its turn)
+            if (emptied == true && went != null && Picked.Outcome == shown) ShowEmptied(went, left);
+            else UpdateBar();
+        }
+
+        /// <summary>What the run moved to the bin is gone for good now, and cannot be undone any more.</summary>
+        void ShowEmptied(Went went, HashSet<string> left)
+        {
+            went.Method = Method.Delete;
+            (went.Done, went.Permanent) = (went.Done.Concat(went.Permanent).ToArray(), Array.Empty<Target>());
+            _undo = default;
+            _forGood = true;
+            Picked.ShowOutcome(Result(went), left);
+            _main.RememberResult(this, Picked.Outcome);
+            EmptyBin.Visibility = UndoRun.Visibility = Visibility.Collapsed;
+            UpdateBar();
+        }
+
+#if TESTS
+        /// <summary>The page as it is once the bin was emptied: a check must not empty the real one.</summary>
+        internal void ShowEmptiedForTest() => ShowEmptied(_recycled.Went, _recycled.Left);
+#endif
 
         static string CountLabel(long count, string one, string many) => ToolList.Count(count, one, many);
 

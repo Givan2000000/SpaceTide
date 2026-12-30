@@ -60,12 +60,33 @@ namespace Spacetide.Cli
         {
             var jump = new byte[] { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 };
             BitConverter.GetBytes(Marshal.GetFunctionPointerForDelegate(answer).ToInt64()).CopyTo(jump, 2);
-            Instead(module, function, jump);
-        }
-
-        static void Instead(string module, string function, byte[] code)
-        {
             IntPtr real = GetProcAddress(LoadLibrary(module), function);
+            if (!Answered.ContainsKey(real))
+            {
+                var was = new byte[jump.Length];
+                Marshal.Copy(real, was, 0, was.Length);
+                Answered.Add(real, was);
+            }
+            Write(real, function, jump);
+        }
+        static readonly Dictionary<IntPtr, byte[]> Answered = new Dictionary<IntPtr, byte[]>();   // the functions .NET answers here, as they were
+
+        static void Instead(string module, string function, byte[] code) => Write(GetProcAddress(LoadLibrary(module), function), function, code);
+
+        /// <summary>The last window is gone: nothing of Windows leads here any more, for .NET ends before the program does (OneWindowAfterNet).
+        /// What is answered in machine code stays.</summary>
+        internal static void GiveBack()
+        {
+            if (_made != IntPtr.Zero) UnhookWindowsHookEx(_made);
+            _made = IntPtr.Zero;
+            foreach (var held in Answered) Write(held.Key, "A function of Windows", held.Value);
+            Answered.Clear();
+        }
+        static IntPtr _made;   // (the hook Made)
+        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+        static void Write(IntPtr real, string function, byte[] code)
+        {
             if (!VirtualProtect(real, (UIntPtr)code.Length, 0x40, out uint was)) throw new InvalidOperationException(function + " could not be held");
             Marshal.Copy(code, 0, real, code.Length);
             VirtualProtect(real, (UIntPtr)code.Length, was, out _);
@@ -77,7 +98,29 @@ namespace Spacetide.Cli
             Instead("user32.dll", "GetCursorPos", Answer);
             Instead("user32.dll", "GetAsyncKeyState", Pressed);
             Instead("user32.dll", "GetMessagePos", Sent);
+            Instead("user32.dll", "WindowFromPoint", Over);
         }
+
+        // Which window is under the pointer. Checks that run side by side all open at the same place off the screen, so that one lies over the
+        // others - and WPF leaves out what the mouse tells a covered window. Where the front one there is of another program, it is the front
+        // one of this program that counts: the pointer is this program's own as well.
+        delegate IntPtr WindowAt(Spot at);
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPhysicalPoint(Spot at);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetStyle(IntPtr window, int which);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+        static bool Own(IntPtr window) => GetWindowThreadProcessId(window, out uint process) != 0 && process == GetCurrentProcessId();
+        static readonly WindowAt Over = at =>
+        {
+            IntPtr front = WindowFromPhysicalPoint(at);
+            if (Own(front)) return front;
+            for (IntPtr h = GetTopWindow(IntPtr.Zero); h != IntPtr.Zero; h = GetWindow(h, 2))
+                if (Own(h) && IsWindowVisible(h) && IsWindowEnabled(h) && (GetStyle(h, -20) & 0x20 /* WS_EX_TRANSPARENT */) == 0 && GetWindowRect(h, out var box) &&
+                    at.X >= box.Left && at.X < box.Right && at.Y >= box.Top && at.Y < box.Bottom) return h;
+            return front;
+        };
 
         delegate int SentFrom();
         static Spot _sent;   // where the pointer was with the last message read
@@ -102,10 +145,88 @@ namespace Spacetide.Cli
         static readonly byte[] SentKeys = new byte[256];
         static readonly KeyDown Sender = key => (short)(SentKeys[key & 255] >= 0x80 ? -0x8000 : 0);
 
+        /// <summary>A check or a picture, which nobody works: what the person at the PC does meanwhile with the mouse and the keys has no say in it,
+        /// and nothing is dragged out of it.  (A button they held began a drag once: it hung from their pointer, and the check never ended.)</summary>
+        internal static bool Alone { get; private set; }
+        internal static void LeaveAlone()
+        {
+            Alone = true;
+            OneWindowAfterNet();
+            PointerOfMessages();
+            Instead("user32.dll", "GetKeyState", Held);
+            Instead("user32.dll", "GetKeyboardState", TellKeys);
+            Instead("user32.dll", "SetKeyboardState", TakeKeys);
+            if (!OnTheirDesktop()) return;
+            Instead("user32.dll", "SetWindowPos", Put);
+            _made = SetWindowsHookEx(5 /* WH_CBT */, Made, IntPtr.Zero, GetCurrentThreadId());
+        }
+
+        // Windows goes on after .NET has ended: COM, for one, may still take a window down. What it asks of the program then, .NET refuses, and a run
+        // that passed ended with 0xC000041D, now and then. Here a window of Windows' own always goes at that moment, on this thread (as its value of
+        // an FLS index), so that a run which leaves its hook (Made) behind always ends so.
+        static void OneWindowAfterNet()
+        {
+            IntPtr window = CreateWindowEx(0, "Static", null, 0, 0, 0, 0, 0, new IntPtr(-3) /* HWND_MESSAGE */, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            uint index = FlsAlloc(GetProcAddress(LoadLibrary("user32.dll"), "DestroyWindow"));
+            if (window == IntPtr.Zero || !FlsSetValue(index, window)) throw new InvalidOperationException("No window is left for the end");
+        }
+        [DllImport("kernel32.dll")] static extern uint FlsAlloc(IntPtr gone);
+        [DllImport("kernel32.dll")] static extern bool FlsSetValue(uint index, IntPtr value);
+        [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowEx(int exStyle, string type, string name, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+        // Its keyboard is its own too: Windows takes over what is held on the real one when a window comes to the front, and never tells it of the
+        // key let go in another program - a Ctrl the person held was down for the rest of the check.
+        delegate int KeyBoard(IntPtr keys);
+        static readonly byte[] Board = new byte[256];
+        static readonly KeyBoard TellKeys = keys => { Marshal.Copy(Board, 0, keys, Board.Length); return 1; };
+        static readonly KeyBoard TakeKeys = keys => { Marshal.Copy(keys, Board, 0, Board.Length); return 1; };
+
+        // On a desktop of its own nobody sees the windows: they stand on its screen, where the menu check measures them.
+        static bool OnTheirDesktop()
+        {
+            var name = new char[256];
+            return !GetUserObjectInformation(GetThreadDesktop(GetCurrentThreadId()), 2 /* its name */, name, 2 * name.Length, out int bytes) || new string(name, 0, bytes / 2).TrimEnd('\0') == "Default";
+        }
+        [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+        [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr of, int what, [Out] char[] value, int size, out int needed);
+
+        // The windows of such a run stand far off the screen. WPF moves a menu that is on no screen to the nearest one, and there the person at the
+        // PC saw it: it is put as far off as the window it belongs to.
+        internal const int OffScreen = -32000;
+        delegate int PutWindow(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        [DllImport("win32u.dll")] static extern int NtUserSetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+        static readonly PutWindow Put = (window, after, x, y, width, height, flags) =>
+            NtUserSetWindowPos(window, after, (flags & 2 /* stays where it is */) == 0 && x > OffScreen / 2 && (GetStyle(window, -16) & 0x40000000 /* inside another */) == 0 ? x + OffScreen : x,
+                y, width, height, flags);
+
+        // ... and so is one that Windows places itself, such as its window to choose a color: from the start, or it was seen for a moment.
+        delegate IntPtr WindowMade(int code, IntPtr window, IntPtr made);
+        [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int kind, WindowMade told, IntPtr module, uint thread);
+        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        const int DefaultPlace = unchecked((int)0x80000000);
+        static readonly WindowMade Made = (code, window, made) =>
+        {
+            if (code == 3 /* HCBT_CREATEWND */)
+            {
+                IntPtr how = Marshal.ReadIntPtr(made);   // (CREATESTRUCT: y at 40, x at 44, the style at 48)
+                int x = Marshal.ReadInt32(how, 44);
+                if ((Marshal.ReadInt32(how, 48) & 0x40000000 /* inside another */) == 0 && (x == DefaultPlace || x > OffScreen / 2))
+                {
+                    Marshal.WriteInt32(how, 44, x == DefaultPlace ? OffScreen : x + OffScreen);
+                    if (x == DefaultPlace) Marshal.WriteInt32(how, 40, 0);
+                }
+            }
+            return CallNextHookEx(IntPtr.Zero, code, window, made);
+        };
+        // (the buttons of the mouse as its messages say)
+        static readonly KeyDown Held = key => key > 0 && key < 7 && key != 3 ? Sender(key) : (short)(Board[key & 255] >= 0x80 ? -0x8000 : Board[key & 255] & 1);
+
         /// <summary>... and what is held down, for a film (Film).</summary>
         internal static void PointerOfMessages()
         {
             PointerAnswers();
+            ComponentDispatcher.ThreadFilterMessage -= Read;
             ComponentDispatcher.ThreadFilterMessage += Read;
         }
 
@@ -133,12 +254,24 @@ namespace Spacetide.Cli
             Instead("user32.dll", "GetForegroundWindow", Front);
             _held = Path.Combine(folder, "held.log");
             PointerAnswers();
+            // Windows looks at the real pointer, which is on another desktop, and would say at once that it left: nothing was ever lit under it.
+            Instead("user32.dll", "TrackMouseEvent", new byte[] { 0xB8, 1, 0, 0, 0, 0xC3 });
             Instead("shell32.dll", "ShellExecuteExW", Opened);
             // The person's clipboard and pointer are left alone: what would be put on the one, or hang from the other, is noted.
             void Held(string what) => File.AppendAllText(_held, "HELD BACK " + what + Environment.NewLine);
-            UI.FilesOut.Given = (paths, cut) => Held((cut ? "cut: " : "copy: ") + string.Join(" | ", paths));
+            (string[] Paths, bool Cut) taken = default;
+            UI.FilesOut.Given = (paths, cut) =>
+            {
+                taken = (paths, cut);
+                Held((cut ? "cut: " : "copy: ") + string.Join(" | ", paths));
+            };
             UI.FileDrag.Dragged = (files, movable) => Held((movable ? "drag: " : "drag (to copy only): ") + string.Join(" | ", files.Paths));
-            UI.PasteHere.Started = (order, folder) => Held((order ?? "paste") + " -> " + folder);
+            UI.PasteHere.Really = true;
+            UI.PasteHere.Started = (order, folder) =>
+            {
+                Held((order ?? "paste") + " -> " + folder);
+                if (order == null && taken.Paths != null && Application.Current.MainWindow is UI.MainWindow main) _ = UI.TransferHere.Run(main, main.CurrentPage, taken.Paths, folder, taken.Cut);
+            };
             Core.ShellOps.Picked = paths => Held("File Explorer with these picked: " + string.Join(" | ", paths));
             Instead("kernel32.dll", "CreateProcessW", Started);
             // Windows' own error boxes come up on the screen in use whatever desktop the program is on: each counts as read (OK).
@@ -182,7 +315,8 @@ namespace Spacetide.Cli
         {
             foreach (string want in Directory.GetFiles(folder, "*.want"))
             {
-                File.Delete(want);
+                try { File.Delete(want); }
+                catch (IOException) { continue; }   // (still being written: at the next look)
                 if (Path.GetFileName(want) == "end.want")
                 {
                     Application.Current.Shutdown();

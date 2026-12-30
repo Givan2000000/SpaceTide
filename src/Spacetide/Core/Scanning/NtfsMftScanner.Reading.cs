@@ -263,8 +263,9 @@ namespace Spacetide.Core.Scanning
         {
             if (a[8] == 0)
             {
-                uint vl = *(uint*)(a + 0x10);
+                uint vl = *(uint*)(a + 0x10), length = *(uint*)(a + 4);
                 ushort vo = *(ushort*)(a + 0x14);
+                if (vo > length || vl > length - vo) return null;
                 var res = new byte[vl];
                 if (vl > 0) Marshal.Copy((IntPtr)(a + vo), res, 0, (int)vl);
                 return res;

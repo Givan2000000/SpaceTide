@@ -98,11 +98,15 @@ namespace Spacetide.Core
         static string Win32Message(int code) => new System.ComponentModel.Win32Exception(code).Message;
 #endif
 
-        public static int DefaultThreads(string path)
+        public static int DefaultThreads(string path) => DefaultThreads(path, out _);
+
+        internal static int DefaultThreads(string path, out bool localSsd)
         {
+            localSsd = false;
             try
             {
                 var v = VolumeInfo.ForPath(path);
+                localSsd = v.Kind == DriveKind.Fixed && v.SeekPenalty == false;
                 if (v.SeekPenalty == true) return 2;
                 if (v.Kind == DriveKind.Network) return 8;
             }

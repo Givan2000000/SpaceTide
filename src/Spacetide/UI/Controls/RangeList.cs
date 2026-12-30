@@ -20,6 +20,8 @@ namespace Spacetide.UI.Controls
         int _anchor;
         bool _byKey, _byMouse, _dragging;
         bool _marking;         // rows are marked one by one with the keyboard, which goes on without letting them go
+        bool _renewing;
+        bool _heldRight;       // with the right button
         Point? _held;          // where the button went down on what can be dragged out of the list
         int _heldSince;        // ... and when
         int _heldPlace = -1;   // picked, or let go of, when the button is let go: with the press, a drag would lose the others
@@ -29,6 +31,27 @@ namespace Spacetide.UI.Controls
         internal Action FilesDragged;
 
         public RangeList() => SelectionMode = SelectionMode.Single;
+
+        /// <summary>Its items as tiles of at least this size, side by side, each as the template has it; without one, a row each again.</summary>
+        internal void Shape(Size tile = default, DataTemplate template = null, string style = "TileItem")
+        {
+            Tiles = null;
+            DropRows();
+            _live.Clear();
+            ItemTemplate = template;
+            ItemContainerStyle = V.StyleOf(template == null ? "BarRow" : style);
+            if (template == null) ClearValue(ItemsPanelProperty);
+            else
+            {
+                var panel = new FrameworkElementFactory(typeof(TilePanel));
+                panel.SetValue(TilePanel.TileProperty, tile);
+                panel.SetValue(TilePanel.InsetProperty, Math.Max(0, GridColumns.RowStart(this) - 2));
+                ItemsPanel = new ItemsPanelTemplate(panel);
+            }
+        }
+
+        /// <summary>What lays them out while they are tiles; null while each has a row.</summary>
+        internal TilePanel Tiles { get; set; }
 
         /// <summary>Told after other rows are picked.</summary>
         internal event Action PicksChanged;
@@ -54,9 +77,12 @@ namespace Spacetide.UI.Controls
         /// <summary>The places picked, or the ones left out, in list order.</summary>
         internal IEnumerable<int> PickedPlaces(bool others = false)
         {
-            foreach (var (from, to) in others ? Gaps() : _picked)
+            foreach (var (from, to) in PickedParts(others))
                 for (int i = from; i <= to; i++) yield return i;
         }
+
+        /// <summary>The same as ranges: a long list is gone through many times faster by these.</summary>
+        internal IEnumerable<(int From, int To)> PickedParts(bool others = false) => others ? Gaps() : _picked;
 
         /// <summary>The last place picked, or -1. Some lists know the number
         /// of rows before they know every row's file.</summary>
@@ -101,6 +127,14 @@ namespace Spacetide.UI.Controls
             Tell();
         }
 
+        /// <summary>Picks these ranges of rows, given from the first to the last with others between them, and no others.</summary>
+        internal void Pick(List<(int From, int To)> ranges)
+        {
+            _marking = false;
+            _picked = ranges;
+            Tell();
+        }
+
         /// <summary>The new list starts with the same rows in the same order.
         /// Keep the ranges themselves, even when every row was picked.</summary>
         internal void KeepPicks(Action relist)
@@ -110,6 +144,47 @@ namespace Spacetide.UI.Controls
             _picked = picked;
             _marking = false;
             Tell();
+        }
+
+        /// <summary>The row Shift reaches from.</summary>
+        internal int Anchor => _anchor;
+        internal bool Marking => _marking;
+
+        /// <summary>Lists these rows, with the keyboard, the picks and marking as they are to be: a list that is read again while one picks in it
+        /// goes on as if nothing had happened.  Who asks for it tells of it.</summary>
+        /// <param name="place">The row the keyboard is on, and the <paramref name="anchor"/> Shift reaches from; -1 for none.</param>
+        internal void Renew(IEnumerable rows, int place, int anchor, int[] picked, bool marking)
+        {
+            _renewing = true;
+            try
+            {
+                SelectedIndex = -1;   // (WPF would look for the row among all the new ones, and have each of them made)
+                ItemsSource = rows;
+                SelectedIndex = place;
+                Pick(picked);
+            }
+            finally { _renewing = false; }
+            _anchor = anchor >= 0 ? anchor : Math.Max(0, place);
+            _marking = marking;
+        }
+
+        /// <summary>The place of the first row in view, and how far below the top of the list it begins (less than 0: a part of it is out of view).</summary>
+        internal (int Place, double Below) FirstInView()
+        {
+            var first = (Place: -1, Below: double.MaxValue);
+            foreach (var row in _live)
+                if (V.Above<ScrollContentPresenter>(row) is { } room && row.TranslatePoint(new Point(), room).Y is var top && top > -row.ActualHeight && top < first.Below)
+                    first = (PlaceOf(row), top);
+            return first;
+        }
+
+        /// <summary>The keyboard goes from the list to its row: to one out of sight only if that is to be sought.</summary>
+        internal void KeysToRow(bool seek)
+        {
+            if (SelectedIndex < 0) return;
+            if (seek) ScrollIntoView(Items[SelectedIndex]);
+            UpdateLayout();
+            if (ItemContainerGenerator.ContainerFromIndex(SelectedIndex) is FrameworkElement row && (seek || V.InSight(row))) row.Focus();
         }
 
         /// <summary>Picks one row, which has the keyboard from then on.</summary>
@@ -176,7 +251,7 @@ namespace Spacetide.UI.Controls
             foreach (var (from, to) in _picked) count += to - from + 1;
             PickedCount = count;
             foreach (var item in _live) item.IsPicked = IsPicked(PlaceOf(item));
-            PicksChanged?.Invoke();
+            if (!_renewing) PicksChanged?.Invoke();
         }
 
         internal int PlaceOf(RangeItem item) => (ItemsSource as IList)?.IndexOf(item.Content) ?? -1;
@@ -193,6 +268,9 @@ namespace Spacetide.UI.Controls
             int place = PlaceOf(item);
             (_held, _heldPlace) = (null, -1);
             if (place < 0 || !item.Focus()) return;
+            _heldRight = right;
+            // (not held by the list: let go of where it went down, the button opens the menu of the row)
+            if (right && FilesDragged != null && (IsPicked(place) || FileDrag.OnItem(item, e))) (_held, _heldSince) = (FileDrag.Pointer(this), e.Timestamp);
             if (right && IsPicked(place)) return;
             var keys = right ? ModifierKeys.None : Keyboard.Modifiers;
             if (!right && FilesDragged != null && (keys & ModifierKeys.Shift) == 0 && (IsPicked(place) || FileDrag.OnItem(item, e)))
@@ -232,10 +310,10 @@ namespace Spacetide.UI.Controls
         protected override void OnPreviewMouseMove(MouseEventArgs e)
         {
             base.OnPreviewMouseMove(e);
-            if (e.LeftButton != MouseButtonState.Pressed) (_held, _heldPlace) = (null, -1);
+            if ((_heldRight ? e.RightButton : e.LeftButton) != MouseButtonState.Pressed) (_held, _heldPlace) = (null, -1);
             if (_held is not { } from) return;
             e.Handled = true;
-            if (!FileDrag.Begins(e.GetPosition(this) - from, unchecked(e.Timestamp - _heldSince))) return;
+            if (!FileDrag.Begins(e.GetPosition(this) - from, unchecked(e.Timestamp - _heldSince), _heldRight)) return;
             (_held, _heldPlace) = (null, -1);
             FilesDragged();
         }
@@ -273,6 +351,8 @@ namespace Spacetide.UI.Controls
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            // (listed again with its row out of sight, the list itself has the keyboard: it goes on from that row)
+            if (Keyboard.FocusedElement == this && e.Key is Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Space) KeysToRow(true);
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Space && ItemsControl.ContainerFromElement(this, (DependencyObject)Keyboard.FocusedElement) is RangeItem item)
             {
                 int place = PlaceOf(item);
@@ -284,7 +364,12 @@ namespace Spacetide.UI.Controls
             else
             {
                 _byKey = true;
-                base.OnKeyDown(e);
+                if (Tiles != null && (Keyboard.Modifiers | ModifierKeys.Shift) == ModifierKeys.Shift && Tiles.To(e.Key, SelectedIndex, Items.Count) is int to)
+                {
+                    V.GoTo(this, to);
+                    e.Handled = true;
+                }
+                else base.OnKeyDown(e);
                 _byKey = false;
             }
         }
@@ -307,6 +392,7 @@ namespace Spacetide.UI.Controls
         protected override void OnItemsSourceChanged(IEnumerable oldValue, IEnumerable newValue)
         {
             _anchor = 0;
+            _heldPlace = -1;
             Pick(0, -1);
             base.OnItemsSourceChanged(oldValue, newValue);
         }

@@ -66,7 +66,7 @@ namespace Spacetide.UI
             int sourceVersion = source.Version;
             void Check()
             {
-                stop.ThrowIfCancellationRequested();
+                CheckWriting(stop);
                 if (source.LiveSession != null) throw new IOException(Words.Get("Wait for the scan to finish."));
                 if (view.Version != version || source.Version != sourceVersion)
                     throw new IOException(Words.Get("The scan or filters changed. Export the updated results again."));
@@ -85,22 +85,22 @@ namespace Spacetide.UI
             CancellationToken stop = default)
         {
             int rows = 0;
-            using (var w = new StreamWriter(file, false, new UTF8Encoding(true), 65536))
+            bool foldersOnly = scope == CsvScope.Folders;
+            long expected = scope == CsvScope.DirectChildren ? t.ChildCount[node] : (long)t.Dirs[node] + (foldersOnly ? 0 : t.Files[node]);
+            using (var w = OpenCsv(file, expected))
             {
-                bool foldersOnly = scope == CsvScope.Folders;
                 w.WriteLine("Path,Size (bytes),On disk (bytes),Files,Folders,Last change,Written recently (bytes)" + (foldersOnly ? "" : ",Type"));
-                long expected = scope == CsvScope.DirectChildren ? t.ChildCount[node] : (long)t.Dirs[node] + (foldersOnly ? 0 : t.Files[node]);
-                var csv = new CsvBatch(t, w, true, !foldersOnly, expected);
+                var csv = new CsvBatch(w, expected, stop, tree: t, report: true, includeType: !foldersOnly);
                 // A virtual container can hold real files, including recovered orphan entries.
                 var skip = scope == CsvScope.FilesAndFolders ? NodeFlags.Deleted : NodeFlags.Virtual | NodeFlags.Deleted;
-                stop.ThrowIfCancellationRequested();
+                CheckWriting(stop);
                 if (scope != CsvScope.DirectChildren)
                 {
                     csv.Add(node);
                     rows++;
                 }
                 var parents = new Stack<(int Next, int End)>();
-                int next = t.ChildStart[node], end = next + t.ChildCount[node];
+                int visited = 0, next = t.ChildStart[node], end = next + t.ChildCount[node];
                 while (true)
                 {
                     if (next == end)
@@ -109,15 +109,12 @@ namespace Spacetide.UI
                         (next, end) = parents.Pop();
                         continue;
                     }
+                    if ((++visited & 4095) == 0) CheckWriting(stop);
                     int child = t.ChildList[next++];
                     if (t.Has(child, skip) || (foldersOnly && !t.IsDir(child))) continue;
                     if (!includeEmpty && TreeRowList.IsKnownEmpty(t, child)) continue;
                     csv.Add(child);
-                    if ((++rows & 4095) == 0)
-                    {
-                        WorkPause.Point(stop);
-                        stop.ThrowIfCancellationRequested();
-                    }
+                    rows++;
                     if (scope == CsvScope.DirectChildren || t.ChildCount[child] == 0) continue;
                     parents.Push((next, end));
                     next = t.ChildStart[child];
@@ -139,17 +136,13 @@ namespace Spacetide.UI
         static int WriteFileRows(FileTree t, IList<int> nodes, string temp, CancellationToken stop)
         {
             int count = nodes.Count;
-            using (var w = new StreamWriter(temp, false, new UTF8Encoding(true), 65536))
+            using (var w = OpenCsv(temp, count))
             {
                 w.WriteLine("Path,Size (bytes),On disk (bytes),Type,Last change");
-                var csv = new CsvBatch(t, w, false, true, count);
+                var csv = new CsvBatch(w, count, stop, tree: t, includeType: true);
                 for (int i = 0; i < count; i++)
                 {
-                    if ((i & 4095) == 0)
-                    {
-                        WorkPause.Point(stop);
-                        stop.ThrowIfCancellationRequested();
-                    }
+                    if ((i & 4095) == 0) CheckWriting(stop);
                     csv.Add(nodes[i]);
                 }
                 csv.Flush();

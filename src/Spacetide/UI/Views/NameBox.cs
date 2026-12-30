@@ -15,7 +15,8 @@ namespace Spacetide.UI.Views
         readonly TextBlock _label, _says;
 
         /// <param name="look">Says what there is to say of the name in the box, and whether it can be given.</param>
-        internal NameBox(Window owner, string title, string label, Action look, RoutedEventHandler rename)
+        /// <param name="answer">What the button says; without it, Rename.</param>
+        internal NameBox(Window owner, string title, string label, Action look, RoutedEventHandler rename, string answer = null)
         {
             Window = Dialogs.NewWindow(owner, title);
             _label = V.Text(label);
@@ -26,7 +27,7 @@ namespace Spacetide.UI.Views
             _says.TextWrapping = TextWrapping.Wrap;
             _says.Margin = V.Space(top: 6);
             AutomationProperties.SetLiveSetting(_says, AutomationLiveSetting.Polite);
-            Rename = V.Button(Words.Get("Rename"), rename, "Primary");
+            Rename = V.Button(answer ?? Words.Get("Rename"), rename, "Primary");
             Rename.IsDefault = true;
             Rename.IsEnabled = false;
             Name.TextChanged += (s, e) => look();

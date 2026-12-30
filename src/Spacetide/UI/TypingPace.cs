@@ -10,13 +10,15 @@ namespace Spacetide.UI
     /// took the last time, up to the box's own limit. Work that answers in a few milliseconds is done at every key, so
     /// the results follow the typing with no wait at all; slow work still waits for a pause in the typing rather than
     /// being started at every key and thrown away at the next. Keys already waiting are taken together either way: the
-    /// work starts at Background priority, after the input the window has yet to handle.
+    /// work starts at Input priority, after the keys the window has yet to handle. (Not at Background: what the work waits
+    /// for comes back at the priority it was started at, and on a slow PC the moving bar of a loading page can keep that
+    /// from ever having its turn. WPF lets Input through between two pictures.)
     /// </summary>
     sealed class TypingPace
     {
         /// <summary>Work that took less than this is done at every key.</summary>
         internal const int AtOnceMs = 40;
-        readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Background);
+        readonly DispatcherTimer _timer = new DispatcherTimer(DispatcherPriority.Input);
         readonly int _mostMs;
         long _tookMs;
 
@@ -54,7 +56,7 @@ namespace Spacetide.UI
         {
             int wait = WaitMs;
             if (wait > 0) await Task.Delay(wait, token);
-            else await Dispatcher.Yield(DispatcherPriority.Background);
+            else await Dispatcher.Yield(DispatcherPriority.Input);
             token.ThrowIfCancellationRequested();
         }
     }

@@ -76,6 +76,7 @@ namespace Spacetide.UI.Views
         readonly GridColumns _columns;
         readonly HeaderSort _sort;
         readonly TypingPace _searchDelay;
+        readonly FileSearch _search;
         readonly Figure _listed = new Figure(Words.Get("In this list")), _first = new Figure(Words.Get("Largest file")), _year = new Figure(Words.Get("Year with the most"));
         Action _unwatch;
         LazyRows<FileRow> _rows = NoRows;
@@ -83,13 +84,12 @@ namespace Spacetide.UI.Views
         Found _found;
         FileTree _tree;
         int _version = -1, _scope = -1, _sizeFormat;
-        (int Scope, int Kinds, string Age, string Search, int SizeFormat) _asked;   // what the columns were measured for
-        bool _outdated;    // the filters changed, and what passes them is still looked for
+        (int Scope, string Search, bool Regex, int SizeFormat) _asked;   // what the columns were measured for
+        bool _outdated;    // something else is asked, and what it finds is still looked for
         string _place;     // the location listed
         double _at;        // how far down its list was, for the scan after this one
         FileDateStyle _fileDates;
         CancellationTokenSource _cts;
-        bool _ready;
 
         static LazyRows<FileRow> NoRows => new LazyRows<FileRow>(0, null, null);
 
@@ -102,6 +102,7 @@ namespace Spacetide.UI.Views
             _searchDelay = new TypingPace(250, () => Refresh(force: true));
             InitializeComponent();
             RowOnChart.Follow(List, row => ((FileRow)row).Node, Map.Point);
+            _search = new FileSearch(main, Search, Filters, ActiveFilters, SearchTime, ListNow);
             Search.LeadsTo(List, () => _searchDelay.IsEnabled || !IsReady);
             foreach (var figure in new[] { _listed, _first, _year }) Figures.Children.Add(figure);
             IEnumerable<string> Texts(Func<FileRow, string> text) => GridColumns.Sample(_rows.Count).Select(i => text(_rows[i]));
@@ -126,13 +127,14 @@ namespace Spacetide.UI.Views
             _columns.Choose(_sort, SizeColumn, column => column != KindColumn && (column != BarColumn || !ShareBars.BehindRows));
             List.PicksChanged += UpdateBar;
             ListSelection.Attach(List, main, () => _tree, PickedNodes);
-            KindFilter.Fill(Categories, Kind_Changed);
             Map.Closed += () => Panes.SideOpen = false;
             Map.Picked += node => { if (Choose(new[] { node })) V.ToTop(List, List.SelectedIndex, stay: true); };
             Map.MenuOf = node => ItemMenu.For(_main, Map.Tree, new[] { node }, keys: false);
             Panes.SideChanged += ShowMap;
+            Panes.SideChanged += Chosen.NamingChanged;
+            Map.ColorsTurned += Chosen.NamingChanged;
+            Chosen.KindsNamed = () => Panes.SideShown && Map.NamesKinds;
             MoveMatchActions();
-            _ready = true;
             _unwatch = AppState.I.Watch(onTree: () => { if (IsVisible) Refresh(force: true); }, onData: () => { if (IsVisible) Refresh(force: true); });
         }
 
@@ -140,6 +142,7 @@ namespace Spacetide.UI.Views
         public void Detach()
         {
             _cts?.Cancel();
+            _search.Detach();
             _unwatch?.Invoke();
             _columns?.Detach();
         }
@@ -152,92 +155,53 @@ namespace Spacetide.UI.Views
         {
             Panes.Offer(menu, Words.Get("Large numbers and a map beside the list"));
             menu.Line();
-            menu.AddRescan(_main);
             menu.AddExport(_main, _files != null && _files.Count > 0 ? SaveList : (Action)null);
             menu.Line();
         }
 
-        // ------------------------------------------------------------------ the filters
+        // ------------------------------------------------------------------ the search
 
         internal static int KindBit(FileCategory kind) => KindFilter.Bit(kind);
-
-        int CheckedKinds() => KindFilter.Checked(Categories);
-
-        void Kind_Changed(object sender, RoutedEventArgs e)
-        {
-            if (!_ready) return;
-            AllKinds.IsChecked = CheckedKinds() == 0;
-            ApplyFilters();
-        }
-
-        void AllKinds_Click(object sender, RoutedEventArgs e) => ChangeFilters(() => SetKinds(0));
 
         void ChooseFolder_Click(object sender, RoutedEventArgs e)
             => _main.OfferLocations(Locations, "files");
 
-        /// <summary>From File types: the files of one extension - written into the name filter, where it can be seen,
-        /// changed, and taken off like any other.</summary>
-        public void ShowExtension(string ext) => SetFilters(0, "*." + ext);
+        /// <summary>From File types: the files of one extension.  They are searched for, and the search can be seen and changed like any other.</summary>
+        public void ShowExtension(string ext) => _search.Send("*." + ext);
 
-        /// <summary>From File types: the files counted there through this filter, of one kind or of one extension.</summary>
-        internal void ShowCounted(string filter, bool regex, FileCategory kind, string ext) =>
-            SetFilters(ext == null ? KindBit(kind) : 0, ext == null ? filter : WithExtension(filter, regex, ext), regex);
+        /// <summary>From File types: the files counted there by this search, of one kind or of one extension.</summary>
+        internal void ShowCounted(string search, bool regex, FileCategory kind, string ext)
+        {
+            var (words, expression) = Counted(search, regex, kind, ext);
+            _search.Send(words, expression);
+        }
 
-        /// <summary>A filter that asks for the extension too, in the words of its language or as an expression.</summary>
+        /// <summary>The search for them, and whether it is an expression as a whole.</summary>
+        internal static (string Words, bool Regex) Counted(string search, bool regex, FileCategory kind, string ext)
+        {
+            string words = ext == null ? search : WithExtension(search, regex, ext);
+            if (ext != null && !FileTypes.OfSeveralKinds(ext)) return (words, regex);
+            return (SearchView.WithKind(words, regex, kind), false);   // (a kind stands before an expression /between slashes/)
+        }
+
+        /// <summary>A search that asks for the extension too, in the words of its language or as an expression.</summary>
         internal static string WithExtension(string filter, bool regex, string ext)
         {
             if (filter.Length == 0) return "*." + ext;
-            if (!new NameSearch.Query(filter, regex).IsRegex) return filter + (filter.Count(c => c == '"') % 2 == 1 ? "\"" : "") + " ext:" + ext;
+            if (!new NameSearch.Query(filter, regex).IsRegex) return SearchView.Finished(filter) + " ext:" + ext;
             int from = filter.IndexOf('/') + 1, end = filter.Length - 1;   // (written between slashes, or as it is)
             if (from == 0 || end <= from || filter[end] != '/') (from, end) = (0, filter.Length);
             return filter.Substring(0, from) + @"^(?=.*\." + System.Text.RegularExpressions.Regex.Escape(ext) + "$).*?(?:" + filter.Substring(from, end - from) + ")" + filter.Substring(end);
         }
 
-        void SetFilters(int kinds, string search, bool regex = false) => ChangeFilters(() =>
-        {
-            SetKinds(kinds);
-            AgeAny.IsChecked = true;
-            Search.RegexEnabled = regex;
-            Search.Text = search;
-        });
-
-        void SetKinds(int kinds) => KindFilter.Set(Categories, AllKinds, kinds);
-
-        void ChangeFilters(Action change)
-        {
-            _ready = false;
-            try { change(); }
-            finally { _ready = true; }
-            ApplyFilters();
-        }
-
-        void ApplyFilters()
+        void ListNow()
         {
             _searchDelay.Stop();
             Refresh(force: true);
         }
 
-        /// <summary>Keep several selected kinds together in one filter chip.</summary>
-        void ShowActiveFilters(int kinds, string age, string search, string problem)
-        {
-            var names = KindFilter.Names(kinds);
-            string kind = KindFilter.Chip(names);
-            Filters.On = (kind == null ? 0 : 1) + (age == null ? 0 : 1);
-            ActiveFilters.Say(_found.Files.Count, _tree.Files[_scope], Search.PatternNotice, "{0} of {1} files shown");
-            ActiveFilters.Show(() => SetFilters(0, ""),
-                (kind, () => ChangeFilters(() => SetKinds(0)), string.Join(", ", names), Categories),
-                (age, () => AgeAny.IsChecked = true, null, Ages),
-                (search.Length == 0 ? null : ActiveFilterBar.Typed(search), () => Search.Text = "", null, null));
-        }
-
-        void Filter_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_ready) ApplyFilters();
-        }
-
         void Search_TextChanged(object sender, EventArgs e)
         {
-            if (!_ready) return;
             _searchDelay.Stop();
             _cts?.Cancel();
             if (Search.InvalidQuery) Refresh(force: true);
@@ -250,20 +214,16 @@ namespace Spacetide.UI.Views
         public void PrepareForRender(string action)
         {
             if (string.IsNullOrEmpty(action)) return;
-            ChangeFilters(() =>
+            string kinds = "", words = "";
+            foreach (string part in action.Split('+'))
             {
-                int kinds = 0;
-                foreach (string part in action.Split('+'))
-                {
-                    var kind = FileTypes.All.Where(c => string.Equals(FileTypes.ShortName(c), part, StringComparison.OrdinalIgnoreCase)).Select(c => (FileCategory?)c).FirstOrDefault();
-                    if (kind != null) kinds |= KindBit(kind.Value);
-                    else if (part == "old") AgeYear.IsChecked = true;
-                    else if (part == "by-name") _sort.Set("name", false);
-                    else if (part == "first" || part == "all") _chooseAfter = part;
-                    else Search.Text = part;
-                }
-                if (kinds != 0) SetKinds(kinds);
-            });
+                var kind = SearchView.KindTokens.FirstOrDefault(one => string.Equals(FileTypes.ShortName(one.Kind), part, StringComparison.OrdinalIgnoreCase));
+                if (kind.Token != null) kinds += (kinds.Length > 0 ? "|" : "") + kind.Token;
+                else if (part == "by-name") _sort.Set("name", false);
+                else if (part == "first" || part == "all") _chooseAfter = part;
+                else words += " " + (part == "old" ? "date:<1year" : part);
+            }
+            _search.Send((kinds + words).Trim());
         }
         /// <summary>As a click on the heading of that column: again, the other way round.</summary>
         internal void SortForTest(string key)
@@ -280,13 +240,14 @@ namespace Spacetide.UI.Views
         // ------------------------------------------------------------------ the list
 
         /// <summary>False while the list is being computed (used by the timing harness).</summary>
-        public bool IsReady { get; private set; } = true;
+        int _refreshing;   // (a second refresh can begin while the first one still reads)
+        public bool IsReady => _refreshing == 0;
 
         async void Refresh(bool force, bool sortOnly = false)
         {
-            IsReady = false;
+            _refreshing++;
             try { await RefreshCore(force, sortOnly); }
-            finally { IsReady = true; }
+            finally { _refreshing--; }
         }
 
         async Task RefreshCore(bool force, bool sortOnly)
@@ -298,6 +259,7 @@ namespace Spacetide.UI.Views
             {
                 _cts?.Cancel();
                 _tree = null;
+                _search.Elapsed = null;
                 ShowRows(null);
                 Empty.Content = V.NeedScan(_main, "IcFile", Words.Get("Nothing scanned yet"), Words.Get("Choose drives or folders to scan, then see their largest files here."), "files");
                 Locations.SetTarget(null);
@@ -337,10 +299,8 @@ namespace Spacetide.UI.Views
             SizeColumn.Header = Words.Get(t.Metric == SizeMetric.Logical ? "Size" : "On disk");
             _sort.UpdateHeaders();
 
-            var (dates, age) = ReadAge();
             string search = Search.Text.Trim();
             var query = Search.ReadQuery();
-            int kinds = CheckedKinds();
             string key = _sort.Key;
             bool descending = _sort.Descending;
             _cts?.Cancel();
@@ -349,6 +309,7 @@ namespace Spacetide.UI.Views
             var clock = System.Diagnostics.Stopwatch.StartNew();
             using var loading = Loading.Begin(this, Words.Get("Finding the largest files"));
             if (!sortOnly) _outdated = true;
+            TimeSpan? elapsed = null;
             var found = sortOnly && _found != null && same && !_outdated ? _found : null;
             IList<int> files = null;
             string problem = query.Problem;
@@ -357,7 +318,12 @@ namespace Spacetide.UI.Views
                 if (problem == null)
                     await Task.Run(() =>
                     {
-                        found ??= Look(t, scope, kinds, dates, query, token);
+                        if (found == null)
+                        {
+                            var watch = System.Diagnostics.Stopwatch.StartNew();
+                            found = Look(t, scope, query, token);
+                            elapsed = watch.Elapsed;
+                        }
                         files = Arrange(t, found.Files, key, descending, token);
                     }, token);
             }
@@ -376,7 +342,7 @@ namespace Spacetide.UI.Views
                 return;
             }
 
-            bool filtered = kinds != 0 || age != null || search.Length > 0;
+            bool filtered = search.Length > 0;
             bool lit = found == null || found != _found;
             ShowRows(problem == null ? found : new Found(), files, chosen);
             _outdated = false;
@@ -385,11 +351,13 @@ namespace Spacetide.UI.Views
                 List.UpdateLayout();
                 GridColumns.ScrollOf(List)?.ScrollToVerticalOffset(_at);
             }
-            var asked = (scope, kinds, age, search, _sizeFormat);
+            var asked = (scope, search, Search.RegexEnabled, _sizeFormat);
             if (lit) _columns.ContentChanged(sameList: asked.Equals(_asked));   // (in another order they are the same files, and no column moves)
             _asked = asked;
-            ShowHint(problem);
-            ShowActiveFilters(kinds, age, search, Words.Get(problem));
+            ShowHint(query, problem);
+            if (!filtered || problem != null) _search.Elapsed = null;
+            else if (elapsed.HasValue) _search.Elapsed = elapsed;
+            _search.Show(_found.Files.Count, t.Files[scope]);
             ShowSummary(filtered);
             ShowFigures(filtered);
             if (lit) ShowMap(filtered);
@@ -402,18 +370,10 @@ namespace Spacetide.UI.Views
 #endif
         }
 
-        /// <summary>The span of time picked, and its words; null for any time.</summary>
-        ((long From, long Through) Dates, string Words) ReadAge()
-        {
-            var choice = Ages.Choices.FirstOrDefault(c => c.IsChecked == true);
-            var now = DateTime.Now;
-            return choice?.Tag is string period && NameSearch.DateRange(period, now, out long from, out long through)
-                ? ((from, Math.Min(through, now.ToFileTimeUtc())), (string)choice.Content) : ((0, long.MaxValue), null);
-        }
-
         /// <summary>Lists these files (none, while they are looked for).  What was chosen stays chosen where it is still listed.</summary>
         void ShowRows(Found found, IList<int> files = null, IList<int> chosen = null)
         {
+            bool all = found != null && found == _found && chosen != null && ReferenceEquals(chosen, _files);   // (sorted another way with every file chosen)
             _found = found;
             _files = files;
             if (files == null || files.Count == 0) _rows = NoRows;
@@ -428,15 +388,20 @@ namespace Spacetide.UI.Views
                 _rows = new LazyRows<FileRow>(files.Count, i => new FileRow(tree, files[i], i, largest, within), row => row.Place);
             }
             List.ItemsSource = _rows;
-            if (chosen?.Count > 0) Choose(chosen);
+            if (all && _rows.Count > 0)
+            {
+                List.SelectedIndex = 0;
+                List.Pick(0, _rows.Count - 1);
+            }
+            else if (chosen?.Count > 0) Choose(chosen);
             UpdateBar();
         }
 
-        void ShowHint(string problem)
+        void ShowHint(NameSearch.Query query, string problem)
         {
             if (_rows.Count == 0 && problem == null && _tree.LiveSession != null) Hint.Say(Words.Get("No matches yet"), Words.Get("Matches appear as the scan finds them."));
             else if (_rows.Count == 0 && problem == null && _tree.Files[_scope] == 0) Hint.Say(Words.Get("No files found"), Words.Get("Choose another location to see its largest files."));
-            else Hint.Show(_rows.Count == 0, problem);
+            else Hint.ShowSearch(_rows.Count == 0, query, problem);
         }
 
         /// <summary>How much is listed, over the list.  All of a scan is not counted out: the line under the window says that.</summary>
@@ -501,15 +466,52 @@ namespace Spacetide.UI.Views
         /// <summary>Chooses these files where they are listed.</summary>
         bool Choose(IList<int> nodes)
         {
-            var wanted = new HashSet<int>(nodes);
-            var places = new List<int>();
-            for (int i = 0; i < _rows.Count && places.Count < wanted.Count; i++)
-                if (wanted.Contains(_files[i])) places.Add(i);
+            if (_rows.Count == 0) return false;
+            var places = nodes.Count == 1 ? PlaceOf(nodes[0]) : PlacesOf(_tree, _files, nodes);
             if (places.Count == 0) return false;
-            List.SelectedIndex = places[0];
+            List.SelectedIndex = places[0].From;
             List.Pick(places);
             return true;
         }
+
+        List<(int From, int To)> PlaceOf(int node)
+        {
+            int at = _files.IndexOf(node);
+            return at < 0 ? new List<(int, int)>() : new List<(int, int)> { (at, at) };
+        }
+
+        /// <summary>Where these files are listed.  Both can be all files of a drive, so every core looks through a part of the list.</summary>
+        internal static List<(int From, int To)> PlacesOf(FileTree tree, IList<int> files, IList<int> nodes)
+        {
+            var wanted = new int[(tree.Count + 31) >> 5];
+            foreach (int node in nodes)
+                if ((uint)node < (uint)tree.Count) wanted[node >> 5] |= 1 << (node & 31);
+            var parts = new List<(int From, int To)>[(files.Count - 1) / Part + 1];
+            Parallel.For(0, parts.Length, p =>
+            {
+                var found = parts[p] = new List<(int, int)>();
+                int from = -1, end = Math.Min(files.Count, (p + 1) * Part);
+                for (int i = p * Part; i < end; i++)
+                {
+                    int node = files[i];
+                    if ((wanted[node >> 5] >> (node & 31) & 1) == 0)
+                    {
+                        if (from >= 0) found.Add((from, i - 1));
+                        from = -1;
+                    }
+                    else if (from < 0) from = i;
+                }
+                if (from >= 0) found.Add((from, end - 1));
+            });
+            var places = new List<(int From, int To)>(parts.Sum(part => part.Count));
+            foreach (var part in parts)
+                foreach (var range in part)
+                    if (places.Count > 0 && places[places.Count - 1].To == range.From - 1) places[places.Count - 1] = (places[places.Count - 1].From, range.To);
+                    else places.Add(range);
+            return places;
+        }
+
+        const int Part = 1 << 16;   // of a list, for one core at a time
 
         /// <summary>The files chosen, in the order of the list (a numbered rename follows it), not the order clicked.</summary>
         IList<int> PickedNodes() => List.PickedCount == _rows.Count && _rows.Count > 0 ? _files : List.PickedFrom(_files);
@@ -520,7 +522,8 @@ namespace Spacetide.UI.Views
             MatchActions.IsEnabled = CurrentPage && _rows.Count > 0;
             if (picked == 1) Chosen.ShowItem(_tree, PickedNodes()[0], _scope);
             else if (picked > 0) Chosen.ShowSeveral(_tree, List.PickedPlaces().Select(i => _files[i]), picked, ChosenBytes(picked), _scope);
-            else Chosen.Say(_rows.Count > 1 ? Words.Get("Ctrl or Shift and click chooses several") : null);
+            else if (_tree != null && _scope >= 0) Chosen.ShowPlace(_tree, _scope, _rows.Count > 1 ? Words.Get("Hold Ctrl or Shift and click to choose several") : null);
+            else Chosen.Say(null);
             Map.Choose(picked == 1 ? PickedNodes()[0] : -1);
         }
 
@@ -528,9 +531,19 @@ namespace Spacetide.UI.Views
         {
             if (count == _rows.Count) return _found.Bytes;
             bool others = count > _rows.Count / 2 && _tree.LiveSession == null;
+            var (files, sizes) = (_files, _tree.MetricArray);
             long bytes = 0;
-            foreach (int place in List.PickedPlaces(others)) bytes += _tree.MetricOf(_files[place]);
+            foreach (var (from, to) in List.PickedParts(others))
+                if (to - from < Part) bytes += Sum(from, to + 1);
+                else Parallel.For(0, (to - from) / Part + 1, p => Interlocked.Add(ref bytes, Sum(from + p * Part, Math.Min(to + 1, from + (p + 1) * Part))));
             return others ? _found.Bytes - bytes : bytes;
+
+            long Sum(int from, int end)
+            {
+                long sum = 0;
+                for (int i = from; i < end; i++) sum += sizes[files[i]];
+                return sum;
+            }
         }
 
         void MatchActions_Click(object sender, RoutedEventArgs e)

@@ -54,7 +54,7 @@ namespace Spacetide.UI.Views
             view.IsEnabled = scan.IsEnabled = S.Tree.LiveSession == null;
             ToolTipService.SetShowOnDisabled(view, true);
             ToolTipService.SetShowOnDisabled(scan, true);
-            view.ToolTip = view.IsEnabled ? Words.Get("The current folder and everything under it that passes the Explore filters.") :
+            view.ToolTip = view.IsEnabled ? Words.Get("The current folder and everything under it that passes the filters of Disk usage.") :
                 Words.Get("Wait for the scan to finish.");
             scan.ToolTip = scan.IsEnabled ? Words.Get("Everything that was scanned, also what your filters hide.") :
                 Words.Get("Wait for the scan to finish.");
@@ -150,7 +150,7 @@ namespace Spacetide.UI.Views
                 owner.Toast(ToolList.Say(count, "Saved 1 row to {1}", "Saved {0} rows to {1}", Path.GetFileName(path)), kind: NoteKind.Done);
             }
             catch (OperationCanceledException) { if (!owner.IsClosed) owner.Toast(Words.Get("CSV export stopped.")); }
-            catch (Exception ex) { if (!owner.IsClosed) Dialogs.Info(owner, Words.Get("Could not export to CSV"), ex.Message); }
+            catch (Exception ex) { if (!owner.IsClosed) Dialogs.Failure(owner, Words.Get("Could not export to CSV"), ex.Message); }
         }
 
         IFolderChart ExportChart(int pane) => pane == 0 ? VisibleChart : _panels[pane - 1].Chart;
@@ -174,7 +174,7 @@ namespace Spacetide.UI.Views
                 await Task.Run(() => WriteExport(path, temp => WritePng(image, temp)));
                 (owner as MainWindow)?.Toast(string.Format(Words.Get("Saved {0} × {1} chart to {2}"), image.PixelWidth.ToString("N0"), image.PixelHeight.ToString("N0"), Path.GetFileName(path)), kind: NoteKind.Done);
             }
-            catch (Exception ex) { Dialogs.Info(owner, Words.Get("Could not export chart"), ex.Message); }
+            catch (Exception ex) { Dialogs.Failure(owner, Words.Get("Could not export chart"), ex.Message); }
         }
 
         internal static void WritePng(BitmapSource image, string file)
@@ -194,7 +194,7 @@ namespace Spacetide.UI.Views
             if (w < 1 || h < 1) throw new InvalidOperationException(Words.Get("Open a chart before exporting it."));
             const double pad = 18, header = 58;
             // The footer describes the first pane only and may be wider than that pane in a grid.
-            bool hasKey = pane == 0 && Legend.IsVisible && Legend.Children.Count > 0 && Legend.Children[0] is StackPanel;
+            bool hasKey = pane == 0 && Legend.IsVisible && Legend.Children.Count > 0 && Legend.Children[0] is not TextBlock;
             double legendHeight = hasKey ? Legend.ActualHeight : 0;
             double contentWidth = hasKey ? Math.Max(w, Legend.ActualWidth) : w;
             double width = contentWidth + 2 * pad, height = header + h + pad + (legendHeight > 0 ? legendHeight + 8 : 0);

@@ -27,6 +27,21 @@ namespace Spacetide
                 _name += "." + AppData.Dir.ToUpperInvariant().GetHashCode().ToString("X8");
         }
 
+        /// <summary>A copy is open already: this one will only show its window.</summary>
+        internal static bool IsOpen
+        {
+            get
+            {
+                try
+                {
+                    if (!Mutex.TryOpenExisting(new SingleInstance()._name, out var other)) return false;
+                    other.Dispose();
+                }
+                catch (UnauthorizedAccessException) { }   // it runs as administrator
+                return true;
+            }
+        }
+
         /// <summary>The claim belongs to the thread that makes it.  A program that was ended while a drive does not answer is kept
         /// by Windows until it does, with all it has open: its thread is gone, and so is its claim.</summary>
         internal static Mutex TryClaim(string name)
@@ -60,7 +75,7 @@ namespace Spacetide
                     string scan = explorerItem ?? MainWindow.ScanArgument(args);
                     if (string.IsNullOrEmpty(scan))
                     {
-                        if (PostMessage(window, ShowWindow, IntPtr.Zero, IntPtr.Zero)) return false;
+                        if (PostMessage(window, ShowWindow, ShellIntegration.ReviewBin(args) ? BinTag : IntPtr.Zero, IntPtr.Zero)) return false;
                     }
                     else if (ForwardScan(window, scan, args, explorerItem != null)) return false;
                 }
@@ -92,6 +107,35 @@ namespace Spacetide
             throw new InvalidOperationException("The running SpaceTide window could not accept the scan. Try again when it responds.");
         }
 
+        const string MoreName = "SpaceTide.Window.1";   // (Setup asks it too: installer/Spacetide.iss)
+        const int AsksWork = 0x8002;
+        static HwndSource _answers;
+
+        /// <summary>One more window (--window) tells whether it works on something: an update closes all of them.</summary>
+        internal static void AnswerWork(Func<bool> works)
+        {
+            _answers?.Dispose();
+            _answers = new HwndSource(new HwndSourceParameters(MoreName) { ParentWindow = MessageOnly, WindowStyle = 0 });
+            _answers.AddHook((IntPtr window, int message, IntPtr sender, IntPtr data, ref bool handled) =>
+            {
+                if (message != AsksWork) return IntPtr.Zero;
+                handled = true;
+                return new IntPtr(works() ? 1 : 2);
+            });
+            ChangeWindowMessageFilterEx(_answers.Handle, AsksWork, 1, IntPtr.Zero);
+        }
+
+        /// <summary>Another window of SpaceTide works on something, or does not say.</summary>
+        internal static bool MoreWorks
+        {
+            get
+            {
+                for (var window = FindWindowEx(MessageOnly, IntPtr.Zero, null, MoreName); window != IntPtr.Zero; window = FindWindowEx(MessageOnly, window, null, MoreName))
+                    if ((SendMessageTimeout(window, AsksWork, IntPtr.Zero, IntPtr.Zero, 2, 1000, out var answer) == IntPtr.Zero || answer != new IntPtr(2)) && IsWindow(window)) return true;
+                return false;
+            }
+        }
+
         internal void Listen()
         {
             _receiver = new HwndSource(new HwndSourceParameters(_name) { ParentWindow = MessageOnly, WindowStyle = 0 });
@@ -100,11 +144,20 @@ namespace Spacetide
         }
 
         static readonly IntPtr ItemTag = new IntPtr(0x535449);
+        static readonly IntPtr BinTag = new IntPtr(0x535442);
         IntPtr Receive(IntPtr window, int message, IntPtr sender, IntPtr data, ref bool handled)
         {
             if (message != ShowWindow && message != CopyData) return IntPtr.Zero;
             handled = true;
             if (BackgroundTasks.Exiting) return IntPtr.Zero;
+#if HOSTED_DESKTOP || TESTS
+            // Like ShowWindow, this brings a window forward. No file name or consent crosses the message boundary.
+            if (message == ShowWindow && sender == BinTag && data == IntPtr.Zero)
+            {
+                _receiver.Dispatcher.BeginInvoke(new Action(() => BackgroundTasks.ShowMain(reviewBin: true)));
+                return new IntPtr(1);
+            }
+#endif
             string target = null;
             if (message == CopyData)
             {
@@ -144,5 +197,7 @@ namespace Spacetide
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr wParam, ref ScanData data, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, int message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     }
 }

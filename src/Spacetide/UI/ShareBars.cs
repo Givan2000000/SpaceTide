@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
@@ -32,6 +33,7 @@ namespace Spacetide.UI
             .Select(color => Frozen(Visuals.FromArgb(color))).ToArray();
 
         static uint[] _madeFrom;
+        static Theme.Palette _madeOf;
         static Brush[] _fills, _shares;
 
         public static BarColoring Coloring => Settings.Current.Bars;
@@ -57,6 +59,22 @@ namespace Spacetide.UI
         /// that is gray (below zero).  Bars by size, by age or in the one color stay that.</summary>
         internal static Brush Box(int place, long changed) => Coloring is not (BarColoring.Kinds or BarColoring.Levels) ? Row(0, FileCategory.Folder, changed) :
             place >= 0 ? Tint("ItemInkBox" + place) : Theme.Live(Settings.Current.RowBars == RowBars.Line ? "Muted" : "RowBar" + FileCategory.Folder);
+
+        /// <summary>The same for a row whose item has a color of its own on the chart beside the list.</summary>
+        internal static Brush RowIn(uint color) => Settings.Current.RowBars == RowBars.Line ? FillIn(color) : In(color).Quiet;
+
+        internal static Brush FillIn(uint color) => In(color).Full;
+
+        static (Brush Quiet, Brush Full) In(uint color)
+        {
+            var look = Theme.Look;
+            if (!ReferenceEquals(_inOf, look)) _in.Clear();
+            _inOf = look;
+            return _in.TryGetValue(color, out var known) ? known : _in[color] =
+                (Theme.Solid(Theme.Ground(look, color, look.Light ? 0.26 : 0.34, look.Text2)), Theme.Solid(Theme.OnCard(color)));
+        }
+        static Theme.Palette _inOf;
+        static readonly Dictionary<uint, (Brush, Brush)> _in = new Dictionary<uint, (Brush, Brush)>();
 
         /// <summary>The same for a row that is coloured by something of its own, by the name of its ink: "DangerBrush", "ItemInkAudio".</summary>
         internal static Brush Tint(string ink) => Theme.Live(Settings.Current.RowBars == RowBars.Line ? ink
@@ -84,8 +102,11 @@ namespace Spacetide.UI
             var colours = Enumerable.Range(0, Sizes).Select(i => Theme.Mix(look.Muted, large, i / (Sizes - 1.0))).Concat(look.Ages);
             if (full) return colours.ToArray();
             double Strength(int tone) => tone >= Sizes ? look.Light ? 0.26 : 0.34 : look.Light ? 0.1 + 0.06 * tone : 0.12 + 0.1 * tone;
-            return colours.Select((colour, tone) => Theme.Ground(look, colour, Strength(tone), look.Text2)).ToArray();
+            return colours.Select((colour, tone) => Theme.BarGround(look, colour, Strength(tone))).ToArray();
         }
+
+        /// <summary>The colour that says how long ago an item changed.</summary>
+        internal static Brush Age(long changed) => Tone(AgeTone(changed), full: true);
 
         static int AgeTone(long changed) => Sizes + FileTypes.AgeBucket(changed, DateTime.Now.ToFileTime());
 
@@ -125,6 +146,12 @@ namespace Spacetide.UI
             return _fills[Level(depth)];
         }
 
+        internal static Brush OfLevel(int depth)
+        {
+            Make();
+            return _fills[Level(depth)];
+        }
+
         /// <summary>The part that is the share of the parent folder, under the fill.</summary>
         public static Brush Share(int depth, FileCategory kind = FileCategory.Folder)
         {
@@ -142,17 +169,19 @@ namespace Spacetide.UI
 
         static void Make()
         {
-            bool same = _fills != null;
+            var look = Theme.Look;
+            bool same = _fills != null && ReferenceEquals(_madeOf, look);
             for (int i = 0; i < LevelCount && same; i++) same = _madeFrom[i] == LevelColour(i);
             if (same) return;
             var fills = new Brush[LevelCount];
             var shares = new Brush[LevelCount];
             _madeFrom = new uint[LevelCount];
+            _madeOf = look;
             for (int i = 0; i < LevelCount; i++)
             {
                 var colour = Visuals.FromArgb(_madeFrom[i] = LevelColour(i));
                 fills[i] = Frozen(colour);
-                shares[i] = Frozen(Color.FromArgb(0x55, colour.R, colour.G, colour.B));
+                shares[i] = Frozen(Color.FromArgb((byte)(255 * Theme.BarShare(look, _madeFrom[i], 1 / 3.0)), colour.R, colour.G, colour.B));
             }
             _fills = fills;
             _shares = shares;

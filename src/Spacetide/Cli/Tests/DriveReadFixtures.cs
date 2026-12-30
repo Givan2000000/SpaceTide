@@ -365,6 +365,13 @@ namespace Spacetide.Cli
             string normal = Sets(DuplicateFinder.Find(tree, scope, new DupOptions { MinSize = 100_000, ReadFromDrive = false }, new DupProgress(), CancellationToken.None));
             check(normal == "w1.bin,w2.bin | x1.bin,x2.bin,x3.bin | z1.bin,z2.bin", "drive reads: the files read the normal way make three sets (" + normal + ")");
 
+            check(RawFiles.Pays(40_000, 49_000, 16, 5) && !RawFiles.Pays(40_000, 49_000, 16, 0.05) && !RawFiles.Pays(1_600, 49_000, 16, 5) && !RawFiles.Pays(1_000, 1_000, 16) &&
+                  RawFiles.Pays(40_000, 40_000, 16), "drive reads: only where opening the files takes longer than reading straight from the drive loses");
+            var asked = new DupProgress();
+            string chosen = Sets(DuplicateFinder.Find(tree, scope, new DupOptions { MinSize = 100_000, ReadFromDrive = true, ProbeThreads = 16 }, asked, CancellationToken.None));
+            check(chosen == normal && asked.Summary.Contains("straight from the drive: no (" + (Elevation.IsAdministrator ? "too few files" : "needs administrator rights")),
+                  "drive reads: a small search is read the normal way, and says why (" + chosen + ")");
+
             var loop = RawFiles.ForTests(Loopback);
             var p = new DupProgress();
             string direct = Sets(DuplicateFinder.Find(tree, scope, new DupOptions { MinSize = 100_000, RawForTests = loop }, p, CancellationToken.None));

@@ -216,6 +216,8 @@ namespace Spacetide.Cli
             check(Change(true) == null && Enabled() && starts == 2, "only an explicit choice can move the follower to a new copy");
             key.SetValue(name, other);
             check(Change(false) == null && Read() == null && stops == 2, "an explicit opt-out can remove a previous copy's follower");
+            key.SetValue(name, other.Replace("SpaceTide.exe", "SpaceTide-Free.exe"));
+            check(!Enabled() && JournalFollower.ChangeRegistration(user, exe, true, _ => { }) == null && Enabled(), "an explicit choice can move it from a portable SpaceTide Free");
             foreach (object foreign in new object[] { 42, "", other + " --extra", "\"relative\\SpaceTide.exe\" --follow",
                 "\"C:\\App:*\\SpaceTide.exe\" --follow", "\"\\\\Server\\SpaceTide.exe\" --follow",
                 "\"C:\\Other.exe\" --follow", "\"C:\\A\\..\\SpaceTide.exe\" --follow", "\"C:\\Other.exe\" \"C:\\SpaceTide.exe\" --follow" })

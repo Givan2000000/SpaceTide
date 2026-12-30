@@ -13,6 +13,11 @@ namespace Spacetide.UI.Views
     {
         internal DateTime When;
 
+        // History keeps the recorded value for identity. Only show and search dates
+        // that can also be used for a Windows file time.
+        static readonly DateTime FirstDate = DateTime.FromFileTime(TimeSpan.TicksPerDay);
+        protected static DateTime KnownDate(DateTime local) => local < FirstDate ? default : local;
+
         /// <summary>What it did, a place among the kinds of its log; and every kind it did some of, as bits.</summary>
         internal abstract int Kind { get; }
         internal virtual int Kinds => 1 << Kind;
@@ -74,7 +79,7 @@ namespace Spacetide.UI.Views
         /// <summary>An entry as the box asks it, by its title so far.</summary>
         protected static NameSearch.Row RowOf(LogEntry entry) =>
             new NameSearch.Row { Text = entry.Title, Size = entry.Bytes, Modified = entry.When == default ? 0 : entry.When.ToFileTime() };
-        internal abstract string Count(int entries);
+        internal abstract string Count(int entries, bool of = false);
         /// <summary>What the entries of a day come to besides their number; null for nothing.</summary>
         internal virtual string Total(IEnumerable<LogEntry> entries) => null;
     }
@@ -125,20 +130,20 @@ namespace Spacetide.UI.Views
         internal LogItemRow(LogItems.Item item, bool back, long largest, int place)
         {
             (_item, IsBack, _largest, Place) = (item, back, Math.Max(1, largest), place);
-            _kind = item.Folder ? FileCategory.Folder : FileTypes.OfName(FileTree.NameIn(item.Path));
+            _kind = item.Folder ? FileCategory.Folder : FileTypes.OfPath(item.Path);
         }
 
         internal int Place { get; }
         internal bool IsBack { get; }
-        public ItemSymbol Icon => ItemSymbol.ForPath(_item.Path, _item.Folder);
+        public ItemSymbol Icon => _item.Path.Length == 0 ? ItemSymbol.Sign("IcAlert", "Warning") : ItemSymbol.ForPath(_item.Path, _item.Folder);
         public string Path => _item.Path;
         public string Other => _item.Other;
-        public string Name => FileTree.NameIn(_item.Path);
+        public string Name => _item.Path.Length == 0 ? Words.Get("Record unavailable") : FileTree.NameIn(_item.Path);
         public string NewName => _item.Other.Length == 0 ? "" : FileTree.NameIn(_item.Other);
         public string SizeText => _item.Size < 0 ? "" : Format.Bytes(_item.Size);
         public string Folder => FileTree.FolderOf(_item.Path);
         public string NewFolder => _item.Other.Length == 0 ? "" : FileTree.FolderOf(_item.Other);
-        public string Became => Words.Get(IsBack ? "Put back" : _item.Action);
+        public string Became => Words.Get(IsBack ? "Restored" : _item.Action);
         public double BarShare => _item.Size > 0 ? _item.Size / (double)_largest * Reach : 0;
         public double BarWithin => 0;
         public Brush BarInk => ShareBars.BehindRows ? ShareBars.Row(0, _kind) : null;

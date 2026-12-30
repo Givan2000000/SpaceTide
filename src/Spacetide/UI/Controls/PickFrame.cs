@@ -12,15 +12,15 @@ namespace Spacetide.UI.Controls
 {
     /// <summary>
     /// What the two windows that choose drives, folders and files share (<see cref="Places"/> and
-    /// <see cref="FindFilesDialog"/>): the filter over the whole width under the title, a line for what went wrong, the foot
+    /// <see cref="FindFilesDialog"/>): the search over the whole width under the title, a line for what went wrong, the foot
     /// with what is chosen, the way to clear it and the one button, and the keys. The lists stand between, as its last child.
     /// </summary>
     public sealed class PickFrame : DockPanel
     {
-        internal readonly SearchBox Filter = new SearchBox
+        internal readonly SearchBox Search = new SearchBox
         {
-            VerticalAlignment = VerticalAlignment.Center, Tag = SearchBox.OfFiles,
-            ToolTip = Words.Get("Shows what matches in the open folder and in every folder below it. You can also paste a full path."),
+            VerticalAlignment = VerticalAlignment.Center, Searches = true, Tag = SearchBox.SearchOf(null),
+            ToolTip = Words.Get("Type part of a name, a pattern such as *.mp4, or a full path."),
         };
         internal readonly Button Done = new Button { MinWidth = 120, MinHeight = 32, Margin = V.Space(left: 2), IsDefault = true };
         internal readonly Button Clear = new Button { Margin = V.Space(right: 12) };
@@ -35,7 +35,7 @@ namespace Spacetide.UI.Controls
         public PickFrame()
         {
             Background = System.Windows.Media.Brushes.Transparent;
-            _finder.Children.Add(Filter);
+            _finder.Children.Add(Search);
             _top.Children.Add(_finder);
             var head = new Border { BorderThickness = new Thickness(0, 0, 0, Pane.Line), Child = _top };
             head.SetResourceReference(Border.BorderBrushProperty, "SectionLine");
@@ -58,8 +58,8 @@ namespace Spacetide.UI.Controls
             Children.Add(foot);
             _trouble.SetBinding(ToolTipProperty, new Binding(nameof(TextBlock.Text)) { Source = _trouble });
             AutomationProperties.SetLiveSetting(_trouble, AutomationLiveSetting.Assertive);
-            Filter.PreviewKeyDown += FilterKey;
-            Filter.FilterChanged += (s, e) => Say(null);   // (what was wrong was about what stood in it before)
+            Search.PreviewKeyDown += SearchKey;
+            Search.FilterChanged += (s, e) => Say(null);   // (what was wrong was about what stood in it before)
             Loaded += (s, e) => Begin();
             // (a button that goes with its click, such as Stop or Clear, would take the keyboard with it)
             AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((s, e) => { if (e.OriginalSource is Button { IsVisible: false }) Begin(); }));
@@ -85,6 +85,9 @@ namespace Spacetide.UI.Controls
         /// <summary>What else is worth knowing before the button is pressed.</summary>
         internal string Note { get => _note.Text; set => _note.Text = value; }
 
+        /// <summary>The place words are looked for in, with everything below it: the empty box names it.</summary>
+        internal string SearchedPlace { set => Search.Tag = SearchBox.SearchOf(value); }
+
         /// <summary>What narrows the list besides the words, at the end of their row.</summary>
         public FrameworkElement Beside
         {
@@ -96,21 +99,29 @@ namespace Spacetide.UI.Controls
             }
         }
 
-        /// <param name="list">The list that shows what the filter finds: the keys go on into it.</param>
-        /// <param name="take">Takes full paths, pasted anywhere in the window or typed whole into the filter.</param>
-        /// <param name="filters">False where there is nothing to look through: neither the filter nor its keys are there.</param>
-        internal void Attach(Window window, ListView list, Action<string[]> take, bool filters = true)
+        /// <param name="list">The list that shows what is found: the keys go on into it.</param>
+        /// <param name="take">Takes full paths, pasted anywhere in the window or typed whole into the box.</param>
+        /// <param name="searches">False where there is nothing to look through: neither the box nor its keys are there.</param>
+        internal void Attach(Window window, ListView list, Action<string[]> take, bool searches = true)
         {
             (_window, _list, _take) = (window, list, take);
             var bar = Loading.BarFor(window);
             bar.VerticalAlignment = VerticalAlignment.Bottom;
             _top.Children.Add(bar);
-            if (!filters) _top.Children.Remove(_finder);
+            if (!searches) _top.Children.Remove(_finder);
             window.PreviewKeyDown += WindowKey;
             window.PreviewTextInput += Typed;
         }
 
-        bool Filters => _finder.IsVisible && IsEnabled;
+        Button _refresh;
+
+        internal void RefreshWith(Button button)
+        {
+            _refresh = button;
+            button.ToolTip = Words.Get("Refresh") + " (F5)";
+        }
+
+        bool Searches => _finder.IsVisible && IsEnabled;
 
         internal void Say(string trouble)
         {
@@ -120,21 +131,23 @@ namespace Spacetide.UI.Controls
 
         /// <summary>Other rows for the list: what is shown stays where it is, and the row with the keyboard keeps it. Only a click on
         /// a heading goes to the first of its order.</summary>
-        internal void Relist(System.Collections.IList rows, object selected)
+        /// <param name="list">another list of the window than the one the keys go on into</param>
+        internal void Relist(System.Collections.IList rows, object selected, ListView list = null)
         {
-            var scroll = GridColumns.ScrollOf(_list);
-            double at = GridColumns.Sorting == _list ? 0 : scroll?.VerticalOffset ?? 0;
-            bool keys = _list.IsKeyboardFocusWithin;
-            _list.ItemsSource = rows;
-            _list.SelectedItem = selected;
+            list ??= _list;
+            var scroll = GridColumns.ScrollOf(list);
+            double at = GridColumns.Sorting == list ? 0 : scroll?.VerticalOffset ?? 0;
+            bool keys = list.IsKeyboardFocusWithin;
+            list.ItemsSource = rows;
+            list.SelectedItem = selected;
             scroll?.ScrollToVerticalOffset(at);
-            if (keys) FocusRow();   // (its row was made anew)
+            if (keys) FocusRow(list);   // (its row was made anew)
         }
 
-        // The keyboard starts in the filter, so what is typed at once is looked for. Where there is none it starts in the list.
+        // The keyboard starts in the box, so what is typed at once is looked for. Where there is none it starts in the list.
         void Begin()
         {
-            if (Filters) Filter.Focus();
+            if (Searches) Search.Focus();
             else if (_list?.IsVisible == true)
             {
                 if (_list.SelectedItem == null) _list.SelectedIndex = 0;
@@ -142,70 +155,71 @@ namespace Spacetide.UI.Controls
             }
         }
 
-        internal void FocusRow()
+        internal void FocusRow(ListView list = null)
         {
-            _list.UpdateLayout();
-            if (_list.SelectedItem != null && _list.ItemContainerGenerator.ContainerFromItem(_list.SelectedItem) is UIElement row) row.Focus();
-            else _list.Focus();
+            list ??= _list;
+            list.UpdateLayout();
+            if (list.SelectedItem != null && list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) is UIElement row) row.Focus();
+            else list.Focus();
         }
 
         /// <summary>The full paths a text consists of, in lines or with semicolons between them; null when anything else is in it.</summary>
-        internal static string[] PathsIn(string text)
-        {
-            var paths = ScanSet.ParsePaths(text);
-            return paths.Count > 0 && paths.TrueForAll(path => path.Length > 2 && (path[1] == ':' && path[2] is '\\' or '/' || path.StartsWith(@"\\"))) ? paths.ToArray() : null;
-        }
+        internal static string[] PathsIn(string text) => ScanSet.PathsIn(text, whole: true);
 
         void WindowKey(object sender, KeyEventArgs e)
         {
             if (!IsEnabled || !IsVisible) return;
-            if (e.Key == Key.Escape && Filters && Filter.Text.Length > 0)
+            if (e.Key == Key.F5 && _refresh is { IsVisible: true, IsEnabled: true })
             {
-                Filter.Clear();
-                Filter.Focus();
+                if (!e.IsRepeat) _refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
-            else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control && Filters)
+            else if (e.Key == Key.Escape && Searches && Search.Text.Length > 0)
             {
-                Filter.Focus();
-                Filter.SelectAll();
+                Search.Clear();
+                Search.Focus();
+            }
+            else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control && Searches)
+            {
+                Search.Focus();
+                Search.SelectAll();
             }
             else if (e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control || !Paste(V.ClipboardPaths(typing: true), V.ClipboardText())) return;
             e.Handled = true;
         }
 
         /// <summary>Copied files and folders, and copied paths, are taken wherever the keyboard is. Other text goes to the box being
-        /// typed in, or to the filter when none is.</summary>
+        /// typed in, or to the search when none is.</summary>
         internal bool Paste(string[] files, string text)
         {
             if (_take == null) return false;
             if ((files ?? PathsIn(text)) is string[] paths) _take(paths);
-            else if (Filters && !string.IsNullOrEmpty(text) && !(Keyboard.FocusedElement is TextBoxBase)) Type(text);
+            else if (Searches && !string.IsNullOrEmpty(text) && !(Keyboard.FocusedElement is TextBoxBase)) Type(text);
             else return false;
             return true;
         }
 
         void Type(string text)
         {
-            Filter.Focus();
-            Filter.AppendText(text);
-            Filter.CaretIndex = Filter.Text.Length;
+            Search.Focus();
+            Search.AppendText(text);
+            Search.CaretIndex = Search.Text.Length;
         }
 
-        // Letters typed anywhere in the window go to the filter.
+        // Letters typed anywhere in the window go to the search.
         void Typed(object sender, TextCompositionEventArgs e)
         {
-            if (!Filters || Keyboard.FocusedElement is TextBoxBase || string.IsNullOrWhiteSpace(e.Text) || char.IsControl(e.Text[0])) return;
+            if (!Searches || Keyboard.FocusedElement is TextBoxBase || string.IsNullOrWhiteSpace(e.Text) || char.IsControl(e.Text[0])) return;
             e.Handled = true;
             Type(e.Text);
         }
 
         // A whole path is taken with Enter, also while Ctrl is still down from pasting it. Of words the list has the answer: Enter and
         // Down go on into it, and only Enter in an empty box, or in the list, is the button.
-        void FilterKey(object sender, KeyEventArgs e)
+        void SearchKey(object sender, KeyEventArgs e)
         {
             if (Keyboard.Modifiers == ModifierKeys.Alt || e.Key is not (Key.Enter or Key.Down)) return;
-            if (e.Key == Key.Enter && PathsIn(Filter.Text) is string[] paths) _take(paths);
-            else if (e.Key == Key.Enter && Filter.Text.Length == 0) return;
+            if (e.Key == Key.Enter && PathsIn(Search.Text) is string[] paths) _take(paths);
+            else if (e.Key == Key.Enter && Search.Text.Length == 0) return;
             else if (_list.Items.Count > 0)
             {
                 _list.SelectedIndex = 0;

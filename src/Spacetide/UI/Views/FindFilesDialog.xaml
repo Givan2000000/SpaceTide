@@ -46,8 +46,12 @@
                                     AutomationProperties.Name="{ui:Tr 'Up one folder'}" Click="Up_Click">
                                 <Path Data="{StaticResource IcArrowUp}" Style="{StaticResource Icon}" Width="13" Height="13" />
                             </Button>
-                            <c:LocationButton x:Name="Locations" DockPanel.Dock="Right" Style="{StaticResource Chip}" Margin="8,0,0,0"
-                                              Content="{ui:Tr 'Choose locations…'}" Click="Locations_Click" />
+                            <Button x:Name="RefreshDrives" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="4,0,0,0"
+                                    AutomationProperties.Name="{ui:Tr 'Refresh'}" Click="RefreshDrives_Click">
+                                <Path Data="{StaticResource IcRefresh}" Style="{StaticResource Icon}" Width="14" Height="14" />
+                            </Button>
+                            <Button x:Name="Linux" DockPanel.Dock="Right" Style="{StaticResource Chip}" Margin="8,0,0,0" Visibility="Collapsed"
+                                    Content="{ui:Tr 'Linux (WSL)'}" ContentTemplate="{StaticResource DropdownLabel}" />
                             <c:PathTrail x:Name="Crumbs" />
                         </DockPanel>
                     </Border>
@@ -55,7 +59,7 @@
                     <c:PickFoot x:Name="Status">
                         <c:PickFoot.More>
                             <Button x:Name="AddAll" Style="{StaticResource StatusCommand}" Content="{ui:Tr 'Add all matching'}"
-                                    ToolTip="{ui:Tr 'Put every match among the items to add, as one.'}" Click="AddAll_Click" Visibility="Collapsed" />
+                                    ToolTip="{ui:Tr 'Adds all matches to the items to add, as a single entry.'}" Click="AddAll_Click" Visibility="Collapsed" />
                         </c:PickFoot.More>
                         <c:PickFoot.End>
                             <StackPanel Orientation="Horizontal">
@@ -69,7 +73,7 @@
                                              AutomationProperties.Name="{ui:Tr 'Files and folders'}">
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
-                                    <Setter Property="Padding" Value="70,-4,12,6" />
+                                    <Setter Property="Padding" Value="55,2,32,5" />
                                 </Style>
                             </ListView.ItemContainerStyle>
                             <ListView.View>
@@ -121,7 +125,7 @@
                                     </GridViewColumn>
                                     <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="88">
                                         <GridViewColumn.CellTemplate>
-                                            <DataTemplate><TextBlock Text="{Binding Size, Mode=OneTime}" FontWeight="SemiBold" TextAlignment="Right" /></DataTemplate>
+                                            <DataTemplate><TextBlock Text="{Binding Size, Mode=OneTime}" ToolTip="{Binding SizeTip, Mode=OneTime}" FontWeight="SemiBold" TextAlignment="Right" TextTrimming="CharacterEllipsis" /></DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
                                     <GridViewColumn x:Name="FilesColumn" Header="{ui:Tr 'Files'}" ui:GridColumns.Right="True" Width="74">

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Spacetide.Core;
 using Spacetide.UI.Views;
 
 namespace Spacetide.UI.Controls
@@ -34,11 +35,33 @@ namespace Spacetide.UI.Controls
         internal void Show(bool none, string problem = null) =>
             Put(Visuals.Icon("IcFilter"), !none ? null : Words.Get(problem == null ? Title : Faulty), Words.Get(problem ?? Help));
 
+        /// <summary>The same where the box searches a place, as on Disk usage.</summary>
+        internal void ShowSearch(bool none, NameSearch.Query asked, string problem = null) =>
+            Put(Visuals.Icon("IcSearch"), !none ? null : Words.Get(problem == null ? NoneFound : Faulty), Words.Get(problem ?? WhyNone(asked)));
+
+        internal const string NoneFound = "Nothing found";
+        internal static string WhyNone(NameSearch.Query asked) =>
+            asked.HasFilters ? "No file or folder in this location matches these filters." : asked.IsRegex ? "No file or folder in this location matches this pattern."
+            : "No file or folder in this location matches your search.";
+
         /// <summary>Something else than a filter leaves the list empty; without a title nothing does.</summary>
-        internal void Say(string title, string text = null) => Put(Sign, title, text);
+        /// <param name="way">What the button under it says, and what it does.</param>
+        internal void Say(string title, string text = null, string way = null, System.Action does = null)
+        {
+            Put(Sign, title, text);
+            if (_way != null) Children.Remove(_way);
+            IsHitTestVisible = way != null;
+            if (way == null) return;
+            _way = V.Button(way, (s, e) => does());
+            _way.HorizontalAlignment = HorizontalAlignment.Center;
+            _way.Margin = V.Space(top: 14);
+            Children.Add(_way);
+        }
+        Button _way;
 
         void Put(Geometry sign, string title, string text)
         {
+            if (_way != null) _way.Visibility = Visibility.Collapsed;
             Visibility = string.IsNullOrEmpty(title) ? Visibility.Collapsed : Visibility.Visible;
             if (Visibility != Visibility.Visible) return;
             (_sign.Tag, _title.Text, _text.Text) = (sign ?? Visuals.Icon("IcFilter"), title, text ?? "");

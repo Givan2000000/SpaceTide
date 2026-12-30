@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -96,7 +98,7 @@ internal static unsafe partial class App
     {
         // A copy that finished early has its files sent to the drive first (WriteCheck). When the window goes, it goes
         // now, and the program ends at the end of Main, once they are there.
-        if (window && checks.Exists(check => !check.IsCompleted)) return;
+        if (window && (passedOn != IntPtr.Zero || checks.Exists(check => !check.IsCompleted))) return;
         TellUnwritten();
 #if TESTS
         if (Unattended) WriteTiming();
@@ -160,8 +162,10 @@ internal static unsafe partial class App
     {
         try
         {
+            using var sessions = Spacetide.Core.Scanning.WslSessions.Current = new Spacetide.Core.Scanning.WslSessions();
             Mark(1);
             Native.SetErrorMode(Native.GetErrorMode() | Native.SEM_FAILCRITICALERRORS);
+            args = ShellIntegration.TakeNotes(args);
             // The folder to paste into is known from the first moment.
             handed = IsHanded(args);
             if (handed && args[0].Equals("move", StringComparison.OrdinalIgnoreCase)) PrepareMove();
@@ -180,6 +184,7 @@ internal static unsafe partial class App
 #if TESTS
             tell = Environment.GetEnvironmentVariable("SPACETIDE_TEST_PASTE");
             Unattended = tell != null;
+            if (Environment.GetEnvironmentVariable("SPACETIDE_TEST_ANSWER") == "yes") answerForTests = 6;
             if (args.Length > 0 && !ShellIntegration.IsPaste(args[0]) && !handed)
             {
                 Unattended = true;
@@ -194,8 +199,11 @@ internal static unsafe partial class App
                 if (handed ? !Handed(args, out move, out sources, out destination, out older) :
                     args.Length != 2 || !ShellIntegration.IsPaste(args[0]) ||
                     !ShellIntegration.TransferRequest(args, out _, out destination) || destination == null) return 2;
-                ask = Settings.Current.PasteAsks && (handed || !ShellIntegration.FromShortcut);
-                replaceOlder = handed && (older || Settings.Current.PasteReplaceOlder);
+                if (handed) earlier = HandedRest(args);
+                ask = Settings.Current.PasteAsks && earlier == null && (handed || !ShellIntegration.FromShortcut);
+                // (the setting is for the commands of other file managers; in SpaceTide the user chose)
+                replaceOlder = handed && (older || Settings.Current.PasteReplaceOlder && !ShellIntegration.FromShortcut);
+                if (handed) order = args;
                 reviewNames = !replaceOlder;
                 applyToAll = !handed && ShellIntegration.IsBatchPaste(args[0]);
                 pasteReport = Settings.Current.PasteReport;
@@ -225,29 +233,47 @@ internal static unsafe partial class App
                     move = effect == 2;
                     if (move) PrepareMove();
                 }
+                if (Wsl.ReadOnly(destination) || move && Array.Exists(sources, Wsl.ReadOnly))
+                {
+                    Language();
+                    throw new IOException(Get(Wsl.ReadOnlyNote));
+                }
                 // A cut pasted into the folder it is in changes nothing, as in File Explorer: those items stay where they
                 // are, and a paste of only such items ends here, showing nothing.
-                if (move && ShellIntegration.TransferPath(destination, destination: true) is string into)
+                // (what an earlier run left can be sorted into other folders than this one)
+                if (move && earlier == null && ShellIntegration.TransferPath(destination, destination: true) is string into)
                 {
                     sources = CopyPlan.Elsewhere(sources, into);
                     if (sources.Length == 0) return 0;
                 }
                 pasteVerify = move ? Settings.Current.VerifyMoves : Settings.Current.PasteVerify;
-                if (!handed) pasteVerify = ShellIntegration.VerifyPaste(pasteVerify, move);
+                pasteVerify = ShellIntegration.VerifyPaste(pasteVerify, move);
                 if (sources.Length > 0) ExpectSource(sources[0]);
             }
             // Items already on their way to this folder in another transfer, waiting or copying, are not sent there again
             // (OnTheirWay). A paste of nothing else adds no transfer: the one that takes them is picked in the list, as a
             // click on its row picks it, and comes to the front when this paste may. Nothing to ask, no report.
-            string[] rest = OnTheirWay.Rest(sources, destination, out var by);
+            // (what an earlier run left is this one's alone)
+            OnTheirWay.Going by = default;
+            string[] rest = earlier != null ? sources : OnTheirWay.Rest(sources, destination, out by);
             if (rest != null && rest.Length == 0)
             {
-                PasteTakeOver(by.Program, InFront() ? 1 : 0);
+                bool front = InFront();
+                // (a transfer with administrator rights takes no word from this one)
+                if (PasteTakeOver(by.Program, front ? 1 : 0) == 0 && front
+#if TESTS
+                    && !Unattended
+#endif
+                    )
+                {
+                    Language();
+                    MessageBoxW(ShellIntegration.PasteWindow, TextRuns.Boxed(Get("These files are already being copied or moved there.")), "SpaceTide", 0x40);
+                }
                 return 0;
             }
             sources = rest;
             Mark(3);
-            return ask ? Ask(test) : Paste(test);
+            return Ended(ask ? Ask(test) : Paste(test));
         }
         catch (Exception ex)
         {
@@ -291,7 +317,7 @@ internal static unsafe partial class App
         try
         {
             string target = ShellIntegration.TransferPath(folder, destination: true);
-            if (target != null && (target = IgnoredPaths.Normalize(target)) != null) drive = new VolumeAhead(target);
+            if (target != null && (target = IgnoredPaths.Normalize(target)) != null && !Wsl.ReadOnly(target)) drive = new VolumeAhead(target);
         }
         catch { }       // (the plan asks for itself)
     }
@@ -304,7 +330,7 @@ internal static unsafe partial class App
             // roots, including mount points, before using any cached drive information.
             if (drive != null && string.Equals(Path.GetPathRoot(item), Path.GetPathRoot(destination), StringComparison.OrdinalIgnoreCase)) return;
             string path = IgnoredPaths.Normalize(item);
-            if (path != null) sourceDrive = new VolumeAhead(path);
+            if (path != null && !Wsl.ReadOnly(path)) sourceDrive = new VolumeAhead(path);
         }
         catch { }
     }
@@ -444,7 +470,7 @@ internal static unsafe partial class App
         showingQueue = leftQueue = false;
         queue = null;
         rows = null;
-        graph = new();
+        graph = null;
         graphView = -1;
         filesTold = false;
     }
@@ -482,9 +508,12 @@ internal static unsafe partial class App
 
     // The files of the transfer, for its list (Show activity), and its speed so far, for the graph above it.
     static volatile TransferRows rows;
-    static TransferSpeed graph = new();
+    // A short transfer can end before the first tick. Keep samples from the
+    // first tick even when the list is closed, and draw them only on demand.
+    static TransferSpeed graph;
+    static TransferSpeed Graph => graph ??= new();
     static int graphView = -1;
-    static readonly float[] points = new float[TransferSpeed.Values];
+    static float[] points;
     static bool filesOn, filesTold;
 
     // The dialog asks for a row it draws: "name \t folder under the destination \t size", and what became of it.
@@ -520,8 +549,10 @@ internal static unsafe partial class App
             PasteText(24, Short(shownName ?? Selection(), 64));
         }
         if (!filesOn) return;
-        int n = graph.ReadChanges(points, finished, ref graphView);
-        fixed (float* values = points) PasteFilesNow(shown.Current(), values, n, n < 0 ? null : graph.Axes());
+        var curve = Graph;
+        points ??= new float[TransferSpeed.Values];
+        int n = curve.ReadChanges(points, finished, ref graphView);
+        fixed (float* values = points) PasteFilesNow(shown.Current(), values, n, n < 0 ? null : curve.Axes());
     }
 
     static void Labels(bool running = false)
@@ -534,10 +565,10 @@ internal static unsafe partial class App
         PasteText(5, destination);
         PasteText(6, Get("Browse…"));
         PasteText(7, Get(!move ? "Verify all files after copying" : pasteVerify ? "Verify each copy before removing the original" :
-            Settings.Current.SkipMoveFlush ? "Move verification off. Originals may be deleted before writes finish." :
-            "Move verification off. A damaged copy could go undetected."));
+            Settings.Current.SkipMoveFlush ? "Moves are not verified. Originals may be deleted before their copies are fully saved." :
+            "Moves are not verified. A damaged copy could go undetected."));
         PasteText(8, Get("Fast copy (background writes)"));
-        PasteText(9, Get(reviewNames ? "Ask before replacing files with the same name." : replaceOlder ? "A file that is already there is replaced if the one copied was changed more recently." :
+        PasteText(9, Get(reviewNames ? "Ask before replacing files with the same name." : replaceOlder ? "An existing file is replaced if the copied one was changed more recently." :
             "Existing files are skipped."));
         // What was picked, never item by item: how many files and folders, and where from (as the app's question says it).
         PasteText(10, Selection());
@@ -556,7 +587,7 @@ internal static unsafe partial class App
             Get("Resume all"), Get("Clear finished")));
         // The question of the window's X while transfers are under way: for all of them, or for the one.
         PasteText(36, string.Join("\t", Get("Stop all transfers?"), Get("Stop the transfer?"),
-            Get("Files already copied or moved stay where they are now, and the rest are left where they were."),
+            Get("Files already copied or moved stay in the destination. The rest stay in their original folders."),
             Get("Stop all"), Get("Stop"), Get("Keep going")));
     }
 
@@ -628,8 +659,13 @@ internal static unsafe partial class App
                         PasteText(15, "");
                         eta.Reset();
                         // The heading says it, and so does the transfer's row in the list of transfers.
-                        if (pause.Paused) PasteText(10, Get("Paused"));
-                        else Tick();
+                        if (pause.Paused)
+                        {
+                            pausedAt = null;
+                            PasteText(10, Get("Paused"));
+                            PasteText(14, "");
+                        }
+                        Tick();
                         return pause.Paused ? 1 : 0;
                     }
                     break;
@@ -715,6 +751,7 @@ internal static unsafe partial class App
     {
         string target = ShellIntegration.TransferPath(input.Trim().Trim('"'), destination: true);
         if (target == null) { Retry("Choose a folder or enter its full path, such as E:\\Backup."); return; }
+        if (Wsl.ReadOnly(target)) { Retry(Get(Wsl.ReadOnlyNote)); return; }
         destination = target;
         Volatile.Read(ref look)?.Cancel();
         Begin(verify);
@@ -801,13 +838,116 @@ internal static unsafe partial class App
         PastePhase(waiting ? 5 : 1, -1);
     }
 
-    static CopyResult Transfer(string target, bool verify, bool fast) => StuckCalls.Guard(stop.Token, _ => Carry(target, verify, fast));
+    static CopyResult Transfer(string target, bool verify, bool fast)
+    {
+        var result = StuckCalls.Guard(stop.Token, _ => Carry(target, verify, fast));
+        if (order != null) TellLeft(order, () => Told(result));
+        PassOn(result, target, verify);
+        return result;
+    }
+
+    static CopyPlan.Report Told(CopyResult result) => Volatile.Read(ref plan).Told(result, sources, rows?.Items);
+
+    static string[] order;
+    // What an earlier run did, of which this one takes the rest.
+    static CopyPlan.Earlier earlier;
+    // The program that does with administrator rights what this one may not, and the files it reads.
+    static IntPtr passedOn;
+    static HandedFiles passedFiles;
+    static bool leftSome;   // what it is not asked to do: not all of this was done, however well that one ends
+    static string locked;
+
+    // What only an administrator may do is asked for once the rest is done. Windows starts this program once more, with the
+    // rights, for that alone: its window takes the place of this one.
+    static void PassOn(CopyResult result, string target, bool verify)
+    {
+        var done = Volatile.Read(ref plan);
+        if (earlier != null || done == null || (locked = done.Locked(result)) == null || !Elevation.Sees(sources.Append(target).Append(Path.GetTempPath()))) return;
+        string into = CopyRun.FolderId(target);
+        leftSome = result.Skipped + result.TakenOff + result.LinksLeft + result.StreamsLost > 0;
+        if (PasteQuestion(null, null, &Permit, IntPtr.Zero) != 1) return;
+        try
+        {
+            passedFiles = new HandedFiles(sources, done.Rest((folder, part, file) => false, settled: true));
+            passedOn = WithRights(passedFiles.Order(target, move) +
+                ShellIntegration.AsArguments(ShellIntegration.PasteNotes(1, ShellIntegration.PasteWindow, false, verify, into)), ShellIntegration.GetForegroundWindow());
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+        finally { if (passedOn == IntPtr.Zero) passedFiles?.Dispose(); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ShellExecuteInfo
+    {
+        public int Size;
+        public uint Mask;
+        public IntPtr Owner;
+        public char* Verb, File, Parameters, Directory;
+        public int Show;
+        public IntPtr Instance, IdList;
+        public char* Class;
+        public IntPtr ClassKey;
+        public uint HotKey;
+        public IntPtr Icon, Process;
+    }
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    static extern int ShellExecuteExW(ShellExecuteInfo* info);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    static extern int GetExitCodeProcess(IntPtr process, int* code);
+
+    // This program once more, with administrator rights. None if the user said no, or Windows could not and has said why.
+    // (System.Diagnostics.Process does no more than this, and would make the program a good deal larger.)
+    static IntPtr WithRights(string arguments, IntPtr owner)
+    {
+        const uint noCloseProcess = 0x40, noAsync = 0x100;
+        IntPtr started = IntPtr.Zero;
+        // (what the shell asks for that may need an apartment of its own)
+        var asks = new Thread(() =>
+        {
+            fixed (char* verb = "runas", file = Environment.ProcessPath, all = Elevation.WithSettings(Elevation.WithData(arguments)))
+            {
+                var info = new ShellExecuteInfo { Size = sizeof(ShellExecuteInfo), Mask = noCloseProcess | noAsync, Owner = owner, Verb = verb, File = file, Parameters = all, Show = 1 };
+                if (ShellExecuteExW(&info) != 0) started = info.Process;
+            }
+        });
+        asks.SetApartmentState(ApartmentState.STA);
+        asks.Start();
+        asks.Join();
+        return started;
+    }
+
+    [UnmanagedCallersOnly]
+    static int Permit(IntPtr owner, IntPtr state)
+    {
+        try
+        {
+#if TESTS
+            if (Unattended && PasteConflict.ShownForTests == null) return answerForTests == 6 ? 1 : 2;
+#endif
+            Language();
+            return PasteConflict.Ask(owner, Get("Needs administrator rights."), locked, Elevation.WindowsAsks ? Get("Windows will ask for your permission.") : null, Get(move ? "Move" : "Copy")) ? 1 : 2;
+        }
+        catch (Exception) { return 2; }
+    }
+
+    // It is over when the program that took the rest is.
+    static int Ended(int code)
+    {
+        if (passedOn == IntPtr.Zero) return code;
+        WaitForSingleObject(passedOn, uint.MaxValue);
+        passedFiles.Dispose();
+        TellUnwritten();
+        return GetExitCodeProcess(passedOn, &code) != 0 && (code != 0 || !leftSome) ? code : 1;
+    }
 
     static OnTheirWay going;
     static CopyResult Carry(string target, bool verify, bool fast)
     {
         // (from its turn's wait to its end, or to Stop, it takes these items there: a paste of them meanwhile adds nothing)
-        using var published = going = OnTheirWay.Publish(sources, target);
+        using var published = going = OnTheirWay.Publish(sources, target, move: move);
         var token = stop.Token;
         // (a copy pasted into its items' own folder makes numbered copies beside them at once, as File Explorer does, while
         // another transfer copies: it takes no turn, and each copy claims the next free number as it starts, "(2)" while
@@ -818,9 +958,22 @@ internal static unsafe partial class App
         turn?.Enter(sources, target, move, token);
         token.ThrowIfCancellationRequested();
         Mark(12);
-        CopyPlan Listed(CopyClash clash) => CopyPlan.Make(sources, target, clash, Environment.ProcessorCount, token,
-            (files, bytes) => { Interlocked.Exchange(ref listed, files); Interlocked.Exchange(ref size, bytes); },
-            move, reportIgnoredPicks: true, deferShellSafety: move && !ask, duplicateInPlace: !move);
+        // With administrator rights only the folder counts that the user saw, not what stands under its name by now.
+        string seen = ShellIntegration.PasteFolderId;
+        void Same(string id)
+        {
+            if (seen.Length > 0 && id != seen) throw new IOException("The destination changed while waiting. Choose it again.");
+        }
+        CopyPlan Listed(CopyClash clash)
+        {
+            var made = CopyPlan.Make(sources, target, clash, Environment.ProcessorCount, token,
+                (files, bytes) => { Interlocked.Exchange(ref listed, files); Interlocked.Exchange(ref size, bytes); },
+                move, reportIgnoredPicks: true, deferShellSafety: move && !ask, duplicateInPlace: !move, earlier: earlier);
+            if (made.TargetSeen is { } id) Same(CopyRun.AsText(id));
+            return made;
+        }
+        if (seen.Length > 0) Same(CopyRun.FolderId(target));
+        earlier?.MakeFolders();
         var ready = Listed(replaceApproved ? CopyClash.Replace : reviewNames ? CopyClash.Review : CopyClash.ReplaceOlder);
         token.ThrowIfCancellationRequested();
         if (ready.Replaced == 0) ready.Clash = CopyClash.Skip;      // (none was counted, so none gives way later either)
@@ -851,7 +1004,8 @@ internal static unsafe partial class App
             FileLimit = Settings.Current.CopyThreads,
             AllowWriteBehind = !move && !verify && (fast || !Settings.Current.CopyWaitForDrive), SourcePrepared = prepared,
             Pause = pause, TargetVolume = known, SourceVolume = knownSource,
-            NameAtOnce = !verify && (!Settings.Current.CopyWaitForDrive || (pasteAtOnce && !ask)) };
+            NameAtOnce = !verify && (!Settings.Current.CopyWaitForDrive || (pasteAtOnce && !ask)),
+            WaitForDrive = Settings.Current.CopyWaitForDrive && !fast && (!pasteAtOnce || ask) };
         if (ready.Clash == CopyClash.Review) options.Review = Review;
         // The list of its files, for Show activity, and what that list skips: nothing per file until it is shown.
         var shown = new TransferRows(ready, progress) { CheckedAsCopied = each };
@@ -903,13 +1057,15 @@ internal static unsafe partial class App
 #endif
         Language();
         return PasteQuestion(TextRuns.Boxed(ToolList.Count(ready.Replaced, "file", "files") + " (" + Format.Bytes(ready.ReplacedBytes) + ")\n" + target +
-            "\n\n" + Get("A file that is already there is replaced if the one copied was changed more recently.") +
+            "\n\n" + Get("An existing file is replaced if the copied one was changed more recently.") +
             "\n\n" + Get("Replace") + "?"), "SpaceTide - " + (move ? Get("Move") : Get("Copy")), null, IntPtr.Zero);
     }
 
+    static (int Phase, long Files, long Bytes, long Other)? pausedAt;
+
     static void Tick()
     {
-        if (work == null || stop.IsCancellationRequested || pause.Paused) return;
+        if (work == null || stop.IsCancellationRequested) return;
         ShowQueue();
         if (showingQueue) return;
         // (Verify on a finished copy: until its check has begun, the window says what it said when it began)
@@ -921,22 +1077,36 @@ internal static unsafe partial class App
             if (files > 0) PasteText(13, ToolList.Count(files, "file", "files") + ", " + Format.Bytes(Interlocked.Read(ref size)));
             return;
         }
+        // Writes already sent to the drive can finish after Pause. Keep the count and the bar
+        // current, without redrawing a settled window or adding samples to the speed graph.
+        bool paused = pause.Paused;
+        if (paused)
+        {
+            int phase = progress.Phase;
+            var now = (phase, phase == 4 ? progress.FilesChecked() : progress.Files(),
+                phase == 4 ? progress.Checked() : progress.Bytes(), phase == 3 ? progress.Removed() : progress.Dropped());
+            if (pausedAt == now) return;
+            pausedAt = now;
+        }
         // (a check asked for afterwards goes on from what the copy took, not from how long its report stood open)
         var active = rechecking ? copyTook + (progress.VerificationTime?.Invoke() ?? TimeSpan.Zero) : watch.Elapsed - pause.Held;
-        var p = CopyStatus.Read(current, progress, active, speed);
+        var p = CopyStatus.Read(current, progress, active, paused ? null : speed);
         // The graph keeps the speed of the copying itself, over its time without pauses, whether or not it is shown.
-        if (progress.Phase == 1 && p.Fraction >= 0) graph.Add(active.TotalSeconds, p.Rate);
+        if (!paused && progress.Phase == 1 && p.Fraction >= 0) Graph.Add(active.TotalSeconds, p.Rate);
         if (!filesTold && rows is TransferRows shown)
         {
             filesTold = true;
             PasteFiles(shown.Count, &RowText);
         }
         ShowFiles();
-        PasteText(10, p.Title);
+        if (!paused)
+        {
+            PasteText(10, p.Title);
+            PasteText(14, p.Speed);
+            PasteText(15, eta.Sample(p.Fraction, active.TotalSeconds, phase: p.Title));
+        }
         PasteText(13, p.Count);
-        PasteText(14, p.Speed);
         PasteText(38, TransferSpeed.Clock((long)active.TotalSeconds));
-        PasteText(15, eta.Sample(p.Fraction, active.TotalSeconds, phase: p.Title));
         PastePhase(2, p.Fraction < 0 ? -1 : (int)(100 * p.Fraction));
 #if TESTS
         Picture(p.Fraction);
@@ -980,6 +1150,7 @@ internal static unsafe partial class App
         try
         {
             var r = done.GetAwaiter().GetResult();
+            if (passedOn != IntPtr.Zero) return true;
             // (a copy checked once it was done took as long as it copied, and then as long as it was checked)
             var took = again ? copyTook + (progress.VerificationTime?.Invoke() ?? TimeSpan.Zero) : watch.Elapsed - pause.Held;
             var report = CopyStatus.Describe(r, took, headed: true);
@@ -990,7 +1161,11 @@ internal static unsafe partial class App
                 if (!CorrectMode(r, again)) throw new IOException("Unexpected verification mode or byte count.");
             }
 #endif
-            if (Success(r)) exitCode = 0;
+            // (the links it left were named by the run before this one)
+            bool rest = earlier != null && !r.Stopped && r.Failed + r.Kept + r.Skipped + r.StreamsLost == 0;
+            // (a file skipped in the window is not there: not all of it was done)
+            if ((Success(r) || rest) && r.TakenOff == 0 && (!again || r.CheckLater == null)) exitCode = 0;
+            if (again && order != null) TellLeft(order, () => Told(r));
             // Verify, while the copy can still be checked; once asked, the window stays to say what the check found.
             checkable = r.CheckLater != null ? r : null;
             if (!again) copyTook = took;
@@ -1011,7 +1186,7 @@ internal static unsafe partial class App
             if (leftQueue && plan == null && !pasteReport) return true;
             Ended(plan == null ? "" : null, "", Took());
             Finish(Get("Stopped"), Get(plan == null ? "No files were changed." :
-                "Completed transfers are kept. Check the destination before retrying."), stopped: true);
+                "Files already copied or moved are kept. Check the destination before trying again."), stopped: true);
         }
         catch (Exception ex)
         {
@@ -1049,15 +1224,20 @@ internal static unsafe partial class App
         PasteText(15, "");
         rows?.PrepareCheck();
         ShowFiles();
-        var writing = checks.Count == 0 ? Array.Empty<Task>() : checks.FindAll(written => !written.IsCompleted).ToArray();
+        var writing = checks.Count == 0 ? null : checks.FindAll(written => !written.IsCompleted);
         work = Task.Run(() =>
         {
             // A copy that finished early is checked once it is on the drive: its write check holds each file until then
             // (a large file on a hard drive for seconds), and a check that met it would find the copy held. Stopped
             // meanwhile, it can be checked again, as after a check stopped on its way.
-            try { Task.WaitAll(writing, token); }
-            catch (OperationCanceledException) { return copy; }
-            catch (AggregateException) { }
+            if (writing != null)
+                foreach (var writer in writing)
+                {
+                    try { writer.Wait(token); }
+                    catch (OperationCanceledException) { return copy; }
+                    catch (AggregateException) { }   // The other writers still have to finish.
+                }
+            if (token.IsCancellationRequested) return copy;
             return WorkPause.Run(pause, () =>
             {
                 check(token, progress);

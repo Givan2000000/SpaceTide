@@ -72,7 +72,8 @@ namespace Spacetide.UI
             EventManager.RegisterClassHandler(typeof(TextBox), TextBoxBase.TextChangedEvent, new TextChangedEventHandler((sender, e) =>
             {
                 var box = (TextBox)sender;
-                if (FromRight) Turn(box, TextBox.TextAlignmentProperty, TextRuns.TypedFromLeft(box.Text));
+                if (FromRight && !(box.AcceptsReturn && box.FlowDirection == FlowDirection.LeftToRight))   // (many lines that run from the left begin there)
+                    Turn(box, TextBox.TextAlignmentProperty, TextRuns.TypedFromLeft(box.Text));
             }));
         }
 

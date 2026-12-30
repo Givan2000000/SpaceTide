@@ -11,9 +11,10 @@ namespace Spacetide.UI.Views
 {
     internal partial class PermissionsDialog : UserControl
     {
-        internal static void AddItem(ContextMenu menu, Window owner, FileTree tree, int node, string path)
+        /// <param name="tree">A scan that has it, for the report on everything inside.</param>
+        internal static void AddItem(ItemsControl menu, Window owner, string path, FileTree tree = null, int node = -1)
         {
-            if (tree.Has(node, NodeFlags.Virtual) || Wsl.IsBridgePath(path)) return;
+            if (Wsl.IsBridgePath(path)) return;
             var item = new MenuItem { Header = Words.Get("Inspect NTFS permissions"), Icon = V.Icon("IcShield", 14, V.Res("Text2")) };
             item.Click += (s, e) => Show(owner, tree, node, path);
             menu.Items.Add(item);
@@ -38,6 +39,7 @@ namespace Spacetide.UI.Views
             };
             Dialogs.Card(window, view).Padding = new Thickness();   // (the table goes from edge to edge)
             window.KeyDown += (s, e) => { if (e.Key == Key.Escape) window.Close(); };
+            if (tree == null) view.ReportButton.Visibility = Visibility.Collapsed;
             view.ReportButton.Click += (s, e) => PermissionReportDialog.Show(window, tree, new[] { node });
             window.Show();
             await view.Load(window, reading);
@@ -50,7 +52,7 @@ namespace Spacetide.UI.Views
             try { permissions = await reading; }
             catch (Exception ex) when (ex is Win32Exception || ex is NotSupportedException || ex is ArgumentException)
             {
-                if (window.IsVisible) Message.Text = Words.Get("Could not read permissions.") + " " + CopyStatus.Reason(ex.Message);
+                if (window.IsVisible) Message.Text = Words.Get("Could not read permissions.") + " " + CopyStatus.Sentence(ex.Message);
                 return;
             }
             if (!window.IsVisible) return;
@@ -63,7 +65,7 @@ namespace Spacetide.UI.Views
             CopyRules.Click += (s, e) =>
             {
                 try { Clipboard.SetText(permissions.Sddl()); }
-                catch (Exception ex) { Dialogs.Info(window, Words.Get("Could not copy the security descriptor"), CopyStatus.Reason(ex.Message)); }
+                catch (Exception ex) { Dialogs.Info(window, Words.Get("Could not copy the security descriptor"), CopyStatus.Sentence(ex.Message)); }
             };
             Status.Text = count == 1
                 ? Words.Get(permissions.InheritanceEnabled ? "Inheritance enabled (1 permission entry)" : "Inheritance disabled (1 permission entry)")

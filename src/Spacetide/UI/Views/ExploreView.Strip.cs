@@ -41,8 +41,10 @@ namespace Spacetide.UI.Views
                 return;
             }
             int id = any ? nodes[0] : Searching ? -1 : S.Selected >= 0 ? S.Selected : S.Folder;
-            if (id < 0 || id >= t.Count) FullInfo.Say(null);
-            else FullInfo.ShowItem(t, id, S.ExploreRoot);
+            if (Searching && !any && _results.Everything is { } found && S.ExploreRoot >= 0 && S.ExploreRoot < t.Count)
+                FullInfo.ShowMatches(t, found, S.ExploreRoot);
+            else if (id < 0 || id >= t.Count) FullInfo.Say(null);
+            else FullInfo.ShowItem(t, id, S.ExploreRoot, colors: Searching ? null : _rows.Colors);
         }
 
         // ------------------------------------------------------------------ the page's own menu
@@ -58,7 +60,6 @@ namespace Spacetide.UI.Views
             if (ListCard.Visibility != Visibility.Visible) AddFilterChoices(menu.Sub(Words.Get("Filters"), "IcFilter"));   // (else they have their button)
             if (Searching) _results.AddOrders(menu.Sub(Words.Get("Sort by")));
             menu.Line();
-            menu.Add(Words.Get("Run a full scan"), () => main?.Rescan(full: true), "IcRefresh", keys: "Ctrl+F5", enabled: S.Tree != null);
             if (S.Tree != null) AddExportItems(menu.Sub(Words.Get("Export"), "IcDownload").Items);
             menu.Line();
             string folder = FolderPath;

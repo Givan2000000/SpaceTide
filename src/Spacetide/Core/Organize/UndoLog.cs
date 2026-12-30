@@ -19,8 +19,8 @@ namespace Spacetide.Core.Organize
             internal NotWritten(string why) : base(string.Format(Ended, why.Trim())) { }
         }
 
-        internal const string Ended = "the undo record could not be written, so the run ended here: {0}";
-        internal const string NoWayBack = "done, but Undo cannot put it back: {0}";
+        internal const string Ended = "the Undo record could not be saved, so the run was stopped: {0}";
+        internal const string NoWayBack = "done, but it cannot be undone: {0}";
 
         // The line under the title: the title is in the reader's language and does not tell.
         internal const string Renames = "#kind rename", Moves = "#kind move";
@@ -46,6 +46,10 @@ namespace Spacetide.Core.Organize
             utf8.EncoderFallback = new HalfPairs();
             return utf8;
         }
+
+        // Keep short runs cheap. On long records this keeps most lines within one read.
+        internal static StreamReader Reader(FileStream stream) =>
+            new StreamReader(stream, Encoding.UTF8, true, stream.Length >= 16384 ? 16384 : 1024);
 
         /// <summary>A line of a record with the names as they were.</summary>
         internal static string Read(string line)

@@ -49,7 +49,7 @@ namespace Spacetide.UI
                     Settings.Current.JournalRefresh = true;
                     Settings.Current.Save();
                 }
-                main.Toast(string.Format(Words.Get("Faster rescans enabled. Scan {0} once to start tracking changes in your results."), drive.Letter + ":"), kind: NoteKind.Done);
+                main.Toast(string.Format(Words.Get("Faster rescans are on. Scan {0} once, and the scans after that are faster."), drive.Letter + ":"), kind: NoteKind.Done);
             }
             catch (Exception ex) { Dialogs.Error(main, string.Format(Words.Get("Couldn’t enable faster rescans on {0}"), drive.Letter + ":"), ex.Message); }
             finally { Pending.Remove(drive.Letter); Revision++; }

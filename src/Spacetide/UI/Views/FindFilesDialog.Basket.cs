@@ -90,6 +90,15 @@ namespace Spacetide.UI.Views
             internal long Entries;
         }
 
+        // Such a folder while it is being listed.
+        sealed class FolderReading
+        {
+            internal readonly CancellationTokenSource Stop = new CancellationTokenSource();
+            internal bool Deep;
+            internal long Found;
+            internal Task<List<FolderRead>> Reads;
+        }
+
         sealed class Entry : INotifyPropertyChanged
         {
             internal readonly Pick Scan;       // its Tree is null for a path no scan in use holds
@@ -101,6 +110,7 @@ namespace Spacetide.UI.Views
             readonly BitArray _has;
             internal readonly object Gate;   // only folders can have a disk read in progress
             internal DiskFolder Disk;          // a folder listed from the disk, once its contents were asked for
+            internal FolderReading Reading;    // while that goes on
             internal bool Borrowed;            // found in a scan the app holds for another location, not picked from the list
             internal bool Typed;               // typed, pasted or dropped: Delete reads it from the disk, as nobody saw it in a dated list
             internal FolderUse? Own { get; private set; }   // Rename: what this folder adds, when not what is chosen for all
@@ -250,6 +260,8 @@ namespace Spacetide.UI.Views
         FolderUse _rule = FolderUse.Self;
         Tally _tally = new Tally();
         CancellationTokenSource _counting;
+        Entry[] _counted = new Entry[0];
+        readonly HashSet<string> _soughtScans = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int _folderEntries;
         bool _busy;
 
@@ -399,8 +411,54 @@ namespace Spacetide.UI.Views
                 if (!ReferenceEquals(tree, _tree) && tree.LiveSession == null) yield return tree;
         }
 
-        // (what the filter found in another scan is taken like a path that was pasted: nobody chose that scan)
-        Entry EntryFor(Row row) => row.Scanned && row.Item.Tree != _tree ? EntryFor(row.Path, row.IsFolder) : new Entry(this, row.Path, row.IsFolder, row.Item, row.Restriction);
+        // (what the filter found in another scan is taken like a path that was pasted: nobody chose that scan. So are a drive or
+        // a folder listed from the disk that Rename adds: a scan may know what they hold)
+        Entry EntryFor(Row row) => (row.Scanned ? row.Item.Tree != _tree : _rename && row.IsFolder)
+            ? EntryFor(row.Path, row.IsFolder) : new Entry(this, row.Path, row.IsFolder, row.Item, row.Restriction);
+
+        /// <summary>Rename: finds the folders again whose scan has changed since, and with <paramref name="unknown"/> those that no
+        /// scan had. What was read from the disk for one stays.</summary>
+        /// <returns>Whether there were any.</returns>
+        bool FindAgain(bool unknown)
+        {
+            bool any = false;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                var entry = _entries[i];
+                if (entry.Nodes != null || !entry.IsFolder ||
+                    (entry.Scan.Tree != null ? !entry.Borrowed || entry.Scan.Current : !unknown || entry.Disk != null || PlaceFinder.Held(entry.Path).Tree == null)) continue;
+                var fresh = EntryFor(entry.Path, true);
+                fresh.Choose(entry.Own);
+                fresh.Follow(entry.Adds);
+                fresh.Disk = entry.Disk;
+                _entries[i] = _byPath[entry.Path] = fresh;
+                any = true;
+            }
+            return any;
+        }
+
+        // The saved scans of drives and large folders that no open scan has: with them the disk need not be gone through folder by
+        // folder. A folder that is listed in a moment is not worth opening one.
+        async void SeekScans(Entry[] entries)
+        {
+            var unknown = Array.FindAll(entries, entry => entry.Nodes == null && entry.Scan.Tree == null && NeedsAll(entry) && entry.Disk == null && _soughtScans.Add(entry.Path));
+            foreach (bool drives in new[] { true, false })
+            {
+                var places = Array.FindAll(unknown, entry => entry.IsDrive == drives);
+                if (places.Length == 0) continue;
+                if (!drives) await Task.Delay(500);
+                places = Array.FindAll(places, entry => entry.Disk == null && _byPath.TryGetValue(entry.Path, out var now) && now == entry);
+                if (_closed || places.Length == 0) continue;
+                if (await PlaceFinder.OpenSaved(Array.ConvertAll(places, entry => entry.Path), Look)) Look();
+            }
+
+            void Look()
+            {
+                if (!_closed && !_busy && FindAgain(unknown: true)) BasketChanged();
+            }
+        }
+
+        static bool NeedsAll(Entry entry) => (entry.Adds & Within) != 0 && entry.Adds.HasFlag(FolderUse.Deep);
 
         void ExclusionsChanged()
         {
@@ -441,9 +499,11 @@ namespace Spacetide.UI.Views
             return true;
         }
 
-        internal void IncludeFolder(string path)
+        internal void IncludeFolder(string path, FolderUse? use = null)
         {
-            Put(EntryFor(path, true));
+            var entry = EntryFor(path, true);
+            entry.Choose(use);
+            Put(entry);
             BasketChanged();
         }
 
@@ -559,6 +619,7 @@ namespace Spacetide.UI.Views
 
         void BasketChanged()
         {
+            if (_rename) FindAgain(unknown: false);
             _byNode.Clear();
             _batches.Clear();
             _folderEntries = 0;
@@ -649,7 +710,11 @@ namespace Spacetide.UI.Views
 
         internal static (string Path, bool Folder) Inspect(string path)
         {
-            static bool IsFolder(string full) => (File.GetAttributes(Organizer.Long(full)) & FileAttributes.Directory) != 0;
+            static bool IsFolder(string full)
+            {
+                if (!WslSessions.CanRead(full)) throw new IOException(string.Format(ScanUnavailableException.NotThere, full));
+                return (File.GetAttributes(Organizer.Long(full)) & FileAttributes.Directory) != 0;
+            }
             // (as it was given first: what is dropped can end in a space, which typing puts there by mistake)
             try
             {
@@ -689,7 +754,7 @@ namespace Spacetide.UI.Views
                     try
                     {
                         string full = CopyPlan.Full(path);
-                        found[i] = (full, (!listed || full != path) && Directory.Exists(Organizer.Long(full)));
+                        found[i] = (full, (!listed || full != path) && WslSessions.CanRead(full) && Directory.Exists(Organizer.Long(full)));
                     }
                     catch { found[i] = (path, false); }
                 }
@@ -728,6 +793,9 @@ namespace Spacetide.UI.Views
         async void TakePaths(IEnumerable<string> paths, bool show = false)
         {
             if (_busy) return;
+            var items = paths as IList<string> ?? paths.ToArray();
+            foreach (string path in items)
+                if (Places.Unavailable(_locations, path) is string why) { Problem(Words.Get(why)); return; }
             Busy(true);
             string last = null, trouble = null;
             try
@@ -737,7 +805,6 @@ namespace Spacetide.UI.Views
                 var missing = new List<string>();
                 var found = await Task.Run(() =>
                 {
-                    var items = paths as IList<string> ?? paths.ToArray();
                     var there = InspectPaths(items, token);
                     for (int i = 0; i < there.Length; i++)
                         if (there[i].Path == null) missing.Add(items[i]);
@@ -748,7 +815,7 @@ namespace Spacetide.UI.Views
                 last = PutPaths(found);
                 if (last != null) BasketChanged();
             }
-            catch (Exception ex) { trouble = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { trouble = CopyStatus.Sentence(ex.Message); }
             finally { Busy(false); }
             if (_closed) return;
             if (last == null && PickFrame.PathsIn(Names.Text) != null) Empty.Text = "";   // (it said to press Enter)
@@ -834,19 +901,67 @@ namespace Spacetide.UI.Views
         }
 
         // What a folder outside a scan holds: listed from the disk once and kept while the folder waits among
-        // the items to add. Asked for again, with or without its subfolders, it is not read again.
-        List<FolderRead> DiskReads(Entry entry, bool deep, CancellationToken token, Action<int> found)
+        // the items to add. Asked for again, with or without its subfolders, it is not read again. The read goes on while
+        // other items are added or taken out: what ends it is that nobody needs it anymore (StopReads).
+        List<FolderRead> DiskReads(Entry entry, bool deep, CancellationToken token)
         {
+            FolderReading reading;
             lock (entry.Gate)
             {
-                var held = entry.Disk;
-                if (held != null && (held.Deep || !deep)) return held.Reads;
-                var reads = RenameList.ReadWhole(entry.Path, deep, _renameFileProtection, token, found);
-                long size = 0;
-                foreach (var read in reads) size += read.Entries.Count;
-                entry.Disk = new DiskFolder { Reads = reads, Deep = deep, Entries = size };
+                token.ThrowIfCancellationRequested();
+                if (entry.Disk is { } held && (held.Deep || !deep)) return held.Reads;
+                reading = entry.Reading;
+                if (reading == null || reading.Stop.IsCancellationRequested || deep && !reading.Deep)
+                {
+                    reading?.Stop.Cancel();
+                    entry.Reading = reading = new FolderReading { Deep = deep };
+                    var its = reading;
+                    its.Reads = Task.Run(() => Read(its));
+                    // One that is stopped, or fails once nobody waits for it, is no error of the program.
+                    _ = its.Reads.ContinueWith(done => done.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                }
+            }
+            Task.WaitAny(new Task[] { reading.Reads }, token);
+            return reading.Reads.GetAwaiter().GetResult();
+
+            List<FolderRead> Read(FolderReading its)
+            {
+                List<FolderRead> reads = null;
+                try { reads = RenameList.ReadWhole(entry.Path, its.Deep, _renameFileProtection, its.Stop.Token, count => Interlocked.Add(ref its.Found, count)); }
+                finally
+                {
+                    long size = 0;
+                    if (reads != null)
+                        foreach (var read in reads) size += read.Entries.Count;
+                    lock (entry.Gate)
+                        if (entry.Reading == its)
+                        {
+                            entry.Reading = null;
+                            if (reads != null && !_closed) entry.Disk = new DiskFolder { Reads = reads, Deep = its.Deep, Entries = size };
+                        }
+                }
                 return reads;
             }
+        }
+
+        // Ends the reads of folders that were taken out, or whose contents are no longer wanted. The count that asked for them has ended.
+        void StopReads(Entry[] wanted)
+        {
+            HashSet<Entry> still = null;
+            foreach (var entry in _counted)
+                if (entry.Reading is { } reading && !((still ??= new HashSet<Entry>(wanted)).Contains(entry) && (entry.Adds & Within) != 0 && (NeedsAll(entry) || !reading.Deep)))
+                    lock (entry.Gate) entry.Reading?.Stop.Cancel();
+            _counted = wanted;
+        }
+
+        // How much of what these hold was listed from the disk so far.
+        static long ReadOf(Entry[] entries)
+        {
+            long read = 0;
+            foreach (var entry in entries)
+                if (entry.Disk is { } disk) read += disk.Entries;
+                else if (entry.Reading is { } reading) read += Interlocked.Read(ref reading.Found);
+            return read;
         }
 
         // What of a scan stands in these folders themselves.
@@ -992,7 +1107,7 @@ namespace Spacetide.UI.Views
             int InsideDisk(Entry entry, List<FolderRead> changed, bool files, bool dirs, bool deep, ref int existing, ref int skipped, ref int above)
             {
                 var rules = IgnoredPaths.Current;
-                var reads = changed ?? DiskReads(entry, deep, token, found);
+                var reads = changed ?? DiskReads(entry, deep, token);
                 int take = deep ? reads.Count : Math.Min(1, reads.Count), inside = 0;
                 for (int r = 0; r < take; r++)
                 {
@@ -1084,7 +1199,7 @@ namespace Spacetide.UI.Views
                         for (string parent = ParentOf(entry.Path); parent != null && above == null; parent = ParentOf(parent))
                             whole.TryGetValue(parent.TrimEnd('\\'), out above);
                     if (above != null) tally.Details[entry] = (string.Format(Words.Get("Included with {0}"), above.Name), false);
-                    else if (entry.Blocked != null) tally.Details[entry] = (CopyStatus.Reason(entry.Blocked), true);
+                    else if (entry.Blocked != null) tally.Details[entry] = (CopyStatus.Sentence(entry.Blocked), true);
                     else if (entry.Listed) tally.Details[entry] = (Words.Get("Already in list"), true);
                     else
                     {
@@ -1251,6 +1366,17 @@ namespace Spacetide.UI.Views
             // A folder is read before the folders inside it, so what both would give is counted with the one above.
             if (onDisk.Count > 1 && onDisk.Any(item => item.Deep))
                 onDisk.Sort((a, b) => string.Compare(a.Entry.Path.TrimEnd('\\'), b.Entry.Path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+            // No disk waits until another one is read.
+            var disks = onDisk.Where(item => item.Changed == null).GroupBy(item => Core.Copy.PasteQueue.DiskOf(item.Entry.Path)).ToArray();
+            if (disks.Length > 1)
+                try
+                {
+                    Parallel.ForEach(disks, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = disks.Length }, disk =>
+                    {
+                        foreach (var item in disk) DiskReads(item.Entry, item.Deep, token);
+                    });
+                }
+                catch (AggregateException) { token.ThrowIfCancellationRequested(); }   // (asked for again below, it says why)
             foreach (var (entry, wantSelf, own, files, dirs, deep, changed, same) in onDisk)
             {
                 var (inside, existing, skipped, above) = same;
@@ -1333,14 +1459,14 @@ namespace Spacetide.UI.Views
             if (wantSelf && !own) notes.Add(entry.Listed ? Words.Get("The folder itself is already in the list.") : Words.Get("This folder can’t be renamed") + ".");
             if (contents && inside == 0 && above > 0 && existing == 0 && skipped == 0)
                 // Another item to add gave everything this folder would: nothing is wrong, and nothing comes twice.
-                notes.Add(Words.Get("What is inside is already among the items to add."));
+                notes.Add(Words.Get("Everything inside is already in the items to add."));
             else if (contents && inside == 0) notes.Add(Words.Get(existing > 0 && skipped == 0 ? "Everything inside is already in the list." : entry.Adds.HasFlag(FolderUse.Deep) || !GoesDeeper(entry) ? "Nothing inside to add."
-                : "Nothing to add directly inside. Tick “Include subfolders” to look further down."));
+                : "Nothing to add directly in this folder. Check “Include subfolders” to add items from deeper folders."));
             else if (existing > 0 || skipped > 0)
                 notes.Add(string.Join(", ", new[] { existing > 0 ? string.Format(Words.Get("{0} already in list"), existing.ToString("N0")) : null,
                     skipped > 0 ? string.Format(Words.Get("{0} skipped"), skipped.ToString("N0")) : null }.Where(part => part != null)));
             if (!contents && !wantSelf) notes.Add(Words.Get(entry.IsDrive ? "Nothing is chosen for this drive." : "Nothing is chosen for this folder."));
-            else if (!contents && !own) notes.Add(Words.Get("Tick Files inside or Folders inside to add what is in it."));
+            else if (!contents && !own) notes.Add(Words.Get("Check Files inside or Folders inside to add what is in it."));
             bool nothing = !own && inside == 0 && above == 0 && existing == 0;
             return (notes.Count == 0 ? null : string.Join(" ", notes), nothing && !entry.Listed);
         }
@@ -1352,6 +1478,7 @@ namespace Spacetide.UI.Views
             {
                 // Nothing to count, as when the dialog opens.
                 _counting = null;
+                StopReads(new Entry[0]);
                 _tally = new Tally();
                 UpdateAdd();
                 return;
@@ -1360,6 +1487,8 @@ namespace Spacetide.UI.Views
             var entries = _entries.ToArray();
             var rule = _rule;
             var excluded = _excluded.ToArray();
+            StopReads(entries);
+            if (_rename) SeekScans(entries);
             // Reading a folder's contents out of a scan can cover millions of entries: not on the window's thread.
             // So can listing a folder from the disk.
             bool heavy = entries.Any(entry => entry.Nodes != null) ||
@@ -1376,7 +1505,7 @@ namespace Spacetide.UI.Views
                     watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
                     watch.Tick += (s, e) =>
                     {
-                        long now = Interlocked.Read(ref read);
+                        long now = Interlocked.Read(ref read) + ReadOf(entries);
                         if (_counting == work && now > 0) Whole.Note = string.Format(Words.Get("Reading folders… {0} items so far"), now.ToString("N0"));
                     };
                     watch.Start();
@@ -1388,14 +1517,15 @@ namespace Spacetide.UI.Views
                 ShowDetails(entries);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!_closed && !work.IsCancellationRequested) Problem(CopyStatus.Reason(ex.Message)); }
+            catch (Exception ex) { if (!_closed && !work.IsCancellationRequested) Problem(CopyStatus.Sentence(ex.Message)); }
             finally
             {
                 watch?.Stop();
                 if (_counting == work)
                 {
                     _counting = null;
-                    UpdateAdd();
+                    if (!_closed && _rename && FindAgain(unknown: false)) BasketChanged();   // (a scan changed while it was counted)
+                    else UpdateAdd();
                 }
             }
         }
@@ -1433,8 +1563,9 @@ namespace Spacetide.UI.Views
         async void Accept()
         {
             if (_busy || _counting != null || _tally.Known == 0) return;
-            // A scan that changed since an item was ticked no longer vouches for it. Show what holds now first.
-            bool stale = false;
+            // A scan that changed since an item was ticked no longer vouches for it. Show what holds now first. (Not for a folder
+            // whose scan nobody picked: that is brought up to date from the disk below in any case.)
+            bool stale = false, renewed = _rename && FindAgain(unknown: false);
             for (int i = _entries.Count - 1; i >= 0; i--)
             {
                 var entry = _entries[i];
@@ -1458,7 +1589,9 @@ namespace Spacetide.UI.Views
                 return;
             }
             var tally = _tally;
-            var outside = _entries.Where(entry => entry.Scan.Tree == null).Select(entry => (entry.Path, entry.IsFolder)).ToArray();
+            // A single scanned name may already have changed, for instance after Undo.
+            // A drive contributes its contents only. The root itself is never a rename target.
+            var outside = _entries.Where(entry => entry.Scan.Tree == null || _rename && entry.Nodes == null && !entry.IsDrive).Select(entry => (entry.Path, entry.IsFolder)).ToArray();
             Busy(true);
             try
             {
@@ -1483,7 +1616,7 @@ namespace Spacetide.UI.Views
                         tally.Result.Details = details;
                     }, token);
                 if (_closed) return;
-                if (tally.FromScan)
+                if (tally.FromScan || renewed)
                 {
                     // The count came from a scan. What joins the list is what the folders hold now: read here, once.
                     var entries = _entries.ToArray();
@@ -1493,7 +1626,7 @@ namespace Spacetide.UI.Views
                     var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
                     watch.Tick += (s, e) =>
                     {
-                        long now = Interlocked.Read(ref read);
+                        long now = Interlocked.Read(ref read) + ReadOf(entries);
                         if (!_closed && now > 0) Whole.Note = string.Format(Words.Get("Reading folders… {0} items so far"), now.ToString("N0"));
                     };
                     watch.Start();
@@ -1511,7 +1644,7 @@ namespace Spacetide.UI.Views
                 Result = tally.Result;
                 _window.DialogResult = true;
             }
-            catch (Exception ex) { if (!_closed) Problem(CopyStatus.Reason(ex.Message)); }
+            catch (Exception ex) { if (!_closed) Problem(CopyStatus.Sentence(ex.Message)); }
             finally { Busy(false); }
         }
     }

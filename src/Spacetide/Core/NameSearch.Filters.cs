@@ -32,6 +32,8 @@ namespace Spacetide.Core
         {
             public TermKind Kind;
             public bool Not;
+            /// <summary>Another spelling of the same exclusion. None of its spellings may match.</summary>
+            public Term Other;
             /// <summary>Word, Pattern, Path: the text, upper case.  Files, Folders, Category: a word the name must hold as well, or null.</summary>
             public string Text;
             /// <summary>Files, Folders, Category, and Path without a backslash: the text has wildcards, so it is asked of a whole name.</summary>
@@ -118,14 +120,18 @@ namespace Spacetide.Core
             {
                 var terms = new List<Term>();
                 foreach (var a in alternatives)
+                {
+                    Term last = null;
                     foreach (var (form, quoteAt) in everyForm ? Forms(a.Text, a.QuoteAt) : new List<(string, int)> { (a.Text, a.QuoteAt) })
                     {
                         var term = ReadTerm(form, quoteAt, ref problem, say, known);
                         if (term == null) continue;
-                        // left out is what has it in any form: each form is a part of its own
-                        if (term.Not && form != a.Text && alternatives.Count == 1) groups.Add(new[] { term });
-                        else if (!term.Not || form == a.Text) terms.Add(term);
+                        // In !a|b, either spelling of a rules out the first alternative, but b can still match.
+                        if (term.Not && last != null) last.Other = term;
+                        else terms.Add(term);
+                        last = term;
                     }
+                }
                 if (terms.Count == 0) continue;
                 if (terms.Count == 1 && !terms[0].Not && terms[0].Kind == TermKind.Word) plainWords.Add(terms[0].Text);
                 else if (terms.Count == 1 && !terms[0].Not && terms[0].Kind == TermKind.Pattern) plainPatterns.Add(terms[0].Text);
@@ -137,7 +143,8 @@ namespace Spacetide.Core
             }
             foreach (var group in groups)
                 foreach (var term in group)
-                    if (term.Kind == TermKind.Path) term.Memo = pathTerms++;
+                    if (term.Kind == TermKind.Path)
+                        for (var form = term; form != null; form = form.Other) form.Memo = pathTerms++;
             words = plainWords.ToArray();
             patterns = plainPatterns.ToArray();
             // a name that is the query itself comes first: only words and patterns can be a name
@@ -257,7 +264,7 @@ namespace Spacetide.Core
             ["doc"] = FileCategory.Documents, ["docs"] = FileCategory.Documents, ["document"] = FileCategory.Documents, ["documents"] = FileCategory.Documents,
             ["zip"] = FileCategory.Archives, ["archive"] = FileCategory.Archives, ["archives"] = FileCategory.Archives,
             ["exe"] = FileCategory.Apps, ["app"] = FileCategory.Apps, ["apps"] = FileCategory.Apps, ["program"] = FileCategory.Apps, ["programs"] = FileCategory.Apps,
-            ["code"] = FileCategory.Code,
+            ["code"] = FileCategory.Code, ["data"] = FileCategory.Data, ["system"] = FileCategory.System, ["other"] = FileCategory.Other,
         };
 
         static Term ReadTerm(string x, int quoteAt, ref string problem, Func<string, string> say, RowFacts known = RowFacts.All)
@@ -279,7 +286,8 @@ namespace Spacetide.Core
                 string name = x.Substring(0, colon).ToLowerInvariant(), typed = name, value = x.Substring(colon + 1);
                 Term term = null;
                 // (that there is none here goes before how it is written)
-                if ((KnownFilters.FirstOrDefault(filter => filter.Filter == name + ":").Asks & ~known) != 0) problem = problem ?? NoFilter(typed, known, say);
+                bool noExtension = name == "is" && value.Equals("noext", StringComparison.OrdinalIgnoreCase);
+                if (!noExtension && (KnownFilters.FirstOrDefault(filter => filter.Filter == name + ":").Asks & ~known) != 0) problem = problem ?? NoFilter(typed, known, say);
                 if ((name == "kind" || name == "type") && value.Length > 0)
                     (name, value) = KindWords.ContainsKey(value) || value.ToLowerInvariant() is "file" or "files" or "folder" or "folders" or "dir" ? (value.ToLowerInvariant(), "") : ("ext", value);
                 switch (name)
@@ -293,7 +301,7 @@ namespace Spacetide.Core
                         else problem = problem ?? string.Format(Say("{0}: needs a day or a time, such as {0}:today, {0}:7days, {0}:2024, {0}:>2024-06-01 or {0}:2023..2024."), name);
                         break;
                     case "is":
-                        if (value.Equals("noext", StringComparison.OrdinalIgnoreCase))
+                        if (noExtension)
                         {
                             term = new Term { Kind = TermKind.NoExtension };
                             break;
@@ -561,14 +569,15 @@ namespace Spacetide.Core
                 }
                 string op = v.StartsWith(">=") || v.StartsWith("<=") ? v.Substring(0, 2) : v.StartsWith(">") || v.StartsWith("<") ? v.Substring(0, 1) : "";
                 if (!Period(v.Substring(op.Length), now, out from, out to)) return false;
-                bool open = to == DateTime.MaxValue;    // "7days": from then until now, with no end of its own
+                bool open = to == DateTime.MaxValue;    // "7days": it has no end of its own
                 switch (op)
                 {
                     case ">": if (open) return false; min = Time(to); break;
                     case ">=": min = Time(from); break;
                     case "<": max = Time(from) - 1; break;
                     case "<=": max = open ? long.MaxValue : Time(to) - 1; break;
-                    default: min = Time(from); max = open ? long.MaxValue : Time(to) - 1; break;
+                    // until now: a file dated in the future is none of the last seven days (the clock it comes from may be a little ahead)
+                    default: min = Time(from); max = open ? Time(now.ToUniversalTime() + Format.ClockError) : Time(to) - 1; break;
                 }
                 return true;
             }
@@ -586,11 +595,15 @@ namespace Spacetide.Core
                 bool any = false;
                 foreach (var term in group)
                 {
-                    if (e.Tree == null && !e.Known && term.NeedsEntry || Holds(term, ref e, s, start, len) != term.Not)
-                    {
-                        any = true;
-                        break;
-                    }
+                    if (e.Tree == null && !e.Known && term.NeedsEntry) { any = true; break; }
+                    // A further name of a file (a hard link) has no size of its own in a scan, and is no empty file:
+                    // what asks for sizes finds the file at the name its space is counted at.
+                    if (term.Kind == TermKind.Size && e.Tree != null && e.Tree.Has(e.Node, NodeFlags.LinkDuplicate)) continue;
+                    bool holds = Holds(term, ref e, s, start, len);
+                    if (term.Not && !holds)
+                        for (var form = term.Other; form != null && !holds; form = form.Other)
+                            holds = Holds(form, ref e, s, start, len);
+                    if (any = holds != term.Not) break;
                 }
                 if (!any) return false;
             }
@@ -627,7 +640,7 @@ namespace Spacetide.Core
                         if (ext.Length == extLen && IndexOf(s, start + dot + 1, extLen, ext) == 0) return true;
                     return false;
                 case TermKind.Category:
-                    var category = t != null ? FileTypes.Of(t, e.Node) : e.IsFolder ? FileCategory.Folder : FileTypes.OfName(s.Text(start, len));
+                    var category = t != null ? FileTypes.Of(t, e.Node) : e.IsFolder ? FileCategory.Folder : FileTypes.Of(s, start, len, out _);
                     return category == term.Category && (term.Text == null || NameHolds(term, s, start, len));
                 case TermKind.Word:
                     return IndexOf(s, start, len, term.Text) >= 0;

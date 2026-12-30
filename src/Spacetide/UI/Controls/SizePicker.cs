@@ -42,6 +42,9 @@ namespace Spacetide.UI.Controls
             choice.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, choice));
         }
 
+        /// <summary>One of the sizes in the list, in bytes.</summary>
+        internal void Choose(long size) => SelectPreset(size);
+
         public SizePicker() : this(minimumOnly: false) { }
 
         internal SizePicker(bool minimumOnly)
@@ -53,7 +56,7 @@ namespace Spacetide.UI.Controls
             string Suffix(string label) => minimumOnly ? label : string.Format(Words.Get("{0} or more"), label);
             var fixedSizes = new[] { (Suffix("100 KB"), 100 * Kilobyte), (Suffix("1 MB"), Megabyte),
                 (Suffix("10 MB"), 10 * Megabyte), (Suffix("100 MB"), 100 * Megabyte), (Words.Get("Custom…"), Custom) };
-            _options = minimumOnly ? fixedSizes : new[] { (Words.Get("Any size"), 0L) }.Concat(fixedSizes).ToArray();
+            _options = new[] { (Words.Get("Any size"), 0L) }.Concat(fixedSizes).ToArray();
             _presets = Picker.Of(minimumOnly ? Words.Get("Smallest file") : Words.Get("Size"), key, _preset, preset =>
             {
                 if (preset != Custom && preset != _preset) SelectPreset(preset);
@@ -232,7 +235,7 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>The same in as few words as the list has for it: "1.5 MB".</summary>
-        internal string Short => _preset == Custom ? _short : FilterLabel;
+        internal string Short => _preset == Custom ? _short : _options.First(option => option.Value == _preset).Label;
 
         internal string FilterLabel => _preset == 0 ? null : _preset == Custom
             ? _presets.ToolTip as string : _options.First(option => option.Value == _preset).Label;

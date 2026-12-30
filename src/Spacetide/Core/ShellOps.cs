@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Spacetide.Core
 {
@@ -122,6 +124,36 @@ namespace Spacetide.Core
             else if (prompt == Prompt.PowerShell) StartAsPerson(powerShell, "-NoExit -NoLogo", folder);
             else if (prompt == Prompt.Command) StartAsPerson(SystemProgram("cmd.exe"), "", folder);
             else StartAsPerson(Terminal, "-d .", folder);
+        }
+
+        /// <summary>Starts what is typed as a command ("cmd", "code .") in the folder, as the path field of File Explorer does.  False where no
+        /// installed program has that name; one of that name in the folder itself is never started.</summary>
+        internal static bool Run(string line, string folder)
+        {
+            int end = line.IndexOf(' ');
+            string name = end < 0 ? line : line.Substring(0, end), program = Installed(name);
+            if (program == null) return false;
+            Starting(program, end < 0 ? "" : line.Substring(end + 1), folder);
+            return true;
+        }
+
+        internal static Action<string, string, string> Starting = StartAsPerson;     // (checks start nothing)
+
+        static string Installed(string name)
+        {
+            if (name.Length == 0 || name.IndexOfAny(NotInNames) >= 0) return null;
+            var ends = Path.HasExtension(name) ? new[] { "" } : (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.BAT;.CMD").Split(';');
+            foreach (string part in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                string at = part.Trim().Trim('"');
+                if (at.Length < 3 || at.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !Path.IsPathRooted(at)) continue;
+                foreach (string ending in ends)
+                    if (File.Exists(Path.Combine(at, name + ending))) return Path.Combine(at, name + ending);
+            }
+            foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+                using (var key = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\" + (Path.HasExtension(name) ? name : name + ".exe")))
+                    if ((key?.GetValue(null) as string)?.Trim('"') is { Length: > 0 } listed && File.Exists(listed)) return listed;
+            return null;
         }
 
         /// <summary>Windows' question which program to open the file with.  What is chosen runs with the person's own rights.</summary>
@@ -267,6 +299,42 @@ namespace Spacetide.Core
                 items = info.i64NumItems;
             }
             return hr == 0;
+        }
+
+        [DllImport("shell32.dll")]
+        static extern int SHGetSpecialFolderLocation(IntPtr owner, int folder, out IntPtr pidl);
+
+        [DllImport("shell32.dll")]
+        static extern void SHChangeNotify(int change, uint flags, IntPtr item, IntPtr other);
+
+        [DllImport("shell32.dll")]
+        static extern void SHUpdateRecycleBinIcon();
+
+        /// <summary>Tells Windows that items left the Recycle Bin without it: its open windows, and its icon on the desktop,
+        /// which stays full until Windows is asked to look again.  That looks at the bin of every drive, so nobody waits for it.</summary>
+        internal static Task BinChanged()
+        {
+#if TESTS
+            Interlocked.Increment(ref BinChangesTold);
+#endif
+            BinWindowsChanged();
+            return Task.Run(() => SHUpdateRecycleBinIcon());
+        }
+
+#if TESTS
+        internal static int BinChangesTold;
+#endif
+
+        static void BinWindowsChanged()
+        {
+            const int RecycleBin = 10, UpdatedDir = 0x1000, UpdatedItem = 0x2000;
+            if (SHGetSpecialFolderLocation(IntPtr.Zero, RecycleBin, out IntPtr pidl) != 0 || pidl == IntPtr.Zero) return;
+            try
+            {
+                SHChangeNotify(UpdatedDir, 0, pidl, IntPtr.Zero);
+                SHChangeNotify(UpdatedItem, 0, pidl, IntPtr.Zero);
+            }
+            finally { Marshal.FreeCoTaskMem(pidl); }
         }
 
         /// <param name="root">of one drive, or null: of all</param>

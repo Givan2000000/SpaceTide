@@ -29,6 +29,60 @@ namespace Spacetide.Cli
             Film(check);
             Text(check);
             Untrue(check);
+            Unpacked(check);
+        }
+
+        /// <summary>
+        /// Packed data read with the table of codes and bit by bit: whole, cut off anywhere and damaged anywhere.  What comes
+        /// out, and to the byte how much was taken for it, must be the same: that is what says where a file ends.
+        /// </summary>
+        static void Unpacked(Action<bool, string> check)
+        {
+            var random = new Random(28);
+            var text = Encoding.ASCII.GetBytes(string.Concat(Enumerable.Range(0, 9000).Select(i => "line " + i % 977 + (i % 7 == 0 ? " of the report\n" : ", "))));
+            var noise = new byte[70000];
+            random.NextBytes(noise);
+            // (letters of which a few are very rare have codes longer than the table)
+            var skewed = Enumerable.Range(0, 120000).Select(_ => (byte)(Math.Log(random.NextDouble() + 1e-9) * -9)).ToArray();
+            (bool Whole, long Used, long Written, uint Sum) Unpack(byte[] packed, int length, bool bitByBit)
+            {
+                int at = 0;
+                uint sum = 0xFFFFFFFF;
+                Inflate.BitByBit = bitByBit;
+                try
+                {
+                    bool whole = Inflate.Run(() => at < length ? packed[at++] : -1, (o, from, n) => sum = FileChecks.Crc(sum, o, from, n), out long used, out long written);
+                    return (whole && used <= at, used, written, sum);
+                }
+                finally { Inflate.BitByBit = false; }
+            }
+            int tried = 0, whole = 0;
+            bool same = true, right = true;
+            foreach (var data in new[] { text, noise, skewed, new byte[0], new byte[] { 7 }, new byte[100000] })
+                foreach (var level in new[] { System.IO.Compression.CompressionLevel.Optimal, System.IO.Compression.CompressionLevel.Fastest, System.IO.Compression.CompressionLevel.NoCompression })
+                {
+                    var stream = new MemoryStream();
+                    using (var z = new System.IO.Compression.DeflateStream(stream, level, true)) z.Write(data, 0, data.Length);
+                    int length = (int)stream.Length;
+                    var packed = stream.ToArray().Concat(new byte[] { 0x55, 0xAA, 0x55, 0xAA }).ToArray();   // (something else follows it)
+                    if (length > 0)
+                    {
+                        var all = Unpack(packed, packed.Length, false);
+                        right &= all == (true, length, data.Length, FileChecks.Crc(0xFFFFFFFF, data, 0, data.Length));
+                    }
+                    for (int k = 0; k < 40; k++)
+                    {
+                        var bad = (byte[])packed.Clone();
+                        int end = k % 3 == 0 ? random.Next(bad.Length) : bad.Length;
+                        if (k % 3 != 0 && length > 0) bad[k % 3 == 1 ? random.Next(Math.Min(length, 200)) : random.Next(length)] ^= (byte)(1 << random.Next(8));
+                        var quick = Unpack(bad, end, false);
+                        same &= quick == Unpack(bad, end, true);
+                        tried++;
+                        if (quick.Whole) whole++;
+                    }
+                }
+            check(right && same && whole > 0 && whole < tried,
+                $"packed data is read the same with the table of codes as bit by bit, to the byte, in {tried} cut or damaged pieces ({whole} still whole)");
         }
 
         /// <summary>
@@ -288,11 +342,11 @@ namespace Spacetide.Cli
             var samples = new[] { plain, marked, full };
             var looks = samples.Select(j => SampleFiles.Pixels(j, out _, out _)).ToList();
             var said = samples.Select(j => { var r = FileChecks.Check("photo.jpg", new MemoryStream(j), out string what); return (r, what); }).ToList();
-            check(looks.All(p => p != null) && said.All(x => x.r == FileChecks.Result.Structure && x.what.Contains("blocks of the picture unpack")),
+            check(looks.All(p => p != null) && said.All(x => x.r == FileChecks.Result.Structure && x.what.Contains("image blocks can be decoded")),
                   "JPEG: pictures written here from scratch - with and without restart marks, color at half and at full size - are read by Windows' decoder, and the check goes through every block of them (" + said[0].what + ")");
             var gdi = SampleFiles.Picture(ImageFormat.Jpeg, 68, 400, 300);
             FileChecks.Check("photo.jpg", new MemoryStream(gdi), out string gdiSaid);
-            check(gdiSaid.Contains("blocks of the picture unpack"), "JPEG: so it does with a picture written by Windows' own encoder (" + gdiSaid + ")");
+            check(gdiSaid.Contains("image blocks can be decoded"), "JPEG: so it does with a picture written by Windows' own encoder (" + gdiSaid + ")");
 
             // the check notices what it could not before: a stretch in the middle written over by something else
             int noticed = 0, tried = 0;
@@ -443,7 +497,7 @@ namespace Spacetide.Cli
                   $"FLAC with a cluster erased: {expect} of 150 frames are saved, each proven by its own check sum, numbered anew so that they follow one another, with the count of samples at the beginning set to what is there now - and what is saved passes the check of every frame" +
                   (left == null ? " - nothing saved" : $" ({left.Kept})"));
             saved = Save("album.flac", Over(flac, 0, Cs, 13), out left);
-            check(left != null && Passes("album.flac", saved) == FileChecks.Result.EveryByte && left.What.Contains("made anew") && saved[20] == flac[20] && (saved[21] & 0xF0) == (flac[21] & 0xF0) && saved[18] == flac[18] && saved[19] == flac[19],
+            check(left != null && Passes("album.flac", saved) == FileChecks.Result.EveryByte && left.What.Contains("rebuilt from the frames") && saved[20] == flac[20] && (saved[21] & 0xF0) == (flac[21] & 0xF0) && saved[18] == flac[18] && saved[19] == flac[19],
                   "FLAC whose beginning was written over: its description is made anew from what the frames say of themselves - the same speed, channels and fineness as the one that was lost" + (left == null ? " - nothing saved" : ""));
 
             // Ogg: pages proven by their check sums
@@ -514,7 +568,7 @@ namespace Spacetide.Cli
             var saved = Save("notes.txt", Blanked(text, 2 * Cs, Cs), out var left);
             string now = saved == null ? "" : Encoding.UTF8.GetString(saved);
             check(left != null && Passes("notes.txt", saved) == FileChecks.Result.Structure && left.Kept == 4 && left.Of == 5 &&
-                  Find(saved, Part(text, 0, 2 * Cs)) == 0 && Find(saved, Part(text, 3 * Cs, text.Length)) == saved.Length - (text.Length - 3 * Cs) && now.Contains("[... 4,096 bytes of this file are gone ...]"),
+                  Find(saved, Part(text, 0, 2 * Cs)) == 0 && Find(saved, Part(text, 3 * Cs, text.Length)) == saved.Length - (text.Length - 3 * Cs) && now.Contains("[... 4,096 bytes of this file are missing ...]"),
                   "text with a cluster erased: the rest is saved as it was, and a line says where 4,096 bytes are gone - the one thing written that the file never held");
             saved = Save("notes.txt", Over(text, Cs, Cs, 17), out left);
             check(left != null && left.Kept == 4 && Find(saved, SampleFiles.Random(17, Cs).Take(64).ToArray()) < 0, "text with a cluster written over by something that is no text: that cluster is left out, not passed off as the file's");

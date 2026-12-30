@@ -26,6 +26,7 @@ namespace Spacetide.UI.Controls
         DateTime _first;              // where the first bar begins
         int[,] _bars = new int[0, 0];   // how many of each kind in each bar
         int[] _totals = Array.Empty<int>();
+        Rect[] _hits = Array.Empty<Rect>();
         int _most, _pointed = -1, _from = -1;
         double _madeFor = -1, _step = Least;   // from one bar to the next
 
@@ -36,7 +37,7 @@ namespace Spacetide.UI.Controls
         {
             Height = 92;
             FlowDirection = FlowDirection.LeftToRight;   // time runs on to the right, as in the other charts
-            Cursor = Cursors.Hand;
+            Cursor = Cursors.Arrow;
             SnapsToDevicePixels = true;
         }
 
@@ -87,6 +88,12 @@ namespace Spacetide.UI.Controls
             _step = width / room;
             _bars = new int[room, Math.Max(1, _inks.Length)];
             _totals = new int[room];
+            _hits = new Rect[room];
+            if (_from < 0)
+            {
+                _pointed = -1;
+                Cursor = Cursors.Arrow;
+            }
             _most = 0;
             (_pointed, _from) = (Math.Min(_pointed, room - 1), Math.Min(_from, room - 1));   // (there can be fewer bars now)
             foreach (var entry in _entries)
@@ -130,6 +137,9 @@ namespace Spacetide.UI.Controls
                     dc.DrawRectangle(Theme.Live(_inks[kind]), null, new Rect(x, top, bar, Math.Max(1, bottom - top - (unit >= 3 ? 1 : 0))));
                     bottom = top;
                 }
+                // Give very short bars a few pixels at the baseline, but keep empty days inert.
+                double height = Math.Max(6, foot - bottom);
+                _hits[i] = new Rect(x, foot - height, bar, height);
                 if (quiet) dc.Pop();
             }
             dc.DrawRectangle(Theme.Live("Line"), null, new Rect(0, foot, w, 1));
@@ -205,19 +215,28 @@ namespace Spacetide.UI.Controls
 
         // ------------------------------------------------------------------ the mouse
 
-        int At(MouseEventArgs e) => Math.Max(0, Math.Min(_totals.Length - 1, (int)Math.Floor(e.GetPosition(this).X / _step)));
+        int At(Point p) => Math.Max(0, Math.Min(_totals.Length - 1, (int)Math.Floor(p.X / _step)));
+
+        int Hit(Point p)
+        {
+            if (_totals.Length == 0 || _madeFor != ActualWidth) return -1;
+            int i = At(p);
+            return _totals[i] > 0 && _hits[i].Contains(p) ? i : -1;
+        }
 
         void Point(int place)
         {
             if (_pointed == place) return;
             _pointed = place;
+            Cursor = place < 0 ? Cursors.Arrow : Cursors.Hand;
             InvalidateVisual();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (_totals.Length > 0) Point(At(e));
+            var p = e.GetPosition(this);
+            Point(_from < 0 ? Hit(p) : At(p));
         }
 
         protected override void OnMouseLeave(MouseEventArgs e)
@@ -229,8 +248,10 @@ namespace Spacetide.UI.Controls
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             base.OnMouseLeftButtonDown(e);
-            if (_totals.Length == 0 || !CaptureMouse()) return;
-            _from = _pointed = At(e);
+            int place = Hit(e.GetPosition(this));
+            if (place < 0 || !CaptureMouse()) return;
+            _from = place;
+            Point(place);
             InvalidateVisual();
             e.Handled = true;
         }
@@ -252,11 +273,23 @@ namespace Spacetide.UI.Controls
         {
             base.OnLostMouseCapture(e);
             _from = -1;
-            Point(IsMouseOver ? _pointed : -1);
+            Point(IsMouseOver ? Hit(e.GetPosition(this)) : -1);
             InvalidateVisual();
         }
 
 #if TESTS
+        internal bool BarHitsForTest()
+        {
+            int i = Array.FindIndex(_totals, count => count > 0);
+            if (i < 0) return false;
+            var bar = _hits[i];
+            double x = bar.Left + bar.Width / 2;
+            for (int day = 0; day < _totals.Length; day++)
+                if (_totals[day] == 0 && Hit(new Point(X(day) + _step / 2, bar.Bottom - 1)) >= 0) return false;
+            return Hit(new Point(x, bar.Bottom - 1)) == i && Hit(new Point(x, bar.Top - 1)) < 0 &&
+                Hit(new Point(bar.Right + 1, bar.Bottom - 1)) < 0 && Hit(new Point(x, bar.Bottom + 1)) < 0;
+        }
+
         /// <summary>As dragging from one bar to another, counted back from today's.</summary>
         internal void AskForTest(int from, int to) => Ask(_totals.Length - 1 - from, _totals.Length - 1 - to);
 #endif

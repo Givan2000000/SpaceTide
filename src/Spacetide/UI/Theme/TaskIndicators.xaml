@@ -10,13 +10,17 @@
             </c:RingGauge>
         </Viewbox>
         <ControlTemplate.Triggers>
-            <Trigger Property="IsVisible" Value="True">
-                <Trigger.EnterActions><BeginStoryboard Name="Spin"><Storyboard>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsVisible" Value="True" />
+                    <Condition Property="c:PreviewMotion.Sample" Value="False" />
+                </MultiTrigger.Conditions>
+                <MultiTrigger.EnterActions><BeginStoryboard Name="Spin"><Storyboard>
                     <DoubleAnimation Storyboard.TargetName="Ring" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
                                      From="0" To="360" Duration="0:0:1.1" RepeatBehavior="Forever" />
-                </Storyboard></BeginStoryboard></Trigger.EnterActions>
-                <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Spin" /></Trigger.ExitActions>
-            </Trigger>
+                </Storyboard></BeginStoryboard></MultiTrigger.EnterActions>
+                <MultiTrigger.ExitActions><RemoveStoryboard BeginStoryboardName="Spin" /></MultiTrigger.ExitActions>
+            </MultiTrigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
 
@@ -47,8 +51,12 @@
             </Canvas>
         </Viewbox>
         <ControlTemplate.Triggers>
-            <Trigger Property="IsVisible" Value="True">
-                <Trigger.EnterActions><BeginStoryboard Name="Chomp"><Storyboard Duration="0:0:0.6" RepeatBehavior="Forever">
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsVisible" Value="True" />
+                    <Condition Property="c:PreviewMotion.Sample" Value="False" />
+                </MultiTrigger.Conditions>
+                <MultiTrigger.EnterActions><BeginStoryboard Name="Chomp"><Storyboard Duration="0:0:0.6" RepeatBehavior="Forever">
                     <DoubleAnimation Storyboard.TargetName="UpperJaw" Storyboard.TargetProperty="Angle" From="-32" To="-1" Duration="0:0:0.3" AutoReverse="True">
                         <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut" /></DoubleAnimation.EasingFunction>
                     </DoubleAnimation>
@@ -66,9 +74,9 @@
                         <LinearDoubleKeyFrame KeyTime="0:0:0.44" Value="0" />
                         <LinearDoubleKeyFrame KeyTime="0:0:0.58" Value="1" />
                     </DoubleAnimationUsingKeyFrames>
-                </Storyboard></BeginStoryboard></Trigger.EnterActions>
-                <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Chomp" /></Trigger.ExitActions>
-            </Trigger>
+                </Storyboard></BeginStoryboard></MultiTrigger.EnterActions>
+                <MultiTrigger.ExitActions><RemoveStoryboard BeginStoryboardName="Chomp" /></MultiTrigger.ExitActions>
+            </MultiTrigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
 
@@ -81,14 +89,18 @@
             </Canvas>
         </Viewbox>
         <ControlTemplate.Triggers>
-            <Trigger Property="IsVisible" Value="True">
-                <Trigger.EnterActions><BeginStoryboard Name="Pulse"><Storyboard RepeatBehavior="Forever">
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsVisible" Value="True" />
+                    <Condition Property="c:PreviewMotion.Sample" Value="False" />
+                </MultiTrigger.Conditions>
+                <MultiTrigger.EnterActions><BeginStoryboard Name="Pulse"><Storyboard RepeatBehavior="Forever">
                     <DoubleAnimation Storyboard.TargetName="First" Storyboard.TargetProperty="Opacity" From="1" To="0.28" Duration="0:0:0.35" AutoReverse="True" />
                     <DoubleAnimation Storyboard.TargetName="Second" Storyboard.TargetProperty="Opacity" From="1" To="0.28" BeginTime="0:0:0.15" Duration="0:0:0.35" AutoReverse="True" />
                     <DoubleAnimation Storyboard.TargetName="Third" Storyboard.TargetProperty="Opacity" From="1" To="0.28" BeginTime="0:0:0.30" Duration="0:0:0.35" AutoReverse="True" />
-                </Storyboard></BeginStoryboard></Trigger.EnterActions>
-                <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Pulse" /></Trigger.ExitActions>
-            </Trigger>
+                </Storyboard></BeginStoryboard></MultiTrigger.EnterActions>
+                <MultiTrigger.ExitActions><RemoveStoryboard BeginStoryboardName="Pulse" /></MultiTrigger.ExitActions>
+            </MultiTrigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
 

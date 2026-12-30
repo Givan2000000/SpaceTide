@@ -433,7 +433,7 @@ namespace Spacetide.Core.Scanning
                 if (_readErrors > 0) tree.Notes.Add($"{_readErrors} MFT read errors.");
                 if (state != null)
                 {
-                    state.SaveWithTree = vol.SeekPenalty == true && readBytes >= (256L << 20) && damaged == 0;
+                    state.SaveWithTree = (vol.SeekPenalty == true || SaveEveryIndex) && readBytes >= (256L << 20) && damaged == 0;
                     KeepState(tree, state, journalAt, history, linkNames, tState);
                 }
                 _p.Phase = "Done";

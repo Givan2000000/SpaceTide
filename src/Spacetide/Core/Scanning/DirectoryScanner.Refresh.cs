@@ -43,6 +43,9 @@ namespace Spacetide.Core.Scanning
             public long SelfMtime;
         }
 
+        // (ScanEngine.WhyFull puts these into everyday words)
+        internal const string FullScanDue = "a full scan is due", MostChanged = "most folders changed", UsedSpace = "the drive's used space changed by";
+
         /// <summary>Why <paramref name="old"/> cannot be refreshed from the change journal, or null when it can be tried.</summary>
         public static string WhyNotRefreshable(FileTree old, VolumeInfo vol)
         {
@@ -57,9 +60,9 @@ namespace Spacetide.Core.Scanning
             bool wholeDrive = old.GapAtFullScan != long.MinValue;
             if (old.RefreshCount >= (wholeDrive ? MaxRefreshesBetweenFullScans : MaxRefreshesOfFolderScan) ||
                 DateTime.Now - old.FullScanAt > (wholeDrive ? MaxAgeOfFullScan : MaxAgeOfFolderScan))
-                return "a full scan is due";
+                return FullScanDue;
             // replaced entries leave unused slots behind; once they are a third of a large scan, start afresh
-            if (old.Count - old.ReachableCount > Math.Max(50_000, old.Count / 3)) return "a full scan is due";
+            if (old.Count - old.ReachableCount > Math.Max(50_000, old.Count / 3)) return FullScanDue;
             if (FolderVirtualization.Affects(old.RootPath)) return "this app is running inside a packaged (virtualized) environment";
             return null;
         }
@@ -72,7 +75,7 @@ namespace Spacetide.Core.Scanning
         }
 
         public static FileTree Refresh(FileTree old, VolumeInfo vol, int threads, ScanProgress progress,
-            CancellationToken ct, SizeMetric metric, int recentDays, out string whyNot, Action verifySource = null)
+            CancellationToken ct, SizeMetric metric, int recentDays, out string whyNot, Action verifySource = null, string rescan = null)
         {
             whyNot = WhyNotRefreshable(old, vol);
             if (whyNot != null) return null;
@@ -115,6 +118,9 @@ namespace Spacetide.Core.Scanning
             var list = new List<int>();
             int dirCount = 0, changed = 0, grew = 0;
             const NodeFlags NotListable = NodeFlags.Junction | NodeFlags.Virtual | NodeFlags.Metadata;
+            // a folder that is read from the start is on the list as well, and nothing the scan has in it is taken over
+            int again = rescan == null ? -1 : old.FindByPath(rescan);
+            if (rescan != null && (again < 0 || !old.IsDir(again) || (oflags[again] & NotListable) != 0)) { whyNot = "the folder is not in the scan"; return null; }
 
             // Folders the journal will NOT speak for: those of files that are open with changes already recorded
             // (nothing more is recorded until they are closed) and those of the largest files. They are listed and
@@ -152,6 +158,11 @@ namespace Spacetide.Core.Scanning
                         ListAgain(old, i, inList, list);
                     }
                 }
+                if (again >= 0)
+                {
+                    if (inList[again] == 0) changed++;
+                    ListAgain(old, again, inList, list);
+                }
                 foreach (int name in namesWritten)
                 {
                     int folder = oparent[name];
@@ -180,7 +191,7 @@ namespace Spacetide.Core.Scanning
                     old.RefreshNote = $"No changes ({changes.Records:N0} journal records, none inside {rootPath}; {watched.Count:N0} folders with open or very large files checked)";
                     return old;
                 }
-                if (list.Count > Math.Max(1000, dirCount / 2)) { whyNot = "most folders changed"; return null; }
+                if (list.Count > Math.Max(1000, dirCount / 2)) { whyNot = MostChanged; return null; }
 
                 // group by depth: a folder is listed only after its parent was applied (names may have changed)
                 var depth = new Dictionary<int, int>(list.Count);
@@ -202,6 +213,7 @@ namespace Spacetide.Core.Scanning
                 try
                 {
                     try { b.Modified[root] = Directory.GetLastWriteTimeUtc(rootPath).ToFileTimeUtc(); } catch { }
+                    if (again >= 0) KillChildren(old, again, b.Flags);
                     var newDirs = new List<int>();
                     long filesListed = 0;
                     int removedDirs = 0, failed = 0;
@@ -470,7 +482,7 @@ namespace Spacetide.Core.Scanning
         {
             long drift = usedNow - scanTotal - gapAtFullScan;
             return Math.Abs(drift) <= SpaceDriftLimit ? null
-                : $"the drive's used space moved {Format.Bytes(Math.Abs(drift))} {(drift > 0 ? "more" : "less")} than the changed folders explain";
+                : $"{UsedSpace} {Format.Bytes(Math.Abs(drift))} {(drift > 0 ? "more" : "less")} than the changed files add up to";
         }
 
         /// <summary>Puts a folder and those above it on the list of folders to list again, each once.</summary>
@@ -618,6 +630,25 @@ namespace Spacetide.Core.Scanning
             for (int i = 0; i < aLen; i++)
                 if (a.LetterAt(aStart, i) != (bStart >= 0 ? (char)b.Names[bStart + i] : b.Wide[~bStart + i])) return false;
             return true;
+        }
+
+        /// <summary>The file ids of a folder and of everything in it, as they are on the drive now.</summary>
+        internal static void AddListed(string folder, VolumeInfo vol, HashSet<long> ids, ScanProgress progress, CancellationToken ct)
+        {
+            if (Elevation.IsAdministrator) Elevation.TryEnablePrivilege("SeBackupPrivilege");
+            int open = OpenByPathStatus(folder, out IntPtr handle);
+            if (Native.DeviceGone(open)) throw ScanUnavailableException.ForPath(folder);
+            if (open != 0) return;     // (not there any more, or not to be read: what the scan has of it says so)
+            using var b = new TreeBuilder(1 << 12, 1 << 16, trackFileIds: true);
+            int root = b.AddNode(-1, folder, NodeFlags.Directory);
+            b.FileId[root] = Native.FileIdOf(handle);
+            var scanner = new DirectoryScanner(b, progress, ct, 256 * 1024) { _root = root, _rootPath = folder };
+            scanner._stack.Push(new Work { Id = root, Handle = handle });
+            RunWorkers(scanner, vol.RecommendedThreads, progress, null, ct);
+            ct.ThrowIfCancellationRequested();
+            if (scanner._sourceLost) throw ScanUnavailableException.ForPath(folder);
+            for (int i = 0; i < b.Count; i++)
+                if (b.FileId[i] is not (0 or -1)) ids.Add(b.FileId[i] & (long)NtfsMftScanner.RefMask);
         }
 
         /// <summary>Clears every entry below <paramref name="dir"/> (as the earlier scan knew it).</summary>

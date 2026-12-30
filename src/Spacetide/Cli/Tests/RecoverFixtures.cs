@@ -277,6 +277,18 @@ namespace Spacetide.Cli
             var emptyCopy = candidates.Contains(emptyAt) ? Recovery.Restore(d, emptyAt, scan.ClusterSize, scan.Read, dir) : null;
             check(emptyCopy?.Path == System.IO.Path.Combine(dir, "Docs", "empty.txt") && new System.IO.FileInfo(emptyCopy.Path).Length == 0 &&
                   emptyCopy.Whole && !candidates.Contains(at["Old"]), "a deleted empty file is offered and restored under its original name and folder");
+
+            long modified = d.Modified[emptyAt], created = d.Created[emptyAt];
+            d.Modified[emptyAt] = long.MaxValue;
+            d.Created[emptyAt] = T0.ToFileTimeUtc();
+            var copy = Recovery.Restore(d, emptyAt, scan.ClusterSize, scan.Read, System.IO.Path.Combine(dir, "dated"));
+            check(copy?.Path != null && System.IO.File.GetCreationTimeUtc(copy.Path) == T0,
+                  "a damaged last change does not discard the valid creation date on a recovered file");
+            (d.Modified[emptyAt], d.Created[emptyAt]) = (modified, created);
+            check(DeletedFiles.Day(1, true) == "?" && DeletedFiles.Day(long.MaxValue) == "          " &&
+                  DeletedFiles.Day(T0.ToFileTimeUtc()) == T0.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                  "Recover reports show the same unknown and local dates as the file lists");
+
             var wrong = want.Where(kv => d.Class[at[kv.Key]] != kv.Value).Select(kv => $"{kv.Key} is {d.Class[at[kv.Key]]}, not {kv.Value}").ToList();
             check(wrong.Count == 0, "NTFS: each is sorted by what became of its clusters - inside the record, all free, partly another file's, all another file's, no longer recorded" +
                                     (wrong.Count == 0 ? "" : " - " + string.Join("; ", wrong)));

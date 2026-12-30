@@ -57,6 +57,7 @@ namespace Spacetide.UI.Views
                 Entry = (DataTemplate)FindResource("TreeName"), File = (DataTemplate)FindResource("FileName"),
                 Location = (DataTemplate)FindResource("LiveLocationName")
             };
+            new FolderLines(TreeList, NameColumn, i => i < _rows.Rows.Count ? _rows.Rows.DepthAt(i) : 0, 16, 12);
             // Only live locations need an extra presenter and a binding that tracks scan status.
             BarColumn.CellTemplateSelector = new TreeCells
             {
@@ -118,11 +119,12 @@ namespace Spacetide.UI.Views
             S.DataChanged += OnDataChanged;
             S.AppsChanged += OnAppsChanged;
             FolderKinds.Ready += OnKindsReady;
-            ChartCard.IsVisibleChanged += (s, e) => { if (_legendWaits && ChartCard.IsVisible) BuildLegend(); };
+            FullInfo.KindsNamed = () => KeyNamesKinds;
+            ChartCard.IsVisibleChanged += (s, e) => FullInfo.NamingChanged();
+            ChartCard.IsVisibleChanged += (s, e) => { if (ChartCard.IsVisible ? _legendWaits || _itemColor == null : ChartCard.Visibility != Visibility.Visible) BuildLegend(); };
             Body.SizeChanged += (s, e) => FitPaneMinimums();
             HeightSplitter.SizeChanged += (s, e) => { if (e.HeightChanged) FitPaneMinimums(); };
             Splitter.SizeChanged += (s, e) => { if (e.WidthChanged) FitPaneMinimums(); };
-            GuideArea.Placed += () => ChartGrip.Margin = GuideArea.Taken;   // (the guide has a handle of its own)
             ChartBody.SizeChanged += (s, e) =>
             {
                 FitToolbar();
@@ -294,6 +296,7 @@ namespace Spacetide.UI.Views
             S.DataChanged -= OnDataChanged;
             S.AppsChanged -= OnAppsChanged;
             FolderKinds.Ready -= OnKindsReady;
+            _kindSums.Drop();
             DetachSearch();
             _rows.CancelDepth();
             _columns.Detach();
@@ -316,6 +319,7 @@ namespace Spacetide.UI.Views
                 _charts[(int)_kind].SetData(null, -1);
                 if (_kind != ChartKind.Treemap) Treemap.SetData(null, -1);
                 foreach (var panel in _panels) panel.Chart.SetData(null, -1);
+                _kindSums.Drop();
                 _legendEntries.Clear();
                 Legend.Children.Clear();
             }
@@ -1215,10 +1219,15 @@ namespace Spacetide.UI.Views
 
         readonly List<(uint Color, string Name, string Size, int Node, double Width)> _legendEntries =
             new List<(uint, string, string, int, double)>();
+        // The chips made last: an entry that is the same on the next chart keeps its own. Making them takes as long as drawing a small chart.
+        readonly List<(uint Color, string Name, string Size, string Tip, int Node, Border Chip)> _legendChips = new List<(uint, string, string, string, int, Border)>();
         Button _legendMore;
         double _legendMoreWidth;
         int _visibleLegendEntries;
         bool _legendWaits;
+
+        readonly KeyLights _keyLights = new KeyLights();
+        readonly KindSums _kindSums = new KindSums();
 
         void BuildLegend()
         {
@@ -1229,14 +1238,17 @@ namespace Spacetide.UI.Views
             if (_legendMore?.ContextMenu != null) _legendMore.ContextMenu.IsOpen = false;
             _legendEntries.Clear();
             Legend.Children.Clear();
+            var chart = _charts[(int)_kind];
+            _keyLights.Start(chart, S.Tree, chart.Mode, Treemap.ByExtension);
             Legend.ItemWidth = double.NaN;
+            Func<int, int, int, uint> itemColor = null;
             if (_kind == ChartKind.FolderMap)
             {
                 for (int i = 0; i < FolderMap.Levels; i++)
                 {
                     uint color = palette == null ? FolderMapChart.LevelColor(i) : palette[i];
                     var band = new StackPanel { Background = new SolidColorBrush(Visuals.FromArgb(color)),
-                        Margin = new Thickness(1), ToolTip = i == 0 ? Words.Get("Folder shown in the chart") : i == 1 ? Words.Get("One level below the chart root") : string.Format(Words.Get("{0} levels below the chart root"), i) };
+                        Margin = new Thickness(1), ToolTip = i == 0 ? Words.Get("Folder shown in the chart") : i == 1 ? Words.Get("One level below the folder shown") : string.Format(Words.Get("{0} levels below the folder shown"), i) };
                     var label = new TextBlock { Margin = V.Space(0, 2, 0, 2), TextAlignment = TextAlignment.Center,
                         FontSize = 11.5, Foreground = Theme.LettersOn(color), TextTrimming = TextTrimming.CharacterEllipsis };
                     System.Windows.Automation.AutomationProperties.SetName(label, string.Format(Words.Get("Level {0}"), i));
@@ -1246,18 +1258,17 @@ namespace Spacetide.UI.Views
             }
             else if (_kind == ChartKind.Treemap && Treemap.ByExtension)
             {
-                foreach (var entry in Treemap.ExtensionLegend(S.Tree, S.Folder)) AddChip(Treemap.BranchColour(entry.Slot), entry.Name);
+                foreach (var entry in Treemap.ExtensionLegend(S.Tree, S.Folder)) AddChip(Treemap.BranchColour(entry.Slot), entry.Name, null, null);
             }
-            else if (_charts[(int)_kind].Mode == ColorMode.Type)
+            else if (chart.Mode == ColorMode.Type)
             {
-                var there = _drawn.Found == null ? FolderKinds.Present(S.Tree) ?? (IEnumerable<FileCategory>)FileTypes.All
-                    : FileTypes.All.Where(c => _drawnKinds?[(int)c] > 0).OrderByDescending(c => _drawnKinds[(int)c]);
-                foreach (var c in there)   // (only what is there, the largest first)
-                    AddChip(ChartAppearance.CategoryColour(palette, c), Words.Get(FileTypes.ShortName(c)));
+                var sums = _drawn.Found != null ? _drawnKinds : S.Tree == null ? null : _kindSums.In(S.Tree, S.Folder, BuildLegend);
+                foreach (var c in sums == null ? _drawn.Found != null ? Enumerable.Empty<FileCategory>() : FileTypes.All : FolderKinds.Largest(sums))   // (only what is there)
+                    AddChip(ChartAppearance.CategoryColour(palette, c), Words.Get(FileTypes.ShortName(c)), KindSums.Share(sums, c), sums == null ? null : Format.Bytes(sums[(int)c]));
             }
-            else if (_charts[(int)_kind].Mode == ColorMode.Age)
+            else if (chart.Mode == ColorMode.Age)
             {
-                for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) AddChip(_kind == ChartKind.Treemap ? Settings.Current.Treemap.AgeColour(i) : palette == null ? Theme.Look.Ages[i] : palette[i], Words.Get(FileTypes.AgeBucketNames[i]));
+                for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) AddChip(_kind == ChartKind.Treemap ? Settings.Current.Treemap.AgeColour(i) : palette == null ? Theme.Look.Ages[i] : palette[i], Words.Get(FileTypes.AgeBucketNames[i]), null, null);
             }
             else if (S.Tree == null || S.Folder < 0)
             {
@@ -1266,6 +1277,7 @@ namespace Spacetide.UI.Views
             else if (_kind == ChartKind.Bars)
             {
                 // the bars name their own rows; one line on how to use them is enough
+                itemColor = ItemColors(palette);
                 Legend.Children.Add(new TextBlock { Text = Words.Get("Each bar shows a folder's contents. Click a bar to zoom in or its title to go up."), Style = (Style)FindResource("Caption"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = V.Space(top: 2),
                     ToolTip = Words.Get("Each bar shows a folder's contents. Click a bar to zoom in or its title to go up.") });
             }
@@ -1276,21 +1288,22 @@ namespace Spacetide.UI.Views
                 long total = _drawn.Bytes(t, S.Folder);
                 var entries = _drawn.In(t, S.Folder);
                 var grouping = _kind == ChartKind.Sunburst ? Sunburst.Grouping : SunburstGrouping.Items;
+                var color = ItemColors(palette);
+                if (grouping == SunburstGrouping.Items) itemColor = color;
                 if (total > 0 && grouping != SunburstGrouping.Items)
-                    AddChip(SunburstChart.NeutralItemColor, Words.Get(grouping == SunburstGrouping.Files ? "Folders" : SunburstChart.DirectFilesLabel));
+                    AddChip(SunburstChart.NeutralItemColor, Words.Get(grouping == SunburstGrouping.Files ? "Folders" : SunburstChart.DirectFilesLabel), null, null);
                 for (int k = 0; k < entries.Count && k < 10; k++)
                 {
                     int node = entries[k], place = entries.Place(k);
                     long bytes = _drawn.Bytes(t, node);
                     if (bytes <= 0 || (k > 0 && bytes < total / 100)) break;
                     if (grouping == SunburstGrouping.Folders && !t.IsDir(node) || grouping == SunburstGrouping.Files && t.IsDir(node)) continue;
-                    uint colour = _kind == ChartKind.Treemap ? Treemap.BranchColour(place) : _charts[(int)_kind] is SunburstChart rings
-                        ? rings.ItemColor(t, node, place, 0, 0) : Visuals.NodeColor(t, node, ColorMode.Folder, place, 0, 0, palette);
-                    AddChip(colour, t.GetName(node), Amount?.Invoke(bytes) ?? Format.Bytes(bytes), node);
+                    AddChip(color(node, place, 0), t.GetName(node), Amount?.Invoke(bytes) ?? Format.Bytes(bytes), node);
                 }
                 if (Legend.Children.Count == 0 && Visuals.IsEmpty(t, S.Folder))   // (else the chart says that there is nothing to show)
                     Legend.Children.Add(new TextBlock { Text = Words.Get("This folder is empty."), Style = (Style)FindResource("Caption") });
             }
+            ColorList(itemColor);
             if (_legendEntries.Count > 0)
             {
                 if (_legendMore == null)
@@ -1384,7 +1397,8 @@ namespace Spacetide.UI.Views
                     Header = entry.Name.Replace("_", "__") + (entry.Size == null ? "" : "  (" + entry.Size + ")"),
                     Icon = LegendMarker(entry.Color, entry.Node, 12)
                 };
-                if (entry.Node >= 0) item.Click += (s, e) => ChartClicked(entry.Node);
+                item.IsChecked = entry.Node < 0 && _keyLights.Keeps(entry.Color);
+                item.Click += (s, e) => { if (entry.Node >= 0) ChartClicked(entry.Node); else _keyLights.Click(entry.Color); };
                 menu.Items.Add(item);
             }
             if (_kind == ChartKind.Treemap && Treemap.ByExtension)
@@ -1402,8 +1416,22 @@ namespace Spacetide.UI.Views
             return new LayoutBorder("SwatchCorners") { Width = size, Height = size, Background = fill, VerticalAlignment = VerticalAlignment.Center };
         }
 
-        void AddLegendEntry(StackPanel chip, uint color, string text, string size, int node)
+        /// <summary>The chip this entry had on the chart before; null to make one. (One under the pointer is made anew, so that it hears of the pointer again.)</summary>
+        Border ChipBefore(uint color, string text, string size, string tip, int node)
         {
+            int at = _legendEntries.Count;
+            if (at >= _legendChips.Count) return null;
+            var was = _legendChips[at];
+            return (was.Color, was.Name, was.Size, was.Tip, was.Node) == (color, text, size, tip, node) && !was.Chip.IsMouseOver ? was.Chip : null;
+        }
+
+        void AddLegendEntry(Border chip, uint color, string text, string size, string tip, int node)
+        {
+            int at = _legendEntries.Count;
+            if (at < _legendChips.Count) _legendChips[at] = (color, text, size, tip, node, chip);
+            else _legendChips.Add((color, text, size, tip, node, chip));
+            chip.Margin = V.Space(1, 1, 1, 1);
+            chip.Visibility = Visibility.Visible;
             chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             _legendEntries.Add((color, text, size, node, Math.Ceiling(chip.DesiredSize.Width)));
             Legend.Children.Add(chip);
@@ -1411,20 +1439,21 @@ namespace Spacetide.UI.Views
 
         void AddChip(uint color, string text, string size, int node)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(7, 3, 7, 4), Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = string.Format(Words.Get("Show {0}"), text) };
-            sp.Children.Add(LegendMarker(color, node, 11));
-            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 6), FontSize = 12.5, MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-            sp.Children.Add(new TextBlock { Text = size, Margin = V.Space(left: 6, top: 1), FontSize = 11.5, Foreground = Theme.Live("Text2"), VerticalAlignment = VerticalAlignment.Center });
-            V.OnClick(sp, () => ChartClicked(node));
-            AddLegendEntry(sp, color, text, size, node);
+            var chip = ChipBefore(color, text, size, null, node);
+            if (chip == null)
+            {
+                chip = KeyLights.Plate(LegendMarker(color, node, 11), text, size, over => PointAt(over ? node : -1), () => ChartClicked(node));
+                chip.ToolTip = string.Format(Words.Get("Show {0}"), text);
+            }
+            AddLegendEntry(chip, color, text, size, null, node);
         }
 
-        void AddChip(uint color, string text)
+        void AddChip(uint color, string text, string much, string tip)
         {
-            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(6, 2, 6, 3) };   // (on the line of the words on buttons)
-            sp.Children.Add(LegendMarker(color, -1, 9));
-            sp.Children.Add(new TextBlock { Text = text, Margin = V.Space(left: 5), FontSize = 12.5, Foreground = Theme.Live("Text2"), VerticalAlignment = VerticalAlignment.Center });
-            AddLegendEntry(sp, color, text, null, -1);
+            var chip = ChipBefore(color, text, much, tip, -1);
+            if (chip == null) chip = _keyLights.Chip(color, LegendMarker(color, -1, 10), text, much, tip);
+            else _keyLights.Keep(color, chip);
+            AddLegendEntry(chip, color, text, much, tip, -1);
         }
 
         // ------------------------------------------------------------------ tree list
@@ -1658,7 +1687,7 @@ namespace Spacetide.UI.Views
                     e.Handled = true;
                     return;
                 }
-                TreeList.ContextMenu = ItemMenu.For(main, t, nodes);
+                TreeList.ContextMenu = ItemMenu.For(main, t, nodes, map: true);
                 return;
             }
             var menu = MenuOf(row.Node, keys: true);
@@ -1694,7 +1723,7 @@ namespace Spacetide.UI.Views
         void ChartContext(IFolderChart chart, int node, Point p, bool byKey = false)
         {
             if (S.Tree == null) return;
-            var menu = chart is TreemapChart map ? TreemapMenu(map, node, p) : node < 0 ? new ContextMenu() : MenuOf(node, m => { });
+            var menu = chart is TreemapChart map ? TreemapMenu(map, node, p) : node < 0 ? new ContextMenu() : MenuOf(node);
             if (!(chart is TreemapChart))
             {
                 int into = ZoomFolder(node);
@@ -1712,9 +1741,7 @@ namespace Spacetide.UI.Views
         internal ContextMenu MenuOf(int node, Action<PageMenu> own = null, bool keys = false)
         {
             var t = S.Tree;
-            var menu = ItemMenu.For(Application.Current.MainWindow as MainWindow, t, new[] { node }, own ?? (m => { }), keys: keys);
-            AddHiding(menu, t, node);
-            return menu;
+            return ItemMenu.For(Application.Current.MainWindow as MainWindow, t, new[] { node }, own, keys: keys, map: true, hide: hide => AddHiding(hide, t, node));
         }
 
         /// <summary>The path to show or copy: for the top of a set, its drives and folders, one per line.</summary>
@@ -1724,6 +1751,7 @@ namespace Spacetide.UI.Views
         /// <summary>"DriverStore" for C:\Windows\System32\DriverStore; a drive keeps its letter ("C:\").</summary>
         internal static string ShortName(string path)
         {
+            if (ServerFolder.ServerOf(path) is { } server) return server;
             string trimmed = (path ?? "").TrimEnd('\\');
             int cut = trimmed.LastIndexOf('\\');
             return cut < 0 || cut == trimmed.Length - 1 ? path : trimmed.Substring(cut + 1);

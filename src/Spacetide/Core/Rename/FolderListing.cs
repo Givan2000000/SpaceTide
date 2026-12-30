@@ -40,6 +40,7 @@ namespace Spacetide.Core.Rename
         /// <summary>Opens a folder to list it and to open the files in it by their names alone; zero when it cannot be.</summary>
         internal static IntPtr Open(string folder)
         {
+            if (!Scanning.WslSessions.CanRead(folder)) return IntPtr.Zero;
             string nt = NtPath(folder);
             if (nt.Length >= short.MaxValue) return IntPtr.Zero;
             fixed (char* p = nt)
@@ -105,23 +106,66 @@ namespace Spacetide.Core.Rename
         /// while <paramref name="keepsIds"/> is null.  (A folder that is no link is on the drive of the folder it is in.)</summary>
         internal static List<FolderEntry> List(string folder, IntPtr buffer, CancellationToken? ct, ref bool? keepsIds, int limit = int.MaxValue)
         {
+            var list = new List<FolderEntry>();
+            return Read(folder, buffer, ct, ref keepsIds, limit, list, null) ? list : null;
+        }
+
+        /// <summary>Only the fields displayed in a folder. File operations keep the full record.</summary>
+        internal struct Item
+        {
+            internal string Name;
+            internal long Size, Modified;
+            internal uint Attributes;
+        }
+
+        internal static List<Item> Contents(string folder, CancellationToken ct)
+        {
+            bool? ids = false;
+            var items = new List<Item>();
+            return Read(folder, IntPtr.Zero, ct, ref ids, int.MaxValue, null, items) ? items : null;
+        }
+
+        static bool Read(string folder, IntPtr buffer, CancellationToken? ct, ref bool? keepsIds, int limit,
+            List<FolderEntry> list, List<Item> items)
+        {
 #if TESTS
             System.Threading.Interlocked.Increment(ref Listed);
             ReadingForTests?.Invoke();
 #endif
             IntPtr h = Open(folder);
-            if (h == IntPtr.Zero) return null;
-            try { return List(h, buffer, ct, keepsIds ??= KeepsIds(h), limit); }
+            if (h == IntPtr.Zero) return false;
+            try { return Read(h, buffer, ct, keepsIds ??= KeepsIds(h), limit, list, items); }
             finally { Native.NtClose(h); }
         }
 
-        internal static List<FolderEntry> List(IntPtr h, IntPtr scratch = default, CancellationToken? ct = null, bool ids = true, int limit = int.MaxValue)
+        internal static List<FolderEntry> List(IntPtr h, IntPtr scratch = default, CancellationToken? ct = null, bool ids = true, int limit = int.MaxValue,
+            int capacity = 0)
         {
-            var list = new List<FolderEntry>();
+            var list = new List<FolderEntry>(capacity);
+            return Read(h, scratch, ct, ids, limit, list, null) ? list : null;
+        }
+
+        /// <summary>A large folder in bounded batches. The reader reuses the list as soon as the caller returns.</summary>
+        internal static bool Batches(IntPtr folder, CancellationToken stop, Action<List<FolderEntry>> visit, List<FolderEntry> entries)
+        {
+            if (entries == null) entries = new List<FolderEntry>();
+            else entries.Clear();
+            if (!Read(folder, IntPtr.Zero, stop, true, int.MaxValue, entries, null, visit)) return false;
+            if (entries.Count != 0) visit(entries);
+            return true;
+        }
+
+        static readonly int[] WithIds = { Native.FileIdFullDirectoryInformation, Native.FileFullDirectoryInformation, Native.FileDirectoryInformation };
+        static readonly int[] WithoutIds = { Native.FileFullDirectoryInformation, Native.FileDirectoryInformation, Native.FileIdFullDirectoryInformation };
+
+        static bool Read(IntPtr h, IntPtr scratch, CancellationToken? ct, bool ids, int limit, List<FolderEntry> list, List<Item> items,
+            Action<List<FolderEntry>> batch = null)
+        {
             IntPtr buffer = scratch == IntPtr.Zero ? AllocateBuffer() : scratch;
             try
             {
-                int cls = Native.FileIdFullDirectoryInformation;
+                var formats = ids ? WithIds : WithoutIds;
+                int format = 0, cls = formats[0];
                 byte restart = 1;
                 while (true)
                 {
@@ -135,19 +179,22 @@ namespace Spacetide.Core.Rename
                     if (status == Native.STATUS_NO_MORE_FILES || status == Native.STATUS_NO_SUCH_FILE) break;
                     if (status != Native.STATUS_SUCCESS)
                     {
-                        // a file system that does not know this kind of listing: the plainer one has all that is read here
-                        if (cls != Native.FileDirectoryInformation && (status == Native.STATUS_INVALID_INFO_CLASS || status == Native.STATUS_NOT_SUPPORTED || status == Native.STATUS_INVALID_PARAMETER))
+                        // A batch may already have been processed. Never restart it or drop its identities.
+                        if (batch != null) return false;
+                        // Keep the other record formats as fallbacks even on a volume with no persistent ids.
+                        if (format + 1 < formats.Length && (status == Native.STATUS_INVALID_INFO_CLASS || status == Native.STATUS_NOT_SUPPORTED || status == Native.STATUS_INVALID_PARAMETER))
                         {
-                            cls = cls == Native.FileIdFullDirectoryInformation ? Native.FileFullDirectoryInformation : Native.FileDirectoryInformation;
-                            list.Clear();
+                            cls = formats[++format];
+                            list?.Clear();
+                            items?.Clear();
                             restart = 1;
                             continue;
                         }
-                        return null;
+                        return false;
                     }
                     // A picker checking a small selection can switch to individual
                     // attributes instead of listing millions of unrelated names.
-                    if (list.Count >= limit) return null;
+                    if (list != null && list.Count >= limit) return false;
                     // keep asking until Windows says "no more": a buffer left half empty does not mean the folder is finished
                     byte* p = (byte*)buffer;
                     while (true)
@@ -157,9 +204,27 @@ namespace Spacetide.Core.Rename
                         char* name = (char*)(p + (cls == Native.FileIdFullDirectoryInformation ? 80 : cls == Native.FileFullDirectoryInformation ? 68 : 64));
                         bool dots = (chars == 1 && name[0] == '.') || (chars == 2 && name[0] == '.' && name[1] == '.');
                         if (chars > 0 && !dots)
-                            list.Add(new FolderEntry { Name = new string(name, 0, chars), FileId = ids && cls == Native.FileIdFullDirectoryInformation ? *(long*)(p + 72) : 0, Created = *(long*)(p + 8), Modified = *(long*)(p + 24), Changed = *(long*)(p + 32), Size = *(long*)(p + 40), Attributes = *(uint*)(p + 56) });
+                        {
+                            string text = new string(name, 0, chars);
+                            long size = *(long*)(p + 40), modified = *(long*)(p + 24);
+                            uint attributes = *(uint*)(p + 56);
+                            // (for a link, what kind it is stands where the size of its extended attributes would)
+                            if ((attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && cls != Native.FileDirectoryInformation && CloudFiles.IsTag(*(uint*)(p + 64)))
+                                attributes &= ~Native.FILE_ATTRIBUTE_REPARSE_POINT;
+                            if (items != null)
+                                items.Add(new Item { Name = text, Size = size, Modified = modified, Attributes = attributes });
+                            else
+                                list.Add(new FolderEntry { Name = text, Size = size, Modified = modified, Attributes = attributes,
+                                    FileId = ids && cls == Native.FileIdFullDirectoryInformation ? *(long*)(p + 72) : 0,
+                                    Created = *(long*)(p + 8), Changed = *(long*)(p + 32) });
+                        }
                         if (next == 0) break;
                         p += next;
+                    }
+                    if (batch != null && list.Count >= 2048)
+                    {
+                        batch(list);
+                        list.Clear();
                     }
                 }
             }
@@ -167,7 +232,7 @@ namespace Spacetide.Core.Rename
             {
                 if (scratch == IntPtr.Zero) Marshal.FreeHGlobal(buffer);
             }
-            return list;
+            return true;
         }
     }
 }

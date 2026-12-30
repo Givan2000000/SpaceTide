@@ -30,7 +30,7 @@ namespace Spacetide.Core.Recover
         /// </summary>
         static Result Tiff(Stream s, byte[] h, int n, long len, Blanks blank, out string what)
         {
-            const string Name = "picture (TIFF, or a camera's raw file)";
+            const string Name = "image (TIFF or camera RAW)";
             bool big = h[0] == 'M';
             int U16(byte[] b, int at) => big ? BE16(b, at) : LE16(b, at);
             long U32(byte[] b, int at) => big ? BE32(b, at) : LE32(b, at);
@@ -62,12 +62,12 @@ namespace Spacetide.Core.Recover
             {
                 long list = todo.Dequeue();
                 if (list == 0 || !seen.Add(list)) continue;
-                if (list + 2 > len) { what = Name + ": one of its lists lies past the end of the file"; return Result.Broken; }
+                if (list + 2 > len) { what = Name + ": a directory is past the end of the file"; return Result.Broken; }
                 s.Position = list;
                 Need(s, two, 2);
                 int fields = U16(two, 0);
-                if (fields == 0) { what = Name + ": one of its lists is blank"; return Result.Broken; }
-                if (list + 2 + 12L * fields > len) { what = Name + ": one of its lists lies past the end of the file"; return Result.Broken; }
+                if (fields == 0) { what = Name + ": a directory is blank"; return Result.Broken; }
+                if (list + 2 + 12L * fields > len) { what = Name + ": a directory is past the end of the file"; return Result.Broken; }
                 var table = new byte[12 * fields + 4];
                 Need(s, table, (int)Math.Min(table.Length, len - list - 2));    // (the pointer to the next list may be missing at the very end)
                 long[][] places = new long[3][], sizes = new long[3][];
@@ -77,7 +77,7 @@ namespace Spacetide.Core.Recover
                     int e = i * 12, tag = U16(table, e), type = U16(table, e + 2), unit = TiffUnit(type);
                     long count = U32(table, e + 4), bytes = count * unit;
                     long at = bytes <= 4 ? list + 2 + e + 8 : U32(table, e + 8);
-                    if (unit > 0 && at + bytes > len) { what = Name + ": something one of its lists names lies past the end of the file"; return Result.Broken; }
+                    if (unit > 0 && at + bytes > len) { what = Name + ": a directory entry points past the end of the file"; return Result.Broken; }
                     switch (tag)
                     {
                         case 0x103: packed = unit == 2 && U16(table, e + 8) != 1; break;
@@ -92,23 +92,23 @@ namespace Spacetide.Core.Recover
                             foreach (long further in Values(type, count, at) ?? new long[0]) if (todo.Count < 4096) todo.Enqueue(further);
                             break;
                     }
-                    if (tooMany) { what = Name + ": its lists name more parts than any picture has"; return Result.Broken; }
+                    if (tooMany) { what = Name + ": the directories list more parts than an image can have"; return Result.Broken; }
                 }
                 for (int k = 0; k < 3; k++)
                 {
                     if (places[k] == null || sizes[k] == null || places[k].Length != sizes[k].Length) continue;
                     for (int i = 0; i < places[k].Length; i++, parts++)
                     {
-                        if (places[k][i] < 8 || places[k][i] + sizes[k][i] > len) { what = Name + ": part of the picture is not where a picture can be"; return Result.Broken; }
+                        if (places[k][i] < 8 || places[k][i] + sizes[k][i] > len) { what = Name + ": part of the image data is in an invalid position"; return Result.Broken; }
                         if (blank != null && (packed || k == 2)) holes += blank.In(places[k][i], places[k][i] + sizes[k][i]);
                     }
                 }
                 todo.Enqueue(U32(table, 12 * fields));
             }
-            if (seen.Count == 0) { what = Name + ": it has no list of what is in it"; return Result.Broken; }
-            what = $"{Name}: its lists and the {parts:N0} parts of the picture they name all lie inside the file";
+            if (seen.Count == 0) { what = Name + ": the directory is missing"; return Result.Broken; }
+            what = $"{Name}: the directories and all {parts:N0} image parts are inside the file";
             if (holes == 0) return Result.Structure;
-            what = $"{Name}: all it names lies inside the file, but {holes:N0} clusters of the packed picture are blank: erased, or blank of its own";
+            what = $"{Name}: the structure is intact, but {holes:N0} clusters of the compressed image are blank: either erased or originally blank";
             return Result.Unsure;
         }
 
@@ -118,7 +118,7 @@ namespace Spacetide.Core.Recover
         /// must be there and begin as a picture does.</summary>
         static Result Ico(Stream s, byte[] h, int n, long len, out string what)
         {
-            what = "icon: its list of pictures is damaged";
+            what = "icon: the image list is damaged";
             int count = LE16(h, 4);
             if (count == 0 || 6 + 16L * count > len) return Result.Broken;
             var list = new byte[16 * count];
@@ -128,13 +128,13 @@ namespace Spacetide.Core.Recover
             for (int i = 0; i < count; i++)
             {
                 long size = LE32(list, i * 16 + 8), at = LE32(list, i * 16 + 12);
-                if (at < 6 + list.Length || size < 4 || at + size > len) { what = "icon: one of its pictures lies past the end of the file"; return Result.Broken; }
+                if (at < 6 + list.Length || size < 4 || at + size > len) { what = "icon: an image is past the end of the file"; return Result.Broken; }
                 s.Position = at;
                 Need(s, four, 4);
                 bool picture = LE32(four, 0) == 40 || LE32(four, 0) == 124 || LE32(four, 0) == 108 || (four[0] == 0x89 && four[1] == 'P' && four[2] == 'N' && four[3] == 'G');
-                if (!picture) { what = $"icon: picture {i + 1:N0} does not begin as a picture does"; return Result.Broken; }
+                if (!picture) { what = $"icon: image {i + 1:N0} does not start as an image should"; return Result.Broken; }
             }
-            what = $"icon: all {count:N0} pictures in it are where its list says";
+            what = $"icon: all {count:N0} images are in the right place";
             return Result.Structure;
         }
 
@@ -144,8 +144,8 @@ namespace Spacetide.Core.Recover
         /// length, and the picture itself - plain, or packed row by row with a list of every row's length.</summary>
         static Result Psd(Stream s, byte[] h, int n, long len, out string what)
         {
-            const string Name = "Photoshop picture";
-            what = Name + ": its sections do not add up to the file's length";
+            const string Name = "Photoshop image";
+            what = Name + ": the total size of its sections does not match the file size";
             if (n < 26) return Result.Broken;
             bool large = BE16(h, 4) == 2;
             long channels = BE16(h, 12), height = BE32(h, 14), width = BE32(h, 18), depth = BE16(h, 22), pos = 26;
@@ -165,7 +165,11 @@ namespace Spacetide.Core.Recover
             int packing = BE16(b, 0);
             pos += 2;
             long rows = channels * height;
-            if (packing == 0) pos += rows * ((width * depth + 7) / 8);
+            if (packing == 0)
+            {
+                long row = (width * depth + 7) / 8;
+                pos = row > 0 && rows > (len - pos) / row ? len + 1 : pos + rows * row;
+            }
             else if (packing == 1)
             {
                 int unit = large ? 4 : 2;
@@ -177,11 +181,11 @@ namespace Spacetide.Core.Recover
             }
             else
             {
-                what = Name + ": its sections lie inside the file (the picture is packed in a way that does not say its length)";
+                what = Name + ": the sections are inside the file (the image is compressed without a known size)";
                 return Result.Structure;
             }
-            if (pos > len) { what = Name + ": the picture is shorter than its header says"; return Result.Broken; }
-            what = Name + ": its sections and the picture add up to the file's length";
+            if (pos > len) { what = Name + ": the image is smaller than its header says"; return Result.Broken; }
+            what = Name + ": the sections and the image match the file size";
             return Result.Structure;
         }
     }

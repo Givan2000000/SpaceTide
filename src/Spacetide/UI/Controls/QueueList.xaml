@@ -6,7 +6,6 @@
     <DockPanel>
         <c:ListTop x:Name="Top" DockPanel.Dock="Top">
             <c:OneLine x:Name="ListTools">
-                <Button x:Name="BackToList" Style="{StaticResource BackToList}" Click="BackToList_Click" Visibility="Collapsed" />
                 <TextBlock x:Name="ResultsTitle" Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Results'}" c:OneLine.Drop="1" Visibility="{Binding Visibility, ElementName=DoneTitle}" />
                 <TextBlock x:Name="DoneTitle" Style="{StaticResource ListFact}" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Visibility="Collapsed" />
                 <StackPanel x:Name="HeadTools" c:OneLine.Flat="True" Orientation="Horizontal" />

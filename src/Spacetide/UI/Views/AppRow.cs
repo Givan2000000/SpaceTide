@@ -38,8 +38,8 @@ namespace Spacetide.UI.Views
         bool ByName => Measured && App.MatchedBy == "folder name";
         public string SizeText => Measured && App.SharesFolder ? Words.Get("Shared") : !Measured && Bytes <= 0 ? Format.Unknown : (Measured && !ByName ? "" : "~") + Format.Bytes(Bytes);
         // Measured sizes are the normal case and need no label; only the exceptions say what they are.
-        public string SizeNote => Measured && App.EditionFolder.Length > 0 ? Words.Get("edition only") :
-            Bytes <= 0 || (Measured && !ByName) ? "" : Measured ? Words.Get("by name") : Words.Get("estimate");
+        public string SizeNote => Words.Alone(Measured && App.EditionFolder.Length > 0 ? Words.Get("edition only") :
+            Bytes <= 0 || (Measured && !ByName) ? "" : Measured ? Words.Get("by name") : Words.Get("estimate"));
         public string SizeTip => Measured && App.SharesFolder ? string.Format(Words.Get("{0} in a folder used by multiple apps. Counted once in the total."), Format.Bytes(_combinedBytes))
             : Measured && App.EditionFolder.Length > 0 ? Words.Get("Files in this edition's folder. Other game data is stored outside it.") +
                 (_combinedBytes >= 0 ? " " + string.Format(Words.Get("The whole installation uses {0}."), Format.Bytes(_combinedBytes)) : "")

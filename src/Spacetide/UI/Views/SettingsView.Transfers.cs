@@ -58,8 +58,8 @@ namespace Spacetide.UI.Views
             string.Format(Words.Get("File Explorer uses SpaceTide {0} in {1}."), Short(other), Path.GetDirectoryName(otherExe)) + "\n" +
             string.Format(Words.Get("You opened SpaceTide {0} in {1}."), Short(current), Path.GetDirectoryName(thisExe)) +
             (current > other ? " " + Words.Get("The one you opened is newer.") : current < other ? " " + Words.Get("The one you opened is older.") : "") + "\n\n" +
-            Words.Get("Choose “Use this copy” to copy and move with the one you opened from now on. The other copy stays where it is and only stops handling Paste.") + "\n\n" +
-            Words.Get("You can change this at any time in Settings → Copy / Move → File Explorer.");
+            Words.Get("Choose “Use this copy” to copy and move with the one you opened from now on. The other copy is not removed and only stops handling Paste.") + "\n\n" +
+            Words.Get("You can change this at any time in Settings → File Explorer.");
 
         /// <summary>Before a restart as administrator: the window that follows says that this newer copy took Paste
         /// over.</summary>
@@ -127,7 +127,8 @@ namespace Spacetide.UI.Views
             }));
         }
 
-        void AddTransfers(Panel page)
+        /// <summary>All that SpaceTide does in File Explorer.</summary>
+        void AddExplorer(Panel page)
         {
             _transferShortcuts = ExplorerPaste.Status;
             _pasteStartupDisabled = ExplorerPaste.Enabled(_transferShortcuts) && ExplorerPaste.StartupDisabled;
@@ -145,14 +146,14 @@ namespace Spacetide.UI.Views
             onOff.IsEnabled = (_transferShortcuts != PasteMode.Other || stale) && _transferShortcuts != PasteMode.Unavailable;
             var paste = V.Segments("settings-explorer-paste", _transferShortcuts, mode => CommandsChanged(ExplorerPaste.SetMode(mode)),
                 (Words.Get("Ask each time"), PasteMode.Ask), (Words.Get("Always use SpaceTide"), PasteMode.SpaceTide));
-            page.Children.Add(Section("File Explorer",
+            page.Children.Add(Section("Copy / Move",
                 Row("Copy and move in File Explorer", other
                     ? string.Format(Words.Get("File Explorer pastes with another copy: SpaceTide {0} in {1}. Only one copy can handle Paste."),
                         Short(otherVersion), Path.GetDirectoryName(otherExe))
                     : !onOff.IsEnabled ? _transferShortcuts == PasteMode.Other
                     ? "Another copy of SpaceTide controls Ctrl+V in File Explorer." : "Could not check the File Explorer commands."
                     : _pasteStartupDisabled ? "Windows has disabled SpaceTide Paste at sign-in. To start it automatically, enable SpaceTide in Task Manager under Startup apps."
-                    : stale ? "A copy of SpaceTide that was moved or deleted still holds Ctrl+V in File Explorer. Choose an option to replace it."
+                    : stale ? "A copy of SpaceTide that was moved or deleted is still set to handle Ctrl+V in File Explorer. Choose an option to replace it."
                     : ExplorerPaste.SupportsShell
                     ? "Faster, safer copies when you paste in File Explorer. A small helper starts with Windows."
                     : "Faster, safer copies when you press Ctrl+V in File Explorer. A small helper starts with Windows.",
@@ -167,6 +168,11 @@ namespace Spacetide.UI.Views
                 !pasteOn || other ? null : Row("When you paste", null, paste),
                 !_legacyTransfers ? null : Row("Copy, Move and Paste commands from older versions of SpaceTide", null,
                     V.Button(Words.Get("Remove"), (s, e) => CommandsChanged(ShellIntegration.RemoveLegacyTransfers()))),
+                Row("Review before pasting", "Only for pastes from other file managers.",
+                    Toggle(S.PasteAsks, v => S.PasteAsks = v)),
+                Row("Copies at once in File Explorer", "Auto lets copies wait their turn when they need the same drive.",
+                    Choice("paste-jobs", S.PasteJobs, v => S.PasteJobs = v, (Words.Get("Auto"), 0), (Words.Get("Parallel"), Settings.ParallelTransfers), ("1", 1), ("2", 2), ("4", 4)))));
+            page.Children.Add(Section("Copy window",
                 Row("Copy window in File Explorer", null,
                     Choice("paste-theme", S.PasteTheme, v => S.PasteTheme = v, (Words.Get("Same as SpaceTide"), TransferTheme.App), (Words.Get("Same as Windows"), TransferTheme.System),
                         (Words.Get("Light"), TransferTheme.Light), (Words.Get("Dark"), TransferTheme.Dark))),
@@ -176,16 +182,32 @@ namespace Spacetide.UI.Views
                         (Words.Get("Automatic"), TransferBar.Automatic), (Words.Get("Sweep"), TransferBar.Sweep),
                         (Words.Get("Blocks"), TransferBar.Blocks), (Words.Get("Chomper"), TransferBar.Chomper),
                         (Words.Get("Static"), TransferBar.Still))),
-                Row("Review before pasting", "Only for pastes from other file managers.",
-                    Toggle(S.PasteAsks, v => S.PasteAsks = v)),
                 Row("Keep the copy window open", "It always stays open if something went wrong.",
-                    Toggle(S.PasteReport, v => S.PasteReport = v))));
+                    Toggle(S.PasteReport, v => S.PasteReport = v)),
+                Row("Use this window in SpaceTide too", "For files you paste or drop in Disk usage and File manager.",
+                    Toggle(S.PasteInWindow, v => S.PasteInWindow = v))));
+            _scanShortcuts = ShellIntegration.ScanStatus;
+            string otherScan = _scanShortcuts == ShellIntegration.MenuState.Partial ? ShellIntegration.OtherScan : null;
+#if TESTS
+            // (--render … --other-scan-copy <program> pictures the row for commands of another copy)
+            int asked = Array.IndexOf(Environment.GetCommandLineArgs(), "--other-scan-copy");
+            if (asked >= 0) (_scanShortcuts, otherScan) = (ShellIntegration.MenuState.Partial, Environment.GetCommandLineArgs()[asked + 1]);
+#endif
+            page.Children.Add(Section("Right-click menu",
+                otherScan != null ? OtherScanRow(otherScan) : ExplorerRow("SpaceTide… in the right-click menu",
+                    "Open anything in SpaceTide with a right-click. In Windows 11 it is under Show more options.",
+                    _scanShortcuts, ShellIntegration.SetEnabled),
+                _scanShortcuts != ShellIntegration.MenuState.Partial ? null : Row("Remove remaining scan commands", null,
+                    V.Button(Words.Get("Remove"), (s, e) => CommandsChanged(ShellIntegration.SetEnabled(false))))));
+        }
 
+        void AddTransfers(Panel page)
+        {
             var verifyMoves = new CheckBox { IsChecked = S.VerifyMoves };
             var skipFlush = new CheckBox { IsChecked = S.SkipMoveFlush && !S.VerifyMoves, IsEnabled = !S.VerifyMoves };
             skipFlush.Checked += (s, e) =>
             {
-                if (S.VerifyMoves || !Dialogs.Confirm(_main, Words.Get("Delete originals before writes are confirmed?"),
+                if (S.VerifyMoves || !Dialogs.Confirm(_main, Words.Get("Delete originals before the copies are safely on the drive?"),
                     Words.Get(Settings.MoveFlushWarning), Words.Get("Skip write confirmation"),
                     danger: true, cancelText: "Keep protection", review: true))
                 {
@@ -246,17 +268,15 @@ namespace Spacetide.UI.Views
                 Row("Hash algorithm", "Auto is the fastest one on this PC.", HashChoices()),
                 Row("Auto verify", "Compares every copy with the original. Takes longer.",
                     Toggle(S.PasteVerify, v => S.PasteVerify = v)),
-                Row("Verify moves between drives", "Makes sure the copy is good before the original goes. Best left on.",
+                Row("Verify moves between drives", "Verifies each copy before the original is deleted. Recommended.",
                     verifyMoves)));
 
             page.Children.Add(Section("Performance",
-                Row("Copies at once in File Explorer", "Auto lets copies wait their turn when they need the same drive.",
-                    Choice("paste-jobs", S.PasteJobs, v => S.PasteJobs = v, (Words.Get("Auto"), 0), (Words.Get("Parallel"), Settings.ParallelTransfers), ("1", 1), ("2", 2), ("4", 4))),
                 Row("Files copied at once", "Auto finds the best speed for your drives.",
                     Choice("copy-threads", S.CopyThreads, v => S.CopyThreads = v, (Words.Get("Auto"), 0), ("1", 1), ("2", 2), ("4", 4), ("8", 8), ("16", 16), ("24", 24), ("32", 32))),
-                Row("Skip write confirmation for moves", "Moves finish sooner, but a power cut could cost you files. Has no effect while moves are verified.",
+                Row("Skip write confirmation for moves", "Moves finish sooner, but a power loss could cost you files. Has no effect while moves are verified.",
                     skipFlush),
-                Row("Wait until each copy is on the drive", "Slower, but your files are safe the moment a copy says it is done.",
+                Row("Wait until each copy is on the drive", "Slower, but your files are fully written to the drive when a copy finishes.",
                     Toggle(S.CopyWaitForDrive, v => S.CopyWaitForDrive = v))));
         }
 

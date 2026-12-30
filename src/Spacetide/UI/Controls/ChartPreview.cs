@@ -13,16 +13,18 @@ namespace Spacetide.UI.Controls
     {
         static readonly Lazy<FileTree> Sample = new Lazy<FileTree>(BuildSample);
         readonly ChartKind _kind;
+        readonly ChartDisplay _display;
         IFolderChart _chart;
         WrapPanel _key;
 
-        public ChartPreview(ChartKind kind)
+        public ChartPreview(ChartKind kind, ChartDisplay display = default)
         {
             _kind = kind;
+            _display = display;
             SetResourceReference(CornerRadiusProperty, "Radius6");
             IsHitTestVisible = false;
             SetResourceReference(BackgroundProperty, "SegmentHostBg");
-            AutomationProperties.SetName(this, string.Format(Words.Get("{0} preview using sample files"), Charts.Of(kind).Name));
+            AutomationProperties.SetName(this, string.Format(Words.Get("{0} preview using sample files"), PageCharts.NameOf(kind)));
             Update();
         }
 
@@ -41,9 +43,12 @@ namespace Spacetide.UI.Controls
                 _chart.SetData(tree, tree.Root);
             }
             _chart.ShowNames = Settings.Current.ChartNames;
-            Settings.Current.Appearance(_kind).ApplyTo(_chart);
+            var look = Settings.Current.Appearance(_kind);
+            bool changes = look.Coloring == ChartColoring.Change;
+            if (_kind == PageCharts.Changed && _chart is TreemapChart changed) changed.SetData(tree, tree.Root, changes ? _changes ??= SampleChanges(tree) : null);
+            look.ApplyTo(_chart, _display);
             _key.Children.Clear();
-            if (_chart is TreemapChart map && Settings.Current.TreemapLegend)
+            if (_chart is TreemapChart map && (_display.Legend ?? (_kind < 0 || Settings.Current.TreemapLegend)))
             {
                 void Chip(string label, uint color)
                 {
@@ -57,19 +62,32 @@ namespace Spacetide.UI.Controls
                         }
                     });
                 }
-                if (map.ByExtension)
+                if (changes)
+                    for (int i = 0; i < PageCharts.Changes.Length; i++) Chip(Words.Get(PageCharts.Changes[i]), look.Colours[i]);
+                else if (map.ByExtension)
                     foreach (var item in map.ExtensionLegend(tree, tree.Root).Take(4)) Chip(item.Name, map.BranchColour(item.Slot));
                 else if (map.Mode == ColorMode.Type)
-                    foreach (var category in FileTypes.All.Take(4)) Chip(Words.Get(FileTypes.ShortName(category)), Settings.Current.Treemap.TypeColour(category));
+                    foreach (var category in FileTypes.All.Take(4)) Chip(Words.Get(FileTypes.ShortName(category)), look.TypeColour(category));
                 else if (map.Mode == ColorMode.Age)
-                    for (int i = 0; i < 4; i++) Chip(Words.Get(FileTypes.AgeBucketNames[i]), Settings.Current.Treemap.AgeColour(i));
+                    for (int i = 0; i < 4; i++) Chip(Words.Get(FileTypes.AgeBucketNames[i]), look.AgeColour(i));
                 else
                     for (int i = 0; i < 4; i++) Chip(tree.GetName(tree.ChildList[tree.ChildStart[tree.Root] + i]), map.BranchColour(i));
             }
         }
 
+        TreemapChart.OwnLook _changes;
+
+        /// <summary>As if some of the files were new, some larger than before, and so on.</summary>
+        static TreemapChart.OwnLook SampleChanges(FileTree tree)
+        {
+            var groups = new byte[tree.Count];
+            for (int id = 0; id < groups.Length; id++) groups[id] = (byte)(id * 7 / 3 % PageCharts.Changes.Length);
+            return new TreemapChart.OwnLook { GroupOf = groups, Colors = () => Settings.Current.Appearance(PageCharts.Changed).ColoursFor(ChartColoring.Change), Says = id => ChangeTree.SaysOfSmall(groups[id], tree.Size[id]), SaysOfSmall = ChangeTree.SaysOfSmall };
+        }
+
         internal static IFolderChart CreateChart(ChartKind kind)
         {
+            if (kind < 0) return new TreemapChart { ExploreMode = true, Chart = kind };
             switch (kind)
             {
                 case ChartKind.Pie3D:

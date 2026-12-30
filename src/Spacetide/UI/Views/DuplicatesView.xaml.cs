@@ -32,12 +32,13 @@ namespace Spacetide.UI.Views
         DupProgress _progress;
         ScanProgress _scanProgress;
         string _searchLocations;
-        string _scanSourceNote, _unread;   // which list was used; how many files could not be read
+        string _scanSourceNote, _unread;   // which list was used; how many files could not be read, or have no checksum
+        bool _sampled, _online;            // some sets agree in their samples and were not compared whole; some are in Google Drive
         LiveResults _live;
         readonly SizePicker _size = new SizePicker(minimumOnly: true);
         readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         /// <summary>What the sets shown were searched with: another choice since then asks for another search.</summary>
-        (string Target, long Least, bool Skip) _searched;
+        (string Target, long Least, bool Skip, bool Samples) _searched;
         TimeSpan _took;
         bool _stoppedEarly;
         /// <summary>What the page says in place of the list.</summary>
@@ -54,7 +55,8 @@ namespace Spacetide.UI.Views
         {
             _main = main;
             InitializeComponent();
-            RowOnChart.Follow(Results, row => row is DupRow copy && _place >= 0 ? NodeOnMap(copy.Group, copy.File) : -1, Map.Point);
+            DupRow under = null;
+            RowOnChart.Follow(Results, row => (under = row as DupRow) != null && _place >= 0 ? 0 : -1, on => PointAt(on < 0 ? null : under));
             DriveLabel.Follow(this, (root, label) =>
             {
                 if (!_volumes.TryGetValue(root, out var volume)) return;
@@ -74,9 +76,12 @@ namespace Spacetide.UI.Views
                 ShowState();
             };
             SkipSystem.Click += (s, e) => ShowState();
+            WholeContents.IsChecked = !Settings.Current.DuplicatesSamples;
             _columns = new GridColumns(Results, "dupes")
                 .Marks(MarkColumn).Add(PathColumn, "path", min: 190).Add(ReclaimableColumn, "reclaimable", min: 86, longest: GridColumns.LongSize).Add(EachColumn, "each", min: 86, longest: GridColumns.LongSize)
-                .Add(ModifiedColumn, "modified", min: 96, max: 212, texts: ExploreView.LongestChanges).Add(CopiesColumn, "copies", min: 62).Add(StatusColumn, "status", min: 110).Fill(PathColumn, StatusColumn).GiveWay(EachColumn, ModifiedColumn).BarsTo(ReclaimableColumn);
+                .Add(TypeColumn, "type", min: 64, max: 150)
+                .Add(ModifiedColumn, "modified", min: 96, max: 212, texts: ExploreView.LongestChanges).Add(CopiesColumn, "copies", min: 62).Add(StatusColumn, "status", min: 110).Fill(PathColumn, StatusColumn).GiveWay(EachColumn, TypeColumn, ModifiedColumn).BarsTo(ReclaimableColumn);
+            KindFilter.Fill(Kinds, Kind_Changed);
             ButtonMenu.Under(ColumnsButton, () => (OnFolders ? _folderList.Columns : _columns).Menu());
             ButtonMenu.Under(ShowOptions, SearchMenu);
             ButtonMenu.Under(SelectTools, MarkMenu);
@@ -86,6 +91,7 @@ namespace Spacetide.UI.Views
             }).Column(PathColumn, "path", descendingFirst: false)
                 .Column(ReclaimableColumn, "reclaimable", descendingFirst: true)
                 .Column(EachColumn, "each", descendingFirst: true)
+                .Column(TypeColumn, "type", descendingFirst: false)
                 .Column(ModifiedColumn, "modified", descendingFirst: true)
                 .Column(CopiesColumn, "copies", descendingFirst: true)
                 .Column(StatusColumn, "status", descendingFirst: true);
@@ -140,13 +146,27 @@ namespace Spacetide.UI.Views
             var t = AppState.I.Tree;
             if (t == null || node < 0 || add && Searching) return;
             string target = node == t.Root && t.IsSet ? t.Target : t.GetPath(t.IsDir(node) ? node : t.Parent[node]);
-            SetLocations(add ? ScanSet.Canonical(ScanSet.Parts(_target).Concat(ScanSet.Parts(target))) : target);
+            if (add) AddLocations(ScanSet.Parts(target));
+            else SetLocations(target);
         }
 
-        /// <summary>Where to look.  The sets found elsewhere stay until the next search: they are still true, and may be marked.</summary>
+        /// <summary>No search runs that other locations would end.</summary>
+        internal bool TakesLocations => !Searching;
+
+        /// <summary>These too; and of what lies inside the locations already, only that.</summary>
+        internal void AddLocations(IEnumerable<string> folders)
+        {
+            if (Searching) return;
+            string added = ScanSet.Canonical(folders), all = ScanSet.Canonical(ScanSet.Parts(_target).Concat(ScanSet.Parts(added)));
+            bool inside = string.Equals(all, _target, StringComparison.OrdinalIgnoreCase) && !ScanSet.Parts(added).Intersect(ScanSet.Parts(_target), StringComparer.OrdinalIgnoreCase).Any();
+            SetLocations(inside ? added : all);
+        }
+
+        /// <summary>Changing locations clears results and marks only after confirmation.</summary>
         internal void SetLocations(string target)
         {
             if (string.Equals(_target, target, StringComparison.OrdinalIgnoreCase) && _target != null) return;
+            if ((_groups.Count > 0 || _done != null || Marks?.Marked > 0) && !ToolList.ConfirmLocationChange(this)) return;
             _cts?.Cancel();
             CloseCompare();
             _target = target;
@@ -154,8 +174,7 @@ namespace Spacetide.UI.Views
             string[] parts = ScanSet.Parts(target);
             if (parts.Length == 2 || parts.Length == 3)
                 ScopeButton.SetSummary(string.Format(Words.Get(parts.Length == 2 ? "{0} and {1}" : "{0}, {1} and {2}"), parts), ScopeButton.ToolTip as string);
-            if (_cts != null || _groups.Count == 0) ClearResults();
-            else ShowState();
+            ClearResults();
         }
 
         internal void ExclusionsChanged(IgnoredPaths previous)
@@ -167,7 +186,7 @@ namespace Spacetide.UI.Views
                 if (!rules.Paths.Any(p => !previous.Hides(p) &&
                     roots.Any(root => ScanSet.Contains(root, p) || ScanSet.Contains(p, root)))) return;
                 _cts.Cancel();
-                ClearResults(Words.Get("Ignore list changed"), Words.Get("Choose Find duplicates to search again with the new exclusions."));
+                ClearResults(Words.Get("Ignore list changed"), Words.Get("Choose Find duplicates to search again with the new ignore list."));
                 return;
             }
             if (_groups.Count == 0) return;
@@ -201,6 +220,7 @@ namespace Spacetide.UI.Views
             _took = TimeSpan.Zero;
             _scanSourceNote = _unread = null;
             _notice = (title, text);
+            if (title == null) ClearFilters();
             _done = null;
             _stale = null;
             DoneHost.Content = OtherStrip.Content = null;
@@ -219,7 +239,13 @@ namespace Spacetide.UI.Views
             string target = await ScanSetDialog.AskAsync(Window.GetWindow(this), _target, LocationUse.Compare);
             if (target == null) return false;
             SetLocations(target);
-            return true;
+            return string.Equals(_target, target, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>As its button does, for another page; a search that runs goes on.</summary>
+        internal void Find()
+        {
+            if (!Comparing && FindBtn.IsEnabled) Find_Click(null, null);
         }
 
         async void Find_Click(object sender, RoutedEventArgs e)
@@ -239,7 +265,7 @@ namespace Spacetide.UI.Views
         public string RefreshTip => NoRefresh() ?? Words.Get(Comparing ? "Compare both folders again" : "Search again for duplicates in the same locations") + " (F5)";
 
         string NoRefresh() => _cts != null ? Words.Get("A search is running.") : Comparing ? _reading != null || _checking ? Words.Get("Comparing folders…") : null
-            : _searched.Target == null || !FindBtn.IsEnabled ? Words.Get("Nothing was searched yet. Choose Find duplicates.") : null;
+            : _searched.Target == null || !FindBtn.IsEnabled ? Words.Get("No search yet. Choose Find duplicates.") : null;
 
         public void Refresh()
         {
@@ -264,14 +290,13 @@ namespace Spacetide.UI.Views
         internal void DefaultAction()
         {
             if (_folderList?.IsKeyboardFocusWithin == true && _folderList.Match != null) OpenCompare();
-            else if (_cts == null && FindBtn.IsEnabled && !Comparing && !Results.IsKeyboardFocusWithin) Find_Click(null, null);   // (a new search would lose the marks)
+            else if (_cts == null && FindBtn.IsVisible && FindBtn.IsEnabled && !Comparing && !Results.IsKeyboardFocusWithin) Find_Click(null, null);   // (a new search would lose the marks)
         }
 
         void Pause_Click(object sender, RoutedEventArgs e)
         {
             if (_pause == null || _cts?.IsCancellationRequested != false) return;
             _pause.Set(!_pause.Paused);
-            UpdateProgress();
         }
 
 #if TESTS   // the developer copy only: tests and screenshots use it
@@ -282,6 +307,8 @@ namespace Spacetide.UI.Views
             SkipSystem.IsChecked = false;
             return Search();
         }
+
+        internal Task SearchAsChosenForTest() => Search();
 
         internal Task RecycleForTest() => Remove(hardLink: false);
 
@@ -297,7 +324,7 @@ namespace Spacetide.UI.Views
                 Dialogs.Info(Window.GetWindow(this), Words.Get("Check the custom size"), Words.Get("Enter a number of zero or more, such as 1.5. The size must be below 8 EB."));
                 return;
             }
-            _searched = (_target, min, SkipSystem.IsChecked == true);
+            _searched = (_target, min, SkipSystem.IsChecked == true, WholeContents.IsChecked != true);
             using var history = new ScanHistory.BackgroundRun("Duplicate search", _target);
             _searchError = null;
             var result = await SearchLocations(_target, min, again);
@@ -322,15 +349,21 @@ namespace Spacetide.UI.Views
             scan.UseSavedDriveIndex = useSaved;
             scan.HistoryName = "Index locations for duplicates";
             bool useExisting = UseExistingScan.IsChecked == true && !again;
-            bool skip = SkipSystem.IsChecked == true, driveReads = Settings.Current.DuplicatesFromDrive;
+            bool skip = SkipSystem.IsChecked == true, driveReads = Settings.Current.DuplicatesFromDrive, samples = WholeContents.IsChecked != true;
             _cts = new CancellationTokenSource();
             var pause = _pause = new WorkPause();
+            void PauseChanged() => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_pause == pause && _timer.IsEnabled) UpdateProgress();
+            }));
+            pause.Changed += PauseChanged;
             _progress = new DupProgress();
             var token = _cts.Token;
             var progress = _progress;
             using var button = new RunningButton(StopBtn, _cts, Words.Get("Stop"), StopSearchNow);
             var live = _live = new LiveResults();
             _groups = new List<DuplicateGroup>();
+            _found = _groups;
             ForgetFolders();
             Marks = new CopyMarks(null, _groups);
             _searchTree = null;
@@ -342,12 +375,13 @@ namespace Spacetide.UI.Views
             _stale = null;
             DoneHost.Content = OtherStrip.Content = null;
             FoundPlaces(null);
-            ShowLive(live.Rows);
+            ShowLive();
             _searchLocations = ScanSet.Describe(target);
             _scanProgress = new ScanProgress { Pause = pause };   // the locations read first pause with the search
             var scanProgress = _scanProgress;
             progress.Stage = "Checking installed app folders";   // (in English: it is compared, and put into words where it shows)
-            using var turn = _main.ScheduleWork("dupes", string.Format(Words.Get("Find duplicates in {0}"), _searchLocations), token);
+            using var turn = _main.ScheduleWork("dupes", string.Format(Words.Get("Find duplicates in {0}"), _searchLocations), token, pause: pause);
+            turn.WorksOn = target;
             ShowState();
             SearchDetail.Visibility = Visibility.Visible;
             bool waited = turn.Waiting;
@@ -382,6 +416,9 @@ namespace Spacetide.UI.Views
                 progress.Stage = "Checking existing scans";
                 var index = useExisting ? await ToolFileSource.OpenIndex(scan, null, useSaved, token)
                     : new ToolFileSource.Index { Missing = target };
+                // (what a scan is reading is not read beside it: that is waited for, and its results are used)
+                while (index.Tree == null && !await _main.ReadsAlone(turn, index.Missing, token, () => progress.Stage = "Waiting for the current scan to finish"))
+                    if (useExisting) index = await ToolFileSource.OpenIndex(scan, null, useSaved, token);
                 token.ThrowIfCancellationRequested();
                 if (index.Tree == null)
                 {
@@ -393,6 +430,7 @@ namespace Spacetide.UI.Views
                         try { return index.Scan(target, scan, scanProgress, token); }
                         finally { scanProgress.Live = null; }
                     }, token);
+                    turn.HasRead();
                     token.ThrowIfCancellationRequested();
                 }
                 var tree = index.Tree;
@@ -411,11 +449,13 @@ namespace Spacetide.UI.Views
                         foreach (string path in paths)
                         {
                             token.ThrowIfCancellationRequested();
-                            if (!Directory.Exists(Core.Organize.Organizer.Long(path))) throw ScanUnavailableException.ForPath(path);
+                            if (!Core.Scanning.WslSessions.CanRead(path, token: token) || !Directory.Exists(Core.Organize.Organizer.Long(path))) throw ScanUnavailableException.ForPath(path);
                         }
                     var volumes = paths.GroupBy(VolumeInfo.GetVolumeRoot, StringComparer.OrdinalIgnoreCase).Select(g => VolumeInfo.ForPath(g.First()));
                     var opt = DupOptions.For(volumes, min, skip);
                     opt.ReadFromDrive = driveReads;
+                    opt.Early = true;
+                    opt.SamplesOnly = samples;
                     var safety = new DuplicateSafety(programFolders.Concat(DuplicateFinder.SystemFolders()));
                     bool firstMatch = true;
                     opt.MatchFound = (first, copy, newSet) =>
@@ -424,7 +464,7 @@ namespace Spacetide.UI.Views
                         if (!firstMatch) return;
                         firstMatch = false;
                         // Paint the first pair promptly even if hundreds more have arrived before this callback.
-                        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (_live == live) UpdateProgress(firstPair: true); }));
+                        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => { if (_live == live) UpdateProgress(); }));
                     };
                     return DuplicateFinder.Find(tree, scopes, opt, progress, token);
                 }), token);
@@ -445,6 +485,7 @@ namespace Spacetide.UI.Views
                 if (_live == live)
                 {
                     live.Drain(this, finishing: true);
+                    if (progress.Known != null) _groups = progress.Known;     // (without what comparing whole files has ruled out)
                     Finished(stopped: true);
                 }
                 return ("Stopped", (progress.Stage.Length > 0 ? progress.Stage + ". " : "") + $"{progress.Done:N0} of {progress.Candidates:N0} files checked");
@@ -454,9 +495,10 @@ namespace Spacetide.UI.Views
                 if (_live == live)
                 {
                     live.Drain(this, finishing: true);
+                    if (progress.Known != null) _groups = progress.Known;
                     if (_groups.Count > 0) Finished(stopped: true);
                     else ClearResults(Words.Get("Search interrupted"), Words.Get("Press Find duplicates to try again."));
-                    _searchError = CopyStatus.Reason(ex.Message);
+                    _searchError = CopyStatus.Sentence(ex.Message);
                 }
                 return ("Failed", ex.Message);
             }
@@ -466,6 +508,7 @@ namespace Spacetide.UI.Views
                 _timer.Stop();
                 _cts.Dispose();
                 _cts = null;
+                pause.Changed -= PauseChanged;
                 _pause = null;
                 _live = null;
                 _progress = null;
@@ -488,10 +531,17 @@ namespace Spacetide.UI.Views
                 live.KeepMarks(_groups, Marks);
                 _found = _groups.ToList();
                 _took = pause.Without(sw.Elapsed);
-                _unread = progress.Unread == 0 ? null : Copies(progress.Unread, "1 file could not be read", "{0} files could not be read");
+                var left = new List<string>();
+                if (progress.Unread > 0) left.Add(Copies(progress.Unread, "1 file could not be read", "{0} files could not be read"));
+                if (progress.NoSum > 0) left.Add(Copies(progress.NoSum, "1 file in Google Drive could not be compared yet and was left out", "{0} files in Google Drive could not be compared yet and were left out"));
+                if (progress.InCloud > 0) left.Add(Copies(progress.InCloud, "1 file is only in the cloud and was left out", "{0} files are only in the cloud and were left out"));
+                _unread = left.Count == 0 ? null : string.Join(". ", left);
+                _sampled = _groups.Exists(group => group.Likely);
+                _online = _groups.Exists(group => group.Online);
                 _stoppedEarly = stopped;
                 if (!stopped) LastFound.Note(LastFound.Copies, Marks.Bytes);
                 ShowResults();
+                GridColumns.ScrollOf(Results)?.ScrollToTop();   // (its order is a new one)
             }
         }
 
@@ -500,13 +550,14 @@ namespace Spacetide.UI.Views
         void StopSearchNow()
         {
             _cts?.Cancel();
+            _pause?.Set(false);
             if (_timer.IsEnabled) UpdateProgress();
             else StageText.Text = Words.Get("Stopping search…");
         }
 
         readonly ProgressEstimate _searchEstimate = new ProgressEstimate();
 
-        void UpdateProgress(bool firstPair = false)
+        void UpdateProgress()
         {
             var p = _progress;
             if (p == null) return;
@@ -519,7 +570,7 @@ namespace Spacetide.UI.Views
                 doing += ", " + ScanProgress.Said(_scanProgress.Phase, Words.Get);
             bool stopping = _cts.IsCancellationRequested, paused = _pause?.Paused == true;
             StageText.Text = stopping ? Words.Get("Stopping search…") : paused ? string.Format(Words.Get("Paused. {0}"), doing) : doing;
-            SearchingIn.Text = string.Format(Words.Get("Finding duplicates in {0}"), _searchLocations) + (scanning || _scanSourceNote == null ? "" : ", " + _scanSourceNote);
+            SearchingIn.Text = p.AllListed && _live?.Behind != true && !stopping ? Words.Get("Every set is listed. You can stop now.") : string.Format(Words.Get("Finding duplicates in {0}"), _searchLocations) + (scanning || _scanSourceNote == null ? "" : ", " + _scanSourceNote);
             SoFar.Show(_pause.Without(_clock.Elapsed));
             SearchDetail.Visibility = Visibility.Visible;
             ToolList.ShowPause(PauseBtn, paused);
@@ -545,7 +596,7 @@ namespace Spacetide.UI.Views
             ProgressText.Visibility = ProgressText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             _main.ShowToolActivity(this, "dupes", shown, StopSearchNow, stopping, fraction: Progress.IsIndeterminate ? -1 : Progress.Value,
                 pause: _pause, done: ProgressText.Text, now: path, time: time);
-            if (!stopping) _live?.Drain(this, limit: firstPair ? 1 : 256);
+            if (!stopping) _live?.Drain(this);
         }
 
         void ShowPercent(string text)

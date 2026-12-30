@@ -59,7 +59,7 @@ namespace Spacetide.Core.Copy
                 Close(ref folder);
                 Close(ref there);
                 if (why == null && status != 0)
-                    why = status == STATUS_OBJECT_NAME_COLLISION ? "A folder or file of its name is there now" : Message(status);
+                    why = status == STATUS_OBJECT_NAME_COLLISION ? "A folder or file with this name already exists" : Message(status);
                 if (why == null) { _made[d] = 2; result.GoneFolders[d] = true; result.FoldersMoved++; }
                 else if (CutShort) _made[d] = 3;
                 else
@@ -84,7 +84,7 @@ namespace Spacetide.Core.Copy
             if (reviewed) access |= FILE_READ_DATA;
             int status = Create(sourceFolder, name, chars, access, reviewed ? Native.FILE_SHARE_READ : MoveShare, FILE_OPEN,
                 MoveOptions, 0, 0, out IntPtr file);
-            if (status != 0) { Fail(w, d, part, i, "It could not be opened: " + Message(status)); return; }
+            if (status != 0) { Fail(w, d, part, i, "This file could not be opened: " + Message(status)); return; }
             try
             {
                 string final = NameThere(part, i) ?? new string(name, 0, chars);
@@ -97,12 +97,12 @@ namespace Spacetide.Core.Copy
                 }
                 if (clash == CopyClash.ReplaceOlder)
                 {
-                    if (!Query(file, out var current)) { Fail(w, d, part, i, "Its date could not be read."); return; }
+                    if (!Query(file, out var current)) { Fail(w, d, part, i, "This file's date could not be read."); return; }
                     modified = current.Modified;
                 }
                 status = Publish(d, file, targetFolder, final, modified, clash, out bool skip, i);
                 if (skip) { part.Result[i] = CopyPlan.Skipped; w.Skipped++; return; }
-                if (status != 0) { Fail(w, d, part, i, "It could not be moved: " + Message(status) + ". It is where it was."); return; }
+                if (status != 0) { Fail(w, d, part, i, "This file could not be moved: " + Message(status) + ". It is still in its original folder."); return; }
                 if (_undo != null && Query(file, out var stamp)) _undo[_plan.PartOf[d]][i] = new MoveStamp(file, stamp);
                 part.Result[i] = CopyPlan.Moved;
                 w.Moved++;
@@ -213,7 +213,7 @@ namespace Spacetide.Core.Copy
         /// </summary>
         void RemoveOriginals(CopyResult result)
         {
-            long copied = Sum(w => w.Files);
+            long copied = Sum(Counter.Copied);
             // Full SHGetKnownFolderPath verification must finish clean before any original is removed.
             if (_plan.DeferredSafety != null)
             {
@@ -229,7 +229,7 @@ namespace Spacetide.Core.Copy
                 }
             }
             // Never skip the final drive check for empty trees, buffered fallbacks or special files.
-            long early = _skipMoveFlush ? Sum(w => w.EarlyMoves) : 0;
+            long early = _skipMoveFlush ? Sum(Counter.Early) : 0;
             long left = copied + Pending();
             if (left > 0 && CutShort) AskAgain();
             result.SkippedMoveFlush = early > 0;
@@ -253,18 +253,19 @@ namespace Spacetide.Core.Copy
                     if (copied == 0) result.Failed++;
                     _workers[0].Kept += copied;
                     string kept = copied == 0 ? "The original folders were kept." : "All " + copied.ToString("N0") + " originals were kept.";
-                    Problem(_plan.Target, "The drive did not confirm that the copies are safely on it (" + why +
+                    Problem(_plan.Target, "The drive did not confirm that the copies were saved (" + why +
                                           "). " + kept);
                     return;
                 }
             }
             if (left > 0)
             {
-                // When every pair is still locked, the main data needs no second pass.
-                // Reuse each folder pair for up to 16 names without starving the
-                // removal workers. CheckPair still checks every name and stream.
+                // When every pair is still locked the main data needs no second pass.
+                // A project with enough work for eight full batches can check a
+                // directory once for up to 128 names. Keep short moves spread out.
                 if (_pendingMoves != null && copied == _retained)
-                    _batchSize = Math.Max(_batchSize, Math.Min(16, 1 + (_retained - 1) / 8));
+                    _batchSize = _retained > 8 * Batch && _plan.Folders >= 8 ? Batch :
+                        Math.Max(_batchSize, Math.Min(16, 1 + (_retained - 1) / 8));
                 while (true)
                 {
                     if (Pending() > 0) FlushMoves();
@@ -309,7 +310,7 @@ namespace Spacetide.Core.Copy
             }
             if (_undo != null && !AppData.WritesHeld)
             {
-                long moved = result.FoldersMoved + Sum(w => w.Moved + w.Removed);
+                long moved = result.FoldersMoved + Sum(Counter.Moved);
                 if (moved > 0) _undoTask = System.Threading.Tasks.Task.Run(() => SaveUndo(result, moved));
             }
             ReleaseMoves();  // close delete-pending files before removing their folders
@@ -357,12 +358,16 @@ namespace Spacetide.Core.Copy
             lock (_kept) return _kept.Contains(key) || stuck && _stuck.Contains(key);
         }
 
+        static string _denied;
+        static string Denied => _denied ??= Message(Native.STATUS_ACCESS_DENIED);
+
         void Keep(Worker w, int d, CopyPlan.Part part, int i, string why)
         {
             w.Kept++;
             if (why == StoppedBefore) w.KeptByStop++;
+            else if (why.StartsWith(Denied, StringComparison.Ordinal)) w.KeptLocked++;
             if (_ct.IsCancellationRequested) lock (_kept) _kept.Add(CopyPlan.Key(_plan.PartOf[d], i));
-            Problem(_plan.PathOf(d, part, i), "It was copied, and the original was kept: " + why);
+            Problem(_plan.PathOf(d, part, i), "This file was copied, but the original was kept: " + why);
         }
 
         void KeepPending(Worker w, in PendingMove item)
@@ -402,7 +407,7 @@ namespace Spacetide.Core.Copy
                     if ((flags & (CopyPlan.FolderLoose | CopyPlan.FolderWhole)) != 0 || Volatile.Read(ref _made[d]) != 2) continue;
                     string why = RemoveFolder(d, out result.GoneFolders[d]);
                     if (result.GoneFolders[d]) result.FoldersRemoved++;
-                    if (why != null && !CutShort) { result.Failed++; Problem(_plan.From[d], "This folder was kept. " + why); }
+                    if (why != null && !CutShort) { result.Failed++; Stays(d, why); }
                     return;
                 }
             }
@@ -424,28 +429,33 @@ namespace Spacetide.Core.Copy
                     int d = list[0];
                     string why = RemoveFolder(d, out result.GoneFolders[d]);
                     if (result.GoneFolders[d]) removedTotal++;
-                    if (why != null && !CutShort) { failedTotal++; Problem(_plan.From[d], "This folder was kept. " + why); }
+                    if (why != null && !CutShort) { failedTotal++; Stays(d, why); }
                 }
                 else
                 {
-                    System.Threading.Tasks.Parallel.For(0, list.Count,
-                        new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Min(list.Count, 8) }, idx =>
+                    ForEach(list.Count, 8, idx =>
+                    {
+                        if (CutShort) return;
+                        using var working = _calls.Enter();
+                        int d = list[idx];
+                        string why = RemoveFolder(d, out result.GoneFolders[d]);
+                        if (result.GoneFolders[d]) Interlocked.Increment(ref removedTotal);
+                        if (why != null && !CutShort)
                         {
-                            if (CutShort) return;
-                            using var working = _calls.Enter();
-                            int d = list[idx];
-                            string why = RemoveFolder(d, out result.GoneFolders[d]);
-                            if (result.GoneFolders[d]) Interlocked.Increment(ref removedTotal);
-                            if (why != null && !CutShort)
-                            {
-                                Interlocked.Increment(ref failedTotal);
-                                Problem(_plan.From[d], "This folder was kept. " + why);
-                            }
-                        });
+                            Interlocked.Increment(ref failedTotal);
+                            Stays(d, why);
+                        }
+                    });
                 }
             }
             result.FoldersRemoved += removedTotal;
             result.Failed += failedTotal;
+
+            void Stays(int d, string why)
+            {
+                _plan.FolderFlags[d] |= CopyPlan.FolderShort;
+                Problem(_plan.From[d], "This folder was kept. " + why);
+            }
         }
 
         // A folder can be replaced while files are moving. Check the two original
@@ -473,9 +483,9 @@ namespace Spacetide.Core.Copy
                 {
                     long* data = stackalloc long[8];
                     int query = Native.NtQueryInformationFile(folder, out var io, data, 8 * sizeof(long), FileStreamInformation);
-                    if (query != 0 && query != STATUS_BUFFER_OVERFLOW) return "Its named streams could not be checked.";
+                    if (query != 0 && query != STATUS_BUFFER_OVERFLOW) return "The extra data stored with this folder could not be checked.";
                     if (query == STATUS_BUFFER_OVERFLOW || io.Information != IntPtr.Zero)
-                        return "The folder itself holds named data that was not copied.";
+                        return "The extra data stored with this folder was not copied.";
                 }
                 int status = Unlink(folder, _plan.FolderAttributes[d]);
                 if (status == 0) removed = true;
@@ -489,7 +499,7 @@ namespace Spacetide.Core.Copy
         // A short selection from a hard drive can stay locked through removal just like
         // a grouped flush. On longer lists reserve the handles for the larger files.
         bool KeepShortPairs => !_verify || _pendingMoves != null || _fromDisk && _plan.Files <= 512;
-        int MaxRetained => _pendingMoves?.Length ?? (KeepShortPairs ? 512 : 128);
+        int MaxRetained => _pendingMoves?.Length ?? (int)Math.Min(_plan.Files, KeepShortPairs ? 512 : 128);
         int _retained;
         Dictionary<long, int> _heldMoves;
         (IntPtr File, IntPtr Copy, long FileId, long CopyId)[] _pairs;
@@ -545,20 +555,18 @@ namespace Spacetide.Core.Copy
 
         // Keep Both can pick a number at creation or publication, after the listing. Only
         // those exceptional files need a separate name for verification or removal.
-        Dictionary<long, string> _numbered;
-
         void RememberNumber(int d, int i, string name)
         {
             if (!_o.Move && !_canVerifyAfter) return;
-            lock (_next) (_numbered ??= new Dictionary<long, string>())[CopyPlan.Key(_plan.PartOf[d], i)] = name;
+            lock (_next) (_plan.Numbered ??= new Dictionary<long, string>())[CopyPlan.Key(_plan.PartOf[d], i)] = name;
         }
 
         void VerifyAfter(CopyResult result, CopyProgress progress)
         {
-            progress.VerifyFiles = Sum(w => w.Files);
+            progress.VerifyFiles = Sum(Counter.Copied);
             if (progress.VerifyFiles == 0) return;
-            progress.VerifyBytes = Sum(w => w.Written);
-            long failedBefore = Sum(w => w.Failed);
+            progress.VerifyBytes = Sum(Counter.Written);
+            long failedBefore = Sum(Counter.Failed);
             // A large-only copy can have several workers but no ordinary file batches.
             // Split even one folder across those workers for the second pass.
             _batchSize = (int)Math.Min(_batchSize, 1 + (progress.VerifyFiles - 1) / (4 * _workers.Length));
@@ -568,7 +576,7 @@ namespace Spacetide.Core.Copy
             progress.Phase = 4;
             VisitCopies(progress);
             clock.Stop();
-            result.VerificationFailures = Sum(w => w.Failed) - failedBefore;
+            result.VerificationFailures = Sum(Counter.Failed) - failedBefore;
             if (_ct.IsCancellationRequested) return;
             if (progress.FilesChecked() != progress.VerifyFiles)
             {
@@ -576,7 +584,7 @@ namespace Spacetide.Core.Copy
                 result.VerificationFailures++;
                 Problem(_plan.Target, "Verification did not reach every copy.");
             }
-            else result.Verified = result.VerificationFailures == 0 && Sum(w => w.StreamsLost) == 0;
+            else result.Verified = result.VerificationFailures == 0 && Sum(Counter.StreamsLost) == 0;
         }
 
         readonly object _later = new object();
@@ -601,16 +609,15 @@ namespace Spacetide.Core.Copy
                 lock (_errors) { _errors.Clear(); _errorCount = 0; }
                 foreach (var w in _workers) w.Checked = 0;
                 progress.CheckAgain();
-                progress.Checked = () => Sum(w => w.Checked);
-                progress.Working = Working;
-                long failed = Sum(w => w.Failed), before = result.Failed;
+                progress.Current = this;
+                long failed = Sum(Counter.Failed), before = result.Failed;
                 using var calls = new StuckCalls(ct);
                 using var caller = calls.Enter();
                 _calls = calls;
                 try { VerifyAfter(result, progress); }
                 finally { foreach (var w in _workers) Free(w); }
-                result.Checked = Sum(w => w.Checked);
-                result.Failed += Sum(w => w.Failed) - failed;
+                result.Checked = Sum(Counter.Checked);
+                result.Failed += Sum(Counter.Failed) - failed;
                 _laterFailed = result.Failed - before;
                 lock (_errors)
                 {
@@ -633,24 +640,26 @@ namespace Spacetide.Core.Copy
             int limit = verifying == null && _pendingMoves != null && _localNvme ? Math.Min(16, Math.Max(8, _plan.Folders)) : 8;
             Each(w =>
             {
+                Dictionary<string, long> from = null, to = null;
                 try
                 {
                     while ((verifying == null ? !CutShort : !_ct.IsCancellationRequested) && Next(_batchSize, out int folder, out int first, out int count))
-                        VisitBatch(w, folder, first, count, verifying);
+                        VisitBatch(w, folder, first, count, verifying, ref from, ref to);
                 }
                 catch (OperationCanceledException) when (verifying != null && _ct.IsCancellationRequested) { }
                 finally { Volatile.Write(ref w.Active, 0); w.Folder = -1; }
             }, limit);
         }
 
-        // Read every regular file's (name -> FileId) from an open directory in one or two
-        // NtQueryDirectoryFile calls instead of opening each file separately. Returns null
-        // on large, case-sensitive or non-NTFS folders so the caller falls back to SameName.
-        static Dictionary<string, long> ListDirectoryIds(IntPtr folder)
+        // Reuse the space, never the identities: read the directory afresh for each batch.
+        // Large or ambiguous listings fall back to checking each name under an open handle.
+        static Dictionary<string, long> ListDirectoryIds(IntPtr folder, int expected, ref Dictionary<string, long> map)
         {
             const int cap = 8192, maxEntries = 512;
+            if (expected > maxEntries) return null;
+            if (map == null) map = new Dictionary<string, long>(Math.Max(16, expected), StringComparer.OrdinalIgnoreCase);
+            else map.Clear();
             byte* buf = stackalloc byte[cap];
-            Dictionary<string, long> map = null;
             int total = 0;
             byte restart = 1;
             for (;;)
@@ -660,7 +669,6 @@ namespace Spacetide.Core.Copy
                 restart = 0;
                 if (status == Native.STATUS_NO_MORE_FILES || status == Native.STATUS_NO_SUCH_FILE) return map;
                 if (status != 0 || (long)io.Information == 0) return null;
-                map ??= new Dictionary<string, long>(16, StringComparer.OrdinalIgnoreCase);
                 for (byte* e = buf; ; )
                 {
                     if (++total > maxEntries) return null;
@@ -671,8 +679,9 @@ namespace Spacetide.Core.Copy
                     if ((attr & (Native.FILE_ATTRIBUTE_DIRECTORY | Native.FILE_ATTRIBUTE_REPARSE_POINT)) == 0 && fid != 0 && chars > 0)
                     {
                         string name = new string((char*)(e + 80), 0, chars);
-                        if (map.ContainsKey(name)) return null; // case-sensitive collision: let SameName verify exact lookup
+                        int before = map.Count;
                         map[name] = fid;
+                        if (map.Count == before) return null; // case-sensitive collision
                     }
                     if (next == 0) break;
                     e += next;
@@ -680,14 +689,14 @@ namespace Spacetide.Core.Copy
             }
         }
 
-        void VisitBatch(Worker w, int d, int first, int count, CopyProgress verifying)
+        void VisitBatch(Worker w, int d, int first, int count, CopyProgress verifying,
+            ref Dictionary<string, long> from, ref Dictionary<string, long> to)
         {
             var part = _plan.Parts[_plan.PartOf[d]];
-            bool any = false;
             int copiedInBatch = 0;
             for (int i = first; i < first + count; i++)
-                if (part.Result[i] == CopyPlan.Copied) { any = true; copiedInBatch++; }
-            if (!any) return;
+                if (part.Result[i] == CopyPlan.Copied && ++copiedInBatch == 2) break;
+            if (copiedInBatch == 0) return;
             if (_passStuck) lock (_kept) if (_stuck.Contains(-1 - d)) return;
             w.Folder = d;
             int opened = OpenCheckedFolder(_plan.From[d], _plan.SourceFolderIds?[d], out IntPtr source);
@@ -698,8 +707,8 @@ namespace Spacetide.Core.Copy
                 Dictionary<string, long> sourceIds = null, targetIds = null;
                 if (verifying == null && opened == 0 && _heldMoves != null && copiedInBatch >= 2)
                 {
-                    sourceIds = ListDirectoryIds(source);
-                    if (sourceIds != null) targetIds = ListDirectoryIds(target);
+                    sourceIds = ListDirectoryIds(source, _plan.Count[d], ref from);
+                    if (sourceIds != null) targetIds = ListDirectoryIds(target, _plan.Count[d], ref to);
                 }
                 fixed (char* names = part.Names)
                     for (int i = first; i < first + count; i++)
@@ -737,10 +746,11 @@ namespace Spacetide.Core.Copy
                             Volatile.Write(ref w.Active, 0);
                             if (_ct.IsCancellationRequested) return;
                             verifying.CheckedFile();
+                            _plan.Judged(_plan.PartOf[d], i, why == null);
                             verifying.FileVerified?.Invoke(_plan.PartOf[d], i, why == null);
                             if (why == null) continue;
                             w.Failed++;
-                            Problem(CopyPlan.Join(_plan.To[d], PublishedName(d, part, i) ?? part.Name(i)), "Verification failed: " + why);
+                            Problem(CopyPlan.Join(_plan.To[d], _plan.NameThere(_plan.PartOf[d], i) ?? part.Name(i)), "Verification failed: " + why);
                             continue;
                         }
                         if (why == null) { part.Result[i] = CopyPlan.Moved; w.Removed++; continue; }
@@ -781,7 +791,7 @@ namespace Spacetide.Core.Copy
             const uint options = FILE_NON_DIRECTORY_FILE | MoveOptions;
             if ((part.Flags[i] & CopyPlan.There) != 0 && ClashFor(part, i) != CopyClash.KeepBoth) return false;
             int chars = part.NameLength[i];
-            string final = PublishedName(d, part, i);
+            string final = _plan.NameThere(_plan.PartOf[d], i);
             var ids = _identities?[_plan.PartOf[d]] is { } known ? known[i] : default;
             if (_heldMoves != null && _heldMoves.TryGetValue(CopyPlan.Key(_plan.PartOf[d], i), out int pair))
             {
@@ -814,12 +824,6 @@ namespace Spacetide.Core.Copy
             return true;
         }
 
-        string PublishedName(int d, CopyPlan.Part part, int i)
-        {
-            if (_numbered != null && _numbered.TryGetValue(CopyPlan.Key(_plan.PartOf[d], i), out string name)) return name;
-            return NameThere(part, i);
-        }
-
         // A move can finish copying long before it removes anything. Either name can
         // now refer to another file, even with the same length and last-write time.
         string CheckPair(Worker w, int d, CopyPlan.Part part, int i, IntPtr source, IntPtr target, char* name,
@@ -830,7 +834,7 @@ namespace Spacetide.Core.Copy
             int chars = part.NameLength[i];
             int p = _plan.PartOf[d];
             long key = CopyPlan.Key(p, i);
-            string final = PublishedName(d, part, i);
+            string final = _plan.NameThere(_plan.PartOf[d], i);
             IntPtr file = IntPtr.Zero, copy = IntPtr.Zero;
             List<IntPtr> streams = null;
             bool held = false;
@@ -868,7 +872,7 @@ namespace Spacetide.Core.Copy
                     status = final == null
                         ? Create(target, name, chars, read, Native.FILE_SHARE_READ, FILE_OPEN, options, 0, 0, out copy)
                         : Create(target, final, read, Native.FILE_SHARE_READ, FILE_OPEN, options, 0, 0, out copy);
-                    if (status != 0) return "the copy could not be held: " + Message(status) + ".";
+                    if (status != 0) return "the copy could not be protected from changes: " + Message(status) + ".";
                     if (_identities?[p] is { } ids &&
                         (ids[i].File != 0 && ids[i].File != Native.FileIdOf(file) ||
                          ids[i].Copy != 0 && (copyId = Native.FileIdOf(copy)) != ids[i].Copy))
@@ -889,7 +893,7 @@ namespace Spacetide.Core.Copy
                     string from = Organize.Organizer.Long(_plan.PathOf(d, part, i));
                     string to = Organize.Organizer.Long(CopyPlan.Join(_plan.To[d], final ?? part.Name(i)));
                     if (!Organize.OrganizeRun.SameContents(from, to, _o.Move ? CancellationToken.None : _ct, streamsOnly: true))
-                        return "the data stored beside the file no longer matches.";
+                        return "the extra data stored with the file no longer matches.";
                 }
                 if (!_o.Move) return null;
                 if (_undo != null) _undo[p][i] = copyId != 0 ? new MoveStamp(copyId, there) : new MoveStamp(copy, there);
@@ -940,8 +944,7 @@ namespace Spacetide.Core.Copy
                 at = offset;
                 if (NtReadFile(copy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out read, b, (uint)count, &at, IntPtr.Zero) != 0 ||
                     (long)read.Information != count) return false;
-                if (_o.Move || size <= block ? !Same(a, b, count) :
-                    ContentHash.Hash(a, count, _hashChoice) != ContentHash.Hash(b, count, _hashChoice)) return false;
+                if (!Same(a, b, count)) return false;
                 if (!_o.Move) w.Checked += count;
                 offset += count;
             }
@@ -1008,7 +1011,7 @@ namespace Spacetide.Core.Copy
             try
             {
                 if (_usedNoSync && !OnFlushVolume(file, _flushVolume))
-                    return "The destination volume changed before the final flush.";
+                    return "The destination drive was changed before everything was written to it.";
                 byte mark = 1;
                 long at = 0;
                 uint size = 1;

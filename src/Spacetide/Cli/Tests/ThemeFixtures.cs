@@ -152,6 +152,10 @@ namespace Spacetide.Cli
                     if (thumb < 3) hidden.Add($"{p.Name}: the scroll bar's thumb {thumb:N1}");
                     if (field < 3) hidden.Add($"{p.Name}: the outline of a box to type in {field:N1}");
                     if (segment < 3 && !flat) hidden.Add($"{p.Name}: the selected segment {segment:N1}, {fill:N1} apart, {eyes:N1} to color-blind eyes");
+                    if (!p.Edged && !p.Light)
+                        foreach (uint plate in new[] { Theme.PlateOn(p, p.Card), Theme.PlateOn(p, p.Bar) })
+                            if (!Plain(p.SegOn, plate) && Math.Min(Contrast(p.SegOnLine, p.SegOn), Contrast(p.SegOnLine, plate)) < 3)
+                                hidden.Add($"{p.Name}: the selected segment against the other choices");
                     // (by its color as much as by its lightness, told from the page, from the gray of a bar and from what is chosen)
                     double page = new[] { p.Card, p.Bg, p.Panel, p.Bar }.Min(under => Apart(Over(p.Hover, under), under));
                     double bar = Apart(pointedRow, p.Track), chosen = Apart(pointedRow, pickedRow);

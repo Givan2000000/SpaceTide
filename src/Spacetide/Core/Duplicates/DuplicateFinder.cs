@@ -17,13 +17,30 @@ namespace Spacetide.Core.Duplicates
         internal long Size;
         internal int Bucket;
         internal bool ProgramFile;
+        internal bool ReadOnly => Wsl.ReadOnly(Path);
         public bool Selected;     // marked for removal
         public string Error;
         /// <summary>Neither compressed, sparse, encrypted, a link nor in the cloud, by the scan: may be read straight from the drive.</summary>
         internal bool Plain;
+        /// <summary>Found to be only in the cloud when it was to be read, and not read.</summary>
+        internal bool InCloud;
         internal bool Spread;
+        /// <summary>In a set because samples of it agree with the others (<see cref="DupOptions.Early"/>): not compared whole yet.</summary>
+        internal bool Likely;
+        /// <summary>In Google Drive: known by the checksum that has of it, and never read whole, since that would download it.</summary>
+        internal bool Online;
+        /// <summary>In Google Drive and on this PC as well, to stay: samples of it can be read.</summary>
+        internal bool Stored;
+        /// <summary>One of its size is in Google Drive: its contents are compared by the kind of checksum that has.</summary>
+        internal bool BySum;
+        /// <summary>The first half of its checksum, as Google Drive has it.</summary>
+        internal ulong Sum;
+        /// <summary>A sample of one of its set could not be read: only whole contents can tell.</summary>
+        internal bool Unsure;
         /// <summary>The file's number in the drive's index, where the scan has it (-1: not): the order files are read in.</summary>
         internal long Record = -1;
+        /// <summary>Where on a hard disk its first bytes lie, once it has been opened (-1: not known): the order it is read in after that.</summary>
+        internal long Place = -1;
     }
 
     public sealed class DuplicateGroup
@@ -35,12 +52,23 @@ namespace Spacetide.Core.Duplicates
         public readonly List<DupFile> Files = new List<DupFile>();
         /// <summary>Entries of the scan that are one of these files once more, by another way to it; null for none.</summary>
         internal List<int> Again;
+        /// <summary>Its files agree in every sample and were not compared whole: a search that was stopped, or that was asked for samples only.</summary>
+        internal bool Likely => Files.Count > 0 && Files[0].Likely;
+        /// <summary>One of its files is in Google Drive: they were compared by checksum.</summary>
+        internal bool Online => Files.Exists(file => file.Online);
         public long Wasted => Size * Math.Max(0, Files.Count - 1);
     }
 
     public sealed class DupOptions
     {
         internal bool LocalSsd;
+        /// <summary>A hard disk is among the drives: every read is a way for its head, so files are looked at in as few places as will do.</summary>
+        internal bool Spinning;
+        /// <summary>Samples of all files come first, and what agrees in them is told at once (<see cref="DupFile.Likely"/>).
+        /// Whole contents are compared after that, which on a hard disk takes most of the time.</summary>
+        internal bool Early;
+        /// <summary>With <see cref="Early"/>: the search ends with the samples.  A copy is compared whole before it is removed either way.</summary>
+        internal bool SamplesOnly;
 #if TESTS
         internal bool SkipReuse;
 #endif
@@ -62,8 +90,8 @@ namespace Spacetide.Core.Duplicates
         }
 
         /// <summary>As an administrator, read plain files straight from the drive (RawFiles): no antivirus check per file.
-        /// The app turns it on (Settings, Scanning; on unless switched off); off here, so that a search only does it when
-        /// asked to.  A file a running program changes in memory can still read differently; removal compares again,
+        /// The app turns it on (Settings, Scanning; on unless switched off), and a search does it only where that is faster;
+        /// off here, so that one does it only when asked to.  A file a running program changes in memory can still read differently; removal compares again,
         /// the normal way.</summary>
         public bool ReadFromDrive = false;
         // Delivered serially, once per extra copy, including copies found in a batch that is later cancelled.
@@ -74,9 +102,9 @@ namespace Spacetide.Core.Duplicates
         internal Action<DupFile, bool> ReadForTests = null;
 
         /// <summary>As many readers as the drives take.  On a spinning disk: one for whole files (more would make it go
-        /// back and forth between them), four for the first look at a file - short reads here and there, which a disk
+        /// back and forth between them), sixteen for the first look at a file - short reads here and there, which a disk
         /// asked for several at once takes in the order that suits its platter (measured on files nothing had read:
-        /// 11.6 ms a file one at a time, 8.7 four at once).  A few on a network share, more on
+        /// 5.6 ms a file one at a time, 2.8 four at once, 2.2 sixteen at once).  A few on a network share, more on
         /// an SSD.  Every spinning disk has its own and every server has, all at work at the same time: what is on the
         /// others does not wait for it.</summary>
         public static DupOptions For(IEnumerable<VolumeInfo> volumes, long minSize, bool skipSystemFolders) =>
@@ -86,8 +114,11 @@ namespace Spacetide.Core.Duplicates
         internal static DupOptions For(IEnumerable<VolumeInfo> volumes, long minSize, bool skipSystemFolders, Func<string, string> disk)
         {
             var vols = volumes.ToList();
+            // Google Drive shows a drive of its own. Little of it is read, from where this PC keeps it: the others decide what suits.
+            var ordinary = vols.FindAll(v => v.IsNtfs || v.Kind != DriveKind.Fixed || !DuplicateFinder.GoogleDrive.Holds(v.Root));
+            if (ordinary.Count == 0) ordinary = vols;
             static (int whole, int probe) Readers(IEnumerable<VolumeInfo> of) =>
-                of.Any(v => v.SeekPenalty == true) ? (1, 4) : of.Any(v => v.Kind == DriveKind.Network) ? (4, 4)
+                of.Any(v => v.SeekPenalty == true) ? (1, 16) : of.Any(v => v.Kind == DriveKind.Network) ? (4, 4)
                 : (Math.Min(8, Math.Max(2, Environment.ProcessorCount / 2)), Math.Min(16, Math.Max(4, Environment.ProcessorCount)));
             var apart = vols.Count < 2 ? null : vols.GroupBy(v => v.SeekPenalty == true || v.Kind == DriveKind.Network ? disk(v.Root) : "")
                 .Select(g => { var (whole, probe) = Readers(g); return new DriveReaders { Roots = g.Select(v => v.Root).ToArray(), Threads = whole, ProbeThreads = probe }; }).ToArray();
@@ -95,7 +126,8 @@ namespace Spacetide.Core.Duplicates
             var all = Readers(vols);
             return new DupOptions
             {
-                LocalSsd = vols.Count != 0 && vols.All(v => v.Kind == DriveKind.Fixed && v.IsNtfs && v.SeekPenalty == false),
+                LocalSsd = ordinary.Count != 0 && ordinary.All(v => v.Kind == DriveKind.Fixed && v.IsNtfs && v.SeekPenalty == false),
+                Spinning = ordinary.Any(v => v.SeekPenalty == true),
                 MinSize = minSize,
                 SkipSystemFolders = skipSystemFolders,
                 Drives = apart,
@@ -111,6 +143,13 @@ namespace Spacetide.Core.Duplicates
         public long Candidates, Done, BytesToHash, BytesHashed;
         internal long BytesSkipped, Sampled, Reused;
         internal int Unread;     // files that could not be read, so that nothing is known of them
+        internal int NoSum;      // files in Google Drive it has no checksum of: left out, since reading them would download them
+        internal int InCloud;    // files of OneDrive, Dropbox and the like that are not on this PC: left out for the same reason
+        /// <summary>A search with <see cref="DupOptions.Early"/> has told of every set there can be, and compares the contents of the large ones now.</summary>
+        internal volatile bool AllListed;
+        /// <summary>A search with <see cref="DupOptions.Early"/> that was stopped once all samples were read: every set it
+        /// knows of, those not compared whole among them.</summary>
+        internal volatile List<DuplicateGroup> Known;
         internal volatile DupFile[] Reading;
         internal volatile string GroupingPath;
         internal DupFile CurrentFile
@@ -178,11 +217,15 @@ namespace Spacetide.Core.Duplicates
         internal const long MiddleProbeSize = 64L << 20;
         const int MediumFile = 4 << 20;
         const int InteriorGroup = 8;
+        /// <summary>From here on files that agree in their samples are told before they are compared whole. Smaller ones are read as fast as sampled.</summary>
+        internal const int LikelySize = 1 << 20;
         // A normal SSD open is expensive for a small file. For a larger file, an extra short read is
         // worthwhile when many candidates share both ends. Keep existing reads on other media and raw scans.
+        // On a hard disk one read rules out nearly as many files as both ends and takes half as long: the start
+        // first, and the rest of the samples only of what is still alike and large enough to be worth it.
         readonly struct ProbeLimits
         {
-            public readonly bool LocalSsd;
+            public readonly bool LocalSsd, Disk, SamplesOnly;
             public readonly int Whole;
             public readonly long Middle;
             // Small groups below 64 MiB never qualify for a separate interior pass.
@@ -190,13 +233,20 @@ namespace Spacetide.Core.Duplicates
             public bool Spread(long size, int count) => LocalSsd && size >= (1L << 20) &&
                 (size < Middle || size < MiddleProbeSize && count < InteriorGroup);
 
-            public int MiddleBytes(long size) => LocalSsd ? InteriorBytes(size) : Probe;
+            /// <summary>The quarters as well as the middle: where they cost little, and where the samples are all there is to go by.</summary>
+            public bool Interior => LocalSsd || SamplesOnly && !Disk;
 
-            public ProbeLimits(bool localSsd)
+            public int MiddleBytes(long size) => Interior ? InteriorBytes(size) : Disk ? DeepBytes(size) : Probe;
+
+            public int First(long size, bool spread) => Disk && size > Whole ? Probe : FirstBytes(size, spread);
+
+            public ProbeLimits(bool localSsd, bool disk, bool samplesOnly)
             {
                 LocalSsd = localSsd;
-                Whole = localSsd ? 128 << 10 : 2 * Probe;
-                Middle = localSsd ? MediumFile : MiddleProbeSize;
+                Disk = disk;
+                SamplesOnly = samplesOnly;
+                Whole = localSsd || disk ? 128 << 10 : 2 * Probe;
+                Middle = localSsd ? MediumFile : disk || samplesOnly ? LikelySize : MiddleProbeSize;
             }
         }
 
@@ -220,6 +270,8 @@ namespace Spacetide.Core.Duplicates
             int _shift = 59;     // high five bits for the initial 32 slots
             int _count;
             internal int Shared, Candidates;
+            /// <summary>The different sizes.</summary>
+            internal int Count => _count;
 
             internal SizeIndex(int files, CancellationToken stop) { _files = files; _stop = stop; }
 
@@ -329,9 +381,14 @@ namespace Spacetide.Core.Duplicates
                 stack.Push(scope);
             }
             var bySize = new SizeIndex(filesInScope, ct);
+            HashSet<int> onlineScopes = null, online = null;
+            foreach (int scope in scopes)
+                if (GoogleDrive.Holds(t.GetPath(scope))) { (onlineScopes ??= new HashSet<int>()).Add(scope); online ??= new HashSet<int>(); }
+            bool there = false;
             long minimum = Math.Max(1, opt.MinSize);
             var skip = NodeFlags.Offline | NodeFlags.LinkDuplicate | NodeFlags.Metadata | NodeFlags.Deleted;
             if (!opt.IncludeHidden) skip |= NodeFlags.Hidden | NodeFlags.System;
+            int inCloud = 0;
             var children = t.ChildList;
             var flags = t.Flags;
             var sizes = t.Size;
@@ -341,6 +398,8 @@ namespace Spacetide.Core.Duplicates
                 WorkPause.Point(ct);
                 ct.ThrowIfCancellationRequested();
                 int v = stack.Pop();
+                // (a location is gone through whole before the next one)
+                if (online != null && Array.IndexOf(scopes, v) >= 0) there = onlineScopes.Contains(v);
                 if (clock.ElapsedMilliseconds >= nextPathUpdate)
                 {
                     progress.GroupingPath = t.GetPath(v);
@@ -361,7 +420,17 @@ namespace Spacetide.Core.Duplicates
                             continue;
                         }
                         long size = sizes[ch];
-                        if (size < minimum || flags.Has(ch, skip)) continue;
+                        if (size < minimum) continue;
+                        if (flags.Has(ch, skip))
+                        {
+                            if (flags.Has(ch, NodeFlags.Offline) && !flags.Has(ch, skip & ~NodeFlags.Offline)) inCloud++;
+                            continue;
+                        }
+                        if (there)
+                        {
+                            if (size < 1024 && GoogleDrive.IsLink(t.GetName(ch))) continue;
+                            online.Add(ch);
+                        }
                         bySize.Add(size, ch, examined + k);
                     }
                 }
@@ -370,18 +439,24 @@ namespace Spacetide.Core.Duplicates
             // Estimate work for the whole size group. Two quick copies can finish before a common size with
             // thousands of candidates, or a pair of disk images that takes minutes to read.
             int candidates = bySize.Candidates;
-            bool small = candidates < RawFiles.MinFiles;
-            var raw = opt.RawForTests ?? (opt.ReadFromDrive && !small ? RawFiles.ForSearch() : null);
-            var limits = new ProbeLimits(opt.LocalSsd && raw == null);
+            string byPath = opt.RawForTests != null ? null : NotStraight(t, bySize, online, opt, ct);
+            var raw = opt.RawForTests ?? (byPath == null ? RawFiles.ForSearch() : null);
+            var limits = new ProbeLimits(opt.LocalSsd && raw == null, opt.Spinning && raw == null, opt.SamplesOnly);
             // Sort just the shared sizes. Break equal costs by their original position,
             // so the order stays stable even when several cores sort a large scan.
             int groupCount = bySize.Shared;
+            var withOnline = online?.Count > 0 ? TakeOnline(t, bySize, online, ref groupCount, ct) : null;
             var groups = bySize.Jobs;
             var members = bySize.Members;
             var next = bySize.Next;
             var order = new int[groupCount];
             long bytesToHash = 0;
             long largest = 0;
+            if (withOnline != null)
+            {
+                bytesToHash = WithOnline.Bytes(withOnline, limits);
+                foreach (var file in withOnline) largest = Math.Max(largest, file.Size);
+            }
             int at = 0;
             for (int j = 0; at < groupCount; j++)
             {
@@ -392,7 +467,7 @@ namespace Spacetide.Core.Duplicates
                 long size = job.Size;
                 largest = Math.Max(largest, size);
                 bool spread = limits.Spread(size, job.Count);
-                long planned = (size + (size > limits.Whole ? FirstBytes(size, spread) : 0)
+                long planned = (size + (size > limits.Whole ? limits.First(size, spread) : 0)
                     + (size >= limits.Middle && !spread ? limits.MiddleBytes(size) : 0)) * job.Count;
                 bytesToHash = checked(bytesToHash + planned);
             }
@@ -409,13 +484,17 @@ namespace Spacetide.Core.Duplicates
             Interlocked.Exchange(ref progress.Sampled, 0);
             Interlocked.Exchange(ref progress.Reused, 0);
             Interlocked.Exchange(ref progress.Unread, 0);
-            var cache = opt.LocalSsd && raw == null ? new DuplicateHashCache() : null;
+            Interlocked.Exchange(ref progress.NoSum, 0);
+            Interlocked.Exchange(ref progress.InCloud, inCloud);
+            // (an SSD read straight from the drive is through sooner than the file is opened to ask for its version)
+            var cache = opt.Spinning || opt.LocalSsd && raw == null ? new DuplicateHashCache(opt.Spinning) : null;
 #if TESTS
             if (opt.SkipReuse) cache = null;
 #endif
             Interlocked.Exchange(ref progress.BytesHashed, 0);
             Interlocked.Exchange(ref progress.BytesSkipped, 0);
             Interlocked.Exchange(ref progress.BytesToHash, bytesToHash);
+            var sums = new Stage("comparing the checksums of Google Drive");
             var ends = new Stage("comparing the start and end of files");
             var middle = new Stage("comparing the middle of large files");
             var whole = new Stage("comparing full contents");
@@ -424,19 +503,42 @@ namespace Spacetide.Core.Duplicates
             var readers = new Reader[Math.Min(candidates, Math.Max(1, Math.Max(opt.ProbeThreads, opt.Threads)))];
             for (int i = 0; i < readers.Length; i++) readers[i] = new Reader { Hasher = new ContentHash(algorithm) };
             var places = scopes.Select(t.GetPath).ToArray();
+            bool checkLinks = scopes.Length > 1 || t.IsSet || online != null;     // (one file can be in two folders there)
             PassIndex keys = null;
+            // Do not retain an oversized table for every later batch.
+            void Keys(int count)
+            {
+                if (keys == null || count > keys.Capacity || keys.Capacity > BatchFiles) keys = new PassIndex(count);
+                else keys.Reset();
+            }
+            // What is still alike after the samples, batch by batch: compared whole once all samples are read. The files not
+            // told of yet come first, so that every set is listed before the long part of the work.
+            var alike = new List<(List<DupFile> Files, List<DuplicateGroup> Likely)>();
+            var told = new List<(List<DupFile> Files, List<DuplicateGroup> Likely)>();
             long cap = FirstBatchBytes;
             try
             {
-                for (int i = 0; i < groupCount; cap = Math.Min(cap * 2, BatchBytes))
+                var beside = withOnline?.Count > 0 ? new WithOnline(withOnline, limits, progress, places, calls, sums, ct) : null;
+                if (beside?.Known.Count > 0)
+                {
+                    InReadingOrder(beside.Known);
+                    var matches = new Matches(checkLinks, opt.MatchFound);
+                    Keys(beside.Known.Count);
+                    sums.Files -= beside.Known.Count;     // (counted with the records)
+                    ReadPass(beside.Known, HashMode.Sum, sums, readers, opt, limits, largest, null, progress, ct, matches, keys, places, calls);
+                    Add(matches.Finish());
+                }
+                for (int i = 0; i < groupCount; cap = Math.Min(Math.Min(cap, BatchBytes) * 2, BatchBytes))
                 {
                     // Reserve the complete batch once. Even an oversized group stays together.
+                    // (samples are short however large the files are, and more of them at a time save the head of a disk its ways)
+                    if (opt.Early && i > 0) cap = long.MaxValue;
                     int end = i + 1, count = groups[order[i]].Count;
                     long bytes = groups[order[i]].Bytes;
                     while (end < groupCount)
                     {
                         ref var following = ref groups[order[end]];
-                        if (bytes + following.Bytes > cap || count + following.Count > BatchFiles) break;
+                        if (following.Bytes > cap - bytes || count + following.Count > BatchFiles) break;
                         bytes += following.Bytes;
                         count += following.Count;
                         end++;
@@ -454,30 +556,49 @@ namespace Spacetide.Core.Duplicates
                             int n = members[link];
                             link = next != null && next[link] != 0 ? next[link] : link + 1;
                             if ((work.Count & 1023) == 0) ct.ThrowIfCancellationRequested();
-                            work.Add(new DupFile
-                            {
-                                Node = n, Size = g.Size, Bucket = members[g.First], Path = t.GetPath(n), Modified = t.Modified[n], Spread = spread,
-                                Plain = (t.Flags[n] & (NodeFlags.Compressed | NodeFlags.Sparse | NodeFlags.Encrypted | NodeFlags.Reparse | NodeFlags.Offline)) == 0,
-                                Record = t.FileId != null ? t.FileId[n] & 0xFFFFFFFFFFFFL : -1,
-                            });
+                            var file = NewFile(t, n, g.Size, members[g.First]);
+                            file.Spread = spread;
+                            work.Add(file);
                         }
                         if (g.Size > limits.Whole) sample = true;
                     }
-
-                    var matches = new Matches(scopes.Length > 1 || t.IsSet, opt.MatchFound);
                     // The final batch has consumed all node indices.
-                    var scratch = i == groupCount ? members : null;
+                    Look(work, sample, i == groupCount ? members : null);
+                }
+                for (int i = 0; i < beside?.Sampled.Count;)
+                {
+                    var work = beside.Sampled[i++];
+                    bool sample = work[0].Size > limits.Whole;
+                    for (; i < beside.Sampled.Count && work.Count + beside.Sampled[i].Count <= BatchFiles; i++)
+                    {
+                        sample |= beside.Sampled[i][0].Size > limits.Whole;
+                        work.AddRange(beside.Sampled[i]);
+                    }
+                    Look(work, sample, null);
+                }
+                if (beside?.Whole.Count > 0)
+                {
+                    InReadingOrder(beside.Whole);
+                    alike.Add((beside.Whole, new List<DuplicateGroup>()));
+                }
+
+                // One batch: the small files whole, of the others samples, and those that agree in them whole, now or once all have been looked at.
+                void Look(List<DupFile> work, bool sample, int[] scratch)
+                {
+                    var matches = new Matches(checkLinks, opt.MatchFound);
                     InReadingOrder(work, scratch);
-                    // Do not retain an oversized table for every later batch.
-                    if (keys == null || work.Count > keys.Capacity || keys.Capacity > BatchFiles)
-                        keys = new PassIndex(work.Count);
-                    else keys.Reset();
+                    Keys(work.Count);
                     ReadPass(work, HashMode.Ends, ends, readers, opt, limits, largest, raw, progress, ct, matches, keys, places, calls);
                     if (sample)
                     {
                         var full = new List<DupFile>();
                         var sampleMiddle = new List<DupFile>();
                         KeepMatches(work, HashMode.Ends, limits, progress, full, sampleMiddle, keys);
+                        if (limits.Disk)
+                        {
+                            InReadingOrder(sampleMiddle, scratch);
+                            InReadingOrder(full, scratch);
+                        }
                         if (sampleMiddle.Count > 0)
                         {
                             int prior = full.Count;
@@ -485,35 +606,88 @@ namespace Spacetide.Core.Duplicates
                             KeepMatches(sampleMiddle, HashMode.Middle, limits, progress, full, null, keys);
                             if (prior > 0 && full.Count > prior) InReadingOrder(full, scratch);
                         }
-                        keys.Reset();
-                        ReadPass(full, HashMode.Full, whole, readers, opt, limits, largest, raw, progress, ct, matches, keys, places, calls, cache);
+                        if (!opt.Early)
+                        {
+                            keys.Reset();
+                            ReadPass(full, HashMode.Full, whole, readers, opt, limits, largest, raw, progress, ct, matches, keys, places, calls, cache);
+                        }
+                        else if (full.Count > 0)
+                        {
+                            var sets = Likely(full, new Matches(checkLinks, opt.MatchFound));
+                            var rest = full.Where(file => !file.Likely).ToList();
+                            if (rest.Count > 0) alike.Add((rest, new List<DuplicateGroup>()));
+                            full.RemoveAll(file => !file.Likely);
+                            if (full.Count > 0) told.Add((full, sets));
+                        }
                     }
                     ct.ThrowIfCancellationRequested();
-                    var sets = matches.Finish();
-                    if (sets.Count == 0) continue;
+                    Add(matches.Finish());
+                }
+                int before = alike.Count;
+                alike.AddRange(told);
+                for (int i = 0; i < alike.Count; i++)
+                {
+                    var (files, likely) = alike[i];
+                    if (i >= before) progress.AllListed = true;
+                    if (opt.SamplesOnly && i >= before)
+                    {
+                        batches |= result.Count > 0;
+                        result.AddRange(likely);
+                        long left = 0;
+                        foreach (var file in files) { left += file.Online ? 0 : file.Size; Interlocked.Increment(ref progress.Done); }
+                        Interlocked.Add(ref progress.BytesSkipped, left);
+                        continue;
+                    }
+                    // (a likely copy has been told of already)
+                    var matches = new Matches(checkLinks, (first, copy, newSet) => { if (!copy.Likely) opt.MatchFound?.Invoke(first, copy, newSet); });
+                    try
+                    {
+                        Keys(files.Count);
+                        ReadPass(files, HashMode.Full, whole, readers, opt, limits, largest, raw, progress, ct, matches, keys, places, calls, cache);
+                        ct.ThrowIfCancellationRequested();
+                    }
+                    catch
+                    {
+                        // Stopped, or a drive is gone. Everything the samples found stays known, but for what comparing whole files has ruled out.
+                        var known = new List<DuplicateGroup>(result);
+                        known.AddRange(matches.Finish().Where(set => !set.Likely));
+                        for (; i < alike.Count; i++) known.AddRange(alike[i].Likely);
+                        progress.Known = known;
+                        throw;
+                    }
+                    foreach (var file in files) file.Likely = false;
+                    Add(matches.Finish());
+                }
+
+                void Add(List<DuplicateGroup> sets)
+                {
+                    if (sets.Count == 0) return;
                     batches |= result.Count > 0;
                     result.AddRange(sets);
                     found?.Invoke(sets);
                 }
             }
-            finally { progress.Reading = null; raw?.Close(); }
+            finally { progress.Reading = null; raw?.Close(); cache?.Save(); }
             if (batches) LargestFirst(result);
+            if (sums.Files > 0) summary.Add(sums + $"; without one: {progress.NoSum:N0}");
             summary.Add(ends.ToString());
             if (middle.Files > 0) summary.Add(middle.ToString());
             summary.Add(whole.ToString());
             if (progress.Reused > 0) summary.Add($"Whole hashes reused: {progress.Reused:N0}");
-            summary.Add(raw != null ? raw.Summary() : "straight from the drive: no" +
-                (!opt.ReadFromDrive ? " (turned off)" : !Elevation.IsAdministrator ? " (needs administrator rights)" : $" (a small search: fewer than {RawFiles.MinFiles:N0} files to read)"));
+            summary.Add(raw != null ? raw.Summary() : "straight from the drive: no (" + byPath + ")");
             summary.Add($"total {clock.Elapsed.TotalSeconds:0.00} s, {result.Count:N0} sets");
             progress.Summary = string.Join("\n", summary);
             progress.Stage = "Done";
             return result;
         }
 
-        internal enum HashMode { Ends, Full, Middle, Interior, Spread }
+        internal enum HashMode { Ends, Full, Middle, Interior, Spread, Head, Deep, Sum }
 
         static int FirstBytes(long size, bool spread) => spread && size >= MediumFile ? 2 * Probe + Page : (int)Math.Min(size, 2 * Probe);
         static int InteriorBytes(long size) => Probe + (size >= MiddleProbeSize ? 4 : 2) * Page;
+        // On a hard disk, of files that start alike: the middle and the end, and of large ones the quarters too.
+        // Each is a way for the head, which only a file that takes long to read whole is worth.
+        static int DeepBytes(long size) => 2 * Probe + (size >= MiddleProbeSize ? 2 * Page : 0);
 
         /// <summary>
         /// The order a batch's files are read in.  Sizes put them in an order that is all over the drive, and on a
@@ -526,6 +700,7 @@ namespace Spacetide.Core.Duplicates
         internal static void InReadingOrder(List<DupFile> work, int[] scratch = null)
         {
             static int Compare(DupFile a, DupFile b) =>
+                (a.Place >= 0 && b.Place >= 0 && a.Place != b.Place) ? a.Place.CompareTo(b.Place) :
                 a.Record != b.Record ? a.Record.CompareTo(b.Record) : string.CompareOrdinal(a.Path, b.Path);
 
             Sort(work, scratch, Compare);
@@ -578,32 +753,88 @@ namespace Spacetide.Core.Duplicates
             }
         }
 
+        /// <summary>Why the files are read by their paths; none, if reading straight from the drive is faster.  That goes past the
+        /// antivirus and is slower in everything else, so some of the files are asked first what opening one takes.</summary>
+        static string NotStraight(FileTree t, SizeIndex bySize, HashSet<int> online, DupOptions opt, CancellationToken ct)
+        {
+            if (!opt.ReadFromDrive) return "turned off";
+            if (!Elevation.IsAdministrator) return "needs administrator rights";
+            if (opt.Spinning) return "a hard disk is read faster by path";
+            int plain = 0;
+            for (int j = 0; j < bySize.Count; j++)
+                if (bySize.Jobs[j].Count > 1 && bySize.Jobs[j].Size > 2L * Probe) plain += bySize.Jobs[j].Count;
+            if (!RawFiles.Pays(plain, bySize.Candidates, opt.ProbeThreads)) return $"too few files for it: {plain:N0}";
+            const int Asked = 16;
+            var took = new List<double>();
+            long seen = 0;
+            for (int j = 0, k = 0; j < bySize.Count && k < Asked; j++)
+            {
+                ref var job = ref bySize.Jobs[j];
+                if (job.Count < 2 || job.Size <= 2L * Probe || (seen += job.Count) * Asked < (long)plain * k) continue;
+                ct.ThrowIfCancellationRequested();
+                k++;
+                int node = bySize.Members[job.First];
+                if (online?.Contains(node) == true) continue;
+                // Opened for its attributes first: the drive has found it then, and what is left is the antivirus.
+                string path = t.GetPath(node);
+                if (!TryOpenFastRead(path, out IntPtr file, Native.FILE_READ_ATTRIBUTES)) continue;
+                Native.NtClose(file);
+                long from = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (!TryOpenFastRead(path, out file)) continue;
+                took.Add((System.Diagnostics.Stopwatch.GetTimestamp() - from) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                Native.NtClose(file);
+            }
+            if (took.Count == 0) return "no file could be opened";
+            // (one that waited for something else says nothing of the others)
+            took.Sort();
+            double open = took.Take(Math.Max(1, took.Count - 2)).Average();
+            return RawFiles.Pays(plain, bySize.Candidates, opt.ProbeThreads, open) ? null : $"opening a file takes {open:0.000} ms";
+        }
+
         /// <summary>Straight from the drive when it can be (and, while the drive is on trial, the normal way as well -
         /// that result is the one that counts), else the normal way.</summary>
         static bool TryHash(DupFile df, long size, HashMode mode, Reader r, RawFiles raw, DuplicateHashCache cache, DupProgress progress, CancellationToken ct, out ulong hash)
         {
             long alreadyCounted = 0;
+            // On a hard disk a whole file takes longer to read than to open: ask first whether it is known.
+            if (raw != null && cache != null && mode == HashMode.Full && df.Plain && size >= cache.Minimum && TryOpenFastRead(df.Path, out IntPtr h))
+                try
+                {
+                    if (cache.Snapshot(df.Path, h, size, out var before))
+                    {
+                        before.Algorithm = r.Hasher.Algorithm(size);
+                        if (DuplicateHashCache.TryGet(before, out hash))
+                        {
+                            Interlocked.Increment(ref progress.Reused);
+                            return true;
+                        }
+                        if (!TryHash(df, size, mode, r, raw, null, progress, ct, out hash)) return false;
+                        if (cache.Snapshot(df.Path, h, size, out var after) && before.SameVersion(after)) DuplicateHashCache.Remember(before, hash);
+                        return true;
+                    }
+                }
+                finally { Native.NtClose(h); }
             if (raw != null && (mode == HashMode.Full || mode == HashMode.Ends) && df.Plain &&
                 raw.TryHash(r.Raw, df.Path, size, mode == HashMode.Full, Probe, r.Buf, progress, ct, out hash, out bool check, out alreadyCounted, r.Hasher))
             {
                 if (!check) return true;
-                bool ok = TryHash(df.Path, size, mode, r.Buf, new DupProgress(), ct, out ulong normal, 0, r.Hasher);
+                bool ok = TryHash(df.Path, size, mode, r.Buf, new DupProgress(), ct, out ulong normal, 0, r.Hasher, file: df);
                 if (ok) raw.Checked(df.Path, normal == hash);
                 hash = normal;
                 return ok;
             }
-            return TryHash(df.Path, size, mode, r.Buf, progress, ct, out hash, alreadyCounted, r.Hasher, df.Plain ? cache : null);
+            return TryHash(df.Path, size, mode, r.Buf, progress, ct, out hash, alreadyCounted, r.Hasher, df.Plain ? cache : null, df);
         }
 
         const int STATUS_END_OF_FILE = unchecked((int)0xC0000011);
-        const uint FILE_SEQUENTIAL_ONLY = 0x00000004, FILE_NON_DIRECTORY_FILE = 0x00000040;
+        const uint FILE_SEQUENTIAL_ONLY = 0x00000004, FILE_NON_DIRECTORY_FILE = 0x00000040, FILE_RANDOM_ACCESS = 0x00000800;
 
         [DllImport("ntdll.dll")]
         static extern unsafe int NtReadFile(IntPtr fileHandle, IntPtr ev, IntPtr apcRoutine, IntPtr apcContext,
             out Native.IO_STATUS_BLOCK io, byte* buffer, uint length, long* byteOffset, IntPtr key);
 
         static unsafe bool TryOpenFastRead(string path, out IntPtr handle,
-            uint access = Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES, uint share = Native.FILE_SHARE_ALL, uint flags = 0)
+            uint access = Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES, uint share = Native.FILE_SHARE_ALL, uint flags = FILE_SEQUENTIAL_ONLY)
         {
             handle = IntPtr.Zero;
             int len = path.Length;
@@ -628,10 +859,24 @@ namespace Spacetide.Core.Duplicates
                     Attributes = Native.OBJ_CASE_INSENSITIVE
                 };
                 return Native.NtOpenFile(out handle, access | Native.SYNCHRONIZE, ref oa, out _, share,
-                    Native.FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY | flags) == 0;
+                    Native.FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | flags) == 0;
             }
             return false;
         }
+
+        /// <summary>Where on the drive an open file begins, or -1: Windows has just read its record, so this costs no more way.</summary>
+        static unsafe long FirstCluster(IntPtr h)
+        {
+            long from = 0;
+            long* where = stackalloc long[4];     // (how many pieces, the first one's start, its end, its place)
+            int status = NtFsControlFile(h, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out _, RawFiles.FSCTL_GET_RETRIEVAL_POINTERS, &from, 8, where, 32);
+            const int STATUS_BUFFER_OVERFLOW = unchecked((int)0x80000005);     // (it is in more pieces than one)
+            return (status == 0 || status == STATUS_BUFFER_OVERFLOW) && *(int*)where > 0 ? where[3] : -1;
+        }
+
+        [DllImport("ntdll.dll")]
+        static extern unsafe int NtFsControlFile(IntPtr fileHandle, IntPtr ev, IntPtr apcRoutine, IntPtr apcContext,
+            out Native.IO_STATUS_BLOCK io, uint code, void* input, uint inputLength, void* output, uint outputLength);
 
         static unsafe bool QueryFileSize(IntPtr h, out long length)
         {
@@ -661,18 +906,30 @@ namespace Spacetide.Core.Duplicates
             return total;
         }
 
+        internal const string OnlyInCloud = "this file is now only available in the cloud", NoCloudLinks = "files in a cloud folder cannot be hard links";
+
+        static bool OnlyInCloudNow(IntPtr open, DupFile file = null)
+        {
+            if (!CloudFiles.IsAway(open)) return false;
+            if (file != null) file.InCloud = true;
+            return true;
+        }
+
         /// <summary>The normal way: the file opened and read.</summary>
-        internal static unsafe bool TryHash(string path, long size, HashMode mode, byte[] buf, DupProgress progress, CancellationToken ct, out ulong hash, long alreadyCounted = 0, ContentHash hasher = null, DuplicateHashCache cache = null)
+        internal static unsafe bool TryHash(string path, long size, HashMode mode, byte[] buf, DupProgress progress, CancellationToken ct, out ulong hash, long alreadyCounted = 0, ContentHash hasher = null, DuplicateHashCache cache = null, DupFile file = null)
         {
             hasher ??= new ContentHash(ContentHash.Preference);
             hash = 0;
             try
             {
-                if (TryOpenFastRead(path, out IntPtr h))
+                // (of a sample Windows is not to read on: it would read ten times as much)
+                if (TryOpenFastRead(path, out IntPtr h, flags: mode == HashMode.Full || size <= 2L * Probe ? FILE_SEQUENTIAL_ONLY : FILE_RANDOM_ACCESS))
                 {
                     try
                     {
-                        if (cache == null || mode != HashMode.Full || size < DuplicateHashCache.Minimum ||
+                        if (OnlyInCloudNow(h, file)) return false;
+                        if (file != null && mode == HashMode.Head) file.Place = FirstCluster(h);
+                        if (cache == null || mode != HashMode.Full || size < cache.Minimum ||
                             !cache.Snapshot(path, h, size, out var before))
                             return TryHashHandle(h, size, mode, buf, hasher, progress, ct, out hash, alreadyCounted);
                         before.Algorithm = hasher.Algorithm(size);
@@ -691,7 +948,7 @@ namespace Spacetide.Core.Duplicates
                 using (var safe = Native.CreateFileW(RawFiles.LongPath(path), Native.FILE_READ_DATA | Native.FILE_READ_ATTRIBUTES | Native.SYNCHRONIZE,
                     Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_SEQUENTIAL_SCAN, IntPtr.Zero))
                 {
-                    if (safe.IsInvalid) return false;
+                    if (safe.IsInvalid || OnlyInCloudNow(safe.DangerousGetHandle(), file)) return false;
                     return TryHashHandle(safe.DangerousGetHandle(), size, mode, buf, hasher, progress, ct, out hash, alreadyCounted);
                 }
             }
@@ -750,6 +1007,37 @@ namespace Spacetide.Core.Duplicates
                         ReadExactAt(h, bp, edge, 0) != edge ||
                         ReadExactAt(h, bp + edge, middle, offset) != middle ||
                         ReadExactAt(h, bp + edge + middle, edge, size - edge) != edge) return false;
+                    Interlocked.Add(ref progress.BytesHashed, wanted);
+                    hash = hasher.Hash(bp, wanted);
+                    return true;
+                }
+                if (mode == HashMode.Head)
+                {
+                    if (size < Probe || ReadExactAt(h, bp, Probe, 0) != Probe) return false;
+                    Interlocked.Add(ref progress.BytesHashed, Probe);
+                    hash = hasher.Hash(bp, Probe);
+                    return true;
+                }
+                if (mode == HashMode.Deep)
+                {
+                    int wanted = DeepBytes(size);
+                    bool quarters = size >= MiddleProbeSize;
+                    if (buf.Length < wanted || size < wanted) return false;
+                    // in the order they lie in
+                    byte* to = bp;
+                    if (quarters)
+                    {
+                        if (ReadExactAt(h, to, Page, (size / 4) & -Page) != Page) return false;
+                        to += Page;
+                    }
+                    if (ReadExactAt(h, to, Probe, (size / 2) & -Page) != Probe) return false;
+                    to += Probe;
+                    if (quarters)
+                    {
+                        if (ReadExactAt(h, to, Page, (size - size / 4) & -Page) != Page) return false;
+                        to += Page;
+                    }
+                    if (ReadExactAt(h, to, Probe, size - Probe) != Probe) return false;
                     Interlocked.Add(ref progress.BytesHashed, wanted);
                     hash = hasher.Hash(bp, wanted);
                     return true;
@@ -828,13 +1116,17 @@ namespace Spacetide.Core.Duplicates
             }
         }
 
-        /// <summary>Byte-for-byte comparison (the final safety check before a copy is removed).</summary>
+        /// <summary>Byte-for-byte comparison (the final safety check before a copy is removed).  A file that cannot be read is
+        /// neither the same nor different: that is an <see cref="IOException"/>, as when it cannot be opened.</summary>
         public static bool FilesEqual(string a, string b, CancellationToken ct = default(CancellationToken)) => StuckCalls.Guard(ct, _ =>
         {
             using (var fa = new FileStream(RawFiles.LongPath(a), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
             using (var fb = new FileStream(RawFiles.LongPath(b), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan))
             {
-                return new CopyVerifier().EqualContents(fa, fb, ct);
+                var verifier = new CopyVerifier();
+                if (verifier.EqualContents(fa, fb, ct)) return true;
+                if (verifier.ReadFailed) throw new IOException("This file could not be read.");
+                return false;
             }
         });
 
@@ -847,6 +1139,10 @@ namespace Spacetide.Core.Duplicates
         internal sealed class CopyVerifier
         {
             byte[] _left, _right;
+            volatile bool _failed;
+
+            /// <summary>The last two were not found the same because one of them could not be read.</summary>
+            internal bool ReadFailed => _failed;
 
             internal bool Verify(string keep, string copy, long expectedSize, out string reason)
             {
@@ -858,6 +1154,25 @@ namespace Spacetide.Core.Duplicates
             readonly List<SafeFileHandle> _streams = new List<SafeFileHandle>();
             (uint, ulong) _keeper, _candidate;
             bool _remove;
+            readonly Dictionary<uint, bool> _online = new Dictionary<uint, bool>();     // by volume
+
+            bool Online(string path, uint volume)
+            {
+#if TESTS
+                if (GoogleDrive.FolderForTests != null) return GoogleDrive.Holds(path);
+#endif
+                return _online.TryGetValue(volume, out bool there) ? there : _online[volume] = GoogleDrive.Holds(path);
+            }
+
+            /// <summary>Byte for byte; where one of the two is in Google Drive, by the checksum it has, since reading would download it.</summary>
+            bool Same(string keep, SafeFileHandle a, in RawFiles.BY_HANDLE_FILE_INFORMATION ai, string copy, SafeFileHandle b, in RawFiles.BY_HANDLE_FILE_INFORMATION bi,
+                long size, CancellationToken stop, out string reason)
+            {
+                bool first = Online(keep, ai.VolumeSerialNumber), second = Online(copy, bi.VolumeSerialNumber);
+                if (first || second) return GoogleDrive.Same(keep, a, ai.LastWriteTime, first, copy, b, bi.LastWriteTime, second, size, stop, out reason);
+                reason = null;
+                return EqualHandles(a, b, size, ai.VolumeSerialNumber != bi.VolumeSerialNumber, stop);
+            }
 
             internal bool Act(string keep, string copy, long expectedSize, CopyAction action, FileTree tree, out string reason,
                 int keeperNode = -1, int copyNode = -1, CancellationToken stop = default)
@@ -880,7 +1195,9 @@ namespace Spacetide.Core.Duplicates
                 reason = null;
                 _remove = action != CopyAction.Verify;
                 using var a = Open(keep, false);
-                using var b = Open(copy, _remove);
+                using var b = a == null ? null : Open(copy, _remove);
+                // (one is gone since, such as from a cloud drive that was tidied on another device)
+                if (b == null) { reason = "the files changed since the search"; return false; }
                 // Both files are protected before collecting any of their metadata.
                 var ai = Info(a);
                 var bi = Info(b);
@@ -890,10 +1207,11 @@ namespace Spacetide.Core.Duplicates
                 { reason = "the files changed since the search"; return false; }
                 var id = RawFiles.Identity(ai, out long aSize);
                 var other = RawFiles.Identity(bi, out long bSize);
-                if (id.HasValue && id == other) reason = "already the same file";
+                if (id.HasValue && id == other) reason = "these are already the same file";
+                else if (action == CopyAction.HardLink && (CloudFiles.Keeps(a) || CloudFiles.Keeps(b))) reason = NoCloudLinks;     // (the service could not keep it the same any more)
                 else if (!id.HasValue || !other.HasValue) reason = "the drive cannot tell whether these are two files or one file under two names";
                 else if (aSize < 0 || aSize != expectedSize || bSize != expectedSize ||
-                         !EqualHandles(a, b, expectedSize, id.Value.Item1 != other.Value.Item1, stop)) reason = "content changed since the search";
+                         !Same(keep, a, ai, copy, b, bi, expectedSize, stop, out reason)) reason ??= "content changed since the search";
                 else
                 {
                     try
@@ -901,7 +1219,7 @@ namespace Spacetide.Core.Duplicates
                         _keeper = id.Value;
                         _candidate = other.Value;
                         if (!CheckStreams(b, expectedSize, copy, keep, stop))
-                        { reason = "the named data streams differ or could not be verified"; return false; }
+                        { reason = "the extra data stored with the files is different or could not be compared"; return false; }
                         stop.ThrowIfCancellationRequested();
                         if (action == CopyAction.Verify) return true;
                         var attributes = (FileAttributes)Info(b).Attributes;
@@ -920,24 +1238,27 @@ namespace Spacetide.Core.Duplicates
                 return false;
             }
 
+            /// <returns>None, if no file has this path any more.</returns>
             static SafeFileHandle Open(string path, bool remove)
             {
                 uint access = Native.GENERIC_READ | (remove ? 0x10000u : 0);
-                if (TryOpenFastRead(path, out var native, access, Native.FILE_SHARE_READ, Native.FILE_OPEN_REPARSE_POINT))
+                if (TryOpenFastRead(path, out var native, access, Native.FILE_SHARE_READ, FILE_SEQUENTIAL_ONLY | Native.FILE_OPEN_REPARSE_POINT))
                     return new SafeFileHandle(native, true);
                 var handle = Native.CreateFileW(RawFiles.LongPath(path), access, Native.FILE_SHARE_READ, IntPtr.Zero, Native.OPEN_EXISTING,
                     Native.FILE_FLAG_OPEN_REPARSE_POINT | Native.FILE_FLAG_SEQUENTIAL_SCAN, IntPtr.Zero);
                 if (!handle.IsInvalid) return handle;
                 int error = Marshal.GetLastWin32Error();
                 handle.Dispose();
+                if (error is 2 or 3) return null;     // (no such file, no such folder)
                 throw new Win32Exception(error);
             }
 
             static RawFiles.BY_HANDLE_FILE_INFORMATION Info(SafeFileHandle file)
             {
                 if (!RawFiles.GetFileInformationByHandle(file, out var info)) throw new Win32Exception();
-                if ((info.Attributes & (Native.FILE_ATTRIBUTE_DIRECTORY | Native.FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
-                    throw new IOException("The selected copy is a folder or a reparse point.");
+                if ((info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 || (info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !CloudFiles.IsTagged(file))
+                    throw new IOException("The selected copy is a folder or a link, not a file.");
+                if ((info.Attributes & CloudFiles.OnlineOnly) != 0) throw new IOException(OnlyInCloud);     // (reading it would download it)
                 return info;
             }
 
@@ -1048,20 +1369,28 @@ namespace Spacetide.Core.Duplicates
 
             /// <summary>The same stretch of both files, whole: from two drives at the same time, so that it takes as long
             /// as the slower one alone. One drive reads them in turn.</summary>
-            static unsafe bool ReadBoth(IntPtr a, byte* left, IntPtr b, byte* right, int count, long offset, int expected, StuckCalls calls)
+            unsafe bool ReadBoth(IntPtr a, byte* left, IntPtr b, byte* right, int count, long offset, int expected, StuckCalls calls)
             {
                 IntPtr other = (IntPtr)right;   // (what runs on another thread cannot refer to a pinned array itself)
                 var reading = System.Threading.Tasks.Task.Run(() =>
                 {
                     using var working = calls.Enter();
-                    return ReadExactAt(b, (byte*)other, count, offset);
+                    return Read(b, (byte*)other, count, offset, expected);
                 });
-                bool whole = ReadExactAt(a, left, count, offset) == expected;
-                return reading.GetAwaiter().GetResult() == expected && whole;
+                bool whole = Read(a, left, count, offset, expected);
+                return reading.GetAwaiter().GetResult() && whole;
+            }
+
+            unsafe bool Read(IntPtr file, byte* to, int count, long offset, int expected)
+            {
+                int read = ReadExactAt(file, to, count, offset);
+                if (read < 0) _failed = true;
+                return read == expected;
             }
 
             unsafe bool Compare(IntPtr a, IntPtr b, long length, bool twoDrives, CancellationToken ct, StuckCalls calls)
             {
+                _failed = false;
                 int block = (int)Math.Min(1 << 20, Math.Max(4096L, length));
                 if (_left == null || _left.Length < block)
                 {
@@ -1084,7 +1413,7 @@ namespace Spacetide.Core.Duplicates
                         int wanted = remaining < block ? (int)remaining + 1 : block;
                         int expected = remaining < block ? wanted - 1 : wanted;
                         if (twoDrives ? !ReadBoth(a, left, b, right, wanted, offset, expected, calls)
-                                : ReadExactAt(a, left, wanted, offset) != expected || ReadExactAt(b, right, wanted, offset) != expected) return false;
+                                : !Read(a, left, wanted, offset, expected) || !Read(b, right, wanted, offset, expected)) return false;
                         if (!Copy.CopyNative.Same(left, right, expected)) return false;
                         if (expected < wanted) return true;
                         offset += expected;

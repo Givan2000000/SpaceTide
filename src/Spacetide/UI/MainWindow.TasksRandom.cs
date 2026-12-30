@@ -19,13 +19,13 @@ namespace Spacetide.UI
     {
         /// <summary>--reopen-test with --tasks-at-random &lt;own folder&gt; --scan-also "C:\\One|D:\\Two": what a hasty person clicks, in any
         /// order: scans, stops, pauses, copies, searches, pages, the tray.  In the end nothing may be left at work, waiting or on
-        /// show.  --seed n (1), --clicks n (300).</summary>
+        /// show, and no place read twice at once.  --seed n (1), --clicks n (300), --no-copies.</summary>
         async Task<string> TasksAtRandom(string folder, string[] scans)
         {
             int seed = int.TryParse(Arg("--seed"), out int s0) ? s0 : 1, clicks = int.TryParse(Arg("--clicks"), out int c0) ? c0 : 300;
             var random = new Random(seed);
             string source = Path.Combine(folder, "to copy"), twice = Path.Combine(folder, "twice"), names = Path.Combine(folder, "names"), target = Path.Combine(folder, "random " + seed);
-            await Task.Run(() => MakeTaskFiles(source, twice, names));
+            await Task.Run(() => MakeTaskFiles(source, twice, names, Arg("--no-copies") == null));
             if (Directory.Exists(target)) await Task.Run(() => Directory.Delete(target, true));
             string log = Path.Combine(folder, $"random {seed}.txt");
             var said = new List<string>();
@@ -50,7 +50,7 @@ namespace Spacetide.UI
             answers.Start();
             void Click(ButtonBase button) { if (button.IsEnabled) button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); }
             T One<T>(IEnumerable<T> all) where T : class { var list = all.ToArray(); return list.Length == 0 ? null : list[random.Next(list.Length)]; }
-            string[] pages = { "home", "explore", "files", "types", "dupes", "copy", "rename", "delete", "settings", "changes" };
+            string[] pages = { "home", "explore", "files", "types", "dupes", "copy", "commander", "rename", "delete", "settings", "changes" };
             int copies = 0;
             var running = new List<Task>();
             async Task Copy()
@@ -87,6 +87,7 @@ namespace Spacetide.UI
                 ("to the tray and back", 4, () => { Settings.Current.TrayMode = true; HideToTray(); running.Add(Back()); }),
                 ("type in the search", 6, () => GetView<ExploreView>("explore").Find.Text = random.Next(3) == 0 ? "" : "win" + random.Next(9)),
             };
+            if (Arg("--no-copies") != null) kinds = kinds.Where(kind => kind.Name != "copy").ToArray();
             async Task Back() { await Task.Delay(random.Next(4) * 150); await ShowFromTray(); Settings.Current.TrayMode = false; }
             int sum = kinds.Sum(kind => kind.Often), threw = 0;
             for (int click = 0; click < clicks; click++)
@@ -125,6 +126,7 @@ namespace Spacetide.UI
             var unheard = RunningScan.StartedForTests.Where(run => !run.Scan.IsCompleted).Select(run => run.Progress.Live.Target).ToArray();
             Must(unheard.Length == 0, "scans that go on and nobody hears of: " + string.Join(", ", unheard));
             Must(!Directory.Exists(target) || !Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Any(file => !file.EndsWith(".dat") && !file.EndsWith(".bin")), "unfinished files");
+            Must(ReadTwiceForTest.Count == 0, "read twice at once: " + string.Join(", ", ReadTwiceForTest.Distinct()));
             Must(threw == 0, threw + " clicks threw");
             answers.Stop();
             if (Directory.Exists(target)) await Task.Run(() => Directory.Delete(target, true));

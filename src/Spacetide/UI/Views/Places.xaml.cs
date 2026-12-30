@@ -20,7 +20,7 @@ namespace Spacetide.UI.Views
 {
     /// <summary>
     /// The choice of drives and folders: this PC's drives and the folders in question on the left, the folders of the place
-    /// picked there on the right, from a scan at hand or from the disk, one level at a time. Words in the filter list what they
+    /// picked there on the right, from a scan at hand or from the disk, one level at a time. Words in the search list what they
     /// find at every depth instead. Every check box stands for the same choice, wherever a folder is listed.
     /// </summary>
     internal sealed partial class Places : UserControl
@@ -74,6 +74,7 @@ namespace Spacetide.UI.Views
                 Whole = above.Whole;
             }
 
+            public string Category => Wsl.ReadOnly(Path) ? Words.Get("Linux (WSL)") : "";
             internal bool IsPc => Path == null;
             internal Spot Above => _above;
             public string Path => _path ??= _above == null ? null : FileTree.Join(_above.Path, Name);
@@ -87,6 +88,7 @@ namespace Spacetide.UI.Views
                 Name + "\n" + (string.IsNullOrEmpty(_drive.FileSystemName) ? "" : _drive.FileSystemName + ", ") +
                 string.Format(Words.Get("{0} used of {1}"), Format.Bytes(_drive.UsedBytes), Format.Bytes(_drive.TotalBytes));
             public Thickness Indent => new Thickness(Level * 16, 0, 0, 0);
+            public string Ink => FolderLines.Ink(Level);
             public ItemSymbol Icon
             {
                 get
@@ -115,9 +117,9 @@ namespace Spacetide.UI.Views
             // A shortcut inside a selected location is for browsing. Only the tree offers to leave it out.
             internal string IncludedBy => Shortcut ? _owner.Taking(Path) : null;
             public Visibility MarkVisibility => IncludedBy != null || IsPc && _owner.Single ? Visibility.Hidden : Visibility.Visible;
-            public string Beside => IncludedBy is string above ? string.Format(Words.Get("Included in {0}"), ScanSet.IsDriveRoot(above) ? above : ScanSet.ShortName(above))
+            public string Beside => Wsl.ReadOnly(Path) ? Words.Get("Read-only") : IncludedBy is string above ? string.Format(Words.Get("Included in {0}"), ScanSet.IsDriveRoot(above) ? above : ScanSet.ShortName(above))
                 : IsPc ? _owner.PcIsOpen ? Words.Get("Open now") : null : !_owner.PcIsOpen && _owner._open.Exists(path => PlaceFinder.SamePath(path, Path)) ? Words.Get("Open now")
-                : ScanSet.IsDriveRoot(Path) ? _drive == null && !_owner._readingDrives ? Words.Get(Native.GetDriveTypeW(Path) == 4 ? "Network drive" : "Not connected") : null
+                : ScanSet.IsDriveRoot(Path) ? _drive != null || _owner._readingDrives ? null : Words.Get(_owner._watch.Slow.Contains(Path) ? "Reading the drive…" : Native.GetDriveTypeW(Path) == 4 ? "Network drive" : "Not connected")
                 : Settings.Current.Pinned.Exists(path => PlaceFinder.SamePath(path, Path)) ? Words.Get("Pinned") : null;
             public event PropertyChangedEventHandler PropertyChanged;
             internal void Changes() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(""));
@@ -128,7 +130,8 @@ namespace Spacetide.UI.Views
         readonly Window _window;
         readonly LocationUse _use;
         readonly Func<string, bool> _canOpen;
-        readonly List<VolumeInfo> _drives;
+        readonly DriveWatch _watch;
+        readonly List<VolumeInfo> _drives;   // (those that are ready, also for the one that asked)
         readonly List<string> _chosen = new List<string>(), _open = new List<string>();
         readonly ObservableCollection<Spot> _folders = new ObservableCollection<Spot>();
         readonly HeaderSort _sort;
@@ -141,9 +144,9 @@ namespace Spacetide.UI.Views
         Spot _place, _before;
         (string Key, bool Descending) _order;
         int _found;
-        // The whole PC is chosen: the drives that are still to come belong to it.
+        // The whole PC was chosen last: the drives that are still to come belong to it.
         bool _wholePc;
-        bool _checking, _closed, _readingDrives, _picking, _filtering;
+        bool _checking, _closed, _readingDrives, _picking, _searching;
         CancellationTokenSource _validation, _finding;
 
         /// <summary>What was chosen: one location, or several as one set. Null when the choice was given up.</summary>
@@ -157,28 +160,32 @@ namespace Spacetide.UI.Views
 
         /// <param name="initial">What is ticked from the start.</param>
         /// <param name="open">What is open now: marked and looked into, but not chosen.</param>
-        internal Places(Window window, LocationUse use, string initial, List<VolumeInfo> drives, Func<string, bool> canOpen, Task<List<VolumeInfo>> read, string open)
+        internal Places(Window window, LocationUse use, string initial, List<VolumeInfo> drives, Func<string, bool> canOpen, DriveWatch watch, string open)
         {
             InitializeComponent();
             _window = window;
             _use = use;
             _drives = drives;
+            _watch = watch;
+            _watch.FollowLetters();
             _canOpen = canOpen;
             bool drivesOnly = use == LocationUse.Drives;
             // With no location given, a filter is about the whole PC.
             _wholePc = string.IsNullOrEmpty(initial) && use is LocationUse.Filter or LocationUse.Drives;
             var bad = new List<string>();
             foreach (string path in ScanSet.Parts(initial))
-                if (Full(path) is string full) Choose(full);
+                if (Unavailable(use, path) != null) continue;
+                else if (Full(path) is string full && Unavailable(use, full) == null) Choose(full);
                 else bad.Add(path);
             foreach (string path in ScanSet.Parts(open))
-                if (Full(path) is string full) _open.Add(full);   // (nothing to look into otherwise)
+                if (Full(path) is string full && Unavailable(use, full) == null) _open.Add(full);   // (nothing to look into otherwise)
             FolderList.ItemsSource = _folders;
             if (!drivesOnly) foreach (string path in _chosen.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).Concat(_open)) Know(path, last: true);
-            Whole.Attach(window, drivesOnly ? DriveList : Tree, drivesOnly ? null : (Action<string[]>)Take, filters: !drivesOnly);
+            Whole.Attach(window, drivesOnly ? DriveList : Tree, drivesOnly ? null : (Action<string[]>)Take, searches: !drivesOnly);
             Whole.Done.Click += Done_Click;
+            new FolderLines(Tree, NameColumn, i => ((Spot)Tree.Items[i]).Level, 16, 10);
             Whole.Clear.Click += ClearAll_Click;
-            Whole.Filter.FilterChanged += (s, e) => Find();
+            Whole.Search.FilterChanged += (s, e) => Find();
             if (drivesOnly || use == LocationUse.Recover) Network.Visibility = Visibility.Collapsed;
             if (Single)
             {
@@ -213,19 +220,21 @@ namespace Spacetide.UI.Views
             window.Closed += (s, e) =>
             {
                 FolderKinds.Ready -= KindsReady;
+                _watch.Close();
                 _closed = true;
                 _validation?.Cancel();
                 _finding?.Cancel();
                 foreach (var width in widths) width.Detach();
             };
-            _readingDrives = read != null;
-            ShowDrives();
-            if (read != null) _ = LoadDrives(read);
+            _readingDrives = !watch.Began.IsCompleted;
+            if (_readingDrives) ShowDrives();
+            Whole.RefreshWith(RefreshDrives);
+            _ = LoadDrives();
             if (bad.Count > 0) Whole.Say(string.Format(Words.Get("Couldn't open {0}. Check the path and try again."), string.Join(", ", bad)));
         }
 
 #if TESTS
-        /// <summary>The window as it is after a few steps, joined with +: "find:words" filters, "tick:path" ticks or unticks a folder,
+        /// <summary>The window as it is after a few steps, joined with +: "find:words" searches, "tick:path" ticks or unticks a folder,
         /// "paste:path" pastes one, "look:path" opens the tree there.</summary>
         internal async Task ForRender(string state)
         {
@@ -233,7 +242,7 @@ namespace Spacetide.UI.Views
             foreach (string step in state.Split('+'))
             {
                 string what = step.Substring(step.IndexOf(':') + 1);
-                if (step.StartsWith("find:")) Whole.Filter.Text = what;
+                if (step.StartsWith("find:")) Whole.Search.Text = what;
                 else if (step.StartsWith("paste:")) Take(PickFrame.PathsIn(what) ?? new[] { what });
                 else if (step.StartsWith("look:")) await Reveal(what);
                 else Mark(_spots.Concat(_folders).Concat(_shown).First(spot => spot.Path == (what == "pc" ? null : what)));
@@ -242,22 +251,69 @@ namespace Spacetide.UI.Views
         }
 #endif
 
+        // A saved or pasted path has to pass the same checks as a row in the picker.
+        internal static bool AllowsLinux(LocationUse use) => use is LocationUse.Scan or LocationUse.Compare or LocationUse.Browse
+            or LocationUse.Filter or LocationUse.Copy or LocationUse.Group;
+
+        internal static string Unavailable(LocationUse use, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            if (ServerFolder.IsAddress(path)) return ServerFolder.FileManagerOnly;
+            if (use == LocationUse.Recover && path.StartsWith(@"\\", StringComparison.Ordinal))
+                return "Choose a folder on a local drive.";
+            return !AllowsLinux(use) && Wsl.ReadOnly(path) ? Wsl.ReadOnlyNote : null;
+        }
+
         static string Full(string path)
         {
             try { return ScanEngine.NormalizePath(path); }
             catch { return null; }
         }
 
-        async Task LoadDrives(Task<List<VolumeInfo>> read)
+        List<WslMount> _linux = new List<WslMount>();
+        int _refresh;
+
+        async void RefreshDrives_Click(object sender, RoutedEventArgs e)
         {
+            if (_checking || _closed) return;
+            RefreshDrives.IsEnabled = false;
             try
             {
-                var drives = await read;
-                if (!_closed) _drives.AddRange(drives);
+                VolumeInfo.ForgetGone();
+                _driveError = null;
+                await Task.WhenAll(_watch.Read(refresh: true), LoadLinux());
             }
+            catch (Exception ex) { if (!_closed) Whole.Say(Words.Get("Could not read the drives.") + " " + ex.Message); }
+            finally { RefreshDrives.IsEnabled = true; }
+        }
+
+        internal static Task<List<WslMount>> LinuxPlaces()
+        {
+#if TESTS
+            if (HomeView.FakeDrives != null || HomeView.FakeDistros != null || Cli.Walk.Alone)
+                return Task.FromResult(HomeView.FakeDistros?.ConvertAll(d => new WslMount(d.Name)) ?? new List<WslMount>());
+#endif
+            return WslMount.Read();
+        }
+
+        async Task LoadLinux()
+        {
+            if (!AllowsLinux(_use)) return;
+            int read = ++_refresh;
+            var found = await LinuxPlaces();
+            if (_closed || read != _refresh || _linux.Select(m => m.Path).SequenceEqual(found.Select(m => m.Path))) return;
+            _linux = found;
+            ShowDrives();
+        }
+
+        async Task LoadDrives()
+        {
+            try { await _watch.Began; }
             catch (Exception ex) { _driveError = Words.Get("Could not read the drives.") + " " + ex.Message; }
-            _readingDrives = false;
-            if (!_closed) ShowDrives();
+            if (_closed) return;
+            _watch.Changed += ShowDrives;
+            ShowDrives();
+            await LoadLinux();
         }
 
         /// <summary>The pinned folders and those chosen or scanned lately, to be chosen again without looking for them.</summary>
@@ -266,7 +322,7 @@ namespace Spacetide.UI.Views
             void Offer(IEnumerable<string> paths)
             {
                 foreach (string path in paths)
-                    if (_use != LocationUse.Recover || !path.StartsWith(@"\\", StringComparison.Ordinal)) Know(path, last: true);
+                    if (Unavailable(_use, path) == null && !Wsl.ReadOnly(path)) Know(path, last: true);
             }
             Offer(Settings.Current.Pinned.Concat(Settings.Current.RecentFolders));
             const int most = 12;
@@ -284,16 +340,21 @@ namespace Spacetide.UI.Views
 
         void ShowDrives()
         {
-            if (_drives.Count > 0) LocationButton.NoteLocalDrives(_drives);
+            _readingDrives = !_watch.Began.IsCompleted;
+            _drives.Clear();
+            _drives.AddRange(_watch.Ready);
+            if (_drives.Count > 0) LocationButton.NoteLocalDrives(_watch.All);
             // (until a drive has answered it is there by its letter: one that takes long keeps none of the others waiting)
-            _letters = _readingDrives ? VolumeInfo.LocalLetters().Select(letter => letter + @":\").ToArray() : _drives.Select(drive => drive.Root).ToArray();
+            var had = _letters;
+            _letters = _readingDrives ? VolumeInfo.LocalLetters().Select(letter => letter + @":\").ToArray()
+                : _drives.Select(drive => drive.Root).Concat(_watch.Slow).OrderBy(root => root, StringComparer.OrdinalIgnoreCase).ToArray();
             if (!_readingDrives)
             {
                 if (_use == LocationUse.Drives) _chosen.RemoveAll(path => !_letters.Contains(path, StringComparer.OrdinalIgnoreCase));
-                if (_wholePc && _drives.Count > 0)
+                if (_wholePc)
                 {
-                    _wholePc = false;
-                    _chosen.RemoveAll(ScanSet.IsDriveRoot);
+                    // (a drive that comes belongs to it, and one that is gone does not)
+                    _chosen.RemoveAll(path => had.Contains(path) && !_letters.Contains(path));
                     foreach (string root in _letters) Choose(root);
                 }
             }
@@ -301,30 +362,42 @@ namespace Spacetide.UI.Views
             _spots = _letters.Concat(_chosen).Concat(_open).Where(ScanSet.IsDriveRoot).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .Select(root => new Spot(this, root, _drives.Find(drive => PlaceFinder.SamePath(drive.Root, root)))).ToList();
             if (_letters.Length > 1) _spots.Insert(0, new Spot(this, null));
-#if TESTS
-            if (HomeView.FakeDrives == null)
-#endif
-            if (_use is not (LocationUse.Drives or LocationUse.Recover))
-                foreach (var distro in Wsl.Distros()) _spots.Add(new Spot(this, distro.Root));   // (from the registry: listing them starts none)
+            foreach (var mount in _linux)
+                if (!IgnoredPaths.Current.Hides(mount.Path)) _spots.Add(new Spot(this, mount.Path));
             foreach (var spot in _spots) spot.Roots = before.Find(old => old.Path == spot.Path && !old.IsPc)?.Roots;
             var again = _spots.Find(spot => before.Contains(_place) && spot.Path == _place.Path);
-            if (_use != LocationUse.Drives) DriveList.ItemsSource = _spots;
-            else Whole.Relist(_spots, _spots.Find(spot => spot.Path == (DriveList.SelectedItem as Spot)?.Path));
+            _picking = true;
+            if (_linux.Count > 0)
+            {
+                var groups = System.Windows.Data.CollectionViewSource.GetDefaultView(_spots).GroupDescriptions;
+                groups.Add(new System.Windows.Data.PropertyGroupDescription(nameof(Spot.Category)));
+            }
+            Whole.Relist(_spots, _use == LocationUse.Drives ? _spots.Find(spot => spot.Path == (DriveList.SelectedItem as Spot)?.Path) : again, DriveList);
+            _picking = false;
             DriveNote.Visibility = _spots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             DriveNote.Text = _readingDrives ? Words.Get("Looking for local drives…") : _driveError ?? Words.Get("No local drives are ready.");
             ShowRoom();
             ShowSelection();
             if (_use == LocationUse.Drives) return;
+            Whole.SearchedPlace = ToSearch?.Name;
             if (again != null)
             {
                 Pick(again);
-                if (!_filtering) Lay();
+                bool others = again.IsPc && !_letters.SequenceEqual(had);
+                if (!others) { if (!_searching) Lay(); }
+                else if (!_searching) _ = LookAgain();
+                else if (Whole.Search.IsFocused) Find(debounce: false);
             }
-            if (_place != null || _filtering) return;
+            else if (before.Contains(_place))   // (the drive that was looked into is gone)
+            {
+                _place = null;
+                if (_searching && ToSearch is Spot all) Pick(all);
+            }
+            if (_place != null || _searching) return;
             // Look into the first place chosen, or into what is open, or into the first drive.
             string first = _chosen.Concat(_open).FirstOrDefault();
             if (first != null) _ = Reveal(first);
-            else if (_spots.Find(spot => !spot.IsPc) is Spot drive) _ = Look(drive);
+            else if (_spots.Find(spot => !spot.IsPc && !Wsl.ReadOnly(spot.Path)) is Spot drive) _ = Look(drive);
         }
 
         // The drives have the room their rows need, unless too little would be left for the folders.
@@ -342,7 +415,7 @@ namespace Spacetide.UI.Views
         /// <summary>Lists a folder on the left, unless it is there. A drive stands among the drives, whether it was read yet or not.</summary>
         void Know(string path, bool last = false)
         {
-            if (!ScanSet.IsDriveRoot(path) && !_folders.Any(spot => PlaceFinder.SamePath(spot.Path, path))) _folders.Insert(last ? _folders.Count : 0, new Spot(this, path) { Shortcut = true });
+            if (!Wsl.ReadOnly(path) && !ScanSet.IsDriveRoot(path) && !_folders.Any(spot => PlaceFinder.SamePath(spot.Path, path))) _folders.Insert(last ? _folders.Count : 0, new Spot(this, path) { Shortcut = true });
         }
 
         // ------------------------------------------------------------------ what is chosen
@@ -387,7 +460,7 @@ namespace Spacetide.UI.Views
         {
             if (_checking || spot.IncludedBy != null || Single && spot.IsPc) return;
             bool on = StateOf(spot) != true;
-            _wholePc = spot.IsPc && on && _readingDrives;
+            _wholePc = spot.IsPc && on;
             Whole.Say(null);
             if (!spot.IsPc) _ticked = spot.Path;
             if (!on && Taking(spot.Path) is string above)
@@ -448,7 +521,7 @@ namespace Spacetide.UI.Views
             if (others.Count > MostApart)
             {
                 _chosen.Add(above);
-                Whole.Say(string.Format(Words.Get("{0} holds too many folders to leave one out. Uncheck it to choose single folders."), above));
+                Whole.Say(string.Format(Words.Get("{0} contains too many folders to leave one out. Uncheck it to choose single folders."), above));
                 return;
             }
             _chosen.AddRange(others);
@@ -481,7 +554,7 @@ namespace Spacetide.UI.Views
             Whole.ShowTotal(n > 0 && bytes >= 0 ? said + ", " + Format.Bytes(bytes) : said, string.Join("\n", _chosen.Take(20)) + (n > 20 ? "\n…" : ""));
             if (_apart != null && (_covering.Contains(_apart.TrimEnd('\\')) || !_chosen.Exists(path => ScanSet.Contains(_apart, path)))) _apart = null;
             Whole.Note = _apart != null ? string.Format(Words.Get("Files directly in {0} are left out."), _apart)
-                : _use == LocationUse.Scan && n > 1 ? Words.Get("SpaceTide keeps a history for the whole group and for each location. You can see it on the Changes page.")
+                : _use == LocationUse.Scan && n > 1 ? Words.Get("SpaceTide keeps a history for the whole group and for each location. You can see it on the Disk changes page.")
                 : _use == LocationUse.Compare && _chosen.Select(Path.GetPathRoot).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1 ? Words.Get("Hard links work only within one drive") : "";
             ShowPlaceNote();
         }
@@ -517,7 +590,7 @@ namespace Spacetide.UI.Views
             ShowSelection();
         }
 
-        /// <summary>Paths pasted anywhere, typed whole into the filter or picked in Windows' own dialog: the folders are ticked and shown.
+        /// <summary>Paths pasted anywhere, typed whole into the search or picked in Windows' own dialog: the folders are ticked and shown.
         /// What is not there is named, and changes nothing.</summary>
         async void Take(string[] paths)
         {
@@ -529,24 +602,26 @@ namespace Spacetide.UI.Views
             }
             Whole.Say(null);
             var full = paths.Select(path => (Said: path, Path: Full(path))).ToArray();
+            foreach (var item in full)
+                if ((Unavailable(_use, item.Said) ?? Unavailable(_use, item.Path)) is string why)
+                {
+                    Whole.Say(Words.Get(why));
+                    return;
+                }
             var held = new HashSet<string>(full.Where(path => path.Path != null && PlaceFinder.Held(path.Path).Tree != null).Select(path => path.Path));
             HashSet<string> there;
-            bool NewDrive() => !_readingDrives && there.Any(path => ScanSet.IsDriveRoot(path) && !_spots.Exists(spot => !spot.IsPc && PlaceFinder.SamePath(spot.Path, path)));
+            bool NewDrive() => there.Any(path => ScanSet.IsDriveRoot(path) && !_spots.Exists(spot => !spot.IsPc && PlaceFinder.SamePath(spot.Path, path)));
             using (Loading.Begin(_window, Words.Get("Checking paths"), report: false, delayBar: true))
             {
-                there = await Task.Run(() => new HashSet<string>(full.Where(path => path.Path != null && (held.Contains(path.Path) || Directory.Exists(path.Path))).Select(path => path.Path)));
-                if (NewDrive() && await Task.Run(ScanSet.LocalDrives) is var drives && !_readingDrives)   // (connected since the window opened)
-                {
-                    _drives.Clear();
-                    _drives.AddRange(drives);
-                }
+                there = await Task.Run(() => new HashSet<string>(full.Where(path => path.Path != null && (held.Contains(path.Path) || Core.Scanning.WslSessions.CanRead(path.Path) && Directory.Exists(path.Path))).Select(path => path.Path)));
+                if (!_readingDrives && NewDrive()) await _watch.Read();   // (one Windows does not tell of, such as a mapped folder)
             }
             if (_closed) return;
             string missing = string.Join(", ", full.Where(path => path.Path == null || !there.Contains(path.Path)).Select(path => path.Said));
             void SayMissing() { if (missing.Length > 0) Whole.Say(string.Format(Words.Get("There is no folder {0}. Check the path."), missing)); }
             if (there.Count == 0)
             {
-                if (PickFrame.PathsIn(Whole.Filter.Text) != null) Empty.Text = "";   // (it said to press Enter)
+                if (PickFrame.PathsIn(Whole.Search.Text) != null) Empty.Text = "";   // (it said to press Enter)
                 SayMissing();
                 return;
             }
@@ -561,8 +636,8 @@ namespace Spacetide.UI.Views
             if (NewDrive()) ShowDrives();
             ShowRoom();
             ShowSelection();
-            bool typed = _filtering;
-            if (typed) Whole.Filter.Clear();   // (and what was ticked is shown in its place)
+            bool typed = _searching;
+            if (typed) Whole.Search.Clear();   // (and what was ticked is shown in its place)
             SayMissing();
             if (!typed) await Reveal(_ticked);
         }
@@ -596,6 +671,8 @@ namespace Spacetide.UI.Views
         {
             if (_checking || _chosen.Count == 0 || Single && _chosen.Count != 1) return;
             var paths = _chosen.ToArray();
+            foreach (string path in paths)
+                if (Unavailable(_use, path) is string why) { Whole.Say(Words.Get(why)); return; }
             string target = Target();
             _checking = true;
             IsEnabled = false;
@@ -607,7 +684,7 @@ namespace Spacetide.UI.Views
                 // Browse can still open an indexed location on a drive that has since disconnected.
                 if (_canOpen?.Invoke(target) != true)
                 {
-                    string missing = await Task.Run(() => string.Join(", ", paths.TakeWhile(path => !validation.IsCancellationRequested).Where(path => !Directory.Exists(path))));
+                    string missing = await Task.Run(() => string.Join(", ", paths.TakeWhile(path => !validation.IsCancellationRequested).Where(path => !Core.Scanning.WslSessions.CanRead(path) || !Directory.Exists(path))));
                     if (_closed) return;
                     if (missing.Length != 0)
                     {
@@ -651,7 +728,7 @@ namespace Spacetide.UI.Views
 
         void Browse(Spot spot)
         {
-            if (_filtering)
+            if (_searching)
             {
                 Pick(spot);
                 Find(debounce: false);
@@ -667,25 +744,43 @@ namespace Spacetide.UI.Views
             FolderList.SelectedItem = _folders.Contains(place) ? place : null;
             _picking = false;
             _place = place;
+            Whole.SearchedPlace = (_searching ? place : ToSearch)?.Name;
             Within.Visibility = Visibility.Visible;
             PlaceName.Text = place.Name;
         }
 
         /// <summary>Shows a folder in its place, opened down to it: in its drive, or where only a folder of the drive was scanned in that
         /// one, since the sizes are known there.</summary>
-        Task Reveal(string path)
+        async Task Reveal(string path)
         {
+            var from = _place;
+            await OpenSaved(path);
+            if (_closed || _searching || _place != from) return;   // (another place was picked meanwhile)
             var over = _spots.Where(spot => !spot.IsPc).Concat(_folders.OrderBy(spot => spot.Path.Length)).Where(spot => ScanSet.Contains(spot.Path, path)).ToList();
             bool scanned(string at) => at != null && PlaceFinder.Held(at).Tree != null;
-            return Look(over.Find(spot => scanned(spot.Path) && !scanned(FileTree.Above(spot.Path.TrimEnd('\\')))) ?? over.FirstOrDefault() ?? _place ?? _spots[0], path);
+            await Look(over.Find(spot => scanned(spot.Path) && !scanned(FileTree.Above(spot.Path.TrimEnd('\\')))) ?? over.FirstOrDefault() ?? _place ?? _spots[0], path);
+        }
+
+        // A saved scan knows the sizes, and finds at once what is looked for.
+        async Task OpenSaved(params string[] places)
+        {
+            using (Loading.Begin(_window, Words.Get("Checking for existing scan results…"), report: false, delayBar: true))
+                if (await PlaceFinder.OpenSaved(places, Renewed) && !_closed) ShowSelection();
         }
 
         /// <summary>The folders of a place, as they were left; the first time opened down to what is chosen in it and what is open.</summary>
-        async Task Look(Spot place, string at = null)
+        /// <param name="open">Folders to open it down to instead.</param>
+        async Task Look(Spot place, string at = null, List<string> open = null)
         {
             Pick(place);
+            if (place.Roots == null)
+            {
+                await OpenSaved(PathsOf(place));
+                if (_closed || _searching || _place == null || _place.Path != place.Path) return;
+                place = _place;   // (the drives can have been read meanwhile)
+            }
             bool first = place.Roots == null;
-            _roots = place.Roots ??= (place.IsPc ? _letters : new[] { place.Path }).Select(path =>
+            _roots = place.Roots ??= PathsOf(place).Select(path =>
             {
                 var (tree, node) = PlaceFinder.Held(path);
                 return new Spot(this, path, tree: tree, node: node);
@@ -696,7 +791,7 @@ namespace Spacetide.UI.Views
             ShowPlaceNote();
             // A Linux distro is started by looking into it, so that waits for a click.
             if (first && _roots.Count == 1 && !Wsl.Touches(_roots[0].Path)) await Toggle(_roots[0]);
-            var ways = first ? _chosen.Concat(_open).ToList() : new List<string>();
+            var ways = open ?? (first ? _chosen.Concat(_open).ToList() : new List<string>());
             if (at != null) ways.Add(at);
             if (ways.Count == 0) return;
             foreach (var root in _roots.ToArray()) await OpenDown(root, ways);
@@ -709,6 +804,40 @@ namespace Spacetide.UI.Views
             V.ToTop(Tree, shown);
         }
 
+        string[] PathsOf(Spot place) => place.IsPc ? _letters : new[] { place.Path };
+
+        /// <summary>What Windows recorded since a scan was saved has been taken in. Words are looked for again as long as the keyboard is
+        /// with them.</summary>
+        async void Renewed()
+        {
+            if (_closed) return;
+            bool Old(Spot place) => place.Roots?.Exists(root => root.Tree != null && PlaceFinder.Held(root.Path).Tree != root.Tree) == true;
+            foreach (var place in _spots.Concat(_folders).Where(place => place != _place && Old(place))) place.Roots = null;
+            if (_searching)
+            {
+                if (Whole.Search.IsFocused) Find(debounce: false);
+                return;
+            }
+            if (_place == null || !Old(_place)) ShowPlaceNote();
+            else await LookAgain();
+        }
+
+        /// <summary>Reads the place on show again. The same folders stay open, the same row picked and the list where it was.</summary>
+        async Task LookAgain()
+        {
+            var open = _shown.Where(spot => spot.Opened).Select(spot => spot.Inside[0].Path).ToList();
+            string picked = (Tree.SelectedItem as Spot)?.Path;
+            double? at = GridColumns.ScrollOf(Tree)?.VerticalOffset;
+            _place.Roots = null;
+            await Look(_place, open: open);
+            if (_closed || _searching) return;
+            _picking = true;
+            if (picked != null) Tree.SelectedItem = _shown.Find(spot => PlaceFinder.SamePath(spot.Path, picked));
+            _picking = false;
+            Tree.UpdateLayout();
+            if (at is double offset) GridColumns.ScrollOf(Tree)?.ScrollToVerticalOffset(offset);
+        }
+
         async Task OpenDown(Spot spot, List<string> ways)
         {
             if (_closed || !_shown.Contains(spot) || !spot.CanOpen || !ways.Exists(path => !PlaceFinder.SamePath(path, spot.Path) && ScanSet.Contains(spot.Path, path))) return;   // (another place was picked meanwhile)
@@ -718,7 +847,7 @@ namespace Spacetide.UI.Views
 
         readonly GridViewColumn _mark;
 
-        // Without a scan nobody knows how large a folder is, or how much it holds. Where a folder is, only the filter's list has to say.
+        // Without a scan nobody knows how large a folder is, or how much it holds. Where a folder is, only the list of what was found has to say.
         void ShowColumns()
         {
             var columns = new List<GridViewColumn> { _mark, NameColumn };
@@ -728,14 +857,14 @@ namespace Spacetide.UI.Views
                 _sort.UpdateHeaders();
                 columns.AddRange(new[] { SizeColumn, FilesColumn });
             }
-            if (_filtering) columns.Add(WhereColumn);
+            if (_searching) columns.Add(WhereColumn);
             columns.Add(ChangedColumn);
             _widths.Show(columns, new[] { FilesColumn, ChangedColumn }.Intersect(columns), refit: false);
         }
 
         void ShowPlaceNote()
         {
-            if (_place == null || _filtering) return;
+            if (_place == null || _searching) return;
             PlaceNote.Text = _roots.Count == 1 && StateOf(_roots[0]) == true && WithInside ? Words.Get("Everything in it is included. Uncheck what you want to leave out.") : "";
             Status.Text = _roots.Find(root => root.Tree != null)?.Tree is FileTree tree ? string.Format(Words.Get("Scanned {0}"), Words.Age(tree.ScannedAt.ToUniversalTime().ToFileTimeUtc()))
                 : Words.Get("Not scanned yet, so folder sizes are not known.");
@@ -776,10 +905,10 @@ namespace Spacetide.UI.Views
             Lay();
         }
 
-        // A heading was clicked. What the filter found is all at hand, unless it is more than is listed: then the first of that order are looked for.
+        // A heading was clicked. What was found is all at hand, unless it is more than is listed: then the first of that order are looked for.
         void Sort(string key, bool descending)
         {
-            if (!_filtering) _order = (key, descending);
+            if (!_searching) _order = (key, descending);
             else if (_found > PlaceFinder.Most) { _sort.Applies = true; Find(debounce: false); return; }
             else
             {
@@ -861,7 +990,11 @@ namespace Spacetide.UI.Views
             e.Handled = true;
         }
 
-        // ------------------------------------------------------------------ what the filter finds
+        // ------------------------------------------------------------------ what a search finds
+
+        // Words are looked for in the whole PC, wherever the window was, until a place is picked on the left for them. (What is on
+        // another PC or in Linux is no part of this one: there it stays with the place that was open.)
+        Spot ToSearch => _spots.Count > 0 && (_place?.Path is not string at || Array.Exists(_letters, root => ScanSet.Contains(root, at))) ? _spots[0] : _place;
 
         /// <summary>Lists the folders the words find, at every depth: in the whole PC, until a place is picked on the left. Without words
         /// the folders are back, open where something was ticked meanwhile.</summary>
@@ -870,24 +1003,23 @@ namespace Spacetide.UI.Views
             if (_closed) return;
             _finding?.Cancel();
             Empty.Text = "";
-            string text = Whole.Filter.Text.Trim();
+            string text = Whole.Search.Text.Trim();
             if (text.Length == 0)
             {
-                if (!_filtering) return;
-                _filtering = false;
+                if (!_searching) return;
+                _searching = false;
                 _sort.Applies = true;
                 await (_ticked != null ? Reveal(_ticked) : Look(_spots.Concat(_folders).FirstOrDefault(spot => spot == _before || spot.Path == _before?.Path) ?? _place));
                 return;
             }
-            if (!_filtering)
+            if (!_searching)
             {
-                _filtering = true;
+                _searching = true;
                 _before = _place;
                 _ticked = null;
                 _sort.Set(null, false);
                 _sort.Applies = false;   // (the best match first, until a heading is clicked)
-                // (what is on another PC or in Linux is no part of this one: there it stays with the place that was open)
-                if (_spots.Count > 0 && (_place?.Path is not string at || Array.Exists(_letters, root => ScanSet.Contains(root, at)))) Pick(_spots[0]);
+                if (ToSearch is Spot place) Pick(place);
             }
             void List(List<Spot> spots)
             {
@@ -898,7 +1030,7 @@ namespace Spacetide.UI.Views
             PlaceNote.Text = "";
             Status.Text = "";
             bool path = PickFrame.PathsIn(text) != null;
-            var query = Whole.Filter.ReadQuery();
+            var query = Whole.Search.ReadQuery();
             if (path || query.Problem != null || query.IsEmpty || _place == null)
             {
                 Empty.Text = path ? Words.Get("Press Enter to choose this folder.") : query.Problem ?? (query.IsEmpty ? "" : PlaceFinder.None(NameSearch.Kind.Folders));
@@ -911,7 +1043,10 @@ namespace Spacetide.UI.Views
             {
                 if (debounce) await _pace.Pause(edit.Token);
                 using var loading = Loading.Begin(_window, Words.Get("Finding matching folders…"), report: false, delayBar: true);
-                var finder = new PlaceFinder(_place.IsPc ? _letters : new[] { _place.Path }, query, NameSearch.Kind.Folders);
+                string[] places = PathsOf(_place);
+                await OpenSaved(places);
+                edit.Token.ThrowIfCancellationRequested();
+                var finder = new PlaceFinder(places, query, NameSearch.Kind.Folders);
                 long whole = 0;
                 await finder.List(_sort.Key, _sort.Descending, Status, _pace, (found, first) =>
                 {
@@ -932,10 +1067,10 @@ namespace Spacetide.UI.Views
                     InOrder(_roots);
                     Lay();
                 }
-                if (_roots.Count == 0) (Empty.Text, Status.Text) = (PlaceFinder.None(NameSearch.Kind.Folders), "");
+                if (_roots.Count == 0) (Empty.Text, Status.Text) = (PlaceFinder.None(NameSearch.Kind.Folders), finder.Dated);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!_closed && !edit.IsCancellationRequested) Status.Text = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { if (!_closed && !edit.IsCancellationRequested) Status.Text = CopyStatus.Sentence(ex.Message); }
             finally { if (_finding == edit) _finding = null; }
         }
     }

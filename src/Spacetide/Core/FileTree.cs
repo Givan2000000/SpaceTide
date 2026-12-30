@@ -92,6 +92,7 @@ namespace Spacetide.Core
         public bool FromCache;              // reopened from the saved last scan (may be out of date)
         public bool SavedInOlderFormat;     // opened from a file saved before names were one byte a letter: to save again
         public bool FastScanFailed;         // Fast scan was tried for this scan and could not read the drive; a standard scan was made instead
+        internal string WhyStandard;        // why it was a standard scan (see ScanEngine.WhyStandard); not kept in a saved scan
         public CompactFileIds FileId;       // NTFS file ids of every entry (null when the scanner had none)
         public ulong JournalId;             // change-journal identity and position taken just before the scan started;
         public long JournalUsn;             //   0 = none, so the scan cannot be refreshed incrementally
@@ -159,7 +160,8 @@ namespace Spacetide.Core
         internal Scanning.LiveScan LiveSession;
         /// <summary>What fills each folder (<see cref="FolderKinds"/>), once a page has asked for it.</summary>
         internal volatile FolderKinds Kinds;
-        internal volatile bool MakingKinds;
+        internal volatile System.Threading.Tasks.Task KindsWalk;   // while that is worked out
+        internal bool MakingKinds => KindsWalk != null;
         /// <summary>A live scan's copy: the locations whose finished results it holds. One that finished after it was
         /// made still shows what it had then, and is not yet said to be ready.</summary>
         internal HashSet<string> ReadyParts;
@@ -181,6 +183,7 @@ namespace Spacetide.Core
         }
 
         // A live set can refresh its spinning NTFS drives. The saved scan contains only the combined tree.
+        // Each tree has its own place in Windows' record of changes: a check starts from it whatever became of the set since.
         internal Dictionary<string, FileTree> RefreshDrives;
 
         /// <summary>
@@ -201,6 +204,7 @@ namespace Spacetide.Core
             public int Denied, Orphans, HardLinks, Threads;
             public long HardLinkBytes;
             public bool FastScanFailed;
+            internal string WhyStandard;
             public TimeSpan Time;
 
             internal static DriveFacts Of(List<FileTree> trees, TimeSpan time, bool fastScanFailed)
@@ -217,6 +221,7 @@ namespace Spacetide.Core
                     f.HardLinks += t.HardLinkCount;
                     f.HardLinkBytes += t.HardLinkDuplicateBytes;
                     f.Threads = Math.Max(f.Threads, t.ScanThreads);
+                    f.WhyStandard ??= t.WhyStandard;
                 }
                 f.FileSystems = systems.ToArray();
                 return f;
@@ -254,6 +259,7 @@ namespace Spacetide.Core
                     HardLinkBytes += f.HardLinkBytes;
                     Threads = Math.Max(Threads, f.Threads);
                     FastScanFailed |= f.FastScanFailed;
+                    WhyStandard ??= f.WhyStandard;
                 }
                 Methods = methods.ToArray();
                 FileSystems = systems.ToArray();
@@ -282,6 +288,57 @@ namespace Spacetide.Core
             }
         }
         internal int RefreshDrivesVersion;
+        HashSet<string> _drivesBehind;
+
+        /// <summary>The tree a drive has in <see cref="RefreshDrives"/> still has the same entries as this scan has of it.</summary>
+        internal bool MatchesDrive(string drive) =>
+            Version == RefreshDrivesVersion && RefreshDrives?.ContainsKey(drive) == true && _drivesBehind?.Contains(drive) != true;
+
+        /// <summary>Takes the tree of a drive over from the scan before, for the next check to start from.</summary>
+        internal void KeepDrive(FileTree before, string drive)
+        {
+            if (before.RefreshDrives != null && before.RefreshDrives.TryGetValue(drive, out var tree)) KeepDrive(drive, tree, before.MatchesDrive(drive));
+        }
+
+        internal void KeepDrive(string drive, FileTree tree, bool matches)
+        {
+            (RefreshDrives ??= new Dictionary<string, FileTree>(StringComparer.OrdinalIgnoreCase))[drive] = tree;
+            if (!matches) (_drivesBehind ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(drive);
+        }
+
+        /// <summary>One drive or folder: the scan that SpaceTide's own changes went into since (null: none did). Only that one has a
+        /// place in Windows' record of changes.</summary>
+        internal FileTree RefreshStart;
+
+        /// <summary>The scan the next check starts from, this one or <see cref="RefreshStart"/>.</summary>
+        internal FileTree CheckFrom => FullIndex.RefreshStart ?? this;
+
+        /// <summary>The file with <see cref="RefreshStart"/>, of a saved scan that was opened without it (null: it is open, or there is none).</summary>
+        internal volatile string RefreshStartFile;
+
+        /// <summary>Opens the scan the next check starts from where it is still only a file: that takes a moment on a large drive.</summary>
+        internal void OpenRefreshStart()
+        {
+            var index = FullIndex;
+            if (index.RefreshStartFile == null) return;
+            lock (index)
+            {
+                if (index.RefreshStartFile is not { } file) return;
+                index.RefreshStart = ScanCache.LoadStart(file, index);
+                index.RefreshStartFile = null;   // (last: a save in between knows of the one or the other)
+            }
+        }
+
+        /// <summary>A check of this scan can read just what changed since.</summary>
+        internal bool HasPlaceInJournal => Mft != null || FileId != null && JournalId != 0;
+
+        /// <summary>So can one that starts from an earlier scan, open or not.</summary>
+        internal bool CanCheckChanges => FullIndex.RefreshStartFile != null || CheckFrom.HasPlaceInJournal;
+
+        /// <summary>As <see cref="CanCheckChanges"/>, by listing the folders that changed: a standard scan.</summary>
+        internal bool ChecksByListing => FullIndex.RefreshStartFile != null ? Format.ScanName(ScanMethod) == "Standard scan"
+            : CheckFrom.FileId != null && CheckFrom.JournalId != 0;
+
         public bool IsSet => Parts != null;
         /// <summary>What the scan is of, as a scan target: what to scan to do it again, and what its growth history and
         /// saved copy are kept under. A set is its folders joined with '|'; anything else its root folder.</summary>
@@ -332,6 +389,7 @@ namespace Spacetide.Core
             if (_fullIndex == null) Mft?.TrimWorkingSet();
             if (_fullIndex == null && RefreshDrives != null)
                 foreach (var d in RefreshDrives.Values) d?.TrimWorkingSet();
+            RefreshStart?.TrimWorkingSet();
             _reachable = null;
             _reachableVersion = -1;
             lock (_folderLookups) { _folderLookups.Clear(); _lookupVersion = -1; }
@@ -1397,6 +1455,7 @@ namespace Spacetide.Core
             tree.ScanMethod = source.ScanMethod;
             tree.ScanThreads = source.ScanThreads;
             tree.ScannedAt = source.ScannedAt;
+            if (source.FullIndex.Edits.Length == 0) tree.RecordedAt = source.FullIndex.RecordedAt;
             tree.FullScanAt = source.FullScanAt;
             tree.Notes.AddRange(source.Notes);
             return tree;
@@ -2490,6 +2549,7 @@ namespace Spacetide.Core
             int ids = _dirIndex.SlotOf(id);
             bool dir = ids >= 0;
             long dSize = Size[id], dAlloc = Alloc[id], dRecent = Recent[id];
+            Edited(id, dSize, dAlloc);
             int dFiles = dir ? _dirFiles[ids] : 1;
             int dDirs = dir ? _dirDirs[ids] + 1 : 0;
             for (int a = p; a >= 0; a = Parent[a])
@@ -2571,6 +2631,7 @@ namespace Spacetide.Core
                 d.Files += dir ? _dirFiles[idSlot] : 1;
                 d.Dirs += dir ? _dirDirs[idSlot] + 1 : 0;
                 totals[p] = d;
+                Edited(id, Size[id], Alloc[id]);
                 Detach(id);
                 gone.Add(id);
             }
@@ -2656,6 +2717,7 @@ namespace Spacetide.Core
             if (_fullIndex == null) LiveSession?.Edited(GetPath(id), false, newSize, newAlloc);
             if (Mft != null) (Touched ??= new List<int>()).Add(id);
             long dS = newSize - Size[id], dA = newAlloc - Alloc[id];
+            Edited(~id, dS, dA);
             long dR = Modified[id] >= RecentCutoff ? dA : 0;
             for (int a = id; a >= 0; a = Parent[a])
             {

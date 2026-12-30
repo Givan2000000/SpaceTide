@@ -113,7 +113,7 @@ namespace Spacetide.UI.Controls
         {
             double w = ActualWidth, h = ActualHeight;
             if (w <= 0 || h <= 0) return;
-            Brush track = Theme.Track, fill = TryFindResource("Water") as Brush ?? Brushes.SteelBlue, gone = TryFindResource("Warning") as Brush ?? Brushes.Orange,
+            Brush track = Theme.Track, fill = Theme.Live("RecoverDone") ?? Brushes.SteelBlue, gone = Theme.Live("RecoverLost") ?? Brushes.Orange,
                   mark = TryFindResource("Text") as Brush ?? Brushes.White;
             if (_damage != null)
             {

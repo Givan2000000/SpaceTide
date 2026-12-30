@@ -248,8 +248,8 @@ namespace Spacetide.Core
             InheritanceEnabled = (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0;
             var acl = descriptor.DiscretionaryAcl;
             Entries = new Entry[acl?.Count ?? 0];
-            if (acl == null) EmptyMessage = Say("No access list. Discretionary permissions place no restrictions on this item.");
-            else if (acl.Count == 0) EmptyMessage = Say("Empty access list. No access is granted by this list.");
+            if (acl == null) EmptyMessage = Say("This item has no permission list, so everyone has full access to it.");
+            else if (acl.Count == 0) EmptyMessage = Say("The permission list is empty, so nobody has access to this item.");
             for (int i = 0; i < Entries.Length; i++)
             {
                 var ace = acl[i];

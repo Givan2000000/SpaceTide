@@ -3,15 +3,21 @@
   <UsingTask TaskName="TrimSpaceTide" TaskFactory="CodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <Program ParameterType="System.String" Required="true" />
-      <Language ParameterType="System.String" Required="true" />
+      <Texts ParameterType="System.String" Required="true" />
       <KeepFieldNames ParameterType="System.Boolean" />
+      <Lists ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
     </ParameterGroup>
     <Task>
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)Trim.cs" />
     </Task>
   </UsingTask>
 
+  <!-- the methods a start and opening the pages run go into the program by their numbers: with other lists it is made anew -->
+  <ItemGroup>
+    <CustomAdditionalCompileInputs Include="@(MethodList)" />
+  </ItemGroup>
+
   <Target Name="TrimProgram" AfterTargets="CoreCompile" Condition="'$(Configuration)' == 'Release' and '$(_TargetAssemblyProjectName)' == ''">
-    <TrimSpaceTide KeepFieldNames="$(Tests)" Language="$(MSBuildProjectDirectory)\Languages\de.tsv" Program="@(IntermediateAssembly->'%(FullPath)')" />
+    <TrimSpaceTide KeepFieldNames="$(Tests)" Texts="$(IntermediateOutputPath)Languages\en.txt" Lists="@(MethodList->'%(FullPath)')" Program="@(IntermediateAssembly->'%(FullPath)')" />
   </Target>
 </Project>

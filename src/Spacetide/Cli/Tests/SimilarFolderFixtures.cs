@@ -42,6 +42,23 @@ namespace Spacetide.Cli
             CheckOneFolderTwice(Path.Combine(dir, "twice"), check);
             CheckLinks(Path.Combine(dir, "links"), check);
             CheckAgain(Path.Combine(dir, "again"), check);
+            CheckRoom(Path.Combine(dir, "room"), check);
+        }
+
+        // Two folders are noted once for each file they share. Far more files than there is room for notes are still one pair.
+        static void CheckRoom(string dir, Action<bool, string> check)
+        {
+            for (int i = 0; i < 40; i++)
+                foreach (string side in new[] { "One", "Two" }) Put(Path.Combine(dir, side, "in", i + ".jpg"), 2 + i, (byte)(5 * i + 1));
+            int most = SimilarFolders.MostPairs;
+            SimilarFolders.MostPairs = 8;
+            try
+            {
+                var sets = Search(dir, 1).Found.List(70, CancellationToken.None);
+                check(sets.Count == 1 && sets[0].Pairs.Count == 1 && sets[0].Pairs[0].Same == 40 && sets[0].Pairs[0].Percent == 100,
+                    "two folders that share more files than are noted at once are found, with all of them counted");
+            }
+            finally { SimilarFolders.MostPairs = most; }
         }
 
         // 6 pictures in "Backup", the same in "Photos", where 4 are second names of files in "Album": all 6 are the same, and Album is
@@ -258,6 +275,24 @@ namespace Spacetide.Cli
             check(pair.Same == 3 && pair.Unread == 2 && pair.Changed == 1, "files the search left out for their size are the same by name, size and last change");
             check(pair.CheckContents(CancellationToken.None) == 0 && pair.Same == 2 && pair.Unread == 0 && pair.Changed == 2,
                 "checking the contents reads those files and finds the one that is different");
+            string locked = Path.Combine(dir, "Right", "large.dat");
+            foreach (bool drives in new[] { false, true })
+            {
+                DuplicateFinder.CopyVerifier.TwoDrivesForTests = drives;
+                try
+                {
+                    using (var held = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+                    {
+                        held.Lock(0, 10);
+                        int failed = pair.CheckContents(CancellationToken.None, all: true);
+                        check(failed == 1 && pair.Changed == 2 && pair.Same == 2 && pair.Unread == 1 && pair.Failed.Length == 1 && pair.Failed[0].Path.Contains(locked),
+                            $"a file that cannot be read is not said to be different{(drives ? ", on two drives either" : "")} ({failed} not read, {pair.Changed} different)");
+                        held.Unlock(0, 10);
+                    }
+                    check(pair.CheckContents(CancellationToken.None) == 0 && pair.Same == 2 && pair.Unread == 0 && pair.Changed == 2, "... and is the same once it can be read");
+                }
+                finally { DuplicateFinder.CopyVerifier.TwoDrivesForTests = false; }
+            }
             string cloud = Path.Combine(dir, "Right", "large.dat");
             File.SetAttributes(cloud, File.GetAttributes(cloud) | FileAttributes.Offline);
             check(pair.CheckContents(CancellationToken.None, all: true) == 1 && pair.Same == 2 && pair.Unread == 1, "a file that is only in the cloud is not read, as that would download it");

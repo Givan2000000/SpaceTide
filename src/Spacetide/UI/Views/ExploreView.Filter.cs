@@ -138,16 +138,12 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>In the menu of a file or folder: the filters that leave out what is called like it.</summary>
-        void AddHiding(ContextMenu menu, FileTree tree, int node)
+        void AddHiding(PageMenu hide, FileTree tree, int node)
         {
             var f = Filters;
             if (f.Regex || node == tree.Root || tree.Has(node, NodeFlags.Virtual | NodeFlags.Metadata) || tree.IsSet && tree.Parent[node] == tree.Root) return;
             string name = tree.GetName(node), shown = NameText.Shorter(name, 40).Replace("_", "__"), ending = System.IO.Path.GetExtension(name);
             if (tree.GetPath(node).IndexOf(';') >= 0) return;   // (which stands between two patterns)
-            var item = new MenuItem { Header = Words.Get("Hide in Explore") };
-            int ignore = menu.Items.IndexOf(menu.Items.OfType<MenuItem>().FirstOrDefault(m => Equals(m.Header, Words.Get("Add to ignore list"))));
-            menu.Items.Insert(ignore < 0 ? menu.Items.Count : ignore + 1, item);
-            var hide = new PageMenu(item.Items);
             void Folders(string text, string pattern) => hide.Add(string.Format(Words.Get(text), shown), () => SetFilters(() => f.HideFolders = With(f.HideFolders, pattern)));
             void Files(string text, string which, string pattern) => hide.Add(string.Format(Words.Get(text), which), () => SetFilters(() => f.HideFiles = With(f.HideFiles, pattern)));
             if (tree.IsDir(node))

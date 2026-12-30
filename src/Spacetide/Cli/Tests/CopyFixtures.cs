@@ -41,6 +41,23 @@ namespace Spacetide.Cli
                 int fresh = CopyRun.TreeWorkers(lane, 8, out var released);
                 using (released) check(fresh == 8, "when concurrent copies finish the next tree gets all its workers");
                 AlreadyGoing(root, check);
+                var pair = new CopyPlan { Files = 2, Largest = (128L << 20, 1, 0), NextLargest = (64L << 20, 0, 0) };
+                var automatic = new CopyOptions();
+                check(CopyRun.SmallPair(pair, automatic, 4, 512 << 10) && CopyRun.SmallPair(pair, automatic, 8, 1 << 20) &&
+                    !CopyRun.SmallPair(pair, automatic, 8, 0) && !CopyRun.SmallPair(pair, automatic, 8, 2 << 20) &&
+                    !CopyRun.SmallPair(pair, automatic, 2, 512 << 10) &&
+                    !CopyRun.SmallPair(pair, new CopyOptions { Threads = 2 }, 8, 512 << 10) &&
+                    !CopyRun.SmallPair(pair, new CopyOptions { FileLimit = 2 }, 8, 512 << 10),
+                    "smaller paired reads need a reported adapter limit and automatic worker counts");
+                pair.Replaced = 1;
+                check(!CopyRun.SmallPair(pair, automatic, 8, 512 << 10), "replacement copies keep the usual block size");
+                pair.Replaced = 0;
+                pair.NextLargest.Size--;
+                check(!CopyRun.SmallPair(pair, automatic, 8, 512 << 10), "a shorter second file keeps the usual block size");
+                pair.NextLargest.Size++;
+                pair.Largest.Size++;
+                check(!CopyRun.SmallPair(pair, automatic, 8, 512 << 10), "a longer first file keeps the usual block size");
+
                 var longReads = new CopyPlan { Bytes = 96L << 20, LargeBytes = 64L << 20 };
                 check(CopyRun.ParallelDiskMove(longReads, true) && !CopyRun.ParallelDiskMove(longReads, false),
                     "a mixed disk move overlaps short checks only with read-back enabled");
@@ -155,6 +172,8 @@ namespace Spacetide.Cli
                 LongNames(root, check);
                 ReviewNames(Path.Combine(root, "review"), check);
                 StallFixtures.Run(Path.Combine(root, "stall"), check);
+                // (only for an NVMe drive inside this PC, as CopyRun decides)
+                if (disk.Kind == DriveKind.Fixed && disk.IsNtfs && disk.BusType == "NVMe" && disk.SeekPenalty == false) Spreading(root, check);
                 RecentFolders(Path.Combine(root, "folder-dates"), check);
                 History(root, check);
                 if (disk.Kind == DriveKind.Fixed && disk.IsNtfs) TransferUndo(Path.Combine(root, "undo-transfers"), check);
@@ -273,6 +292,9 @@ namespace Spacetide.Cli
                 check(rest.Length == 1 && rest[0] == c && some.Program == self, "with one more item, only that one is left");
                 check(OnTheirWay.Rest(pair, Path.Combine(into, "else"), out var other) == pair && other.Program == 0,
                     "the same items pasted into another folder are all copied");
+                check(OnTheirWay.Rest(pair, into, out _, move: true) == pair, "a move of items that are only being copied there is made after the copy");
+                using (OnTheirWay.Publish(new[] { a }, into, move: true))
+                    check(OnTheirWay.Rest(pair, into, out _, move: true).Single() == b, "but what another move takes there is left out of it");
                 using (var copy = OnTheirWay.Publish(new[] { beside, c }, into))
                 {
                     var two = OnTheirWay.Rest(new[] { a, b, c, beside }, into, out var most);
@@ -309,6 +331,16 @@ namespace Spacetide.Cli
             Run(72, 100L << 20);
             check(left.EndsWith(" s left", StringComparison.Ordinal),
                 $"and ten seconds after, the time left of that speed ({left}), not of the minute before");
+
+            // A pause can produce many readings with one elapsed time. The
+            // first still counts through the exact end of the five seconds.
+            for (int i = 0; i < 4096; i++) recent.Rate(2, 1, 100 + i, i);
+            var boundary = recent.Rate(2, 6, 5100, 5000);
+            var after = recent.Rate(2, 6.5, 5850, 5200);
+            check(boundary.Bytes == 1000 && boundary.Files == 1000 && after.Bytes == 900 && after.Files == 800,
+                "readings at the same instant keep the first and expire together");
+            check(recent.Rate(2, 7, 70, 7).Bytes == 10 && recent.Rate(3, 8, 160, 16).Bytes == 20,
+                "lower totals and a new phase each start a new speed reading");
         }
 
         // The copy windows' speed graph is the last minute of copying while it copies, and all of it once it is done: what
@@ -504,7 +536,7 @@ namespace Spacetide.Cli
             if (NativeAcceleration.Expected)
             {
                 foreach (string name in new[] { "HashWidth", "ParseMftFiles", "SearchNames", "SearchPatterns", "SelectNames",
-                    "Xxh3Avx2", "Xxh3Avx512", "PrepareChain", "Chain512", "PasteEqual512" })
+                    "Xxh3Avx2", "Xxh3Avx512", "PrepareChain", "Chain512", "PasteEqual512", "Inflate", "Crc32", "HasCrc32" })
                     check(NativeAcceleration.HasExport(name), "the pinned native library provides " + name);
             }
 #endif
@@ -715,7 +747,7 @@ namespace Spacetide.Cli
                 result = Move(new[] { file }, rejected, CopyClash.Skip);
             }
             finally { CopyRun.AfterWriteForTests = null; }
-            Check(result.Failed == 1 && result.Removed == 0 && result.Errors.Any(e => e.Contains("did not read back")) &&
+            Check(result.Failed == 1 && result.Removed == 0 && result.Errors.Any(e => e.Contains("the copy does not match the original")) &&
                 Same(file, remote) && !Directory.EnumerateFileSystemEntries(rejected).Any(), "corruption prevents publication and source removal");
             result = Move(new[] { file }, Path.Combine(upload, "move"), CopyClash.Skip);
             Check(result.Verified && result.Checked == Large && result.Removed == 1 && !File.Exists(file) &&
@@ -889,6 +921,13 @@ namespace Spacetide.Cli
                 string dir = Directory.CreateDirectory(Path.Combine(uneven, d.ToString())).FullName;
                 int length = d == 0 ? 193 : d % 5;
                 for (int i = 0; i < length; i++) Write(Path.Combine(dir, i + ".bin"), 4000 + i, ++total);
+                // Grow the plan beyond its first 64 entries while workers are
+                // still appending children. Each branch must reach its last file.
+                if (d % 5 != 0)
+                {
+                    string leaf = Directory.CreateDirectory(Path.Combine(dir, "a", "b", "c")).FullName;
+                    Write(Path.Combine(leaf, "last.bin"), 100 + d, ++total);
+                }
             }
             string spread = Path.Combine(root, "spread");
             using (var stopping = new CancellationTokenSource())
@@ -913,9 +952,13 @@ namespace Spacetide.Cli
             catch (IOException ex) when (ReferenceEquals(ex, interrupted)) { reported = true; }
             check(reported && !Directory.Exists(spread), "A failed folder worker reports its original error before a retry");
             result = Copy(new[] { uneven }, spread, CopyClash.Skip, verify: false);
-            check(result.Files == total && result.Skipped + result.Failed == 0 &&
-                SameTree(uneven, Path.Combine(spread, "uneven"), out differs),
-                "uneven folder batches copy every selected file exactly once, including the last partial batch");
+            string unevenTarget = Path.Combine(spread, "uneven");
+            differs = "destination missing";
+            bool complete = Directory.Exists(unevenTarget) && SameTree(uneven, unevenTarget, out differs);
+            check(result.Files == total && result.Skipped + result.Failed == 0 && complete,
+                "uneven folder batches copy every selected file exactly once, including the last partial batch" +
+                $" ({result.Files} of {total}, {result.Skipped} skipped, {result.Failed} failed" +
+                (complete ? "" : ", " + differs) + First(result) + ")");
 
             // ---- two picked items of one name; files picked on their own
             Write(Path.Combine(from, "x", "same.txt"), 50, 4);
@@ -930,6 +973,14 @@ namespace Spacetide.Cli
 
             // A loose selection shares its destination listing. A later collision must still be protected.
             string[] separate = { Path.Combine(from, "x", "same.txt"), Path.Combine(from, "y", "same.txt") };
+            var grouped = CopyPlan.Make(new[] { uneven, separate[0], separate[1] },
+                Path.Combine(root, "grouped"), CopyClash.Skip, 8, CancellationToken.None);
+            check(grouped.Roots == 3 && grouped.Files == total + 2 && grouped.Folders > 64 &&
+                Enumerable.Range(0, grouped.Folders).All(d =>
+                    d < grouped.Roots ? grouped.Parent[d] < 0 && grouped.Root[d] == d :
+                    grouped.Parent[d] >= 0 && grouped.Parent[d] < d && grouped.Root[d] == grouped.Root[grouped.Parent[d]]),
+                "picked folders and loose groups keep the first slots as workers add their descendants");
+
             string gather = Directory.CreateDirectory(Path.Combine(root, "gather")).FullName;
             string existing = Path.Combine(gather, "same.txt"), late = Path.Combine(gather, "same (2).txt");
             File.WriteAllText(existing, "first");
@@ -1015,7 +1066,7 @@ namespace Spacetide.Cli
                 try { result = Copy(new[] { Path.Combine(tree, "sizes") }, bad, CopyClash.Skip, options: new CopyOptions { SeekPenalty = false }); }
                 finally { CopyRun.AfterWriteForTests = null; }
                 check(hits >= 1 && result.Failed == 1 && result.Files == sizes.Length - 1 && !File.Exists(Path.Combine(bad, "sizes", name)) &&
-                      result.Errors.Count == 1 && result.Errors[0].Contains(name) && result.Errors[0].Contains("did not read back") &&
+                      result.Errors.Count == 1 && result.Errors[0].Contains(name) && result.Errors[0].Contains("the copy does not match the original") &&
                       !Directory.EnumerateFiles(bad, "*" + CopyRun.PartEnding, SearchOption.AllDirectories).Any(),
                     $"read back: {what} that comes back changed is noticed, reported and removed, and the others are copied ({result.Failed} failed, {result.Files} copied)");
             }
@@ -1038,7 +1089,7 @@ namespace Spacetide.Cli
                 }
                 finally { CopyPlan.OtherDriveForTests = other; CopyRun.AfterWriteForTests = null; }
                 check(hits == 1 && result.Verified && result.Failed == 1 && result.Removed == 0 && result.Files == 0 &&
-                    result.Errors.Count == 1 && result.Errors[0].Contains("did not read back") && !Directory.EnumerateFileSystemEntries(bad).Any() &&
+                    result.Errors.Count == 1 && result.Errors[0].Contains("the copy does not match the original") && !Directory.EnumerateFileSystemEntries(bad).Any() &&
                     File.ReadAllBytes(original).SequenceEqual(contents), $"a single corrupt hard drive write leaves only the intact original (move: {move})");
             }
 
@@ -1053,7 +1104,7 @@ namespace Spacetide.Cli
             try { result = Copy(new[] { good, longer }, pair, CopyClash.Skip, options: new CopyOptions { LargeAtOnce = 2 }); }
             finally { CopyRun.AfterWriteForTests = null; }
             check(result.LargeAtOnce == 2 && result.Failed == 1 && result.Files == 1 && result.Errors.Count == 1 &&
-                result.Errors[0].Contains("did not read back") && Directory.GetFiles(pair).Length == 1 &&
+                result.Errors[0].Contains("the copy does not match the original") && Directory.GetFiles(pair).Length == 1 &&
                 Same(good, Path.Combine(pair, Path.GetFileName(good))) && File.Exists(longer),
                 "read back: concurrent large copies reject a corrupt partial tail and keep the other file intact");
 
@@ -1339,7 +1390,7 @@ namespace Spacetide.Cli
                 {
                     var refused = CopyRun.Run(manyPlan, new CopyOptions { Move = true, Pause = held }, limit.Token);
                     check(!limit.IsCancellationRequested && !refused.Stopped && refused.Files == 0 && refused.Removed == 0 &&
-                        refused.Failed > 0 && refused.Errors.Exists(e => e.Contains("This is not moved.")) &&
+                        refused.Failed > 0 && refused.Errors.Exists(e => e.Contains("This item cannot be moved.")) &&
                         Directory.GetFiles(many).Length == 100 && (!Directory.Exists(manyTarget) ||
                             Directory.GetFiles(manyTarget, "*", SearchOption.AllDirectories).Length == 0),
                         "a refusal of the full safety check stops a move at once and is not taken for a stop");
@@ -1352,7 +1403,7 @@ namespace Spacetide.Cli
                 {
                     var refused = CopyRun.Run(shortPlan, new CopyOptions { Move = true, SkipMoveVerification = true, Pause = held }, limit.Token);
                     check(!limit.IsCancellationRequested && !refused.Stopped && refused.Files == 0 && refused.Removed == 0 &&
-                        refused.Failed > 0 && refused.Errors.Exists(e => e.Contains("This is not moved.")) && shortList.All(File.Exists),
+                        refused.Failed > 0 && refused.Errors.Exists(e => e.Contains("This item cannot be moved.")) && shortList.All(File.Exists),
                         "short unverified move batches also run the full protection check while paused");
                 }
 
@@ -1474,7 +1525,7 @@ namespace Spacetide.Cli
                     CopyRun.AfterWriteForTests = null;
                 }
                 check(extended && result.Failed == 1 && result.Files == 0 && result.Moved == 0 && result.Removed == 0 &&
-                    result.Errors.Count == 1 && result.Errors[0].Contains("did not read back") &&
+                    result.Errors.Count == 1 && result.Errors[0].Contains("the copy does not match the original") &&
                     Directory.GetFiles(target).Length == 1 && File.Exists(existing) &&
                     File.ReadAllText(existing) == "keep this copy" &&
                     File.Exists(source) && new FileInfo(source).Length == (stream ? 17 : size) &&
@@ -1488,6 +1539,190 @@ namespace Spacetide.Cli
             Extend("pipeline", (int)CopyRun.LargeFrom);
             Extend("move", 128 << 10, move: true);
             if (ntfs) Extend("named stream", 128 << 10, stream: true);
+        }
+
+        // A file of its own written by several threads at once (CopyRun.Spread): afterwards whole and ordinary, and until then as
+        // safe to pause, stop and fail as one written in order.
+        static void Spreading(string root, Action<bool, string> check)
+        {
+            string from = Path.Combine(root, "spread-in"), to = Path.Combine(root, "spread-out");
+            Directory.CreateDirectory(from);
+            Directory.CreateDirectory(to);
+            var random = new Random(1221);
+            const int Mb = 1 << 20;
+            // around a sector, a block and the first size that is copied this way, and from where the blocks grow (64 of them)
+            int[] sizes = { 2 * Mb - 1, 2 * Mb, 2 * Mb + 1, 3 * Mb - 4096, 3 * Mb + 4095, 8 * Mb + 4097, 64 * Mb, 64 * Mb + 1 };
+            string[] files = sizes.Select(n => Path.Combine(from, n + ".bin")).ToArray();
+            for (int i = 0; i < files.Length; i++)
+            {
+                var bytes = new byte[sizes[i]];
+                random.NextBytes(bytes);
+                File.WriteAllBytes(files[i], bytes);
+                if (i == 4) SetStream(files[i], "notes", "beside it");
+                File.SetCreationTimeUtc(files[i], new DateTime(2001, 2, 3, 4, 5, i, DateTimeKind.Utc));
+                File.SetLastWriteTimeUtc(files[i], new DateTime(2002, 3, 4, 5, 6, i, DateTimeKind.Utc));
+            }
+            File.SetAttributes(files[1], FileAttributes.Hidden);
+            File.SetAttributes(files[2], FileAttributes.ReadOnly);
+            string Copy(string file) => Path.Combine(to, Path.GetFileName(file));
+            // Nothing may tell it from a file written in order: its bytes, dates and streams, no sparse mark and no part without room.
+            bool Whole(string file)
+            {
+                var (a, b) = (new FileInfo(file), new FileInfo(Copy(file)));
+                if (!b.Exists || b.Length != a.Length || b.LastWriteTimeUtc != a.LastWriteTimeUtc || b.CreationTimeUtc != a.CreationTimeUtc ||
+                    (b.Attributes | FileAttributes.Archive) != (a.Attributes | FileAttributes.Archive)) return false;
+                using var opened = File.Open(b.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return CopyNative.Query(opened.SafeFileHandle.DangerousGetHandle(), out var info) && info.Allocated >= b.Length &&
+                    OrganizeRun.SameContents(file, b.FullName, CancellationToken.None);
+            }
+            static bool Success(CopyResult r) => !r.Stopped && r.Failed + r.Kept + r.Skipped + r.LinksLeft + r.StreamsLost == 0;
+            CopyResult Run(string[] picked, CopyOptions options, CancellationToken token = default, CopyProgress progress = null)
+            {
+                CopyRun.SpreadFiles = CopyRun.SpreadThrough = CopyRun.SpreadUndone = 0;
+                return CopyRun.Run(CopyPlan.Make(picked, to, CopyClash.Replace, 1, CancellationToken.None), options, token, progress);
+            }
+            foreach (bool cold in new[] { false, true })
+                foreach (string file in files)
+                {
+                    var r = Run(new[] { file }, new CopyOptions { ForceColdSource = cold, NameAtOnce = true });
+                    int one = new FileInfo(file).Length >= CopyRun.SpreadFrom ? 1 : 0;
+                    check(Success(r) && r.Files == 1 && CopyRun.SpreadFiles == one && CopyRun.SpreadThrough == (cold ? 0 : one) && CopyRun.SpreadUndone == 0 && Whole(file),
+                        $"several threads write one file of {Path.GetFileNameWithoutExtension(file)} bytes, whole and ordinary, read {(cold ? "past" : "through")} Windows' memory");
+                }
+            foreach (var picked in new[] { files, files.Skip(6).ToArray(), files.Skip(4).Take(2).ToArray(), files.Skip(5).Take(2).ToArray() })
+            {
+                var r = Run(picked, new CopyOptions { SpreadUpTo = picked == files ? files.Length : 0 });
+                check(Success(r) && r.Files == picked.Length && CopyRun.SpreadFiles == picked.Count(f => new FileInfo(f).Length >= CopyRun.SpreadFrom) &&
+                    CopyRun.SpreadUndone == 0 && picked.All(Whole) && r.TransferBufferBytes <= 128L * Mb,
+                    $"{picked.Length} files are each written by several threads, whole and ordinary, with {r.TransferBufferBytes / Mb} MiB of buffers");
+            }
+            var coldPair = files.Skip(6).ToArray();
+            var direct = Run(coldPair, new CopyOptions { ForceColdSource = true });
+            check(Success(direct) && direct.Files == 2 && CopyRun.SpreadFiles == 2 && CopyRun.SpreadThrough == 0 &&
+                CopyRun.SpreadUndone == 0 && coldPair.All(Whole),
+                "Paired direct reads keep both an aligned end and the last single byte after a short first block");
+            // Three shorter ones keep the drives busy with a thread each. A large file among them is still written by several.
+            foreach (int skip in new[] { 3, 5 })
+            {
+                string[] picked = skip == 3 ? files.Skip(3).Take(3).ToArray() : files.Skip(3).Take(4).ToArray();
+                var r = Run(picked, new CopyOptions());
+                check(Success(r) && r.Files == picked.Length && CopyRun.SpreadFiles == picked.Length - 3 && CopyRun.SpreadUndone == 0 && picked.All(Whole),
+                    $"of {picked.Length} files with three shorter ones only the large are written by several threads ({CopyRun.SpreadFiles}), and all are whole");
+            }
+
+            // Refused, and undone by a failure on the way: what is left behind and what is said is as in order.
+            string last = files[7], tail = files[5];
+            string[] pair = { tail, files[4] };
+            var refused = Run(pair, new CopyOptions { RefuseSpread = true, NameAtOnce = true });
+            check(Success(refused) && refused.Files == 2 && CopyRun.SpreadUndone >= 1 && pair.All(Whole) && !Directory.GetFiles(to).Any(f => f.Contains(".~")),
+                "a drive that does not let several threads write a file gets it from one, whole, and no other file is tried");
+            void Keep(string file) { File.SetAttributes(Copy(file), FileAttributes.Normal); File.WriteAllText(Copy(file), "keep"); }
+            bool Kept(string file) => File.ReadAllText(Copy(file)) == "keep" && Directory.GetFiles(to).Length == files.Length;
+            foreach (string file in new[] { tail, last })
+            {
+                Keep(file);
+                string[] said = new string[2];
+                bool kept = true;
+                using (var held = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    held.Lock(6 * Mb, 4096);
+                    foreach (bool order in new[] { false, true })
+                    {
+                        var r = Run(new[] { file }, new CopyOptions { NoSpread = order, ForceColdSource = true });
+                        kept &= r.Failed == 1 && r.Files == 0 && CopyRun.SpreadUndone == (order ? 0 : 1) && Kept(file);
+                        said[order ? 1 : 0] = string.Join("|", r.Errors);
+                    }
+                }
+                check(kept && said[0].Length > 0 && said[0] == said[1], $"a part that cannot be read leaves the old file of {new FileInfo(file).Length} bytes, and says the same: {said[0]} / {said[1]}");
+                var failed = Run(new[] { file }, new CopyOptions { FailFlush = true });
+                check(failed.Failed == 1 && failed.Files == 0 && CopyRun.SpreadFiles == 1 && Kept(file), "a file written by several threads takes no other's place if the drive did not confirm it");
+            }
+
+            // While it is written nobody else writes to either file. Stopped, or its item taken off, nothing of it stays.
+            foreach (bool cold in new[] { false, true })
+            {
+                Keep(last);
+                bool sourceShut = false, targetShut = false;
+                int blocks = 0;
+                using var stop = new CancellationTokenSource();
+                var progress = new CopyProgress();
+                bool Shut(string path)
+                {
+                    try { using var writer = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete); return false; }
+                    catch (IOException ex) when ((ex.HResult & 0xffff) == 32) { return true; }
+                }
+                CopyRun.AfterWriteForTests = (h, at, n) =>
+                {
+                    if (++blocks != 1) return;
+                    sourceShut = Shut(last);
+                    targetShut = Directory.GetFiles(to).Where(f => f.Contains(".~")).All(Shut);
+                    stop.Cancel();
+                };
+                CopyResult r;
+                try { r = Run(new[] { last }, new CopyOptions { ForceColdSource = cold }, stop.Token, progress); }
+                finally { CopyRun.AfterWriteForTests = null; }
+                using (File.Open(last, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                check(sourceShut && targetShut && r.Stopped && r.Files == 0 && r.Failed == 0 && Kept(last) && progress.Bytes() < 64L * Mb,
+                    $"nobody writes to a file or its copy meanwhile, and Stop leaves the old file and nothing else (after {progress.Bytes() / Mb} MiB, cold {cold})");
+
+                var plan = CopyPlan.Make(new[] { last }, to, CopyClash.Replace, 1, CancellationToken.None);
+                var items = new CopyItems(plan, new[] { last });
+                blocks = 0;
+                CopyRun.AfterWriteForTests = (h, at, n) => { if (++blocks == 3) items.Set(0, CopyItems.Off); };
+                try { r = CopyRun.Run(plan, new CopyOptions { Items = items, ForceColdSource = cold }, CancellationToken.None); }
+                finally { CopyRun.AfterWriteForTests = null; }
+                check(r.TakenOff == 1 && r.Files == 0 && r.Failed == 0 && blocks < 33 && Kept(last), $"an item taken off while several threads write it leaves nothing, after {blocks} blocks");
+
+                // Paused, all of the threads stand still, and then go on to the end.
+                var pause = new WorkPause();
+                long stood = -1, moved = -1;
+                blocks = 0;
+                progress = new CopyProgress();
+                CopyRun.AfterWriteForTests = (h, at, n) =>
+                {
+                    if (++blocks != 1) return;
+                    pause.Set(true);
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        Thread.Sleep(150);      // (each thread ends the block it was at)
+                        stood = progress.Bytes();
+                        Thread.Sleep(150);
+                        moved = progress.Bytes() - stood;
+                        pause.Set(false);
+                    });
+                };
+                try { r = Run(new[] { last }, new CopyOptions { ForceColdSource = cold, Pause = pause }, default, progress); }
+                finally { CopyRun.AfterWriteForTests = null; }
+                check(Success(r) && blocks == 33 && stood < 64L * Mb && moved == 0 && Whole(last), $"Pause holds every thread of a file ({stood / Mb} MiB, then {moved} bytes more), and the copy ends whole");
+            }
+
+            // What a copy may bring into memory is limited, but what is there already does not count. (The files are old, so not taken to be there.)
+            string[] three = files.Skip(3).Take(3).ToArray();
+            void OutOfMemory()
+            {
+                foreach (string file in three)
+                    using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, (FileOptions)0x20000000)) { }
+            }
+            var share = new CopyOptions { MemoryShare = 4 * Mb, NameAtOnce = true, FileLimit = 1, SpreadUpTo = three.Length };
+            // (Windows keeps a file in memory as long as anything has it open, a virus scanner too, and may drop one read just now)
+            CopyResult once, again;
+            int first, second, tries = 0;
+            do
+            {
+                if (tries > 0) Thread.Sleep(500);
+                OutOfMemory();
+                once = Run(three, share);
+                first = CopyRun.SpreadThrough;
+                foreach (string file in three) File.ReadAllBytes(file);
+                again = Run(three, share);
+                second = CopyRun.SpreadThrough;
+            }
+            while ((first != 1 || second != 2) && Success(once) && Success(again) && ++tries < 4);
+            File.SetLastWriteTimeUtc(three[2], DateTime.UtcNow);
+            var recent = Run(new[] { three[2] }, share);
+            check(Success(once) && Success(again) && Success(recent) && three.All(Whole) && first == 1 && second == 2 && CopyRun.SpreadThrough == 1,
+                $"a copy brings no more than its share into Windows' memory ({first} of 3 files), what is there already does not count ({second}), and a file just changed is looked for there ({CopyRun.SpreadThrough})");
+            foreach (string file in files) File.SetAttributes(file, FileAttributes.Normal);
         }
 
         static void QueuedCopies(string root, string source, Action<bool, string> check)
@@ -1693,8 +1928,561 @@ namespace Spacetide.Cli
             finally { CopyPlan.OtherDriveForTests = other; }
         }
 
-        /// <summary>The whole way a copy takes to or from a drive on USB - two files at once on a stick, eight to
-        /// a disk, one large file at a time, no write left for later - on whatever drive the fixtures run.</summary>
+        /// <summary>An original Windows does not let go for lack of rights: the move copies it, leaves it and says why.</summary>
+        static void LockedOriginal(string home, Action<bool, string> check)
+        {
+            string from = Path.Combine(home, "locked"), file = Path.Combine(from, "kept.txt"), to = Path.Combine(home, "unlocked");
+            Write(file, 5000, 3);
+            Hold(file, true);
+            try
+            {
+#if !NATIVE_PASTE
+                check(new UI.ExplorerFolder(home).NeedsAdministrator(() => new[] { file }, move: true) == (Elevation.IsAdministrator ? null : file) &&
+                    new UI.ExplorerFolder(home).NeedsAdministrator(() => new[] { file }, move: false) == null &&
+                    new UI.ExplorerFolder(home).NeedsAdministrator(() => new[] { home, Path.Combine(home, "nothing here") }, move: true) == null,
+                    "a cut file only an administrator may take away is found before the paste, and no other is");
+#endif
+                var plan = CopyPlan.Make(new[] { file }, to, CopyClash.Skip, 4, CancellationToken.None, move: true);
+                var result = CopyRun.Run(plan, new CopyOptions { Move = true }, CancellationToken.None);
+                var notes = UI.CopyStatus.Notes(result);
+                check(result.Kept == 1 && result.KeptLocked == 1 && result.Removed == 0 && Same(file, Path.Combine(to, "kept.txt")) &&
+                    !notes.Any(note => note.Contains("a program is using it")) && (Elevation.IsAdministrator || notes.Contains("Needs administrator rights.")),
+                    "a move whose original needs administrator rights copies it, leaves it and says so: " + string.Join(" ", notes) + First(result));
+            }
+            finally { Hold(file, false); }
+        }
+
+        /// <summary>A file that this user may read, and not take away.</summary>
+        static void Hold(string file, bool on)
+        {
+            string from = Path.GetDirectoryName(file);
+            var me = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var folder = new DirectoryInfo(from).GetAccessControl();
+            var own = new FileInfo(file).GetAccessControl();
+            foreach (var (item, right) in new (System.Security.AccessControl.FileSystemSecurity, System.Security.AccessControl.FileSystemRights)[]
+                { (folder, System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles), (own, System.Security.AccessControl.FileSystemRights.Delete) })
+            {
+                var rule = new System.Security.AccessControl.FileSystemAccessRule(me, right, System.Security.AccessControl.AccessControlType.Deny);
+                if (on) item.AddAccessRule(rule); else item.RemoveAccessRule(rule);
+            }
+            new DirectoryInfo(from).SetAccessControl(folder);
+            new FileInfo(file).SetAccessControl(own);
+        }
+
+        /// <summary>What a run did, as the next one reads it.</summary>
+        static CopyPlan.Earlier Handed(CopyPlan plan, string[] picked, bool move)
+        {
+            using var files = new HandedFiles(picked, plan.Rest((d, part, i) => false, settled: true));
+            string order = files.Order(plan.Target, move);
+            return CopyPlan.Earlier.Load(order.Substring(order.IndexOf(HandedFiles.RestOption, StringComparison.Ordinal) + HandedFiles.RestOption.Length).Trim('"'));
+        }
+
+        /// <summary>A move goes on with administrator rights: answers count, copies it made are its own, and nothing else is.</summary>
+        static void RestOfMove(string home, Action<bool, string> check)
+        {
+            var asked = new List<string>();
+            (CopyPlan, CopyResult) Go(string[] picked, string into, CopyClash clash, ConflictChoice answer, CopyPlan.Earlier earlier = null)
+            {
+                asked.Clear();
+                var plan = CopyPlan.Make(picked, into, clash, 4, CancellationToken.None, move: true, earlier: earlier);
+                return (plan, CopyRun.Run(plan, new CopyOptions { Move = true, Review = (item, token) => { lock (asked) asked.Add(Path.GetFileName(item.Source)); return answer; } }, CancellationToken.None));
+            }
+            void Dated(string path, int seed, int size = 4000)
+            {
+                Write(path, size, seed);
+                File.SetLastWriteTimeUtc(path, new DateTime(2026, 5, 4, 3, 2, 0, DateTimeKind.Utc));
+            }
+            foreach (bool otherDrive in new[] { false, true })
+            {
+                bool before = CopyPlan.OtherDriveForTests;
+                CopyPlan.OtherDriveForTests = otherDrive;
+                // (on its own drive such a file is not copied first)
+                bool Stayed(CopyResult result) => otherDrive ? result.Kept == 1 && result.Failed == 0 : result.Failed == 1 && result.Kept == 0;
+                string said = otherDrive ? ", to another drive too" : "", root = Path.Combine(home, "rest of move" + (otherDrive ? " 2" : ""));
+                try
+                {
+                    // A file that was skipped, of the same size and date as the other; one that is copied while its original stays.
+                    string set = Path.Combine(root, "from", "set"), into = Path.Combine(root, "to"), there = Path.Combine(into, "set");
+                    string skip = Path.Combine(set, "skip.txt"), held = Path.Combine(set, "held", "held.txt"), plain = Path.Combine(set, "plain.txt");
+                    Dated(skip, 1);
+                    Dated(held, 2);
+                    Dated(plain, 3);
+                    Dated(Path.Combine(there, "skip.txt"), 9);
+                    Directory.CreateDirectory(Path.Combine(there, "held"));
+                    string kept = Path.Combine(root, "skip as it was.txt");
+                    File.Copy(Path.Combine(there, "skip.txt"), kept);
+                    CopyPlan plan;
+                    CopyResult result;
+                    Hold(held, true);
+                    try { (plan, result) = Go(new[] { set }, into, CopyClash.Review, ConflictChoice.Skip); }
+                    finally { Hold(held, false); }
+                    check(result.Skipped == 1 && Stayed(result) && asked.Count == 1 && !File.Exists(plain) && File.Exists(held) && File.Exists(Path.Combine(there, "held", "held.txt")) == otherDrive,
+                        "one file is skipped, and one may not go" + said + First(result));
+                    var rest = Handed(plan, new[] { set }, move: true);
+                    (plan, result) = Go(new[] { set }, into, CopyClash.Review, ConflictChoice.Replace, rest);
+                    check(asked.Count == 0 && result.Failed + result.Skipped + result.Kept == 0 && !File.Exists(held) && File.Exists(Path.Combine(there, "held", "held.txt")) &&
+                        Directory.GetFiles(Path.Combine(there, "held")).Length == 1, "the next run takes that one, and asks nothing" + said + First(result) + string.Join(" ", asked));
+                    check(File.Exists(skip) && Same(kept, Path.Combine(there, "skip.txt")), "... and leaves the file that was skipped, on both sides" + said);
+
+                    // Kept both: the copy has a number, and the file it stands beside is not the run's.
+                    if (otherDrive) NumberedCopy();
+                    void NumberedCopy()
+                    {
+                        string one = Path.Combine(root, "numbered", "one.txt"), beside = Path.Combine(into, "one.txt"), own = Path.Combine(into, "one (2).txt");
+                        Dated(one, 4);
+                        Dated(beside, 5);
+                        string was = Path.Combine(root, "one as it was.txt"), copy = Path.Combine(root, "one as it is.txt");
+                        File.Copy(beside, was);
+                        File.Copy(one, copy);
+                        Hold(one, true);
+                        try { (plan, result) = Go(new[] { one }, into, CopyClash.KeepBoth, ConflictChoice.Cancel); }
+                        finally { Hold(one, false); }
+                        check(result.Kept == 1 && File.Exists(one) && File.Exists(own) && Same(copy, own), "a copy beside a file of its name gets a number, and its original stays" + said + First(result));
+                        rest = Handed(plan, new[] { one }, move: true);
+                        (plan, result) = Go(new[] { one }, into, CopyClash.Review, ConflictChoice.Replace, rest);
+                        check(asked.Count == 0 && result.Failed + result.Skipped + result.Kept == 0 && !File.Exists(one) && Same(copy, own) && Same(was, beside) && Directory.GetFiles(into, "one*").Length == 2,
+                            "the next run puts it over its own copy, not over the file beside it" + said + First(result) + string.Join(" ", asked));
+                    }
+
+                    // Not a copy of that run: another file has its name by now.
+                    string changed = Path.Combine(root, "changed", "changed.txt");
+                    Dated(changed, 6);
+                    Hold(changed, true);
+                    try { (plan, result) = Go(new[] { changed }, into, CopyClash.Review, ConflictChoice.Cancel); }
+                    finally { Hold(changed, false); }
+                    rest = Handed(plan, new[] { changed }, move: true);
+                    Write(Path.Combine(into, "changed.txt"), 4100, 7);
+                    (plan, result) = Go(new[] { changed }, into, CopyClash.Review, ConflictChoice.Skip, rest);
+                    check(asked.SequenceEqual(new[] { "changed.txt" }) && result.Skipped == 1 && File.Exists(changed) && new FileInfo(Path.Combine(into, "changed.txt")).Length == 4100,
+                        "a file that changed since then is asked about" + said + First(result));
+
+                    // Several picked items, of which some are done: those are not missed.
+                    string pick = Path.Combine(root, "picked"), first = Path.Combine(pick, "first.txt"), second = Path.Combine(pick, "second.txt"), folder = Path.Combine(pick, "folder"), never = Path.Combine(pick, "never.txt");
+                    Dated(first, 1);
+                    Dated(second, 2);
+                    Dated(Path.Combine(folder, "in it.txt"), 3);
+                    var all = new[] { first, second, folder };
+                    Hold(second, true);
+                    try { (plan, result) = Go(all, into, CopyClash.Review, ConflictChoice.Cancel); }
+                    finally { Hold(second, false); }
+                    check(Stayed(result) && !File.Exists(first) && !Directory.Exists(folder) && File.Exists(second), "of three picked items one stays" + said + First(result));
+                    var once = result;
+                    rest = Handed(plan, all, move: true);
+                    (plan, result) = Go(all.Append(never).ToArray(), into, CopyClash.Review, ConflictChoice.Cancel, rest);
+                    check(asked.Count == 0 && !File.Exists(second) && result.Failed == 1 && result.Errors.Count == 1 && result.Errors[0].StartsWith(never, StringComparison.OrdinalIgnoreCase),
+                        "the next run misses only what was never there" + said + ": " + string.Join(" | ", result.Errors));
+                    var report = Heard(plan.Told(result, all.Append(never).ToArray()));
+                    var whole = once.And(report);
+                    check(all.All(path => report.Ways[path].Way == Went.All) && report.Ways[never].Way == Went.InPart && whole.Kept == 0 && whole.Failed == 1 && whole.Bytes == once.Bytes + (otherDrive ? 0 : 4000) &&
+                        whole.Moved + whole.Removed == once.Moved + once.Removed + 1 && whole.FoldersMoved == once.FoldersMoved,
+                        "... and tells what is done, before and now, and what is not" + said + ": " + string.Join(", ", report.Ways.Select(item => Path.GetFileName(item.Key) + " " + item.Value.Way)) + $", {whole.Bytes:N0} of {once.Bytes:N0}");
+
+                    // A folder and a file picked from it, both in one run.
+                    string both = Path.Combine(root, "both"), inner = Path.Combine(both, "inner.txt"), stays = Path.Combine(both, "stays.txt");
+                    Dated(inner, 1);
+                    Dated(stays, 2);
+                    plan = CopyPlan.Make(new[] { inner, both }, into, CopyClash.Review, 4, CancellationToken.None);
+                    result = CopyRun.Run(plan, new CopyOptions(), CancellationToken.None);
+                    rest = Handed(plan, new[] { inner, both }, move: false);
+                    File.Delete(Path.Combine(into, "inner.txt"));
+                    plan = CopyPlan.Make(new[] { inner, both }, into, CopyClash.Review, 4, CancellationToken.None, earlier: rest);
+                    check(result.Files == 3 && plan.Files == 0, "a folder and a file picked from it are each remembered as done" + said + First(result));
+                }
+                finally { CopyPlan.OtherDriveForTests = before; }
+            }
+
+            // Sorted within the folder the files are in.
+            string mixed = Path.Combine(home, "mixed"), photo = Path.Combine(mixed, "photo.jpg"), sorted = Path.Combine(mixed, "Images", "photo.jpg");
+            Dated(photo, 1);
+            var sort = CopyPlan.Earlier.Sorted(new[] { (photo, sorted) });
+            sort.MakeFolders();
+            var (_, moved) = Go(new[] { photo }, mixed, CopyClash.Review, ConflictChoice.Cancel, sort);
+            check(moved.Failed + moved.Skipped == 0 && File.Exists(sorted) && !File.Exists(photo), "files are sorted into folders beside them" + First(moved));
+            // ... where one was copied before, and its original stayed.
+            Dated(photo, 1);
+            sort = CopyPlan.Earlier.Sorted(new[] { (photo, sorted) }, path => path == photo);
+            (_, moved) = Go(new[] { photo }, mixed, CopyClash.Review, ConflictChoice.Cancel, sort);
+            check(asked.Count == 0 && moved.Failed + moved.Skipped == 0 && !File.Exists(photo) && Directory.GetFiles(Path.GetDirectoryName(sorted)).Length == 1, "... and over the copy an earlier run made" + First(moved));
+
+            // The folder that was seen is told from another under its name.
+            string place = Path.Combine(home, "place"), id;
+            Directory.CreateDirectory(place);
+            id = CopyRun.FolderId(place);
+            Directory.Move(place, place + " before");
+            check(id.Length > 0 && CopyRun.FolderId(place) == "" && CopyRun.FolderId(place + " before") == id, "a folder keeps its identity under another name");
+            Directory.CreateDirectory(place);
+            check(CopyRun.FolderId(place) != id, "... and another folder of the same name has its own");
+
+            // Its folder keeps its name until the program that was handed a file has ended.
+            Write(Path.Combine(place, "a.txt"), 10, 1);
+            using (new HandedFiles(new[] { Path.Combine(place, "a.txt") }))
+            {
+                check(Throws(() => Directory.Move(place, place + " swapped")), "the folder of a file that was handed over cannot be exchanged");
+                File.Delete(Path.Combine(place, "a.txt"));
+            }
+            Directory.Move(place, place + " swapped");
+        }
+
+        /// <summary>What a run with administrator rights tells, as the program that asked for it hears it.</summary>
+        static CopyPlan.Report Heard(CopyPlan.Report told) => CopyPlan.Report.Last(new MemoryStream(told.Saved()));
+
+        /// <summary>However many runs it takes, each item keeps its place, and is told as what became of it.</summary>
+        static void RunAfterRun(string home, Action<bool, string> check)
+        {
+            string from = Path.Combine(home, "run after run"), into = Path.Combine(home, "run after run there");
+            (CopyResult, CopyPlan.Report) Go(string[] picked, bool move, CopyPlan.Earlier earlier = null, string held = null, bool stopped = false)
+            {
+                using var stop = new CancellationTokenSource();
+                using var open = held == null ? null : File.Open(held, FileMode.Open, FileAccess.Read, FileShare.None);
+                var plan = CopyPlan.Make(picked, into, CopyClash.Skip, 4, CancellationToken.None, move: move, earlier: earlier);
+                var before = CopyRun.StageForTests;
+                int me = Environment.CurrentManagedThreadId;
+                // (once the files are done, and before the folders with none in them)
+                if (stopped) CopyRun.StageForTests = stage => { if (stage == 35 && Environment.CurrentManagedThreadId == me) stop.Cancel(); };
+                try
+                {
+                    var result = CopyRun.Run(plan, new CopyOptions { Move = move }, stop.Token);
+                    return (result, Heard(plan.Told(result, picked)));
+                }
+                finally { CopyRun.StageForTests = before; }
+            }
+            string Told(CopyPlan.Report report) => string.Join(", ", report.Ways.Select(item => Path.GetFileName(item.Key) + " " + item.Value.Way));
+
+            // A sorted file that got a number, and does not go twice.
+            string song = Path.Combine(from, "song.mp3"), music = Path.Combine(into, "Music"), its = Path.Combine(music, "song (2).mp3");
+            Write(song, 3000, 1);
+            Write(Path.Combine(music, "song.mp3"), 3100, 2);
+            var rest = CopyPlan.Earlier.Sorted(new[] { (song, its) });
+            for (int i = 0; i < 2; i++) rest = Go(new[] { song }, move: true, rest, held: song).Item2.Left;
+            bool stays = File.Exists(song);
+            var (result, report) = Go(new[] { song }, move: true, rest);
+            check(stays && File.Exists(its) && !File.Exists(song) && Directory.GetFiles(into).Length == 0 && report.Ways[song].Way == Went.All, "a sorted file still goes into its folder in the third run: " + Told(report) + First(result));
+
+            // A folder moved in part, and then gone by another hand; one that is gone because all of it was moved.
+            string half = Path.Combine(from, "half"), whole = Path.Combine(from, "whole");
+            foreach (string name in new[] { "a.txt", "b.txt" }) Write(Path.Combine(half, name), 100, 1);
+            Write(Path.Combine(whole, "c.txt"), 100, 1);
+            Directory.CreateDirectory(Path.Combine(into, "half"));
+            var both = new[] { half, whole };
+            (result, report) = Go(both, move: true, held: Path.Combine(half, "b.txt"));
+            check(report.Ways[half] == (Went.InPart, true) && report.Ways[whole].Way == Went.All && !File.Exists(Path.Combine(half, "a.txt")), "of two folders one is moved in part: " + Told(report));
+            Directory.Delete(half, true);
+            for (int i = 0; i < 2; i++) (result, report) = Go(both, move: true, report.Left);
+            check(result.Failed == 1 && report.Ways[half].Way == Went.InPart && report.Ways[whole].Way == Went.All, "... and is not told as moved because it is no longer there: " + Told(report) + First(result));
+
+            // A stop between the files and the folders that hold none.
+            string empty = Path.Combine(from, "with empty"), nothing = Path.Combine("with empty", "nothing in it"), emptied = Path.Combine(from, "emptied");
+            Write(Path.Combine(empty, "file.txt"), 100, 1);
+            Directory.CreateDirectory(Path.Combine(from, nothing));
+            Write(Path.Combine(emptied, "file.txt"), 100, 1);
+            Directory.CreateDirectory(Path.Combine(emptied, "nothing in it"));
+            Directory.CreateDirectory(Path.Combine(into, "emptied"));
+            (result, report) = Go(new[] { empty }, move: false, stopped: true);
+            check(result.Stopped && result.Files == 1 && !Directory.Exists(Path.Combine(into, nothing)) && report.Ways[empty] == (Went.InPart, true), "a folder is not told as copied when a stop left out an empty one in it: " + Told(report) + First(result));
+            (result, report) = Go(new[] { empty }, move: false, report.Left);
+            check(Directory.Exists(Path.Combine(into, nothing)) && result.Files == 0 && report.Ways[empty].Way == Went.All, "... and the next run makes that one alone: " + Told(report) + First(result));
+            (result, report) = Go(new[] { emptied }, move: true, stopped: true);
+            check(result.Stopped && result.Moved + result.Removed == 1 && Directory.Exists(emptied) && report.Ways[emptied] == (Went.InPart, true), "a folder whose files are moved, and that a stop left behind, is not told as moved: " + Told(report) + First(result));
+            (result, report) = Go(new[] { emptied }, move: true, report.Left);
+            check(!Directory.Exists(emptied) && Directory.Exists(Path.Combine(into, "emptied", "nothing in it")) && report.Ways[emptied].Way == Went.All, "... until the next run takes it away: " + Told(report) + First(result));
+
+            // Skipped in the first run, a file is told as that by each run after it; and one picked in another case than it has.
+            string same = Path.Combine(from, "same.txt"), report1 = Path.Combine(from, "report.txt"), other = Path.Combine(from, "REPORT.txt"), last = Path.Combine(from, "last.txt");
+            foreach (string file in new[] { same, report1, last }) Write(file, 100, 1);
+            Write(Path.Combine(into, "same.txt"), 200, 2);
+            var three = new[] { same, other, last };
+            (result, report) = Go(three, move: true, held: last);
+            check(report.Ways[same].Way == Went.Left && report.Ways[other].Way == Went.All && report.Ways[last].Way == Went.InPart, "of three files one is skipped, one moved, and one stays: " + Told(report));
+            for (int i = 0; i < 2; i++) (result, report) = Go(three, move: true, report.Left);
+            check(File.Exists(same) && !File.Exists(last) && result.Failed == 0 && report.Ways[same] == (Went.Left, false) && report.Ways[other].Way == Went.All && report.Ways[last].Way == Went.All,
+                "... and two runs later each is still told as that: " + Told(report) + First(result));
+
+            // Half a character in a name, which Windows allows.
+            string odd = Path.Combine(from, "odd"), strange = "half a " + (char)0xD83D + " character.txt", kept = Path.Combine(odd, "kept.txt"), alone = Path.Combine(from, strange);
+            Write(Path.Combine(odd, strange), 100, 1);
+            Write(kept, 100, 1);
+            Write(alone, 100, 1);
+            (result, report) = Go(new[] { odd, alone }, move: false, held: kept);
+            check(result.Files == 2 && result.Failed == 1 && report.Left.Done[odd].Contains(strange) && report.Ways[alone].Way == Went.All, "a name with half a character in it is handed over as it is: " + First(result));
+            (result, report) = Go(new[] { odd, alone }, move: false, report.Left);
+            check(result.Files == 1 && result.Failed + result.Skipped == 0 && report.Ways.Values.All(item => item.Way == Went.All) && File.Exists(Path.Combine(into, strange)), "... and the next run does not take it for another" + First(result));
+
+            var earlier = new CopyPlan.Earlier();
+            earlier.Stays.Add(alone);
+            var saved = earlier.Saved();
+            using (var intactName = new BinaryReader(new MemoryStream(saved)))
+                check(CopyPlan.Earlier.Load(intactName).Stays.Contains(alone), "the last name survives a transfer without changing any characters");
+            bool truncated = false;
+            try
+            {
+                using var cut = new BinaryReader(new MemoryStream(saved, 0, saved.Length - 1));
+                CopyPlan.Earlier.Load(cut);
+            }
+            catch (EndOfStreamException) { truncated = true; }
+            check(truncated, "a transfer ending in the middle of the last name is incomplete");
+
+            // Two folders beside each other whose names differ by case alone; a picked file is the same in any case.
+            var apart = new CopyPlan.Earlier();
+            apart.Done[@"C:\a\Lib"] = null;
+            apart.Copies[@"C:\a\Lib\x.txt"] = "x (2).txt";
+            apart.Done[@"C:\a|C:\b"] = new HashSet<string>();
+            check(!apart.Done.ContainsKey(@"C:\a\lib") && apart.Done.ContainsKey(@"C:\a\Lib") && !apart.Copies.ContainsKey(@"C:\a\lib\x.txt") && apart.Done.ContainsKey(@"c:\A|c:\B"), "what is done in one folder is not taken for that of one whose name has another case");
+        }
+
+        /// <summary>An item counts as done only when all of it is: not one that was skipped, could not be read or is damaged.</summary>
+        static void WhatBecame(string home, Action<bool, string> check)
+        {
+            string from = Path.Combine(home, "became"), into = Path.Combine(home, "became there"), folder = Path.Combine(from, "folder"), one = Path.Combine(from, "one.txt"),
+                two = Path.Combine(from, "two.txt"), there = Path.Combine(from, "there.txt"), full = Path.Combine(from, "full");
+            Write(Path.Combine(folder, "a.txt"), 100, 1);
+            Write(Path.Combine(folder, "b.txt"), 200, 2);
+            Write(one, 300, 3);
+            Write(two, 400, 4);
+            Write(there, 500, 5);
+            Write(Path.Combine(into, "there.txt"), 600, 6);
+            Write(Path.Combine(full, "c.txt"), 700, 7);
+            Write(Path.Combine(into, "full", "c.txt"), 800, 8);
+            string Told(CopyPlan.Report report) => string.Join(", ", report.Ways.Select(item => Path.GetFileName(item.Key) + " " + item.Value.Way));
+            (CopyPlan, CopyResult, CopyPlan.Report) Go(string[] picked, CopyPlan.Earlier earlier = null, Func<string, bool> skip = null)
+            {
+                var plan = CopyPlan.Make(picked, into, CopyClash.Skip, 4, CancellationToken.None, earlier: earlier);
+                var skips = new CopyItems(plan);
+                for (int d = 0; d < plan.Folders; d++)
+                    for (int i = plan.First[d], end = i + plan.Count[d]; i < end; i++)
+                        if (skip?.Invoke(plan.Parts[plan.PartOf[d]].Name(i)) == true) skips.Skip(plan.PartOf[d], i);
+                var result = CopyRun.Run(plan, new CopyOptions { Items = skips }, CancellationToken.None);
+                return (plan, result, Heard(plan.Told(result, picked, skips)));
+            }
+            var all = new[] { folder, one, two, there, full };
+            var (_, result, report) = Go(all, skip: name => name is "b.txt" or "one.txt");
+            var once = result.And(report);   // (as though a run before it had done nothing of its own)
+            check(result.TakenOff == 2 && report.Left.ByHand == 1 && report.Ways[folder] == (Went.InPart, true) && report.Ways[one] == (Went.TakenOut, false) && report.Ways[two].Way == Went.All && report.Ways[there].Way == Went.Left &&
+                report.Ways[full].Way == Went.Left && report.Left.Files == 1 && report.Skipped.Count == 2 && report.SkippedBytes == 1200,
+                "files skipped by hand are not told as copied, nor those that stay for the ones there: " + Told(report) + $"; {report.Left.Files} left, {report.Skipped.Count} stayed");
+            (_, result, report) = Go(all, report.Left);
+            check(result.Files == 2 && report.Ways[folder].Way == Went.All && report.Ways[one].Way == Went.All && report.Ways[two].Way == Went.All && File.Exists(Path.Combine(into, "folder", "b.txt")) && File.Exists(Path.Combine(into, "one.txt")),
+                "... and the next run takes them, and nothing else: " + Told(report) + $"; {result.Files} files");
+            check(once.TakenOff == 4 && once.And(report).TakenOff == 3, "... and a file it copied after all is no longer said to be left out");
+
+            // Folders that cannot be read, more of them than are named, one of them inside another; and a file picked from one.
+            const int many = 60;
+            string shut = Path.Combine(home, "unread"), above = Path.Combine(shut, "above");
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var rule = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+            var closed = Enumerable.Range(0, many).Select(i => Path.Combine(shut, "closed " + i)).Append(Path.Combine(above, "inside")).ToArray();
+            foreach (string path in closed) Write(Path.Combine(path, "file.txt"), 100, 1);
+            Write(Path.Combine(above, "plain.txt"), 100, 1);
+            void Deny(bool on)
+            {
+                foreach (string path in closed)
+                {
+                    var rights = new DirectoryInfo(path).GetAccessControl();
+                    if (on) rights.AddAccessRule(rule); else rights.RemoveAccessRule(rule);
+                    new DirectoryInfo(path).SetAccessControl(rights);
+                }
+            }
+            string picked = Path.Combine(closed[0], "file.txt"), second = Path.Combine(closed[0], "second.txt");
+            Write(second, 100, 1);
+            var items = closed.Take(many).Append(above).ToArray();
+            CopyPlan plan;
+            CopyPlan.Report alone;
+            Deny(true);
+            try
+            {
+                (plan, result, report) = Go(items);
+                (_, _, alone) = Go(new[] { picked, second });
+            }
+            finally { Deny(false); }
+            check(result.Failed == many + 1 && result.Files == 1 && items.All(path => report.Ways[path].Way == Went.InPart) && report.Ways[above].Some && !report.Ways[items[0]].Some,
+                "folders that cannot be read are not told as copied, however many: " + result.Failed + " failed, " + report.Ways.Count(item => item.Value.Way != Went.InPart) + " told otherwise");
+            // (they are opened by name, or they fail: either way it is told as it is)
+            check(new[] { picked, second }.All(path => (alone.Ways[path].Way == Went.All) == File.Exists(Path.Combine(into, Path.GetFileName(path)))) &&
+                alone.Did.Files + alone.Did.Failed > 0 && alone.Did.Files == alone.Ways.Values.Count(item => item.Way == Went.All),
+                "files picked from a folder that cannot be listed are told as they are: " + Told(alone) + $"; {alone.Did.Files} copied, {alone.Did.Failed} failed");
+            // The run after it counts what the first could not even see.
+            var before = result;
+            (_, result, report) = Go(items, plan.Rest((d, part, i) => false, settled: true));
+            var both = before.And(report);
+            check(items.All(path => report.Ways[path].Way == Went.All) && both.Files == many + 3 && both.Failed == 0 && both.ErrorCount == 0 && both.Errors.Count == 0,
+                $"... and once they can be, they are counted with the rest: {both.Files} files, {both.Failed} failed");
+
+            // A copy found damaged by the check after it is not done, and the next run writes it again.
+            string good = Path.Combine(from, "good.txt"), bad = Path.Combine(from, "bad.txt");
+            Write(good, 5000, 1);
+            Write(bad, 5000, 2);
+            plan = CopyPlan.Make(new[] { good, bad }, into, CopyClash.Skip, 4, CancellationToken.None);
+            result = CopyRun.Run(plan, new CopyOptions { KeepForCheck = true }, CancellationToken.None, new CopyProgress());
+            string copy = Path.Combine(into, "bad.txt");
+            var was = File.GetLastWriteTimeUtc(copy);
+            var bytes = File.ReadAllBytes(copy);
+            bytes[1234] ^= 1;
+            File.WriteAllBytes(copy, bytes);
+            File.SetLastWriteTimeUtc(copy, was);
+            bool asked = result.CheckLater != null;
+            result.CheckLater?.Invoke(CancellationToken.None, new CopyProgress());
+            report = Heard(plan.Told(result, new[] { good, bad }));
+            check(asked && result.VerificationFailures == 1 && report.Ways[good].Way == Went.All && report.Ways[bad].Way == Went.InPart && report.Left.Files == 1,
+                "a copy found damaged is not told as copied: " + Told(report) + First(result));
+            (_, result, report) = Go(new[] { good, bad }, report.Left);
+            check(result.Files == 1 && report.Ways[bad].Way == Went.All && Same(bad, copy) && report.Again == 1, "... and is written again, over that copy" + First(result));
+        }
+
+        /// <summary>What a run may not do is told apart from the rest, and is all that the next one, with the rights, takes.</summary>
+        static void PermittedRest(string home, Action<bool, string> check)
+        {
+            string set = Path.Combine(home, "permit", "set"), into = Path.Combine(home, "permitted"), shut = Path.Combine(into, "set", "shut");
+            Write(Path.Combine(set, "one.txt"), 100, 3);
+            Write(Path.Combine(set, "shut", "two.txt"), 2000, 4);
+            Write(Path.Combine(set, "shut", "three.txt"), 30000, 5);
+            Directory.CreateDirectory(shut);
+            var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User,
+                System.Security.AccessControl.FileSystemRights.CreateFiles, System.Security.AccessControl.AccessControlType.Deny);
+            void Deny(bool on)
+            {
+                var rights = new DirectoryInfo(shut).GetAccessControl();
+                if (on) rights.AddAccessRule(rule); else rights.RemoveAccessRule(rule);
+                new DirectoryInfo(shut).SetAccessControl(rights);
+            }
+            CopyPlan plan;
+            CopyResult result;
+            string locked;
+            Deny(true);
+            try
+            {
+                plan = CopyPlan.Make(new[] { set }, into, CopyClash.Skip, 4, CancellationToken.None);
+                result = CopyRun.Run(plan, new CopyOptions(), CancellationToken.None);
+                locked = plan.Locked(result);
+            }
+            finally { Deny(false); }
+            check(result.Files == 1 && result.Failed == 2 && locked == (Elevation.IsAdministrator ? null : shut) && plan.Rest((d, part, i) => false).Files == 2,
+                "a folder that takes no files without administrator rights is found after the run: " + locked + First(result));
+            var first = result;
+
+            CopyPlan.Earlier rest;
+            using (var files = new HandedFiles(new[] { set }, plan.Rest((d, part, i) => false, settled: true)))
+            {
+                string order = files.Order(into, move: false);
+                rest = CopyPlan.Earlier.Load(order.Substring(order.IndexOf(HandedFiles.RestOption, StringComparison.Ordinal) + HandedFiles.RestOption.Length).Trim('"'));
+            }
+            plan = CopyPlan.Make(new[] { set }, into, CopyClash.Review, 4, CancellationToken.None, earlier: rest);
+            result = CopyRun.Run(plan, new CopyOptions { Review = (item, token) => ConflictChoice.Cancel }, CancellationToken.None);
+            check(result.Files == 2 && result.Failed + result.Skipped == 0 && !result.Stopped && SameTree(set, Path.Combine(into, "set"), out _),
+                "the next run takes only what was left, and asks about nothing that is there" + First(result));
+            var whole = first.And(Heard(plan.Told(result, new[] { set })));
+            check(whole.Files == 3 && whole.Bytes == 32100 && whole.Failed == 0 && whole.Errors.Count == 0 && first.Failed == 2 && first.Errors.Count == 2, "what is done after all is counted with the rest");
+
+            // Files that each go to a folder of their own, as a sorted move has them.
+            string from = Path.Combine(home, "unsorted"), sorted = Path.Combine(home, "sorted");
+            var steps = new List<(string From, string To)>();
+            for (int i = 0; i < 12; i++)
+            {
+                string file = Path.Combine(from, i % 2 == 0 ? "a" : "b", "n" + i + ".txt");
+                Write(file, 100 + i, 6);
+                steps.Add((file, Path.Combine(sorted, "kind " + i % 3, i == 5 ? "named (2).txt" : "n" + i + ".txt")));
+            }
+            Directory.CreateDirectory(sorted);
+            using (var files = new HandedFiles(steps.Select(step => step.From), CopyPlan.Earlier.Sorted(steps)))
+            {
+                string order = files.Order(sorted, move: true);
+                rest = CopyPlan.Earlier.Load(order.Substring(order.IndexOf(HandedFiles.RestOption, StringComparison.Ordinal) + HandedFiles.RestOption.Length).Trim('"'));
+            }
+            rest.MakeFolders();
+            foreach (bool otherDrive in new[] { false, true })
+            {
+                if (otherDrive) foreach (var (file, to) in steps) File.Move(to, file);
+                bool before = CopyPlan.OtherDriveForTests;
+                CopyPlan.OtherDriveForTests = otherDrive;
+                try
+                {
+                    plan = CopyPlan.Make(steps.Select(step => step.From).ToArray(), sorted, CopyClash.Review, 4, CancellationToken.None, move: true, earlier: rest);
+                    result = CopyRun.Run(plan, new CopyOptions { Move = true, Review = (item, token) => ConflictChoice.Cancel }, CancellationToken.None);
+                }
+                finally { CopyPlan.OtherDriveForTests = before; }
+                check(result.Failed + result.Skipped + result.Kept == 0 && !result.Stopped && steps.TrueForAll(step => File.Exists(step.To) && !File.Exists(step.From)) &&
+                    Directory.GetFiles(sorted).Length == 0 && Directory.GetFiles(sorted, "*", SearchOption.AllDirectories).Length == steps.Count,
+                    "files with a folder of their own each go there" + (otherDrive ? ", to another drive too" : "") + First(result));
+            }
+
+            // What a paste is told goes along as arguments, as Windows gives a program with administrator rights no such environment.
+            var notes = ShellIntegration.PasteNotes(1, new IntPtr(77), false, true, "1-2-3");
+            try
+            {
+                var args = ("copy *list folder" + ShellIntegration.AsArguments(notes)).Split(' ');
+                var left = ShellIntegration.TakeNotes(args);
+                check(left.SequenceEqual(new[] { "copy", "*list", "folder" }) && ShellIntegration.VerifyPaste(false, false) && ShellIntegration.PasteWindow == new IntPtr(77) && ShellIntegration.PasteFolderId == "1-2-3",
+                    "a paste with administrator rights knows its window, its folder and whether to verify");
+            }
+            finally { ShellIntegration.Tell(new[] { "", "", "", "", "" }, Environment.SetEnvironmentVariable); }
+            string root = Path.GetPathRoot(home);
+            check(Elevation.Sees(new[] { home, root }) && !Elevation.Sees(new[] { home, @"\\server\share\x" }), "only drives of this PC are certain to be there for a program with administrator rights");
+        }
+
+        /// <summary>A copy to a drive that can be unplugged, or one asked to wait, says it is done once the drive has stored it.</summary>
+        static void WaitsForDrive(string home, string tree, int files, Action<bool, string> check)
+        {
+            // Asked to finish early, as every copy is unless Settings says otherwise.
+            CopyOptions Early() => new CopyOptions { NameAtOnce = true, AllowWriteBehind = true, CanUnplug = true };
+            string To(string name) => Path.Combine(home, "waits-" + name);
+            string locked = Path.Combine(tree, "a", "f0.bin");
+            File.SetAttributes(locked, FileAttributes.ReadOnly);
+            try
+            {
+                var result = Copy(new[] { tree }, To("plain"), CopyClash.Skip, false, Early());
+                string marked = Path.Combine(To("plain"), "set", "a", "f0.bin");
+                check(result.Waited == files && result.Unconfirmed == null && result.Failed == 0 && !result.Buffered &&
+                    SameTree(tree, Path.Combine(To("plain"), "set"), out _),
+                    "a copy to a drive that can be unplugged is done once the drive has stored every file: " + result.Waited + First(result));
+                check((File.GetAttributes(marked) & FileAttributes.ReadOnly) != 0 && File.GetLastWriteTimeUtc(marked) == File.GetLastWriteTimeUtc(locked),
+                    "a read-only copy the drive has stored is still read-only, with its date");
+
+                result = Copy(new[] { tree }, To("asked"), CopyClash.Skip, false, new CopyOptions { WaitForDrive = true });
+                check(result.Waited == files && result.Unconfirmed == null && result.Failed == 0,
+                    "a copy asked to wait for its drive waits for every file, on any drive: " + result.Waited + First(result));
+                result = Copy(new[] { tree }, To("asked"), CopyClash.Replace, true, new CopyOptions { WaitForDrive = true });
+                check(result.Waited == result.Files && result.Files == files && result.Verified && result.Failed == 0,
+                    "replaced and verified copies are waited for as well: " + result.Waited + First(result));
+                foreach (string file in Directory.EnumerateFiles(To("asked"), "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+
+                // Which files the drive has is asked of all of them and then of the drive, once.
+                int calls = 0;
+                WriteCheck.FailForTests = handle => { Interlocked.Increment(ref calls); return true; };
+                try { result = Copy(new[] { tree }, To("refused"), CopyClash.Skip, false, Early()); }
+                finally { WriteCheck.FailForTests = null; }
+                check(calls == files && result.Failed == files && result.Errors.Count == files && result.Errors.All(e => e.Contains("The drive could not finish writing the copy: ")),
+                    "files a drive refuses at the end of the copy have failed: " + result.Failed + First(result));
+
+                // Unplugged, or a copy gone, before it was stored: that is not a finished copy.
+                string gone = Path.Combine(To("gone"), "set", "b", "f1.bin");
+                CopyRun.FolderDatesForTests = d => { File.Delete(gone); return null; };
+                try { result = Copy(new[] { tree }, To("gone"), CopyClash.Skip, false, Early()); }
+                finally { CopyRun.FolderDatesForTests = null; }
+                check(result.Failed == 1 && result.Errors.Count == 1 && result.Errors[0].StartsWith(gone + "\n", StringComparison.Ordinal),
+                    "a copy that is not there any more when its drive is asked has failed" + First(result));
+
+                using (var stop = new CancellationTokenSource())
+                {
+                    var plan = CopyPlan.Make(new[] { tree }, To("stopped"), CopyClash.Skip, 4, CancellationToken.None);
+                    WriteCheck.FailForTests = handle => { stop.Cancel(); return false; };
+                    try { result = CopyRun.Run(plan, Early(), stop.Token); }
+                    finally { WriteCheck.FailForTests = null; }
+                    check(result.Stopped && result.Files == files && result.Failed == 0 && result.Unconfirmed?.Count == files,
+                        "stopping while the drive stores the copies leaves them whole and has them confirmed after" + First(result));
+                }
+
+                string empty = Path.Combine(home, "empty");
+                Directory.CreateDirectory(Path.Combine(empty, "one", "two"));
+                var folders = Early();
+                result = Copy(new[] { empty }, To("folders"), CopyClash.Skip, false, folders);
+                check(folders.MarkerBytes > 0 && result.Failed == 0 && Directory.Exists(Path.Combine(To("folders"), "empty", "one", "two")) &&
+                    Directory.EnumerateFileSystemEntries(To("folders")).Count() == 1, "folders alone are stored before their copy is done" + First(result));
+            }
+            finally
+            {
+                WriteCheck.FailForTests = null;
+                foreach (string file in Directory.EnumerateFiles(home, "f0.bin", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            }
+        }
+
         static void RemovableDrives(string root, string large, Action<bool, string> check)
         {
             string home = Path.Combine(root, "usb"), tree = Path.Combine(home, "set");
@@ -1716,6 +2504,7 @@ namespace Spacetide.Cli
                 check(result.Files == files && result.Failed == 0 && result.Verified == verify &&
                     (!verify || result.Checked == result.Bytes + result.StreamBytes) && SameTree(tree, copy, out differs) && Notes(copy),
                     "every byte, tail and named stream reaches a drive on USB, read back " + verify + First(result));
+                check(result.Waited == files && result.Unconfirmed == null, "a copy to a drive on USB is done once the drive has stored every file: " + result.Waited);
             }
 
             {
@@ -1728,6 +2517,7 @@ namespace Spacetide.Cli
                     result.Workers + " at once, " + result.How);
                 check(result.Files == files && result.Failed == 0 && SameTree(tree, copy, out differs) && Notes(copy),
                     "every byte, tail and named stream reaches a disk on USB" + First(result));
+                check(result.Waited == files && result.Unconfirmed == null, "a copy to a disk on USB is done once the disk has stored every file: " + result.Waited);
             }
 
             {
@@ -1756,6 +2546,8 @@ namespace Spacetide.Cli
                     "the rest of a stopped copy to a drive on USB is copied by the next run" + First(result));
             }
 
+            WaitsForDrive(home, tree, files, check);
+
             bool other = CopyPlan.OtherDriveForTests;
             CopyPlan.OtherDriveForTests = true;
             try
@@ -1768,6 +2560,11 @@ namespace Spacetide.Cli
                 check(!result.SkippedMoveFlush, "a move to a drive on USB waits for the drive before an original goes");
                 check(result.Failed == 0 && !Directory.Exists(tree) && SameTree(kept, Path.Combine(to, "set"), out differs) &&
                     Notes(Path.Combine(to, "set")), "a move to a drive on USB removes its originals once every copy is whole" + First(result));
+                LockedOriginal(home, check);
+                PermittedRest(home, check);
+                RestOfMove(home, check);
+                WhatBecame(home, check);
+                RunAfterRun(home, check);
             }
             finally { CopyPlan.OtherDriveForTests = other; }
         }
@@ -1841,10 +2638,171 @@ namespace Spacetide.Cli
                 var settings = new CopyOptions { NameAtOnce = true, AllowWriteBehind = true, FileLimit = limit };
                 var result = Copy(files, to, CopyClash.Skip, false, settings);
                 check((limit == 0 ? result.Workers > 0 && result.Workers <= 8 : result.Workers == limit) &&
-                    result.Files == files.Length && result.Failed == 0 && result.Skipped == 0 &&
+                    !result.RotatedBatches && result.Files == files.Length && result.Failed == 0 && result.Skipped == 0 &&
                     files.All(file => Same(file, Path.Combine(to, Path.GetFileName(file)))),
                     "a tree of small files keeps every byte with Auto or an explicit worker limit of " + limit);
             }
+
+            ReviewMixedSelection(files, Path.Combine(root, "small-queue-0"), check);
+
+            // The same size and count can mean short queues or enough work in
+            // each directory to keep every worker busy in that one directory.
+            foreach (int folders in new[] { 2, 8 })
+            {
+                string batch = Path.Combine(root, "deep-" + folders);
+                var small = Enumerable.Range(0, 512).Select(i => Path.Combine(batch, (i % folders).ToString(), i + ".bin")).ToArray();
+                for (int i = 0; i < small.Length; i++) Write(small[i], 4096, i);
+                string target = batch + "-copy";
+                var result = Copy(new[] { batch }, target, CopyClash.Skip, false, new CopyOptions { NameAtOnce = true });
+                check(result.RotatedBatches == (folders == 2) && result.Files == small.Length && result.Failed == 0 &&
+                    small.All(file => Same(file, Path.Combine(target, Path.GetFileName(batch)) + file.Substring(batch.Length))),
+                    "rotating small copies depends on how many batches each real folder has, folders " + folders);
+            }
+
+            string dense = Path.Combine(root, "uneven-tree");
+            Directory.CreateDirectory(Path.Combine(dense, @"empty\inside"));
+            var picks = Enumerable.Range(0, 1025).Select(i => Path.Combine(dense, (i < 768 ? 0 : i % 3 + 1).ToString(), i + ".bin")).ToArray();
+            for (int i = 0; i < picks.Length; i++) Write(picks[i], i == 0 ? 0 : 16384 + i, i);
+            SetStream(picks[33], "note", "checked too");
+            foreach (int limit in new[] { 0, 3 })
+            {
+                string output = Path.Combine(root, "uneven-" + limit);
+                var settings = new CopyOptions { NameAtOnce = true, AllowWriteBehind = true, FileLimit = limit, KeepForCheck = true };
+                var plan = CopyPlan.Make(new[] { dense }, output, CopyClash.Skip, 4, CancellationToken.None);
+                var progress = new CopyProgress();
+                var result = CopyRun.Run(plan, settings, CancellationToken.None, progress);
+                string path = Path.Combine(output, "uneven-tree");
+                string Copied(string file) => path + file.Substring(dense.Length);
+                check(result.RotatedBatches == (limit == 0) && result.Files == picks.Length && result.Failed == 0 &&
+                    result.Skipped == 0 && Directory.Exists(Path.Combine(path, @"empty\inside")) &&
+                    picks.All(file => Same(file, Copied(file))) && ReadStream(Copied(picks[33]), "note") == "checked too",
+                    "an uneven tree keeps every batch, named stream and empty folder with worker limit " + limit);
+                check(result.CheckLater?.Invoke(CancellationToken.None, progress) == true && result.Verified &&
+                    result.CheckLater == null && progress.FilesChecked() == picks.Length && result.Failed == 0,
+                    "a later check visits every file in the uneven tree with worker limit " + limit);
+
+                // A second plan has either a full review or gaps in it. No other
+                // file, even at the same index in another part, can use its approval.
+                bool sparse = limit != 0;
+                if (sparse)
+                    for (int i = 0; i < picks.Length; i += 3) File.Delete(Copied(picks[i]));
+                // Mark adjacent files for different choices across several review pages.
+                for (int i = 30; i < picks.Length; i += 64)
+                    for (int k = i; k <= i + 2; k++)
+                        if (!sparse || k % 3 != 0) File.WriteAllText(Copied(picks[k]), "old");
+                var review = CopyPlan.Make(new[] { dense }, output, CopyClash.Review, sparse ? 4 : 1, CancellationToken.None);
+                int seen = 0;
+                bool exact = true;
+                for (int d = 0; d < review.Folders; d++)
+                {
+                    var part = review.Parts[review.PartOf[d]];
+                    for (int i = review.First[d], end = i + review.Count[d]; i < end; i++)
+                    {
+                        string source = review.PathOf(d, part, i);
+                        if (part.TryReview(i, out var approval))
+                        {
+                            seen++;
+                            exact &= approval.Source.StillAt(source) && approval.Target.StillAt(Copied(source));
+                        }
+                        else exact &= !File.Exists(Copied(source));
+                    }
+                }
+                check(exact && seen == review.Replaced && seen == picks.Length - (sparse ? (picks.Length + 2) / 3 : 0),
+                    "replacement records match both file identities across pages, sparse " + sparse);
+
+                int asked = 0, replaced = 0, kept = 0;
+                var decisions = CopyRun.Run(review, new CopyOptions
+                {
+                    Verify = true,
+                    Review = (item, token) =>
+                    {
+                        asked++;
+                        int slot = int.Parse(Path.GetFileNameWithoutExtension(item.Source)) % 64;
+                        if (slot == 30) return ConflictChoice.Replace;
+                        if (slot == 31) return ConflictChoice.KeepBoth;
+                        return ConflictChoice.Skip;
+                    }
+                }, CancellationToken.None);
+                bool correct = true;
+                for (int i = 30; i < picks.Length; i += 64)
+                    for (int k = i; k <= i + 2; k++)
+                    {
+                        string existing = Copied(picks[k]);
+                        string second = Path.Combine(Path.GetDirectoryName(existing), k + " (2).bin");
+                        bool missing = sparse && k % 3 == 0;
+                        if (!missing && k == i) replaced++;
+                        if (!missing && k == i + 1) kept++;
+                        correct &= missing || k == i ? Same(picks[k], existing) : File.ReadAllText(existing) == "old";
+                        correct &= !missing && k == i + 1 ? Same(picks[k], second) : !File.Exists(second);
+                    }
+                check(correct && asked == seen && decisions.Failed == 0 && decisions.Skipped == seen - replaced - kept &&
+                    decisions.Files == picks.Length - seen + replaced + kept && CopyHistory.Replaced(review) == replaced,
+                    "replace, keep both and skip only affect their reviewed files, sparse " + sparse);
+
+                // All destinations now exist. Test one long list, then cross folder boundaries
+                // in the same decision. Change a different source and target during the question.
+                var group = sparse ? picks.Skip(768).ToArray() : picks.Skip(100).Take(160).ToArray();
+                var inputs = sparse ? group.Select(Path.GetDirectoryName).Distinct().ToArray() : group;
+                string folder = sparse ? path : Path.GetDirectoryName(Copied(group[0]));
+                var bulk = CopyPlan.Make(inputs, folder, CopyClash.Review, 4, CancellationToken.None);
+                string changedInput = null, changedTarget = null;
+                byte[] original = null;
+                int prompts = 0;
+                var changed = CopyRun.Run(bulk, new CopyOptions
+                {
+                    Verify = true,
+                    Review = (item, token) =>
+                    {
+                        prompts++;
+                        int start = sparse ? 805 : 181;
+                        changedInput = item.Source == picks[start] ? picks[start + 1] : picks[start];
+                        changedTarget = item.Source == picks[start + 2] ? picks[start + 3] : picks[start + 2];
+                        original = File.ReadAllBytes(changedInput);
+                        File.WriteAllText(changedInput, "changed after review");
+                        File.WriteAllText(Copied(changedTarget), "new target");
+                        return ConflictChoice.ReplaceAll;
+                    }
+                }, CancellationToken.None);
+                check(prompts == 1 && bulk.Replaced == group.Length && changed.Files == group.Length - 2 &&
+                    changed.Skipped == 2 && changed.Failed == 0 && CopyHistory.Replaced(bulk) == group.Length - 2 &&
+                    File.ReadAllBytes(Copied(changedInput)).SequenceEqual(original) && File.ReadAllText(Copied(changedTarget)) == "new target" &&
+                    group.Where(file => file != changedInput && file != changedTarget).All(file => Same(file, Copied(file))),
+                    "replace all checks both identities again and skips changed pairs, folders " + bulk.Folders);
+                if (original != null) File.WriteAllBytes(changedInput, original);
+            }
+        }
+
+        static void ReviewMixedSelection(string[] files, string target, Action<bool, string> check)
+        {
+            // A few names are free. The first answer only covers its own file,
+            // even when the rest can be reviewed together after the new copies.
+            string Existing(int i) => Path.Combine(target, i + ".bin");
+            for (int i = 0; i < files.Length; i++)
+                if (i % 8 == 0) File.Delete(Existing(i));
+                else File.WriteAllText(Existing(i), "old");
+            var plan = CopyPlan.Make(files, target, CopyClash.Review, 4, CancellationToken.None);
+            string skipped = null;
+            int asked = 0;
+            var result = CopyRun.Run(plan, new CopyOptions
+            {
+                Verify = true,
+                Review = (item, token) =>
+                {
+                    if (++asked != 1) return ConflictChoice.KeepBothAll;
+                    skipped = item.Destination;
+                    return ConflictChoice.Skip;
+                }
+            }, CancellationToken.None);
+            bool correct = true;
+            for (int i = 0; i < files.Length; i++)
+            {
+                string first = Existing(i), second = Path.Combine(target, i + " (2).bin");
+                correct &= i % 8 == 0 ? Same(files[i], first) : File.ReadAllText(first) == "old";
+                correct &= i % 8 == 0 || first == skipped ? !File.Exists(second) : Same(files[i], second);
+            }
+            check(correct && asked == 2 && plan.Replaced == files.Length * 7 / 8 && result.Failed == 0 &&
+                result.Skipped == 1 && result.Files == files.Length - 1 && CopyHistory.Replaced(plan) == 0,
+                "keep both for the remaining selection respects the first skip and keeps the new names");
         }
 
         static void MixedBatches(string root, string source, Action<bool, string> check)
@@ -1980,6 +2938,28 @@ namespace Spacetide.Cli
                     blocked == 2 * files.Length && failed.Removed == 0 && failed.Kept == files.Length && failed.ErrorCount > 0 &&
                     files.All(file => Same(file, Path.Combine(copies, Path.GetFileName(file)))),
                     "a verified NVMe move locks all 1,024 pairs and keeps every original on a failed final flush");
+
+                string overLimit = Path.Combine(project, "overLimit.bin");
+                Write(overLimit, 4097, files.Length);
+                var longer = files.Concat(new[] { overLimit }).ToArray();
+                void LongerMove(string name, bool room, int limit, int expected)
+                {
+                    string output = Path.Combine(root, name);
+                    var longerPlan = CopyPlan.Make(longer, output, CopyClash.Skip, 4, CancellationToken.None, move: true);
+                    blocked = 0;
+                    var moveResult = CopyRun.Run(longerPlan, new CopyOptions
+                    {
+                        Move = true, ForceFileFlush = true, FailMarkerFlush = true, MoveGroupRoom = room, FileLimit = limit,
+                        BeforeRemoval = () => { foreach (string file in longer) CheckLocks(file, output); }
+                    }, CancellationToken.None);
+                    check(moveResult.Verified && moveResult.Checked == longerPlan.Bytes && moveResult.GroupedFlushes == expected &&
+                        blocked == 2 * expected && moveResult.Removed == 0 && moveResult.Kept == longer.Length && moveResult.ErrorCount > 0 &&
+                        longer.All(file => Same(file, Path.Combine(output, Path.GetFileName(file)))),
+                        "a failed final flush keeps every original for " + name);
+                }
+                LongerMove("large move", true, 0, longer.Length);
+                LongerMove("large move with little memory", false, 0, 0);
+                LongerMove("large move with a file limit", true, 3, 0);
 
                 string next = Path.Combine(root, "moved-no-readback");
                 var inputs = moving.Select(f => Path.Combine(moved, Path.GetFileName(f))).ToArray();
@@ -2340,6 +3320,25 @@ namespace Spacetide.Cli
                 calls = 0;
                 WriteCheck.FailForTests = handle => Interlocked.Increment(ref calls) == 2 * (batch.Length - 1);
                 check(WriteCheck.Run(batch, diskSenders: 4).Count == 1, "and the one that is refused as well is named");
+
+                // Throw from inside the parallel check, after handles have been opened.
+                // The caller must see the error and be able to reopen every file exclusively.
+                var error = new IOException("write check interrupted");
+                foreach (int senders in new[] { 0, 4 })
+                {
+                    calls = 0;
+                    WriteCheck.FailForTests = handle =>
+                    {
+                        if (Interlocked.Increment(ref calls) == 3) throw error;
+                        return false;
+                    };
+                    bool caught = false;
+                    try { WriteCheck.Run(batch, senders); }
+                    catch (AggregateException ex) { caught = ex.InnerExceptions.Contains(error); }
+                    check(caught, "a write check reports a worker exception with " + senders + " disk senders");
+                    foreach (string path in batch.Where(File.Exists))
+                        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                }
             }
             finally { WriteCheck.FailForTests = null; WriteCheck.FailDriveForTests = null; }
             check(WriteCheck.Run(batch).Count == 0, "batched write confirmations succeed on retry");
@@ -2349,6 +3348,20 @@ namespace Spacetide.Cli
 
         static void BufferedCopies(string root, Action<bool, string> check)
         {
+            var pending = new CopyRun.WriteOrder();
+            int first = pending.Reserve();
+            pending.Reserve(); // Write failed.
+            int missing = pending.Reserve();
+            int last = pending.Reserve();
+            pending.Record(last, "last");
+            pending.Record(missing, null);
+            pending.Record(first, "first");
+            check(pending.Finish().SequenceEqual(new[] { "first", "last" }),
+                "background write checks keep creation order and leave out failed or unnamed files");
+            var empty = new CopyRun.WriteOrder();
+            empty.Record(empty.Reserve(), null);
+            check(empty.Finish() == null, "no background check when no final names were available");
+
             string source = Path.Combine(root, "fast-source", "video.bin");
             string to = Path.Combine(root, "fast-target"), file = Path.Combine(to, "video.bin");
             Write(source, Large, 1);
@@ -2403,6 +3416,15 @@ namespace Spacetide.Cli
                 options: new CopyOptions { FailFlush = true, LargeAtOnce = 1, NameAtOnce = true });
             check(result.Failed == 0 && result.Files == 1 && Same(source, Path.Combine(atOnce, Path.GetFileName(source))),
                 "a large copy that is named at once does not wait for the drive");
+            // Windows does not let the write check open a read-only copy, so that one waits for the drive before it is named.
+            string locked = Path.Combine(root, "fast-source", "read-only.bin"), lockedTo = Path.Combine(root, "at-once-read-only");
+            Write(locked, Large, 3);
+            File.SetAttributes(locked, FileAttributes.ReadOnly);
+            result = Copy(new[] { locked }, lockedTo, CopyClash.Skip, verify: false,
+                options: new CopyOptions { FailFlush = true, LargeAtOnce = 1, NameAtOnce = true });
+            check(result.Failed == 1 && result.Files == 0 && !Directory.EnumerateFileSystemEntries(lockedTo).Any(),
+                "a large read-only copy waits for the drive, also where others are named at once");
+            File.SetAttributes(locked, FileAttributes.Normal);
             string existing = Path.Combine(atOnce, Path.GetFileName(source));
             File.WriteAllText(existing, "keep the old contents");
             result = Copy(new[] { source }, atOnce, CopyClash.Replace, verify: false,
@@ -2731,11 +3753,45 @@ namespace Spacetide.Cli
                     action + " checks Replace older again after review");
             }
             BusyReplacements(root, check);
+            MixedFolderMoves(root, check);
             OverlappingTransfers(root, check);
             HeldItems(root, check);
 #if !NATIVE_PASTE
             TheRest(root, check);
 #endif
+        }
+
+        static void MixedFolderMoves(string root, Action<bool, string> check)
+        {
+            foreach (int workers in new[] { 1, 8 })
+            {
+                string dir = Path.Combine(root, "siblings-" + workers);
+                string target = Directory.CreateDirectory(Path.Combine(dir, "to")).FullName;
+                var picked = new string[35];
+                int merged = 0;
+                for (int i = 0; i < picked.Length; i++)
+                {
+                    string name = "folder-" + i;
+                    picked[i] = Directory.CreateDirectory(Path.Combine(dir, name)).FullName;
+                    File.WriteAllText(Path.Combine(picked[i], "incoming"), name);
+                    if (i % 3 != 1) continue;
+                    string existing = Directory.CreateDirectory(Path.Combine(target, name)).FullName;
+                    File.WriteAllText(Path.Combine(existing, "existing"), name);
+                    merged++;
+                }
+                var plan = CopyPlan.Make(picked, target, CopyClash.Skip, workers, default, move: true);
+                var result = CopyRun.Run(plan, new CopyOptions { Move = true }, default);
+                bool intact = true;
+                for (int i = 0; i < picked.Length; i++)
+                {
+                    string name = Path.GetFileName(picked[i]), there = Path.Combine(target, name);
+                    intact &= !Directory.Exists(picked[i]) && File.ReadAllText(Path.Combine(there, "incoming")) == name &&
+                        (i % 3 != 1 || File.ReadAllText(Path.Combine(there, "existing")) == name);
+                }
+                check(intact && plan.WholeFolders == picked.Length - merged && plan.Files == merged &&
+                    result.Failed == 0 && result.FoldersMoved == plan.WholeFolders && result.Moved == merged,
+                    $"a move can alternate whole folders and merges with {workers} listing workers");
+            }
         }
 
         static void OverlappingTransfers(string root, Action<bool, string> check)
@@ -2914,8 +3970,11 @@ namespace Spacetide.Cli
                 long early = Count(Path.Combine(to, "a"));
                 var active = progress.Working(new (int, long)[64], -1);
                 int writing = progress.InFlight().Count;
+                var sample = new Dictionary<int, long> { [1] = 1 };
+                bool reused = ReferenceEquals(progress.InFlight(sample), sample) && sample.Count == 0;
                 items.Set(0, remove ? CopyItems.Off : CopyItems.Going);
                 result = running.Wait(20000) ? running.Result : null;
+                check(reused, "the next progress sample drops the previous writer when the remaining item is held");
                 check(waited && active.File < 0 && active.Count == 0 && writing == 0,
                     $"workers waiting for a held item no longer report completed files as active ({active.Count} files, {writing} items)");
                 if (remove)
@@ -3001,8 +4060,11 @@ namespace Spacetide.Cli
                 var task = System.Threading.Tasks.Task.Run(() => CopyRun.Run(plan, new CopyOptions { Items = items }, default, bar));
                 bool held = SpinWait.SpinUntil(() => items.State(0) == CopyItems.Held || task.IsCompleted, 20000) &&
                     !task.Wait(150) && bar.InFlight().TryGetValue(0, out long written) && written > 0;
+                var sample = new Dictionary<int, long>();
+                bool writing = bar.InFlight(sample).TryGetValue(0, out long bytes) && bytes > 0;
                 items.Set(0, CopyItems.Off);
                 result = task.GetAwaiter().GetResult();
+                check(writing && bar.InFlight(sample).Count == 0, "a reused progress sample follows a paused file until removal");
                 check(held && result.Files == 1 && result.TakenOff == 1 && result.Failed == 0 && bar.Dropped() == data.Length &&
                     !File.Exists(Path.Combine(to, "big.bin")) && File.Exists(Path.Combine(to, "small.txt")),
                     "a sparse file copied by Windows pauses in progress and leaves no partial copy on removal");
@@ -3077,6 +4139,25 @@ namespace Spacetide.Cli
             string target = Directory.CreateDirectory(Path.Combine(root, "picked files")).FullName;
             string To(int i) => Path.Combine(target, Path.GetFileName(names[i]));
             CopyPlan Plan(string[] paths) => CopyPlan.Make(paths, target, CopyClash.Replace, 4, CancellationToken.None);
+
+            var ordered = Directory.CreateDirectory(Path.Combine(root, "in order")).FullName;
+            var picks = Enumerable.Range(0, 12).Select(i => Path.Combine(ordered, "Ω" + i.ToString("D2") + ".bin")).ToArray();
+            for (int i = 0; i < picks.Length; i++) Write(picks[i], 31 + i, i);
+            bool InOrder(string[] paths)
+            {
+                var selected = Plan(paths);
+                if (selected.UnreadCount != 0 || selected.Files != paths.Length || selected.Folders != 1) return false;
+                var files = selected.Parts[selected.PartOf[0]];
+                return paths.Select((path, i) => files.Name(i) == Path.GetFileName(path) &&
+                    files.Size[i] == 31 + Array.IndexOf(picks, path)).All(ok => ok);
+            }
+            check(InOrder(picks), "a selection in listing order keeps the size of each file");
+            check(InOrder(picks.Reverse().ToArray()), "a reversed selection keeps names and sizes in the chosen order");
+            check(InOrder(picks.Where((_, i) => i != 7).ToArray()), "an unselected file partway through a listing leaves earlier matches intact");
+            check(InOrder(picks.Take(7).Concat(picks.Skip(7).Reverse()).ToArray()), "a change of order keeps the selected names and their sizes together");
+            var repeated = Plan(picks.Concat(new[] { picks[0] }).ToArray());
+            check(repeated.Files == picks.Length && repeated.UnreadCount == 0 && repeated.Bytes == picks.Sum(path => new FileInfo(path).Length),
+                "a repeated name after an ordered selection counts once");
 
             File.WriteAllText(To(3), "old");
             var plan = Plan(names);
@@ -3527,6 +4608,8 @@ namespace Spacetide.Cli
                         int restored = OrganizeRun.Undo(log, put, CancellationToken.None, out var problems);
                         check(put.PutBack.Count == 1 && put.PutBack.TryGetValue(New("ordinary"), out string at) && at == Old("ordinary") && put.Folders().SetEquals(new[] { src, dst }),
                             $"Undo says what is back and which folders a scan has to read again (across drives: {across})");
+                        check(problems.Contains(New("edited") + ": missing, in use or changed since the move."),
+                            $"Undo identifies the file changed since the move (across drives: {across})");
                         check(restored == 1 && problems.Count == 4 && File.ReadAllText(Old("ordinary")) == "first" &&
                             !File.Exists(New("ordinary")) && File.ReadAllText(Old("occupied")) == "protected" &&
                             File.ReadAllText(New("occupied")) == "first" && !File.Exists(Old("edited")) &&
@@ -3564,6 +4647,8 @@ namespace Spacetide.Cli
                         "a replacement never offers to restore an overwritten file");
                     var tree = Directory.CreateDirectory(Old("tree")).FullName;
                     File.WriteAllText(Path.Combine(tree, "nested"), "inside");
+                    // (a drive without a change journal cannot tell a file written in the tick of the move from one added after it)
+                    if (!after.IsValid) Thread.Sleep(40);
                     var moved = Run(new[] { tree }, dst);
                     check(Undo(Journal(moved), out var issues) == 1 && issues.Count == 0 &&
                         File.ReadAllText(Path.Combine(tree, "nested")) == "inside" && !File.Exists(Path.Combine(New("tree"), "nested")) &&
@@ -3826,7 +4911,8 @@ namespace Spacetide.Cli
                 var fx = new FileInfo(x);
                 var fy = new FileInfo(y);
                 if (!fy.Exists || fx.Length != fy.Length || !OrganizeRun.SameContents(x, y, CancellationToken.None)) { differs = "data of " + name; return false; }
-                if (fx.LastWriteTimeUtc != fy.LastWriteTimeUtc || fx.CreationTimeUtc != fy.CreationTimeUtc) { differs = "dates of " + name; return false; }
+                if (fx.LastWriteTimeUtc != fy.LastWriteTimeUtc) { differs = $"last change of {name} ({fx.LastWriteTimeUtc:O} vs {fy.LastWriteTimeUtc:O})"; return false; }
+                if (fx.CreationTimeUtc != fy.CreationTimeUtc) { differs = $"creation of {name} ({fx.CreationTimeUtc:O} vs {fy.CreationTimeUtc:O})"; return false; }
                 if ((fx.Attributes & kept) != (fy.Attributes & kept)) { differs = "attributes of " + name; return false; }
             }
             return true;

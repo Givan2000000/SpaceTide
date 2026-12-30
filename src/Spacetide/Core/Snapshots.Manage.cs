@@ -175,10 +175,20 @@ namespace Spacetide.Core
             else WriteIndex(idx);
         }
 
-        /// <summary>After every scan was deleted newest first: the rest (index, unreadable files) and the folder.</summary>
+        /// <summary>After every scan was deleted newest first: the rest (index, unreadable files) and the folder.  What changed in a drive
+        /// stays while a set it was scanned with is still recorded: the set has only its sizes, and the files stand here.</summary>
         static void RemoveDir(DirIndex idx)
         {
-            try { Directory.Delete(idx.Dir, true); } catch { }
+            try
+            {
+                var members = new HashSet<string>(Drives().Select(location => location.RootPath).Where(ScanSet.IsSet).SelectMany(ScanSet.Parts).Select(RootMark), StringComparer.OrdinalIgnoreCase);
+                bool Needed(string file) => file.EndsWith(StepEnding, StringComparison.OrdinalIgnoreCase) &&
+                    Path.GetFileNameWithoutExtension(file) is var name && members.Contains(name.Substring(name.LastIndexOf('_') + 1));
+                var files = Directory.GetFiles(idx.Dir);
+                if (!files.Any(Needed)) Directory.Delete(idx.Dir, true);
+                else foreach (string file in files.Where(file => !Needed(file))) File.Delete(file);
+            }
+            catch { }
             lock (idx.Sync) idx.Reset();
         }
 
@@ -251,6 +261,7 @@ namespace Spacetide.Core
                 }
             }
             int deleted = 0;
+            var gone = list.Where(i => drop.Contains(i.Name) && !needed.Contains(i.Name)).ToLookup(i => i.RootPath.TrimEnd('\\'), i => i.Taken, StringComparer.OrdinalIgnoreCase);
             foreach (string name in drop.Where(n => !needed.Contains(n)).OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase))
             {
                 string file = Path.Combine(idx.Dir, name);
@@ -263,6 +274,8 @@ namespace Spacetide.Core
                 }
                 catch { }
             }
+            foreach (var root in gone)
+                try { Forget(root.Key, root); } catch { }
             return deleted;
         }
 
@@ -301,7 +314,7 @@ namespace Spacetide.Core
                         {
                             RootPath = g.Last().RootPath,
                             Count = g.Count(),
-                            Bytes = g.Sum(i => i.Bytes),
+                            Bytes = g.Sum(i => i.Bytes) + StepBytes(dir, g.Key),
                             First = g.Min(i => i.Taken),
                             Last = g.Max(i => i.Taken),
                         });

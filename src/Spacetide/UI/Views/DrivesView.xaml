@@ -191,20 +191,24 @@
                                                     <c:Took x:Name="SpeedTook" c:OneLine.Drop="1" Margin="6,0,8,0" VerticalAlignment="Center" />
                                                     <TextBlock x:Name="SpeedWhen" c:OneLine.Drop="2" Style="{StaticResource Quietly}" />
                                                 </c:OneLine>
-                                                <TextBlock x:Name="ReadHead" Grid.Column="1" Text="{ui:Tr 'Read'}" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="WriteHead" Grid.Column="4" Text="{ui:Tr 'Write'}" VerticalAlignment="Center" />
-                                                <Button x:Name="SpeedBtn" Grid.ColumnSpan="6" HorizontalAlignment="Right" Style="{StaticResource Chip}" Padding="8,1,8,3"
-                                                        Click="Speed_Click" ToolTipService.ShowOnDisabled="True" SizeChanged="SpeedHead_SizeChanged" />
+                                                <StackPanel x:Name="SpeedActions" Orientation="Horizontal" HorizontalAlignment="Right" SizeChanged="SpeedHead_SizeChanged">
+                                                    <Button x:Name="LatestBtn" Style="{StaticResource Chip}" Padding="8,1,8,3" Margin="0,0,8,0" Content="{ui:Tr 'Show latest test'}" Click="Latest_Click" Visibility="Collapsed" />
+                                                    <Button x:Name="SpeedView" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcEye}" Content="{ui:Tr 'View'}" />
+                                                    <Button x:Name="SpeedBtn" Style="{StaticResource Chip}" Padding="8,1,8,3" Margin="6,0,0,0" Click="Speed_Click" ToolTipService.ShowOnDisabled="True" />
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                         <StackPanel DockPanel.Dock="Top" Margin="14,5,12,7">
-                                            <!-- over the figures where the title and the button leave them no room -->
-                                            <Grid x:Name="SpeedWays" Visibility="Collapsed" Margin="0,0,0,2">
-                                                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="{ui:Tr 'Read'}" />
-                                                <TextBlock Grid.Column="4" Grid.ColumnSpan="2" Text="{ui:Tr 'Write'}" />
-                                            </Grid>
+                                            <DockPanel x:Name="UsualLine" Margin="0,0,0,7" Visibility="Collapsed">
+                                                <c:StateSign x:Name="UsualSign" VerticalAlignment="Top" Margin="0,4,8,0" />
+                                                <TextBlock x:Name="UsualText" TextWrapping="Wrap" />
+                                            </DockPanel>
                                             <Grid x:Name="SpeedRows" />
-                                            <TextBlock x:Name="SpeedNote" Style="{StaticResource Quietly}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                            <DockPanel x:Name="CacheNote" Margin="0,8,0,4" Visibility="Collapsed">
+                                                <c:ItemIcon DockPanel.Dock="Left" x:Name="CacheSign" Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,7,0" />
+                                                <TextBlock Text="{ui:Tr 'Small blocks this fast come from a cache in memory, such as Momentum Cache. The drive itself is slower.'}" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <TextBlock x:Name="SpeedNote" Style="{StaticResource Quietly}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
                                         </StackPanel>
                                         <c:ActiveFilterBar x:Name="Filtered" DockPanel.Dock="Top" />
                                         <c:NoMatches x:Name="NoReading" DockPanel.Dock="Top" />
@@ -250,6 +254,13 @@
                                                                         </DataTemplate>
                                                                     </GridViewColumn.CellTemplate>
                                                                 </GridViewColumn>
+                                                                <GridViewColumn x:Name="LimitColumn" Header="{ui:Tr 'Limit'}" ui:GridColumns.Right="True" Width="60">
+                                                                    <GridViewColumn.CellTemplate>
+                                                                        <DataTemplate>
+                                                                            <TextBlock Text="{Binding LimitText}" ui:Visuals.Ink="{Binding LimitInk}" ToolTip="{ui:Tr 'The drive is considered to be failing when the current value drops to this limit.'}" HorizontalAlignment="Right" />
+                                                                        </DataTemplate>
+                                                                    </GridViewColumn.CellTemplate>
+                                                                </GridViewColumn>
                                                                 <GridViewColumn x:Name="RawColumn" Header="{ui:Tr 'Raw value'}" ui:GridColumns.Right="True" Width="90">
                                                                     <GridViewColumn.CellTemplate>
                                                                         <DataTemplate>
@@ -257,10 +268,10 @@
                                                                         </DataTemplate>
                                                                     </GridViewColumn.CellTemplate>
                                                                 </GridViewColumn>
-                                                                <GridViewColumn x:Name="DecimalColumn" Header="{ui:Tr 'Raw value, decimal'}" ui:GridColumns.Right="True" Width="110">
+                                                                <GridViewColumn x:Name="HexColumn" Header="{ui:Tr 'Raw value, hexadecimal'}" ui:GridColumns.Right="True" Width="110">
                                                                     <GridViewColumn.CellTemplate>
                                                                         <DataTemplate>
-                                                                            <TextBlock Text="{Binding DecimalText}" ui:Visuals.Ink="{Binding RawInk}" FontWeight="{Binding RawWeight}" HorizontalAlignment="Right" />
+                                                                            <TextBlock Text="{Binding HexText}" ui:Visuals.Ink="{Binding RawInk}" FontWeight="{Binding RawWeight}" HorizontalAlignment="Right" />
                                                                         </DataTemplate>
                                                                     </GridViewColumn.CellTemplate>
                                                                 </GridViewColumn>

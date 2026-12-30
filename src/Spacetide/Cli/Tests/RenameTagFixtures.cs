@@ -106,21 +106,21 @@ namespace Spacetide.Cli
             var taken = RenamePlan.Make(list, new[] { new Rule(RuleKind.Date) { Of = DateOf.Taken } }, ClashMode.Skip);
             string New(RenamePlan p, string name) => p.NewName[At(name)];
             check(New(taken, "IMG_0001.jpg") == "2019-04-03 IMG_0001.jpg" && New(taken, "IMG_0002.JPG") == "2022-12-24 IMG_0002.JPG" && New(taken, "VID_1.mp4") == FilmDay("yyyy-MM-dd") + " VID_1.mp4" &&
-                  taken.State[At("Screenshot.jpg")] == FileState.Unchanged && taken.Note[At("Screenshot.jpg")] == "it does not say when it was taken" &&
+                  taken.State[At("Screenshot.jpg")] == FileState.Unchanged && taken.Note[At("Screenshot.jpg")] == "Missing date taken" &&
                   taken.State[At("notes.txt")] == FileState.Unchanged && taken.Ready == 3 && taken.Invalid == 0 && taken.Unsaid == 5 && list.TagsToRead() == 0,
                 "rename: the Date rule's \"taken\" puts the day a photo was taken or a film recorded in front; it does not match a file that does not say, which keeps its name, and the list says why (" + taken.Note[At("Screenshot.jpg")] + ")");
             // a rule that does not match a file leaves its name to the next rule, as a Replace that finds nothing does
             var chained = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track} {artist} - {title}" }, new Rule(RuleKind.Replace) { Text = "IMG_", With = "Trip " } }, ClashMode.Skip);
             check(New(chained, "IMG_0001.jpg") == "Trip 0001.jpg" && chained.Note[At("IMG_0001.jpg")] == null && New(chained, "track3.mp3") == "03 AC DC - Café au lait.mp3" &&
-                  chained.State[At("notes.txt")] == FileState.Unchanged && chained.Note[At("notes.txt")] == "it does not say its track" && chained.Invalid == 0,
+                  chained.State[At("notes.txt")] == FileState.Unchanged && chained.Note[At("notes.txt")] == "Missing track number" && chained.Invalid == 0,
                 "rename: a photo without a track number goes on to the next rule (" + New(chained, "IMG_0001.jpg") + "); a file no rule changes keeps its name and says why");
 
             var named = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{taken:yyyy-MM-dd HH.mm.ss} {camera}" } }, ClashMode.Skip);
             var songs = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track} {artist} - {title} ({album})" } }, ClashMode.Skip);
             check(New(named, "IMG_0001.jpg") == Local(2019, 4, 3, 10, 20, 30, "yyyy-MM-dd HH.mm.ss") + " Canon EOS 5D.jpg" && New(named, "IMG_0002.JPG") == "2022-12-24 20.15.00 iPhone 13.JPG" &&
-                  named.State[At("VID_1.mp4")] == FileState.Unchanged && named.Note[At("VID_1.mp4")] == "it does not say the camera it was taken with" &&
+                  named.State[At("VID_1.mp4")] == FileState.Unchanged && named.Note[At("VID_1.mp4")] == "Missing camera model" &&
                   New(songs, "track3.mp3") == "03 AC DC - Café au lait (Live at Donington).mp3" && New(songs, "old.mp3") == "03 Miles Davis - Blue in Green (Kind of Blue).mp3" &&
-                  New(songs, "joga.flac") == "02 Björk - Jóga (Homogenic).flac" && songs.Note[At("IMG_0001.jpg")] == "it does not say its track" && songs.Ready == 3,
+                  New(songs, "joga.flac") == "02 Björk - Jóga (Homogenic).flac" && songs.Note[At("IMG_0001.jpg")] == "Missing track number" && songs.Ready == 3,
                 "rename: a new name from {taken} {camera} {track} {artist} {title} {album} - " + New(named, "IMG_0001.jpg") + ", " + New(songs, "track3.mp3"));
             var padded = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track:3} {title}" } }, ClashMode.Skip);
             var bad = RenamePlan.Make(list, new[] { new Rule(RuleKind.Name) { Text = "{track:0}" } }, ClashMode.Skip);

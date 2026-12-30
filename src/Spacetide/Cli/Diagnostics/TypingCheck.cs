@@ -59,20 +59,22 @@ namespace Spacetide.UI
 
         /// <summary>--reopen-test with --typing-times "explore,files": the saved scan opened, then words typed and deleted a key
         /// at a time, 120 and 60 ms apart, in the boxes of the pages named.</summary>
-        async Task<string> TypingTimes(string pages)
+        async Task<(string Report, bool Passed)> TypingTimes(string pages)
         {
             var lines = new List<string> { $"rendering tier {System.Windows.Media.RenderCapability.Tier >> 16}, window {ActualWidth:N0}x{ActualHeight:N0}, {AppState.I.Tree?.Count:N0} entries; longest pause: one piece of work of the window's thread" };
+            bool passed = true;
             foreach (string page in pages.Split(','))
             {
-                string[] asked = page.Split('=');   // (explore=test: these words alone)
-                try { await Page(asked[0], asked.Skip(1)); }
-                catch (Exception ex) { lines.Add(page + " FAILED: " + ex); }
+                string[] asked = page.Split(new[] { '=' }, 2);   // (explore=test: these words alone, including any further '=')
+                try { await Page(asked[0], asked.Length == 2 ? asked[1] : null); }
+                catch (Exception ex) { passed = false; lines.Add(page + " FAILED: " + ex); }
             }
-            return string.Join(Environment.NewLine, lines);
+            return (string.Join(Environment.NewLine, lines), passed);
 
-            async Task Page(string page, IEnumerable<string> only)
+            async Task Page(string page, string only)
             {
-                string[] files = only.DefaultIfEmpty(null).First() is string word ? new[] { word } : new[] { "test", "e", "*.txt", "size:>1mb", "zebra7q" };
+                if (only == "") throw new ArgumentException("A typing test needs at least one character.");
+                string[] files = only != null ? new[] { only } : new[] { "test", "e", "*.txt", "size:>1mb", "zebra7q" };
                 switch (page)
                 {
                     case "explore":
@@ -98,9 +100,9 @@ namespace Spacetide.UI
                         foreach (string words in files) await Type(page, types.Search, words, () => types.ShowsResultsFor(words));
                         break;
                     default:
-                        if (await LongList(page) is not var (box, there, list)) { lines.Add("no box is known for " + page); break; }
+                        if (await LongList(page) is not var (box, there, list)) throw new ArgumentException("No box is known for " + page);
                         await Calm();
-                        foreach (string words in only.DefaultIfEmpty(null).First() != null ? files : new[] { "test", "e", "*.txt", "size:>1mb", "zebra7q" })
+                        foreach (string words in files)
                         {
                             there(words);   // (how many there must be is counted before anything is timed)
                             await Type(page, box, words, () => there(words), list);
@@ -133,6 +135,14 @@ namespace Spacetide.UI
             FileTypesView.Aggregate(AppState.I.Tree, AppState.I.Tree.Root, new long[16]);
             return clock.Elapsed.TotalMilliseconds;
         });
+
+        // Setting Text raises no PreviewKeyDown. A real key also puts off the work done when the window is at rest.
+        void TypeKey(SearchBox box, string text)
+        {
+            RestLater();
+            box.Text = text;
+            box.CaretIndex = text.Length;
+        }
 
         /// <summary>The words typed and deleted again, three times. Each key is handed to the window from another thread at its
         /// moment: how long it waits is how late its letter shows. A pause is one piece of work of the window's thread.</summary>
@@ -172,8 +182,7 @@ namespace Spacetide.UI
                             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
                             {
                                 handled[key] = clock.Elapsed.TotalMilliseconds;
-                                box.Text = keys[key];
-                                box.CaretIndex = keys[key].Length;
+                                TypeKey(box, keys[key]);
                                 if (key == keys.Length - 1) last.SetResult(true);
                             }));
                         }
@@ -181,7 +190,12 @@ namespace Spacetide.UI
                     await last.Task;
                     if (part == 0)
                     {
-                        while (!shown() && clock.Elapsed.TotalMilliseconds - posted[keys.Length - 1] < 30000) await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        while (!shown())
+                        {
+                            if (clock.Elapsed.TotalMilliseconds - posted[keys.Length - 1] >= 30000)
+                                throw new TimeoutException("The expected results did not appear for " + words);
+                            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+                        }
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);   // laid out
                         found = list?.Items.Count ?? 0;
                         // (rows of two heights: WPF goes through all of a list at each layout)

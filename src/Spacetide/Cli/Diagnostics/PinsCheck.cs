@@ -39,7 +39,7 @@ namespace Spacetide.UI
         }
 
         /// <summary>--view explore --action pins-check: pinning, the list over the folders, its keys, its order, Undo, and what the settings keep.</summary>
-        async Task CheckPins(string output)
+        async Task<bool> CheckPins(string output)
         {
             var report = new List<string>();
             bool ok = true;
@@ -187,6 +187,7 @@ namespace Spacetide.UI
                 }
                 finally { File.Delete(file); }
                 Check(!Pins.Connected(@"Q:\Somewhere") || Directory.GetLogicalDrives().Contains(@"Q:\"), "a drive that is not there is told without asking for it");
+                await CheckPinBar(Check, Idle);
             }
             catch (Exception ex) { Check(false, ex.ToString()); }
             finally
@@ -196,8 +197,7 @@ namespace Spacetide.UI
                 settings.PinsOpen = open;
                 settings.PinsShown = visible;
             }
-            report.Add(ok ? "PINS CHECK PASSED" : "PINS CHECK FAILED");
-            File.WriteAllLines(Path.ChangeExtension(output, ".pins.txt"), report);
+            return FinishCheck(Path.ChangeExtension(output, ".pins.txt"), report, "PINS CHECK", ok);
         }
     }
 }

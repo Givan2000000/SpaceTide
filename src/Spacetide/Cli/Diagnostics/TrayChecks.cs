@@ -22,6 +22,112 @@ namespace Spacetide.UI
         [DllImport("user32.dll")] static extern IntPtr GetFocus();
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
+        /// <summary>Part of --tray-test, with the window open: the icon is there as long as SpaceTide runs, whatever its window does, until its box
+        /// in Settings is cleared; and where a disk space alert comes up, and what it waits for.</summary>
+        async Task<bool> CheckIconStays(StringBuilder sb)
+        {
+            bool ok = true;
+            void Check(bool pass, string what)
+            {
+                sb.AppendLine((pass ? "PASS  " : "FAIL  ") + what);
+                ok &= pass;
+            }
+            async Task Idle() => await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            async Task<bool> Until(Func<bool> holds)
+            {
+                for (int i = 0; i < 100 && !holds(); i++) await Task.Delay(50);
+                return holds();
+            }
+            var settings = Settings.Current;
+            var before = (settings.TrayMode, settings.StartInTray, settings.ShowTrayIcon, settings.TrayAsked);
+            Window film = null;
+            try
+            {
+                (settings.TrayMode, settings.StartInTray, settings.ShowTrayIcon) = (false, false, true);
+                BackgroundTasks.Apply();
+                await Idle();
+                bool Ends() => !BackgroundTasks.KeepsRunning && Application.Current.ShutdownMode == ShutdownMode.OnMainWindowClose;
+                Check(BackgroundTasks.HasIcon && IsVisible && Ends(), "the icon is there with the window open, and closing the window ends SpaceTide as before");
+                var (usual, listed) = (WindowState, ShowInTaskbar);
+                WindowState = WindowState.Minimized;
+                await Idle();
+                Check(BackgroundTasks.HasIcon && IsVisible && ShowInTaskbar == listed && WindowState == WindowState.Minimized, "minimized: the icon stays, and the window is minimized as before, not hidden");
+                SendMessage(BackgroundTasks.TrayWindow, 0x8000 + 42, IntPtr.Zero, (IntPtr)0x0202);
+                await Idle();
+                Check(WindowState == usual, "a click on the icon brings the window back");
+
+                ShowView("settings");
+                var page = GetView<SettingsView>("settings");
+                page.ShowCategory("general");
+                await Idle();
+                CheckBox Box(string name) => Descendants<CheckBox>(page).Single(b => b.IsVisible && (System.Windows.Automation.AutomationProperties.GetLabeledBy(b) as TextBlock)?.Text == Words.Get(name));
+                async Task Set(string name, bool on)
+                {
+                    Box(name).IsChecked = on;
+                    await Idle();
+                }
+                bool Boxes(bool icon, bool stays) => Box("Show tray icon").IsChecked == icon && Box("Keep running in the system tray").IsChecked == stays && settings.ShowTrayIcon == icon && settings.TrayMode == stays;
+                Check(Boxes(true, false), "Settings: the icon is chosen, to keep running is not");
+                await Set("Show tray icon", false);
+                Check(!BackgroundTasks.HasIcon && Boxes(false, false) && Ends(), "its box cleared: the icon is gone at once");
+                await Set("Keep running in the system tray", true);
+                Check(BackgroundTasks.HasIcon && Boxes(true, true) && BackgroundTasks.KeepsRunning && Application.Current.ShutdownMode == ShutdownMode.OnExplicitShutdown, "to keep running brings the icon with it: there is no other way back to the window");
+                await Set("Start in the tray at sign-in", true);
+                await Set("Show tray icon", false);
+                Check(!BackgroundTasks.HasIcon && Boxes(false, false) && !settings.StartInTray && Ends(), "and without the icon SpaceTide neither keeps running nor starts without a window");
+                await Set("Show tray icon", true);
+                Check(BackgroundTasks.HasIcon && Boxes(true, false) && Ends(), "its box ticked: it is there again");
+                await Set("Keep running in the system tray", true);
+                await Set("Keep running in the system tray", false);
+                Check(BackgroundTasks.HasIcon && Boxes(true, false) && Ends(), "no longer to keep running takes the icon only from a closed window");
+
+                // the card: in the corner by the clock, and not over what fills the screen
+                RECT At(Window window) { GetWindowRect(new WindowInteropHelper(window).Handle, out var at); return at; }
+                var full = new SpaceAlert.Item { Root = @"Q:\", Id = "sample-Q", Name = "Disk Q (Q:)", Disk = true, Free = 43L << 30, Total = 1000L << 30 };
+                settings.AlertsTold[full.Id] = 1;
+                SpaceAlert.StateForTest = 2;   // ("busy", with nothing there that fills the screen)
+                SpaceAlert.Show(new List<SpaceAlert.Item> { full });
+                var card = SpaceAlert.Shown;
+                bool came = await Until(() => card.IsVisible);
+                await Idle();
+                var screen = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+                GetMonitorInfo(MonitorFromWindow(new WindowInteropHelper(card).Handle, 2), ref screen);
+                var (room, corner) = (screen.rcWork, At(card));
+                Check(came && (corner.Right == room.Right || corner.Left == room.Left) && (corner.Bottom == room.Bottom || corner.Top == room.Top) && corner.Right - corner.Left > 400 && !card.IsActive && card.Topmost,
+                    $"an alert is in a corner of the screen, {Say(corner)} of {Say(room)}, over other windows and without the keyboard");
+                SpaceAlert.Close();
+                film = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, ShowActivated = false, Background = System.Windows.Media.Brushes.Black, Topmost = true };
+                film.Show();
+                var all = screen.rcMonitor;
+                SetWindowPos(new WindowInteropHelper(film).Handle, IntPtr.Zero, all.Left, all.Top, all.Right - all.Left, all.Bottom - all.Top, 0x0004);
+                await Idle();
+                SpaceAlert.Show(new List<SpaceAlert.Item> { full });
+                card = SpaceAlert.Shown;
+                await Task.Delay(2500);   // (it looks every two seconds)
+                bool waited = !card.IsVisible;
+                film.Close();
+                film = null;
+                bool after = await Until(() => card.IsVisible);
+                Check(waited && after, $"while a film fills the screen it waits, and it is there after it (waited {waited}, there {after})");
+                SpaceAlert.StateForTest = 4;
+                Check(await Until(() => !card.IsVisible) && SpaceAlert.Shown == card, "it goes out of the way of a talk that begins");
+                SpaceAlert.StateForTest = 5;
+                Check(await Until(() => card.IsVisible), "and is back after it");
+                card.Close();
+            }
+            finally
+            {
+                film?.Close();
+                SpaceAlert.Close();
+                SpaceAlert.StateForTest = null;
+                settings.AlertsTold.Remove("sample-Q");
+                (settings.TrayMode, settings.StartInTray, settings.ShowTrayIcon, settings.TrayAsked) = before;
+                BackgroundTasks.Apply();
+                Activate();   // (it was minimized, and what follows is about the keyboard in it)
+            }
+            return ok;
+        }
+
         /// <summary>Part of --tray-test, with the window closed: the icon's menu, and what Stop, Pause and a scan the person starts do to a check.</summary>
         async Task<bool> CheckTrayMenu(StringBuilder sb)
         {

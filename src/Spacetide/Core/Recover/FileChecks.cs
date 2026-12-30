@@ -118,7 +118,7 @@ namespace Spacetide.Core.Recover
                 {
                     // a tag in front, as music programs write it (title, cover picture): the sound begins after it
                     from = 10 + (h[6] << 21 | h[7] << 14 | h[8] << 7 | h[9]) + ((h[5] & 0x10) != 0 ? 10 : 0);
-                    if (from >= len) { what = "sound: the tag in front of it says it is longer than the file"; return Result.Broken; }
+                    if (from >= len) { what = "audio: the tag at the start is larger than the file"; return Result.Broken; }
                     s.Position = from;
                     n = ReadUpTo(s, h, h.Length);
                 }
@@ -164,7 +164,7 @@ namespace Spacetide.Core.Recover
             }
             catch (Malformed)
             {
-                what = "something else where one of its parts should begin";
+                what = "invalid data where a part should begin";
                 return Result.Broken;
             }
             if (from > 0) return Result.NoCheck;
@@ -179,12 +179,12 @@ namespace Spacetide.Core.Recover
                 // RTF as .doc).  One that reads as text from start to end may be such a file, or another file's text.
                 if (Text(s, h, n, out _) == Result.Structure)
                 {
-                    what = "does not begin as a file of its type does, but reads as text from start to end: text saved under this name, or another file's";
+                    what = "the contents are plain text, which does not match the file type. The file may have the wrong extension, or this may be another file's data";
                     return Result.Unsure;
                 }
-                what = "does not begin as a file of its type does";
+                what = "the contents do not match the file type";
                 if (!LooseTypes.Contains(ext)) return Result.Broken;
-                what += ": another file's contents, or a file of another kind under this name";
+                what += ". This may be another file's data, or the file may have the wrong extension";
                 return Result.Unsure;
             }
             if (TextTypes.Contains(ext)) return Text(s, h, n, out what);
@@ -494,6 +494,7 @@ namespace Spacetide.Core.Recover
         public static unsafe uint Crc(uint crc, byte[] b, int at, int n)
         {
             if (n <= 0) return crc;
+            if (n >= 256 && ZipFolder.FastCheck) fixed (byte* piece = &b[at]) return ~ZipFolder.Check(~crc, piece, n);
             fixed (byte* bp = b)
             fixed (uint* t = CrcTable)
             {
@@ -543,8 +544,8 @@ namespace Spacetide.Core.Recover
             {
                 Need(s, head, 8);
                 long size = BE32(head, 0);
-                if (first && (size != 13 || !At(head, 8, 4, "IHDR"))) { what = "PNG picture: does not begin with its header part"; return Result.Broken; }
-                if (size > len - s.Position - 4) { what = "PNG picture: a part runs past the end of the file"; return Result.Broken; }
+                if (first && (size != 13 || !At(head, 8, 4, "IHDR"))) { what = "PNG image: the header is missing"; return Result.Broken; }
+                if (size > len - s.Position - 4) { what = "PNG image: a part extends past the end of the file"; return Result.Broken; }
                 uint crc = Crc(0xFFFFFFFF, head, 4, 4);
                 for (long left = size; left > 0;)
                 {
@@ -554,13 +555,13 @@ namespace Spacetide.Core.Recover
                     left -= k;
                 }
                 Need(s, sum, 4);
-                if (BE32(sum, 0) != ~crc) { what = "PNG picture: the check sum of one of its parts is wrong"; return Result.Broken; }
-                if (At(head, 8, 4, "IEND")) { what = "PNG picture: the check sum of every part is right"; return Result.EveryByte; }
+                if (BE32(sum, 0) != ~crc) { what = "PNG image: a part has the wrong checksum"; return Result.Broken; }
+                if (At(head, 8, 4, "IEND")) { what = "PNG image: every part has the correct checksum"; return Result.EveryByte; }
             }
         }
 
         /// <summary>What is said of a JPEG whose picture data was taken apart block by block, and came out right.</summary>
-        internal const string Unpacked = "blocks of the picture unpack";
+        internal const string Unpacked = "image blocks can be decoded";
 
         /// <summary>
         /// JPEG: parts that each begin with a mark and (but for the picture data itself) say their length, up to the
@@ -589,12 +590,12 @@ namespace Spacetide.Core.Recover
                     // (zeros unpack as flat blocks for as long as they last: an erased stretch is told by its being blank,
                     // and where unpacking gives up after it says nothing about where it lies)
                     long erased = blank == null ? 0 : blank.In(j.Data, s.Length);
-                    what = erased > 0 ? $"JPEG picture: {erased:N0} clusters of its picture data are blank - erased"
-                                      : $"JPEG picture: its picture data stops making sense {done * 100 / j.Units}% of the way through - written over from there";
+                    what = erased > 0 ? $"JPEG image: {erased:N0} clusters of the image data were erased"
+                                      : $"JPEG image: the image data is overwritten after the first {done * 100 / j.Units}%";
                     return Result.Broken;
                 }
             }
-            what = j.Frame && scan ? "JPEG picture: every part in place, up to its end mark" : "JPEG picture: ends without any picture in it";
+            what = j.Frame && scan ? "JPEG image: all parts are intact to the end" : "JPEG image: contains no image";
             if (!j.Frame || !scan) return Result.Broken;
             // Zeros in the picture data: a flat part of a picture packs to just that, so a blank cluster there is no
             // proof of anything.  Where every block was unpacked, the blocks are the answer - zeros in place of what
@@ -602,12 +603,12 @@ namespace Spacetide.Core.Recover
             // it is a maybe.  (In the notes a camera puts in front, zeros are nothing unusual at all.)
             if (unpacked)
             {
-                what = $"JPEG picture: every part in place, and all {j.Blocks:N0} {Unpacked}";
+                what = $"JPEG image: the structure is intact, and all {j.Blocks:N0} {Unpacked}";
                 return Result.Structure;
             }
             long holes = blank == null ? 0 : blank.In(data, j.Position);
             if (holes == 0) return Result.Structure;
-            what = $"JPEG picture: every part in place, but {holes:N0} clusters of its picture data are blank: erased, or a flat part of the picture";
+            what = $"JPEG image: the structure is intact, but {holes:N0} clusters of the image data are blank: either erased or a plain area of the image";
             return Result.Unsure;
         }
 
@@ -629,7 +630,7 @@ namespace Spacetide.Core.Recover
                 int block = r.Next();
                 if (block == 0x3B)
                 {
-                    what = pictures > 0 ? $"GIF picture: every block in place up to its end mark, and {(pictures == 1 ? "the picture unpacks" : "all " + pictures.ToString("N0") + " pictures unpack")}" : "GIF picture: ends without any picture in it";
+                    what = pictures > 0 ? $"GIF image: all blocks are intact to the end, and {(pictures == 1 ? "the image can be decoded" : "all " + pictures.ToString("N0") + " images can be decoded")}" : "GIF image: contains no image";
                     return pictures > 0 ? Result.Structure : Result.Broken;
                 }
                 if (block == 0x21)
@@ -638,7 +639,7 @@ namespace Spacetide.Core.Recover
                     for (int piece = r.Next(); piece != 0; piece = r.Next()) r.Skip(piece);
                     continue;
                 }
-                if (block != 0x2C) { what = "GIF picture: something else where one of its blocks should begin"; return Result.Broken; }
+                if (block != 0x2C) { what = "GIF image: invalid data where a block should begin"; return Result.Broken; }
                 r.Skip(4);
                 long dots = r.Next() | r.Next() << 8;
                 dots *= r.Next() | r.Next() << 8;
@@ -646,7 +647,7 @@ namespace Spacetide.Core.Recover
                 if ((packed & 0x80) != 0) r.Skip(3L << ((packed & 7) + 1));
                 pictures++;
                 int least = r.Next();
-                if (least < 1 || least > 11) { what = $"GIF picture: picture {pictures:N0} is not packed as a GIF packs"; return Result.Broken; }
+                if (least < 1 || least > 11) { what = $"GIF image: image {pictures:N0} is not compressed as a GIF should be"; return Result.Broken; }
                 int clear = 1 << least, next = clear + 2, bits = least + 1, before = -1, have = 0;
                 uint held = 0;
                 long got = 0;
@@ -677,8 +678,8 @@ namespace Spacetide.Core.Recover
                             before = code;
                         }
                     }
-                if (wrong) { what = $"GIF picture: the data of picture {pictures:N0} does not unpack - something else lies in it"; return Result.Broken; }
-                if (got < dots) { what = $"GIF picture: picture {pictures:N0} unpacks to {got:N0} of its {dots:N0} dots - it is cut short"; return Result.Broken; }
+                if (wrong) { what = $"GIF image: the data of image {pictures:N0} cannot be decoded, because it was partly overwritten"; return Result.Broken; }
+                if (got < dots) { what = $"GIF image: image {pictures:N0} contains only {got:N0} of its {dots:N0} pixels: the file is incomplete"; return Result.Broken; }
             }
         }
 
@@ -687,7 +688,7 @@ namespace Spacetide.Core.Recover
         {
             long size = n >= 18 ? LE32(h, 2) : -1, pixels = n >= 18 ? LE32(h, 10) : -1, header = n >= 18 ? LE32(h, 14) : 0;
             bool ok = (size == len || size == 0) && pixels > 0 && pixels < len && (header == 12 || (header >= 16 && header <= 64) || header == 108 || header == 124);
-            what = ok ? "BMP picture: as long as its header says" : "BMP picture: its header and its length do not agree";
+            what = ok ? "BMP image: the file size matches the header" : "BMP image: the file size does not match the header";
             return ok ? Result.Structure : Result.Broken;
         }
 
@@ -707,26 +708,26 @@ namespace Spacetide.Core.Recover
             int e = -1;
             for (int i = tail - 22; i >= 0 && e < 0; i--)
                 if (t[i] == 'P' && t[i + 1] == 'K' && t[i + 2] == 5 && t[i + 3] == 6 && i + 22 + LE16(t, i + 20) <= tail) e = i;
-            if (e < 0) { what = "ZIP archive: the list of contents at its end is missing"; return Result.Broken; }
+            if (e < 0) { what = "ZIP archive: the file list at the end is missing"; return Result.Broken; }
             long count = LE16(t, e + 10), listSize = LE32(t, e + 12), listAt = LE32(t, e + 16), endAt = len - tail + e;
             if (count == 0xFFFF || listSize == 0xFFFFFFFF || listAt == 0xFFFFFFFF)
             {
                 // a large archive: the real figures are in a longer record before this one, which a pointer names
                 var big = new byte[56];
-                if (e < 20 || !(t[e - 20] == 'P' && t[e - 19] == 'K' && t[e - 18] == 6 && t[e - 17] == 7)) { what = "ZIP archive: the list of contents at its end is damaged"; return Result.Broken; }
+                if (e < 20 || !(t[e - 20] == 'P' && t[e - 19] == 'K' && t[e - 18] == 6 && t[e - 17] == 7)) { what = "ZIP archive: the file list at the end is damaged"; return Result.Broken; }
                 long bigAt = LE64(t, e - 12);
-                if (bigAt < 0 || bigAt + 56 > len) { what = "ZIP archive: the list of contents at its end is damaged"; return Result.Broken; }
+                if (bigAt < 0 || bigAt > len - 56) { what = "ZIP archive: the file list at the end is damaged"; return Result.Broken; }
                 s.Position = bigAt;
                 Need(s, big, 56);
-                if (!(big[0] == 'P' && big[1] == 'K' && big[2] == 6 && big[3] == 6)) { what = "ZIP archive: the list of contents at its end is damaged"; return Result.Broken; }
+                if (!(big[0] == 'P' && big[1] == 'K' && big[2] == 6 && big[3] == 6)) { what = "ZIP archive: the file list at the end is damaged"; return Result.Broken; }
                 count = LE64(big, 32);
                 listSize = LE64(big, 40);
                 listAt = LE64(big, 48);
                 endAt = bigAt;
                 // (a count past what eight bytes hold as a positive number would check nothing and pass)
-                if (count < 0) { what = "ZIP archive: its list of contents is damaged"; return Result.Broken; }
+                if (count < 0) { what = "ZIP archive: the file list is damaged"; return Result.Broken; }
             }
-            if (listAt < 0 || listSize < 0 || listAt + listSize > endAt || listSize > 256L << 20) { what = "ZIP archive: its list of contents does not fit in the file"; return Result.Broken; }
+            if (listAt < 0 || listSize < 0 || listAt > endAt - listSize || listSize > 256L << 20) { what = "ZIP archive: the file list extends past the end of the file"; return Result.Broken; }
             var list = new byte[listSize];
             s.Position = listAt;
             Need(s, list, (int)listSize);
@@ -737,7 +738,7 @@ namespace Spacetide.Core.Recover
             int at = 0;
             for (long k = 0; k < count; k++)
             {
-                if (at + 46 > list.Length || !(list[at] == 'P' && list[at + 1] == 'K' && list[at + 2] == 1 && list[at + 3] == 2)) { what = "ZIP archive: its list of contents is damaged"; return Result.Broken; }
+                if (at + 46 > list.Length || !(list[at] == 'P' && list[at + 1] == 'K' && list[at + 2] == 1 && list[at + 3] == 2)) { what = "ZIP archive: the file list is damaged"; return Result.Broken; }
                 int flags = LE16(list, at + 8), method = LE16(list, at + 10), nameLen = LE16(list, at + 28), extraLen = LE16(list, at + 30), commentLen = LE16(list, at + 32);
                 uint sum = LE32(list, at + 16);
                 long packed = LE32(list, at + 20), unpacked = LE32(list, at + 24), where = LE32(list, at + 42);
@@ -754,12 +755,12 @@ namespace Spacetide.Core.Recover
                     x += 4 + size;
                 }
                 at += 46 + nameLen + extraLen + commentLen;
-                if (where < 0 || where + 30 > listAt) { what = "ZIP archive: an entry is not where the list of contents says"; return Result.Broken; }
+                if (where < 0 || where > listAt - 30) { what = "ZIP archive: an entry is not where the file list says"; return Result.Broken; }
                 s.Position = where;
                 Need(s, local, 30);
-                if (!(local[0] == 'P' && local[1] == 'K' && local[2] == 3 && local[3] == 4)) { what = "ZIP archive: an entry is not where the list of contents says"; return Result.Broken; }
+                if (!(local[0] == 'P' && local[1] == 'K' && local[2] == 3 && local[3] == 4)) { what = "ZIP archive: an entry is not where the file list says"; return Result.Broken; }
                 long data = where + 30 + LE16(local, 26) + LE16(local, 28);
-                if (packed < 0 || data + packed > listAt) { what = "ZIP archive: an entry runs into the list of contents"; return Result.Broken; }
+                if (packed < 0 || packed > listAt - data) { what = "ZIP archive: an entry overlaps the file list"; return Result.Broken; }
                 if ((flags & 1) != 0 || (method != 0 && method != 8)) { unchecked_++; continue; }      // encrypted, or packed a way .NET does not unpack
                 uint crc = 0xFFFFFFFF;
                 long got = 0;
@@ -769,29 +770,29 @@ namespace Spacetide.Core.Recover
                     using (var from = method == 8 ? (Stream)new DeflateStream(part, CompressionMode.Decompress) : part)
                         for (int n; got <= unpacked && (n = from.Read(buf, 0, buf.Length)) > 0; got += n) crc = Crc(crc, buf, 0, n);
                 }
-                catch (InvalidDataException) { what = "ZIP archive: one of its entries does not unpack"; return Result.Broken; }
-                if (got != unpacked || ~crc != sum) { what = "ZIP archive: the check sum of one of its entries is wrong"; return Result.Broken; }
+                catch (InvalidDataException) { what = "ZIP archive: an entry cannot be decompressed"; return Result.Broken; }
+                if (got != unpacked || ~crc != sum) { what = "ZIP archive: an entry has the wrong checksum"; return Result.Broken; }
             }
-            what = unchecked_ == 0 ? $"ZIP archive: all {count:N0} entries unpack to their check sums"
-                                   : $"ZIP archive: {count - unchecked_:N0} entries unpack to their check sums; {unchecked_:N0} are encrypted or packed another way and only lie where they should";
+            what = unchecked_ == 0 ? $"ZIP archive: all {count:N0} entries have the correct checksum"
+                                   : $"ZIP archive: {count - unchecked_:N0} entries have the correct checksum; {unchecked_:N0} are encrypted or use another compression method, so only their position was checked";
             return unchecked_ == 0 ? Result.EveryByte : Result.Structure;
         }
 
         /// <summary>7-Zip: a header with a check sum of its own, which says where the index is and gives that one's check sum.</summary>
         static Result SevenZip(Stream s, byte[] h, int n, long len, Blanks blank, out string what)
         {
-            what = "7-Zip archive: its header or index is damaged";
+            what = "7-Zip archive: the header or index is damaged";
             if (n < 32 || ~Crc(0xFFFFFFFF, h, 12, 20) != LE32(h, 8)) return Result.Broken;
             long at = LE64(h, 12), size = LE64(h, 20);
-            if (at < 0 || size < 0 || size > 256L << 20 || 32 + at + size > len) { what = "7-Zip archive: its index would lie past the end of the file"; return Result.Broken; }
+            if (at < 0 || size < 0 || size > 256L << 20 || at > len - 32 - size) { what = "7-Zip archive: the index is past the end of the file"; return Result.Broken; }
             var index = new byte[size];
             s.Position = 32 + at;
             Need(s, index, (int)size);
             if (~Crc(0xFFFFFFFF, index, 0, (int)size) != LE32(h, 28)) return Result.Broken;
-            what = "7-Zip archive: its index is where the header says, with the right check sum";
+            what = "7-Zip archive: the index is in the right place and has the correct checksum";
             long holes = blank == null ? 0 : blank.In(32, 32 + at);
             if (holes == 0) return Result.Structure;
-            what = $"7-Zip archive: its index is right, but {holes:N0} clusters of its packed contents are blank: erased, or blank of their own";
+            what = $"7-Zip archive: the index is correct, but {holes:N0} clusters of the compressed contents are blank: either erased or originally blank";
             return Result.Unsure;
         }
 
@@ -804,10 +805,10 @@ namespace Spacetide.Core.Recover
             Need(s, t, tail);
             string end = Encoding.ASCII.GetString(t);
             int eof = end.LastIndexOf("%EOF", StringComparison.Ordinal), pointer = eof < 0 ? -1 : end.LastIndexOf("startxref", eof, StringComparison.Ordinal);
-            if (pointer < 0) { what = "PDF document: its end is missing"; return Result.Broken; }
+            if (pointer < 0) { what = "PDF document: the end of the file is missing"; return Result.Broken; }
             // (the end mark is "%%EOF"; a few programs write only one of its two signs)
             string number = end.Substring(pointer + 9, eof - pointer - 9).Trim().TrimEnd('%').Trim();
-            if (!long.TryParse(number, out long at) || at <= 0 || at >= len) { what = "PDF document: its end does not point at its index"; return Result.Broken; }
+            if (!long.TryParse(number, out long at) || at <= 0 || at >= len) { what = "PDF document: the end of the file does not point to the index"; return Result.Broken; }
             var x = new byte[32];
             s.Position = at;
             string index = Encoding.ASCII.GetString(x, 0, ReadUpTo(s, x, x.Length)).TrimStart();
@@ -818,7 +819,7 @@ namespace Spacetide.Core.Recover
                 string[] w = index.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 ok = w.Length >= 3 && int.TryParse(w[0], out _) && int.TryParse(w[1], out _) && w[2].StartsWith("obj", StringComparison.Ordinal);
             }
-            what = ok ? "PDF document: begins and ends as it must, and its index is where the end says" : "PDF document: its index is not where its end says";
+            what = ok ? "PDF document: the start, end and index are correct" : "PDF document: the index is not where it should be";
             return ok ? Result.Structure : Result.Broken;
         }
 
@@ -828,14 +829,14 @@ namespace Spacetide.Core.Recover
             int shift = n >= 32 ? LE16(h, 30) : 0;
             long sector = shift == 9 || shift == 12 ? 1L << shift : 0;
             bool ok = sector > 0 && len >= 3 * sector && len % 512 == 0;
-            what = ok ? "Office document (old format): a whole number of its sectors" : "Office document (old format): its length is not a whole number of its sectors";
+            what = ok ? "Office document (old format): the file size is valid" : "Office document (old format): the file size is not valid";
             return ok ? Result.Structure : Result.Broken;
         }
 
         /// <summary>SQLite database: pages of one size, and the header says how many.</summary>
         static Result Sqlite(byte[] h, int n, long len, out string what)
         {
-            what = "SQLite database: shorter than its header says, or not a whole number of its pages";
+            what = "SQLite database: the file size does not match its header or page size";
             if (n < 32) return Result.Broken;
             long page = h[16] << 8 | h[17];
             if (page == 1) page = 65536;
@@ -843,7 +844,7 @@ namespace Spacetide.Core.Recover
             // (the header's count of pages is only kept up by newer versions: it holds when the two counters of changes agree)
             long pages = n >= 96 && BE32(h, 24) == BE32(h, 92) ? BE32(h, 28) : 0;
             if (pages * page > len) return Result.Broken;       // (longer is nothing unusual: programs let the file grow in steps)
-            what = "SQLite database: all the pages its header says, of the size it says";
+            what = "SQLite database: the number and size of its pages match the header";
             return Result.Structure;
         }
 
@@ -854,7 +855,7 @@ namespace Spacetide.Core.Recover
         /// where every picture of a film lies: a spread of them is held against it (<see cref="Pictures"/>).</summary>
         static Result Boxes(Stream s, long len, Blanks blank, out string what)
         {
-            const string Name = "film, sound or picture (MP4 family)";
+            const string Name = "video, audio or image (MP4 family)";
             var r = new Reader(s, 0);
             var b = new byte[16];
             var tracks = new List<Track>();
@@ -873,7 +874,7 @@ namespace Spacetide.Core.Recover
                     header = 16;
                 }
                 else if (size == 0) size = len - pos;
-                if (!BoxKind(b) || size < header || size > len - pos) { what = Name + ": its parts do not add up to the file's length"; return Result.Broken; }
+                if (!BoxKind(b) || size < header || size > len - pos) { what = Name + ": the total size of its parts does not match the file size"; return Result.Broken; }
                 bool list = At(b, 8, 4, "moov") || At(b, 8, 4, "moof");
                 index |= list || At(b, 8, 4, "meta") || At(b, 8, 4, "jp2c");
                 if (At(b, 8, 4, "mdat"))
@@ -883,21 +884,21 @@ namespace Spacetide.Core.Recover
                 }
                 // the index is lists within lists, down to the tables that say where every picture and piece of sound lies
                 int wrong = list ? BoxTree(r, pos + header, pos + size, len, ref named, 0, tracks) : 0;
-                if (wrong != 0) { what = Name + (wrong == 2 ? ": its index names film beyond the end of the file - it is cut short" : ": its index is damaged"); return Result.Broken; }
+                if (wrong != 0) { what = Name + (wrong == 2 ? ": the index points past the end of the file: the file is incomplete" : ": the index is damaged"); return Result.Broken; }
                 pos += size;
             }
-            if (!index) { what = Name + ": the index is missing, without which it does not play"; return Result.Broken; }
-            if (film > 0 && named > film) { what = Name + ": its index names more film than the file holds"; return Result.Broken; }
+            if (!index) { what = Name + ": the index is missing, so the video cannot be played"; return Result.Broken; }
+            if (film > 0 && named > film) { what = Name + ": the index lists more video data than the file contains"; return Result.Broken; }
             int looked = 0, off = 0;
             foreach (var t in tracks) Pictures(s, t, len, ref looked, ref off);
             if (off >= 2 || (off == 1 && looked <= 2))
             {
-                what = $"{Name}: {off:N0} of the {looked:N0} pictures looked at do not lie where its index says - something else is in the film's place, or a piece of it is missing";
+                what = $"{Name}: {off:N0} of {looked:N0} checked frames are not where the index says: part of the video was overwritten or is missing";
                 return Result.Broken;
             }
-            what = Name + ": its parts add up to the file's length, the index among them" + (looked > 0 ? $", and the {looked:N0} pictures looked at lie where it says" : "");
+            what = Name + ": the parts and the index match the file size" + (looked > 0 ? $", and the {looked:N0} checked frames are in the right place" : "");
             if (holes == 0) return Result.Structure;
-            what = $"{Name}: its parts add up, but {holes:N0} clusters of the film itself are blank: erased, or silence of its own";
+            what = $"{Name}: the structure is intact, but {holes:N0} clusters of the video data are blank: either erased or originally blank";
             return Result.Unsure;
         }
 
@@ -1092,7 +1093,7 @@ namespace Spacetide.Core.Recover
                 if (start == 0 && (size == 0 || size == 0xFFFFFFFF)) end = len;
                 if (!RiffChunks(r, start + 12, end, start == 0 ? len : end, 0))
                 {
-                    what = end > len ? "sound, film or picture (RIFF): says it is longer than what is there" : "sound, film or picture (RIFF): its chunks do not add up";
+                    what = end > len ? "audio, video or image (RIFF): the file is shorter than its header says" : "audio, video or image (RIFF): the chunks do not match the file size";
                     return Result.Broken;
                 }
                 start = end + (end & 1);
@@ -1101,7 +1102,7 @@ namespace Spacetide.Core.Recover
                 r.Take(b, 0, 4);
                 if (!At(b, 4, 0, "RIFF")) break;
             }
-            what = "sound, film or picture (RIFF): its chunks add up to the length it says";
+            what = "audio, video or image (RIFF): the chunks match the size in the header";
             return Result.Structure;
         }
 
@@ -1180,15 +1181,15 @@ namespace Spacetide.Core.Recover
                     if (!IsText(buf, i, Math.Min(4096, got - i), wide, littleEnd, at + i + 4096 >= len)) other++;
             if (other == 0)
             {
-                what = "text: reads as text from start to end (no check sum to go by)";
+                what = "text: readable text from start to end (this file type has no checksum)";
                 return Result.Structure;
             }
             if (other == pieces)
             {
-                what = "its name says text, but nothing in it reads as text: data kept under such a name, or another file's contents";
+                what = "the file type is text, but the contents are not text: either other data with this extension, or another file's data";
                 return Result.Unsure;
             }
-            what = $"text: {other:N0} of its {pieces:N0} clusters hold something that is no text";
+            what = $"text: {other:N0} of its {pieces:N0} clusters contain data that is not text";
             return Result.Broken;
         }
     }

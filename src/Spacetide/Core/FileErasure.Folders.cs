@@ -16,7 +16,7 @@ namespace Spacetide.Core
             CheckLocalPath(path);
             var stamp = ScannedDelete.Review(tree, node, path, exactLocation: true);
             CheckFolderKind(File.GetAttributes(Organize.Organizer.Long(path)));
-            return new Target(path, stamp, tree, node);
+            return Target.Preview(path, stamp, tree, node);
         }
 
         internal static Target ReviewFolder(string path, ScannedDelete.Stamp? selected = null,
@@ -58,9 +58,9 @@ namespace Spacetide.Core
                 Interlocked.Exchange(ref progress.Errors, 0);
                 var tree = ScanEngine.Scan(options, progress, stop);
                 if (tree.DeniedCount > 0 || tree.OrphanCount > 0)
-                    throw new IOException("The folder could not be read in full. Review an accessible subfolder instead.");
+                    throw new IOException("The folder could not be read in full. Try a folder inside it that can be opened.");
                 var reviewed = ScannedDelete.ReviewFolderRoot(tree, path);
-                if (selected == null || selected.Value.Matches(reviewed)) return new Target(path, tree, reviewed);
+                if (selected == null || selected.Value.Matches(reviewed)) return Target.Reviewed(path, tree, reviewed);
                 if (!selected.Value.IdentifiesSameObject(reviewed))
                     throw new IOException("A different folder is now at this path. Refresh the scan and select it again.");
                 if (attempt != 0)
@@ -113,7 +113,7 @@ namespace Spacetide.Core
                 if (went[i] && !went[tree.Parent[i]]) gone.Add(i);
             if (gone.Count == 0) return result;
             tree.RemoveMany(gone);
-            try { rest = new Target(target.Path, tree, ScannedDelete.ReviewFolderRoot(tree, target.Path)); }
+            try { rest = Target.Reviewed(target.Path, tree, ScannedDelete.ReviewFolderRoot(tree, target.Path)); }
             catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException) { }   // (then it is refused as changed)
             return result;
         }

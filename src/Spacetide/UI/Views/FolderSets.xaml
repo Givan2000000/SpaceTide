@@ -7,7 +7,7 @@
     </UserControl.Resources>
     <Grid>
         <ListView x:Name="List" SelectionMode="Single" SelectionChanged="List_SelectionChanged" MouseDoubleClick="List_MouseDoubleClick" KeyDown="List_KeyDown" ContextMenuOpening="List_ContextMenuOpening"
-                  AutomationProperties.Name="{ui:Tr 'Folders that hold the same files'}">
+                  AutomationProperties.Name="{ui:Tr 'Folders that contain the same files'}">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource BarRow}">
                     <Setter Property="Height" Value="48" />

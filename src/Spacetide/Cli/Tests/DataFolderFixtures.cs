@@ -46,7 +46,7 @@ namespace Spacetide.Cli
                 Environment.SetEnvironmentVariable("SPACETIDE_DATA", null);
                 string usual = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpaceTide");
                 check(AppData.Dir == usual && AppData.Sub("snapshots") == Path.Combine(usual, "snapshots"),
-                    "installed and portable copies share local settings and Changes under the current Windows user");
+                    "installed and portable copies share local settings and Disk changes under the current Windows user");
             }
             finally { Environment.SetEnvironmentVariable("SPACETIDE_DATA", old); }
             string local = Directory.CreateDirectory(Path.Combine(dir, "local")).FullName;

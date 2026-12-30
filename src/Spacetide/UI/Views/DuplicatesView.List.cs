@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -18,9 +17,9 @@ namespace Spacetide.UI.Views
         // The rows are places: the set at a place is found in the starts of the sets, and a row is made when it is seen.
         int[] _order = Array.Empty<int>(), _starts = Array.Empty<int>();
         int[] _sorted;                          // all sets in their order, once they were shown so: a filter sorts nothing again
+        WeakReference<int[]> _allStarts;        // restore a cleared filter without keeping the large row index alive
         readonly LastAsked _filtering = new LastAsked();
-        LazyRows<DupRow> _rows;                 // null while a search runs
-        ObservableCollection<DupRow> _liveRows; // only then
+        LazyRows<DupRow> _rows;
         HashSet<DuplicateGroup> _chosen = new HashSet<DuplicateGroup>();
         NameSearch.Query _filter;
 
@@ -35,7 +34,6 @@ namespace Spacetide.UI.Views
         void ClearRows()
         {
             _rows = null;
-            _liveRows = null;
             _filter = null;
             _sorted = null;
             BeforeChangingSets();
@@ -43,18 +41,65 @@ namespace Spacetide.UI.Views
             Results.ItemsSource = null;
         }
 
-        void ShowLive(ObservableCollection<DupRow> rows)
+        /// <summary>The list of a search, for what it finds.</summary>
+        void ShowLive()
         {
             ClearRows();
-            _liveRows = rows;
-            Results.ItemsSource = rows;
+            Grow();
         }
 
-        void EachRow(Action<DupRow> action)
+        /// <summary>Someone is in the list, and has more rows than are in view: more of them can wait a moment.</summary>
+        bool ListInUse => (Results.IsMouseOver || Results.IsKeyboardFocusWithin) && GridColumns.ScrollOf(Results)?.ScrollableHeight > 0;
+
+        /// <summary>The mouse is down in the list or a menu is open: its rows stay where they are until then.</summary>
+        bool ListHeld => Mouse.Captured != null || Results.IsMouseOver && (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed)
+#if TESTS
+            || _heldForTest   // (a window off the screen cannot keep the mouse)
+#endif
+            ;
+
+        /// <summary>
+        /// Lists what a search has found since: sets in the order they were found, more copies after the others of their set.  Row by row,
+        /// WPF took a millisecond for each, and more the longer the list was.  What is in view, picked and in use stays that.
+        /// </summary>
+        void Grow()
         {
-            if (_rows != null) _rows.Each(action);
-            else if (_liveRows != null) foreach (var row in _liveRows) action(row);
+            var (rows, before) = (_rows, _starts);
+            var order = ParallelSort.Positions(_groups.Count);
+            var (starts, count) = Starts(order);
+            var next = new LazyRows<DupRow>(count, MakeRow, row => row.Position);
+            if (rows == null || rows.Count == 0)
+            {
+                (_order, _starts, _rows) = (order, starts, next);
+                Results.ItemsSource = next;
+                return;
+            }
+            int Now(int place)
+            {
+                if (place < 0) return -1;
+                int set = SetAt(place);
+                return starts[set] + place - before[set];
+            }
+            var (top, below) = Results.FirstInView();
+            top = Now(top);
+            int place = Now(Results.SelectedIndex), anchor = Now(Results.Anchor);
+            var picked = Results.PickedPlaces().Select(Now).ToArray();
+            bool keys = Results.IsKeyboardFocusWithin;
+            int typedAt = keys && Keyboard.FocusedElement is RangeItem item ? Now(Results.PlaceOf(item)) : -1;
+            rows.Each(row =>
+            {
+                row.Position = Now(row.Position);
+                next.Keep(row);
+            });
+            (_order, _starts, _rows) = (order, starts, next);
+            if (keys) Results.Focus();   // (its rows are taken out for a moment)
+            Results.Renew(next, place, anchor, picked, Results.Marking);
+            if (top > 0) V.ToTop(Results, top, below: below);
+            Results.UpdateLayout();
+            if (typedAt >= 0) (Results.ItemContainerGenerator.ContainerFromIndex(typedAt) as RangeItem)?.Focus();
         }
+
+        void EachRow(Action<DupRow> action) => _rows?.Each(action);
 
         // ------------------------------------------------------------------ which sets, in which order
 
@@ -62,10 +107,10 @@ namespace Spacetide.UI.Views
         {
             ListSets();
             _ = ReadDrives();
-            var notes = new[] { _unread, _scanSourceNote }.Where(note => note != null);
+            var notes = new[] { _unread, _scanSourceNote }.Where(note => note != null).Select(note => note + ".");
             if (_groups.Count == 0) _notice = _stoppedEarly
                 ? (Words.Get("Search stopped"), Words.Get("The search stopped before it finished checking these locations."))
-                : (Words.Get("No duplicates found"), (Words.Get("No copies matched these settings in the selected locations.") + SmallerLeftOut() + " " + string.Join(". ", notes)).TrimEnd());
+                : (Words.Get("No duplicates found"), (Words.Get("No copies matched these settings in the selected locations.") + SmallerLeftOut() + " " + string.Join(" ", notes)).TrimEnd());
             ShowState();
         }
 
@@ -74,15 +119,47 @@ namespace Spacetide.UI.Views
         {
             _filtering.Drop();
             _sorted = null;
-            _filter = Typed;
-            Put(Order(null, _filter, default));
+            _filter = FileFilter;
+            Put(Order(null, _filter, _kinds, default));
         }
 
+        int _kinds;
+        bool _settingKinds;
+
+        void Kind_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_settingKinds) return;
+            _kinds = KindFilter.Checked(Kinds);
+            KindAll.IsChecked = _kinds == 0;
+            Filters.On = _kinds == 0 ? 0 : 1;
+            Filter_Changed(sender, e);
+        }
+
+        void KindAll_Click(object sender, RoutedEventArgs e) => ClearKinds();
+
+        void ClearKinds(bool refresh = true)
+        {
+            if (_kinds == 0) return;
+            _settingKinds = true;
+            try { KindFilter.Set(Kinds, KindAll, 0); }
+            finally { _settingKinds = false; }
+            _kinds = 0;
+            Filters.On = 0;
+            if (refresh) Filter_Changed(null, EventArgs.Empty);
+        }
+
+        void ClearFilters()
+        {
+            ClearKinds(refresh: FilterBox.Text.Length == 0);
+            FilterBox.Clear();
+        }
+
+        NameSearch.Query FileFilter => _kinds == 0 ? Typed : FilterBox.ReadQuery();
         NameSearch.Query Typed => FilterBox.Text.Trim().Length == 0 ? null : FilterBox.ReadQuery();
 
         /// <summary>The sets the words let through, in the chosen order.</summary>
         /// <param name="sorted">All of them in that order, when that is known.</param>
-        (int[] Order, int[] Starts, int Rows) Order(int[] sorted, NameSearch.Query filter, CancellationToken stop)
+        (int[] Order, int[] Starts, int Rows) Order(int[] sorted, NameSearch.Query filter, int kinds, CancellationToken stop)
         {
             var groups = _groups;
             int[] order = filter == null ? sorted ?? ParallelSort.Positions(groups.Count)
@@ -90,11 +167,20 @@ namespace Spacetide.UI.Views
                 {
                     var group = groups[sorted == null ? i : sorted[i]];
                     foreach (var file in group.Files)
-                        if (NameSearch.Matches(new NameSearch.Row { Text = file.Path, Size = group.Size, Modified = file.Modified }, filter, regex)) return true;
+                        if ((kinds == 0 || (kinds & KindFilter.Bit(FileTypes.OfPath(file.Path))) != 0) &&
+                            (filter.IsEmpty || NameSearch.Matches(new NameSearch.Row { Text = file.Path, Size = group.Size, Modified = file.Modified }, filter, regex))) return true;
                     return false;
                 }, stop);
             if (sorted == null) Sort(order);
-            else if (filter != null) order = Array.ConvertAll(order, i => sorted[i]);
+            else if (filter != null)
+                for (int i = 0; i < order.Length; i++) order[i] = sorted[order[i]];
+            var (starts, rows) = Starts(order);
+            return (order, starts, rows);
+        }
+
+        /// <summary>The place of each set in the list, and how many rows there are.</summary>
+        (int[] Starts, int Rows) Starts(int[] order)
+        {
             var starts = new int[order.Length];
             int rows = 0;
             for (int i = 0; i < order.Length; i++)
@@ -102,13 +188,17 @@ namespace Spacetide.UI.Views
                 starts[i] = rows;
                 rows += 1 + _groups[order[i]].Files.Count;
             }
-            return (order, starts, rows);
+            return (starts, rows);
         }
 
         void Put((int[] Order, int[] Starts, int Rows) list)
         {
-            (_order, _starts, _liveRows) = (list.Order, list.Starts, null);
-            if (_order.Length == _groups.Count) _sorted = _order;
+            (_order, _starts) = (list.Order, list.Starts);
+            if (_order.Length == _groups.Count)
+            {
+                _sorted = _order;
+                _allStarts?.SetTarget(_starts);
+            }
             _rows = new LazyRows<DupRow>(list.Rows, MakeRow, row => row.Position);
             Results.ItemsSource = _rows;
         }
@@ -127,6 +217,7 @@ namespace Spacetide.UI.Views
             {
                 case "path": By(g => FileTree.NameIn(g.Files[0].Path), StringComparer.CurrentCultureIgnoreCase); break;
                 case "each": By(g => g.Size, Comparer<long>.Default); break;
+                case "type": By(g => FolderContents.FileEnding(FileTree.NameIn(g.Files[0].Path)), StringComparer.OrdinalIgnoreCase); break;
                 case "modified": By(g => g.Files.Max(f => f.Modified), Comparer<long>.Default); break;
                 case "copies": By(g => g.Files.Count, Comparer<int>.Default); break;
                 case "status": By(g => (int)g.Kept, Comparer<int>.Default); break;
@@ -151,15 +242,30 @@ namespace Spacetide.UI.Views
         {
             if (Comparing) { _compare.Filter(); return; }
             if (_cts != null || _done != null || _groups.Count == 0) return;   // (a search lists what it found by the words that are here then)
-            var (filter, sorted) = (Typed, _sorted);
+            var (filter, sorted, kinds) = (FileFilter, _sorted, _kinds);
             if (_sets != null) ListFolders();
-            _filtering.Ask(Marks.Files, stop => Order(sorted, filter, stop), list =>
+            void Show((int[] Order, int[] Starts, int Rows) list)
             {
                 _filter = filter;
                 Put(list);
                 ShowFiltered();
                 ShowMap();
-            });
+            }
+
+            // A clear usually follows the last keystroke closely. Use the positions for that same sort
+            // if they still exist. A new search, sort or change of marks invalidates sorted itself.
+            if (sorted != null)
+            {
+                if (filter != null && _allStarts == null) _allStarts = new WeakReference<int[]>(_starts);
+                if (filter == null && _allStarts != null && _allStarts.TryGetTarget(out var starts))
+                {
+                    _filtering.Drop();
+                    int last = sorted.Length - 1;
+                    Show((sorted, starts, starts[last] + 1 + _groups[sorted[last]].Files.Count));
+                    return;
+                }
+            }
+            _filtering.Ask(Marks.Files, stop => Order(sorted, filter, kinds, stop), Show);
         }
 
         /// <summary>What is done with the sets shown is done with those of the words typed until now.</summary>
@@ -174,7 +280,7 @@ namespace Spacetide.UI.Views
         {
             Settle();
             var groups = _groups;
-            return _rows == null ? groups : _order.Select(i => groups[i]);
+            return _rows == null || Searching ? groups : _order.Select(i => groups[i]);
         }
 
         // ------------------------------------------------------------------ what is chosen
@@ -183,13 +289,11 @@ namespace Spacetide.UI.Views
         IEnumerable<(DuplicateGroup Group, DupFile File)> Picked()
         {
             foreach (int place in Results.PickedPlaces())
-                if (_rows == null) yield return (_liveRows[place].Group, _liveRows[place].File);
-                else
-                {
-                    int set = SetAt(place), copy = place - _starts[set] - 1;
-                    var group = _groups[_order[set]];
-                    yield return (group, copy < 0 ? null : group.Files[copy]);
-                }
+            {
+                int set = SetAt(place), copy = place - _starts[set] - 1;
+                var group = _groups[_order[set]];
+                yield return (group, copy < 0 ? null : group.Files[copy]);
+            }
         }
 
         /// <summary>The copies picked; a set stands for all of its own.</summary>
@@ -256,7 +360,7 @@ namespace Spacetide.UI.Views
 
         void ClearList_Click(object sender, RoutedEventArgs e)
         {
-            if (_cts == null) ClearResults();
+            if (_cts == null && ToolList.ConfirmClear(this, Marks.Marked)) ClearResults();
         }
 
         /// <summary>A copy's row says nothing under Frees and Size each: its path goes on over them when they come right after it.</summary>
@@ -271,7 +375,11 @@ namespace Spacetide.UI.Views
         void Tab_Checked(object sender, RoutedEventArgs e)
         {
             if (!IsInitialized) return;
-            if (OnFolders) SetUpFolders();
+            if (OnFolders)
+            {
+                SetUpFolders();
+                ClearKinds();
+            }
             Panes.SideName = OnFolders ? "Details" : null;
             BoxAnswers();
             ShowState();
@@ -287,7 +395,7 @@ namespace Spacetide.UI.Views
             if (Searching || _groups.Count == 0 || _searched.Target == null) return null;
             if (_stale != null) return _stale;
             if (!string.Equals(_searched.Target, _target, StringComparison.OrdinalIgnoreCase)) return Words.Get("Locations changed. Search again.");
-            return _size.TryRange(out long least, out _) && (least != _searched.Least || (SkipSystem.IsChecked == true) != _searched.Skip) ? Words.Get("Options changed. Search again.") : null;
+            return _size.TryRange(out long least, out _) && (least != _searched.Least || (SkipSystem.IsChecked == true) != _searched.Skip || (WholeContents.IsChecked != true) != _searched.Samples) ? Words.Get("Options changed. Search again.") : null;
         }
 
         /// <summary>Everything around the list, for whatever the page is doing.</summary>
@@ -299,8 +407,11 @@ namespace Spacetide.UI.Views
             ChooseBtn.Visibility = located ? Visibility.Collapsed : Visibility.Visible;
             ScopeButton.IsEnabled = ShowOptions.IsEnabled = !Searching;
             FindBtn.IsEnabled = !Searching && located;
-            FindBtn.Visibility = located ? Visibility.Visible : Visibility.Collapsed;
-            // The same command starts a comparison in the empty page and runs it again from the results.
+            bool results = any || done || _notice.Title != null;
+            FindBtn.Visibility = located && !done ? Visibility.Visible : Visibility.Collapsed;
+            FindBtn.Content = Words.Get(results ? "Rescan for duplicates" : "Find duplicates");
+            FindBtn.Style = V.StyleOf(results ? "ScanAction" : "Primary");
+            ClearList.Visibility = any && !done && !Searching ? Visibility.Visible : Visibility.Collapsed;
             if (!done && !Searching)
             {
                 var host = !any ? StartSearch : folders ? FolderSearch : FileSearch;
@@ -311,7 +422,7 @@ namespace Spacetide.UI.Views
             FitNote();
             LeastSize.Text = _size.TryRange(out long least, out _) ? _size.Short ?? Format.Bytes(least) : "";
             System.Windows.Automation.AutomationProperties.SetName(ShowOptions, Words.Get("Smallest file") + " " + LeastSize.Text);
-            ShowOptions.ToolTip = LeastSize.Text.Length > 0 ? string.Format(Words.Get("Minimum file size: {0}."), Format.Bytes(least)) + " " +
+            ShowOptions.ToolTip = LeastSize.Text.Length > 0 ? (least > 0 ? string.Format(Words.Get("Minimum file size: {0}."), Format.Bytes(least)) : LeastSize.Text + ".") + " " +
                 Words.Get(SkipSystem.IsChecked == true ? "System folders are skipped." : "System folders are included.") : null;
 
             Results.Visibility = any && !done && (!folders || Searching) ? Visibility.Visible : Visibility.Hidden;   // (not collapsed: its columns are to know their room before the first row comes)
@@ -333,6 +444,15 @@ namespace Spacetide.UI.Views
             ShowMap();
         }
 
+        /// <summary>What a search has found until now, around the list.</summary>
+        void ShowFoundSoFar()
+        {
+            ShowHead(any: true);
+            ShowFiltered();
+            ShowFigures();
+            ShowStrip();
+        }
+
         /// <summary>A narrow window has no room for the note beside the button, which then says it in its tip.</summary>
         void FitNote() => ChangedNote.Visibility = ChangedNote.Text.Length == 0 || ActualWidth > 0 && ActualWidth < 1280 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -341,7 +461,7 @@ namespace Spacetide.UI.Views
 
         async void Smaller_Click(object sender, RoutedEventArgs e)
         {
-            _size.Choose(_size.Choices[0]);
+            _size.Choose(100 * SizePicker.Kilobyte);
             await Search();
         }
 
@@ -356,25 +476,14 @@ namespace Spacetide.UI.Views
             EmptyText.Text = _notice.Text ?? Words.Get(located ? "Select Find duplicates to compare files in these locations." : "Choose folders and drives");
             HowItWorks.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
             if (!first || HowItWorks.Children.Count > 0) return;
-            HowItWorks.Children.Add(Point(1, "Files are compared by their contents", "Files of the same size are read and compared. Their names do not matter."));
-            HowItWorks.Children.Add(Point(2, "You choose what to delete", "A search marks nothing, and one copy in each set always stays. Games and apps may need a copy at every path."));
-            HowItWorks.Children.Add(Point(3, "Checked once more", "Each copy is compared byte for byte with the kept one before it is deleted."));
-        }
-
-        static FrameworkElement Point(int number, string title, string text)
-        {
-            var sign = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0),
-                Child = V.Text(number.ToString(), weight: FontWeights.SemiBold) };
-            ((TextBlock)sign.Child).HorizontalAlignment = HorizontalAlignment.Center;
-            ((TextBlock)sign.Child).VerticalAlignment = VerticalAlignment.Center;
-            sign.SetResourceReference(Border.BackgroundProperty, "Elevated");
-            var said = V.Text(Words.Get(text), brush: V.Res("Text2"));
-            said.TextWrapping = TextWrapping.Wrap;
-            return new DockPanel { Margin = new Thickness(0, 0, 0, 14), Children = { sign, new StackPanel { Children = { V.Text(Words.Get(title), weight: FontWeights.SemiBold), said } } } };
+            HowItWorks.Children.Add(ToolList.Point(1, "Files are compared by their contents", Words.Get("Files of the same size are read and compared. Their names do not matter.")));
+            HowItWorks.Children.Add(ToolList.Point(2, "You choose what to delete", Words.Get("A search does not mark anything, and one copy in each set is always kept. Games and apps may need a copy at every path.")));
+            HowItWorks.Children.Add(ToolList.Point(3, "Checked once more", Words.Get("Each copy is compared byte for byte with the kept one before it is deleted.")));
         }
 
         void ShowHead(bool any)
         {
+            Filters.Visibility = any && !OnFolders && !Searching && _done == null ? Visibility.Visible : Visibility.Collapsed;
             if (!Comparing) ResultHeader.Box = _done?.Filter ?? FilterBox;
             if (_done != null) { ShowDoneHead(); return; }
             if (OnFolders && any && !Searching) { ShowFoldersHead(); return; }
@@ -386,12 +495,11 @@ namespace Spacetide.UI.Views
                 : string.Format(Words.Get(Panes.SideShown   // (whose figures say how much is in extra copies)
                     ? Marks.Sets == 1 ? "1 set, {1} files" : "{0} sets, {1} files"
                     : Marks.Sets == 1 ? "1 set, {1} files, {2} in extra copies" : "{0} sets, {1} files, {2} in extra copies"), sets, Marks.Files.ToString("N0"), bytes) +
-                  (_stoppedEarly ? " " + Words.Get("(stopped early)") : "");
+                  (_sampled ? " " + Words.Get("(compared by samples)") : _stoppedEarly ? " " + Words.Get("(stopped early)") : "");
             Spent.Show(!Searching && _took > TimeSpan.Zero ? _took : (TimeSpan?)null);
             SourceNote.Text = Searching || !any ? "" : _scanSourceNote ?? "";
-            SelectTools.Visibility = ColumnsButton.Visibility = ClearList.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+            SelectTools.Visibility = ColumnsButton.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             SelectTools.IsEnabled = true;   // (what is found can be marked while the search goes on)
-            ClearList.IsEnabled = !Searching;
         }
 
         /// <summary>What the words in the box change besides the rows.</summary>
@@ -410,7 +518,9 @@ namespace Spacetide.UI.Views
             int shown = folders ? _folderList.Shown : _order.Length, all = folders ? _sets?.Count ?? 0 : _groups.Count;
             ActiveFilters.Say(shown, all, FilterBox.PatternNotice, "{0} of {1} sets shown");
             string typed = FilterBox.Text.Trim();
-            ActiveFilters.Show(FilterBox.Clear, (any && typed.Length > 0 && (!folders || _sets != null) ? ActiveFilterBar.Typed(typed) : null, FilterBox.Clear, null));
+            var kinds = KindFilter.Names(any && !folders ? _kinds : 0);
+            ActiveFilters.Show(ClearFilters, (any && typed.Length > 0 && (!folders || _sets != null) ? ActiveFilterBar.Typed(typed) : null, FilterBox.Clear, null),
+                (KindFilter.Chip(kinds), () => ClearKinds(), string.Join(", ", kinds)));
         }
 
         void ShowStrip()
@@ -418,12 +528,12 @@ namespace Spacetide.UI.Views
             int marked = Marks.Marked;
             bool several = marked == 0 && _chosen.Count > 1;
             var drives = Marks.Drives.Where(d => d.Marked > 0).OrderByDescending(d => d.MarkedBytes).ToList();
-            string unread = _unread == null || Searching ? "" : _unread + ". ", compared = unread + Words.Get("Compared byte for byte before anything is deleted");
+            string unread = _unread == null || Searching ? "" : _unread + ". ", compared = unread + Words.Get(_online ? "Files in Google Drive are compared by the fingerprint Google keeps of each, so they are not downloaded" : "Compared byte for byte before anything is deleted");
             if (marked > 0) Marked.Show(ItemSymbol.Sign("IcCopy", "Text"), string.Format(Words.Get(marked == 1 ? "1 copy marked" : "{0} copies marked"), marked.ToString("N0")),
                 drives.Count < 2 ? compared : unread + string.Join(", ", drives.Take(4).Select(d => ScanSet.ShortName(d.Root) + " " + Format.Bytes(d.MarkedBytes))) + (drives.Count > 4 ? ", …" : ""),
                 new Fact(Format.Bytes(Marks.MarkedBytes), Words.Get("Frees")));
             else if (several) Marked.Show(ItemSymbol.Sign("IcFiles", "Text"), string.Format(Words.Get("{0} selected"), _chosen.Count.ToString("N0")), null, new Fact(Format.Bytes(_chosen.Sum(Marks.Frees)), Words.Get("Extra copies")));
-            else Marked.Show(null, Words.Get("Mark the copies to delete or to replace. One copy in each set always stays."), compared);
+            else Marked.Show(null, Words.Get("Mark the copies to delete or to replace. One copy in each set is always kept."), compared);
             bool files = _done == null && !OnFolders && _groups.Count > 0;
             ClearMarks.Visibility = files && marked > 0 ? Visibility.Visible : Visibility.Collapsed;
             SelectNone.Visibility = files && several ? Visibility.Visible : Visibility.Collapsed;

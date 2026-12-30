@@ -12,6 +12,7 @@ namespace Spacetide.UI.Views
     {
         readonly Orientation _orientation;
         readonly Action<int, int> _move;
+        readonly bool _names;
         FrameworkElement _pressed;
         int _pressedIndex;
         int _from = -1;
@@ -19,8 +20,11 @@ namespace Spacetide.UI.Views
         GapMark _mark;
         AdornerLayer _layer;
 
-        public OrderDrag(FrameworkElement host, Orientation orientation, Action<int, int> move)
+        /// <summary>With <paramref name="names"/> it moves the names of pages: files over one go on to the window, which opens the page, and
+        /// a click with an unsteady hand or a pull out of the row moves nothing.</summary>
+        public OrderDrag(FrameworkElement host, Orientation orientation, Action<int, int> move, bool names = false)
         {
+            _names = names;
             _orientation = orientation;
             _move = move;
             host.PreviewMouseLeftButtonDown += (s, e) => _pressed = null;
@@ -35,6 +39,12 @@ namespace Spacetide.UI.Views
             var distance = e.GetPosition(_pressed) - _down;
             if (Math.Abs(distance.X) < SystemParameters.MinimumHorizontalDragDistance &&
                 Math.Abs(distance.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            if (_names)
+            {
+                double along = Math.Abs(distance.X), across = Math.Abs(distance.Y);
+                if (_orientation == Orientation.Vertical) (along, across) = (across, along);
+                if (along < 8 || along <= across) return;
+            }
             var source = _pressed;
             _pressed = null;
             _from = _pressedIndex;
@@ -42,10 +52,32 @@ namespace Spacetide.UI.Views
             try
             {
                 Mouse.Capture(null);
+#if TESTS
+                if (Cli.Walk.Alone) return;
+#endif
                 using (AdminDrop.Within(source)) DragDrop.DoDragDrop(source, new DataObject("SpaceTide.Order", ""), DragDropEffects.Move);
             }
             finally { ClearMark(); _from = -1; }
         }
+
+#if TESTS
+        internal bool DropForTest(int from, FrameworkElement target, bool after)
+        {
+            _from = from;
+            try
+            {
+                var data = new DataObject("SpaceTide.Order", "");
+                var point = new Point(target.ActualWidth * (after ? .75 : .25), target.ActualHeight / 2);
+                var drop = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs),
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+                    new object[] { data, DragDropKeyStates.LeftMouseButton, DragDropEffects.Move, target, point }, null);
+                drop.RoutedEvent = DragDrop.DropEvent;
+                target.RaiseEvent(drop);
+                return drop.Handled;
+            }
+            finally { _from = -1; }
+        }
+#endif
 
         public void Attach(FrameworkElement item, int index) => Attach(item, () => index);
 
@@ -60,6 +92,7 @@ namespace Spacetide.UI.Views
             };
             item.DragOver += (s, e) =>
             {
+                if (_names && _from < 0) return;
                 e.Handled = true;
                 e.Effects = _from >= 0 ? DragDropEffects.Move : DragDropEffects.None;
                 if (_from < 0) return;
@@ -77,6 +110,7 @@ namespace Spacetide.UI.Views
             item.DragLeave += (s, e) => { if (_mark?.AdornedElement == item) ClearMark(); };
             item.Drop += (s, e) =>
             {
+                if (_names && _from < 0) return;
                 e.Handled = true;
                 if (_from >= 0) _move(_from, index() + (After(item, e) ? 1 : 0));
             };

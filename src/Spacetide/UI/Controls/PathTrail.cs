@@ -24,6 +24,9 @@ namespace Spacetide.UI.Controls
             _more.Click += (s, e) => ButtonMenu.Toggle(_more, LeftOut);
         }
 
+        /// <summary>What "…" needs where not all of it has room.</summary>
+        internal double ForMore => Whole > Least ? Rest.DesiredSize.Width : 0;
+
         // from the third folder on, one after the other; then the second, and the first one last
         int LeavesAt(int at) => at == 0 ? 0 : at >= _way.Count - 2 ? _way.Count - at : at + 2;
 
@@ -34,6 +37,7 @@ namespace Spacetide.UI.Controls
         /// <param name="menu">The menu of a folder of the way, for a right click on it.</param>
         internal void Show(List<(string Text, string Tip, Action Go)> way, bool after = false, Func<int, ContextMenu> menu = null)
         {
+            _folders.Clear();
             _way = way;
             Children.Clear();
             (_more.Parent as Panel)?.Children.Clear();
@@ -45,6 +49,7 @@ namespace Spacetide.UI.Controls
                 if (!Made(i)) continue;
                 var (text, tip, go) = way[i];
                 var folder = Folder(text, tip, i == 0);
+                _folders[folder] = i;
                 folder.Click += (s, e) => go();
                 if (menu != null)
                 {
@@ -56,6 +61,16 @@ namespace Spacetide.UI.Controls
                 SetDrop(step, LeavesAt(i));
                 Children.Add(step);
             }
+        }
+
+        readonly Dictionary<Button, int> _folders = new Dictionary<Button, int>();
+
+        /// <summary>The folder this part of the trail opens, and its place in the way; null for none.</summary>
+        internal Button FolderAt(DependencyObject part, out int at)
+        {
+            at = -1;
+            while (part != null && part != this && part is not Button) part = FileDrag.Above(part);
+            return part is Button folder && _folders.TryGetValue(folder, out at) ? folder : null;
         }
 
         // (with the arrow before it: that one stays when what is above it is left out)

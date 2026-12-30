@@ -25,6 +25,7 @@ namespace Spacetide.UI.Controls
             public double X, Y, H, LabelW;
             public long Bytes;
             public uint Color;
+            public bool Spaced;
         }
 
         const double BarW = 10;
@@ -80,8 +81,9 @@ namespace Spacetide.UI.Controls
             foreach (var s in _stops)
             {
                 // the name beside the bar takes the mouse with it; the bar itself is what lights up
-                double labelW = s.LabelW > 0 && s.H >= 12 ? s.LabelW : 0;
-                Cells.Add(new Cell { Node = s.Node, Parent = s.Parent, Box = new Rect(s.X, s.Y, BarW + (labelW > 0 ? 6 + labelW : 0), s.H), Flat = true, Bytes = s.Bytes, Count = s.Count });
+                double hit = s.Spaced ? 16 : s.H;
+                double labelW = s.LabelW > 0 && hit >= 12 ? s.LabelW : 0;
+                Cells.Add(new Cell { Node = s.Node, Parent = s.Parent, Box = new Rect(s.X, s.Y + (s.H - hit) / 2, BarW + (labelW > 0 ? 6 + labelW : 0), hit), Flat = true, Bytes = s.Bytes, Count = s.Count });
                 Cells.Add(new Cell { Node = s.Node, Parent = s.Parent, Depth = 1, Box = new Rect(s.X, s.Y, BarW, s.H), Color = s.Color, Bytes = s.Bytes, Count = s.Count });
             }
         }
@@ -107,18 +109,22 @@ namespace Spacetide.UI.Controls
             double y = Math.Max(_next[level], fromTop);
             var entries = EntriesOf(node);
             int c = entries.Count, k = 0;
+            // If no band is wide enough, space the first labels out without widening their bands.
+            int show = level == 1 && c > 0 && BytesOf(entries[0]) * scale < min
+                ? Math.Min(8, (int)((_bottom - _top) / 48)) : 0;
+            if (show > 0) gap = 22;
             for (; k < c; k++)
             {
                 int ch = entries[k];
                 long m = BytesOf(ch);
                 if (m <= 0) break;
                 double hgt = m * scale;
-                if (hgt < min) break;
+                if (hgt < min && k >= show) break;
                 int br = level == 1 ? entries.Place(k) : branch;
                 uint color = ColorOf(ch, br, level - 1, now);
                 if (keep)
                 {
-                    _stops.Add(new Stop { Node = ch, Parent = node, X = x, Y = y, H = hgt, Bytes = m, Color = color, LabelW = labelW });
+                    _stops.Add(new Stop { Node = ch, Parent = node, X = x, Y = y, H = hgt, Bytes = m, Color = color, LabelW = labelW, Spaced = show > 0 });
                     _bands.Add(new Band { X0 = _x[level - 1] + BarW, X1 = x, FromTop = from, FromBottom = from + hgt, ToTop = y, ToBottom = y + hgt, Color = color });
                 }
                 if (Tree.IsDir(ch) && Tree.ChildCount[ch] > 0 && hgt >= 6) Spread(ch, level + 1, y, scale, br, now, keep, ref end);
@@ -160,19 +166,19 @@ namespace Spacetide.UI.Controls
                     ctx.BezierTo(new Point(mid, b.ToBottom), new Point(mid, b.FromBottom), new Point(b.X0, b.FromBottom), true, false);
                 }
                 g.Freeze();
-                dc.DrawGeometry(BrushFor((b.Color & 0x00FFFFFFu) | alpha), null, g);
+                dc.DrawGeometry(BrushFor((Lit.Seen(b.Color) & 0x00FFFFFFu) | alpha), null, g);
             }
         }
 
         protected override void DrawOver(DrawingContext dc)
         {
-            DrawHead(dc, ActualWidth, Words.Get("A band is as wide as what it leads to is large"));
+            DrawHead(dc, ActualWidth, Words.Get("The wider the band, the more space it leads to"));
             if (!ShowNames) return;
             int budget = 400;
             foreach (var s in _stops)
             {
                 if (budget <= 0) break;
-                if (s.H < 12 || s.LabelW < 30) continue;
+                if (s.H < 12 && !s.Spaced || s.LabelW < 30) continue;
                 string name = s.Node >= 0 ? NameOf(s.Node) : string.Format(Words.Get("{0} smaller"), s.Count.ToString("N0"));
                 double tx = s.X + BarW + 6;
                 bool two = s.H >= 30;

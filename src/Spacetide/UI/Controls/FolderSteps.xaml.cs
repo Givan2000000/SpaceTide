@@ -96,7 +96,7 @@ namespace Spacetide.UI.Controls
         }
 
         void Fill(List<Inner> inside, bool there) => Fill(inside ?? new List<Inner>(), inside != null ? inside.Count > 0 ? "" : Words.Get("No folders") :
-            Words.Get(there ? "Couldn’t open this folder. Choose a different location." : "This folder is made when you start."));
+            Words.Get(there ? "Couldn’t open this folder. Choose a different location." : "This folder is created when you start."));
 
         static List<Inner> Read(string path)
         {

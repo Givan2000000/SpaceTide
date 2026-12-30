@@ -6,7 +6,7 @@
         <!-- (in Explore's top of the list, under or beside the box) -->
         <c:OneLine x:Name="Line" DockPanel.Dock="Top">
             <Button x:Name="Folders" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolder}" Content="{ui:Tr 'Folders'}" Click="Folders_Click"
-                    ToolTip="{ui:Tr 'Back to the folders. The search stays in its box.'}" />
+                    ToolTip="{ui:Tr 'Back to the folders. Your search is kept.'}" />
             <!-- (where there is no room for it: the headings of the columns, and "Sort by" in the Options) -->
             <c:Picker x:Name="Orders" c:OneLine.Drop="1" Quiet="True" Tag="{DynamicResource IcBars}" VerticalAlignment="Center" ToolTip="{ui:Tr 'The order of the results. A click on a column header changes it too.'}">
                 <RadioButton GroupName="search-order" IsChecked="True" Content="{ui:Tr 'Best match'}" Checked="Order_Checked" />
@@ -20,7 +20,7 @@
         <c:ListFoot>
             <c:OneLine>
                 <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" />
-                <c:Took x:Name="Time" c:OneLine.Drop="1" VerticalAlignment="Center" />
+                <c:Took x:Name="Time" c:OneLine.Drop="1" Style="{StaticResource SearchDuration}" />
             </c:OneLine>
         </c:ListFoot>
         <c:ActiveFilterBar x:Name="ActiveFilters" DockPanel.Dock="Top" />
@@ -49,7 +49,7 @@
                         <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding SizeText}" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Top" />
+                                    <TextBlock Text="{Binding SizeText}" ToolTip="{Binding SizeTip}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Top" />
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>

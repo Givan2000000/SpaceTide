@@ -4,6 +4,10 @@ using System.Threading;
 
 namespace Spacetide.Core.Copy
 {
+    /// <summary>What a run did with a picked item: all of it; not all of it; nothing, as it was taken off; or nothing, as the
+    /// files already there are kept.</summary>
+    enum Went : byte { All, InPart, TakenOut, Left }
+
     /// <summary>
     /// The picked items of one run, any of which can be held back or taken off while the others go on.  The run passes
     /// by the files of a held item and comes back to them when it goes on; a large file already being copied waits
@@ -211,7 +215,56 @@ namespace Spacetide.Core.Copy
         }
 
         /// <summary>A folder of the item could not be read, made or moved: that is not among the files of <see cref="Progress"/>.</summary>
-        internal bool FolderFailed(int item) => _folders[item]?.Exists(d => _plan.Problem[d] != null) == true;
+        internal bool FolderFailed(int item) => _folders[item]?.Exists(_plan.FolderFailed) == true;
+
+        /// <summary>What the run that is over did with an item.</summary>
+        /// <param name="skips">The files skipped one by one, where they are not skipped here.</param>
+        internal Went How(int item, CopyResult r, CopyItems skips = null)
+        {
+            if (State(item) == Off) return Went.TakenOut;
+            if (!Planned(item)) return Went.InPart;   // (it could not be read)
+            var (done, stayed, off, undone) = Sum(item, r, skips ?? this);
+            bool folder = _folders[item] != null;
+            if (undone || folder && (off > 0 || r.Stopped && (done == 0 || CutShort(item, r)) || FolderFailed(item))) return Went.InPart;
+            return off > 0 ? Went.TakenOut : done == 0 && stayed > 0 ? Went.Left : Went.All;
+        }
+
+        // The files go first: a stop can leave folders with none in them unmade, and those a move emptied where they are.
+        bool CutShort(int item, CopyResult r) => _plan.Move
+            ? r.GoneFolders?[_folders[item][0]] != true
+            : _folders[item].Exists(d => _plan.Count[d] == 0 && r.Made?[d] != 2);
+
+        /// <summary>Whether that run did anything of the item.</summary>
+        internal bool Did(int item, CopyResult r) => Planned(item) && Sum(item, r, this).Done > 0;
+
+        (long Done, long Stayed, long Off, bool Undone) Sum(int item, CopyResult r, CopyItems skips)
+        {
+            long done = 0, stayed = 0, off = 0;
+            bool undone = false;
+            void Look(int p, int i)
+            {
+                var part = _plan.Parts[p];
+                bool leave = (part.Flags[i] & CopyPlan.Leave) != 0;
+                switch (part.Result[i])
+                {
+                    case CopyPlan.Moved: done++; break;
+                    case CopyPlan.Copied when !_plan.Move && !_plan.Damaged(p, i): done++; break;
+                    case CopyPlan.Skipped when !leave && skips.Skipped(p, i): off++; break;
+                    case CopyPlan.Skipped: stayed++; break;
+                    default: if (leave) stayed++; else undone = true; break;
+                }
+            }
+            if (_folders[item] is { } folders)
+                foreach (int d in folders)
+                {
+                    if ((_plan.FolderFlags[d] & CopyPlan.FolderWhole) != 0)
+                        if (r.GoneFolders?[d] == false) undone = true; else done++;
+                    for (int i = _plan.First[d], end = i + _plan.Count[d]; i < end; i++) Look(_plan.PartOf[d], i);
+                }
+            if (_files[item] is { } files)
+                foreach (long key in files) Look((int)(key >> 32), (int)key);
+            return (done, stayed, off, undone);
+        }
 
         /// <summary>The size of an item's files, those left where they are among them.</summary>
         internal long Size(int item) => _size[item];

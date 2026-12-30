@@ -61,28 +61,47 @@ namespace Spacetide.UI.Views
             foreach (var (name, _) in source.States) StatePicker.Choices.Add(Choice(name, "state"));
             foreach (long size in LeastSizes) Sizes.Choices.Add(Choice(string.Format(Words.Get("Larger than {0}"), Format.Limit(size)), "size"));
             if (!source.Columns.Contains("size")) Filters.Filters.Remove(Sizes);
-            if (source.Key == "scans") Search.Tag = Words.Get("Filter by name or path");   // (drives and folders)
+            if (source.States.Length == 0) Filters.Filters.Remove(StatePicker);
+            if (source is NotificationSource)
+            {
+                Search.Tag = Words.Get("Filter");
+                WhereColumn.Header = Words.Get("Page");
+                ResultColumn.Header = Words.Get("Message");
+                OpenFolder.Visibility = Visibility.Collapsed;
+                Panes.Usual = 0.65;
+            }
+            else if (source.Key != "log") Search.Tag = Words.Get("Filter by name or path");   // (drives and folders)
 
             var here = ((GridView)List.View).Columns;
-            foreach (var (column, key) in new[] { (SizeColumn, "size"), (UndoColumn, "undo"), (ResultColumn, "result"), (StatusColumn, "status") })
+            foreach (var (column, key) in new[] { (SizeColumn, "size"), (UndoColumn, "undo"), (ResultColumn, "result"), (StatusColumn, "status"), (TookColumn, "took") })
                 if (!source.Columns.Contains(key)) here.Remove(column);
             IEnumerable<string> Texts(Func<LogRow, string> text) => Enumerable.Range(0, Math.Min(150, _rows?.Count ?? 0)).Select(i => _rows[i]).Where(row => !row.IsDay).Select(text);
-            _columns = new GridColumns(List, source.Key).Add(ActionColumn, "action", min: 220, max: 360, texts: () => Texts(r => r.Entry.Title + r.Entry.WhatBeside + r.Entry.NoteBeside), semiBold: true, pad: 22 + 26);
+            _columns = new GridColumns(List, source.Key).Add(ActionColumn, "action", min: source is NotificationSource ? 108 : 220, max: 360, texts: () => Texts(r => r.Entry.Title + r.Entry.WhatBeside + r.Entry.NoteBeside), semiBold: true, pad: 22 + 26);
             ButtonMenu.Under(ColumnsButton, _columns.Menu);
             _sort = new HeaderSort(List, (key, descending) => Filter()).Column(ActionColumn, "action", descendingFirst: false).Column(WhenColumn, "when", descendingFirst: true)
-                .Column(TookColumn, "took", descendingFirst: true).Column(WhereColumn, "where", descendingFirst: false);
+                .Column(WhereColumn, "where", descendingFirst: false);
             if (here.Contains(SizeColumn))
             {
                 _columns.Add(SizeColumn, "size", min: 78, max: 120, texts: () => Texts(r => r.SizeText), semiBold: true);
                 _sort.Column(SizeColumn, "size", descendingFirst: true);
             }
-            _columns.Add(WhenColumn, "when", min: 84, max: 190, texts: () => Texts(r => r.WhenText)).Add(TookColumn, "took", min: 70, max: 130, texts: () => Texts(r => r.TookText));
+            _columns.Add(WhenColumn, "when", min: 84, max: 190, texts: () => Texts(r => r.WhenText));
+            if (here.Contains(TookColumn))
+            {
+                _columns.Add(TookColumn, "took", min: 70, max: 130, texts: () => Texts(r => r.TookText));
+                _sort.Column(TookColumn, "took", descendingFirst: true);
+            }
             _columns.Add(WhereColumn, "where", min: 120, max: 260, texts: here.Contains(ResultColumn) ? () => Texts(r => r.Entry.Where) : (Func<IEnumerable<string>>)null);
             if (here.Contains(ResultColumn))
             {
-                _columns.Add(ResultColumn, "result", min: 140).Add(StatusColumn, "status", min: 84, max: 150, texts: () => Texts(r => r.Entry.Status));
-                _sort.Column(ResultColumn, "result", descendingFirst: false).Column(StatusColumn, "status", descendingFirst: false);
-                _columns.Fill(ResultColumn, WhereColumn, ActionColumn).GiveWay(TookColumn, ResultColumn);
+                _columns.Add(ResultColumn, "result", min: 140);
+                _sort.Column(ResultColumn, "result", descendingFirst: false);
+                if (here.Contains(StatusColumn))
+                {
+                    _columns.Add(StatusColumn, "status", min: 84, max: 150, texts: () => Texts(r => r.Entry.Status));
+                    _sort.Column(StatusColumn, "status", descendingFirst: false);
+                }
+                _columns.Fill(ResultColumn, WhereColumn, ActionColumn).GiveWay(here.Contains(TookColumn) ? new[] { TookColumn, ResultColumn } : new[] { WhereColumn });
             }
             else
             {
@@ -94,7 +113,7 @@ namespace Spacetide.UI.Views
             PrepareDetails();
 
             Logs.Content = V.Segments("logs-" + source.Key, source.Key, key => { if (key != source.Key) main.ShowView(key); },
-                (Words.Get("Action log"), "log"), (Words.Get("Scan history"), "scans"));
+                Every.Select(log => (Words.Get(log.Name), log.Key)).ToArray());
             foreach (var (name, ink) in source.Kinds)
             {
                 var part = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(left: 14), VerticalAlignment = VerticalAlignment.Center };
@@ -122,6 +141,15 @@ namespace Spacetide.UI.Views
             _ready = true;
         }
 
+        /// <summary>The logs, as the switch over them has them; and the words for one that is read.</summary>
+        static readonly (string Key, string Name, string Again, string Reading)[] Every =
+        {
+            ("log", "Action log", "Read the log again", "Reading the action log"),
+            ("scans", "Scan history", "Read the scan history again", "Reading scan history"),
+            ("errors", "Error log", "Read the error log again", "Reading the error log"),
+            ("notifications", "Notifications", "Refresh", "Loading"),
+        };
+
         /// <summary>The way to the action log from a page about what changed.</summary>
         internal static Button Link(MainWindow main)
         {
@@ -138,8 +166,8 @@ namespace Spacetide.UI.Views
 
         public void Activated()
         {
-            // the switch between the two logs shows the page it stands on, whatever was clicked before
-            foreach (RadioButton log in ((StackPanel)((Border)Logs.Content).Child).Children) log.IsChecked = Equals(log.Content, Words.Get(_source.Key == "log" ? "Action log" : "Scan history"));
+            // the switch between the logs shows the page it stands on, whatever was clicked before
+            foreach (RadioButton log in ((StackPanel)((Border)Logs.Content).Child).Children) log.IsChecked = Equals(log.Content, Words.Get(This.Name));
             var style = Settings.Current.Written;
             if (_style != null && _style != style || _day != DateTime.Today) _all = new List<LogEntry>();   // (sizes and dates are written another way, or the days have other names)
             _style = style;
@@ -156,7 +184,9 @@ namespace Spacetide.UI.Views
 
         // ------------------------------------------------------------------ reading
 
-        string ReadAgain => Words.Get(_source.Key == "log" ? "Read the log again" : "Read the scan history again");
+        (string Key, string Name, string Again, string Reading) This => Array.Find(Every, log => log.Key == _source.Key);
+
+        string ReadAgain => Words.Get(This.Again);
 
         public bool CanRefresh => true;
         public string RefreshTip => ReadAgain + " (F5)";
@@ -165,10 +195,15 @@ namespace Spacetide.UI.Views
         /// <summary>Reads the log again, and only the records that are new or have grown.</summary>
         internal async void Reload()
         {
+            if (_source is NotificationSource)
+            {
+                Show(_source.List(), complete: true);
+                return;
+            }
             _reading?.Cancel();
             var reading = _reading = new CancellationTokenSource();
             var stop = reading.Token;
-            using var loading = Loading.Begin(this, Words.Get(_source.Key == "log" ? "Reading file history" : "Reading scan history"), report: false, delayBar: true);
+            using var loading = Loading.Begin(this, Words.Get(This.Reading), report: false, delayBar: true);
             var known = _all;
             try
             {
@@ -185,6 +220,11 @@ namespace Spacetide.UI.Views
                 if (rest && known.Count == 0) Show(all.GetRange(0, First), complete: false);
                 if (rest) await Task.Run(() => Read(all, First, all.Count, before, stop));
                 if (stop.IsCancellationRequested) return;
+                if (_source is ActionSource)
+                {
+                    await Task.Run(() => AfterEmpty(all, stop));
+                    if (stop.IsCancellationRequested) return;
+                }
                 if (!_complete || known.Count == 0 || !await Task.Run(() => Same(known, all))) Show(all, complete: true);
             }
             catch (OperationCanceledException) { }
@@ -231,8 +271,28 @@ namespace Spacetide.UI.Views
             AllKinds.IsChecked = kinds == 0;
         }
 
-        /// <summary>From elsewhere: only entries of this kind, and no other filter left over from before.</summary>
+        internal void ShowJobs(bool transfers) => Change(() =>
+        {
+            ClearFilters();
+            int Kind(ActionSource.Did kind) => 1 << (int)kind;
+            SetKinds(transfers ? Kind(ActionSource.Did.Copied) | Kind(ActionSource.Did.Moved)
+                : Kind(ActionSource.Did.Recycled) | Kind(ActionSource.Did.Deleted) | Kind(ActionSource.Did.Emptied));
+        });
+
         internal void ShowOnly(int kind) => Change(() => { ClearFilters(); SetKinds(1 << kind); });
+
+        /// <summary>From elsewhere: only entries about these files and folders; of the scans, those of the drives they are on.</summary>
+        internal void ShowPaths(string[] paths)
+        {
+            const int most = 20;
+            var asked = _source.Key == "scans" ? paths.Select(Path.GetPathRoot).Distinct(StringComparer.OrdinalIgnoreCase)
+                : paths.Length > most && FileTree.Above(paths[0]) is { } above ? new[] { above } : paths.Select(path => ScanSet.IsDriveRoot(path) ? path : path.TrimEnd('\\'));
+            Change(() =>
+            {
+                ClearFilters();
+                Search.Text = string.Join(" | ", asked.Select(path => "\"" + path + "\""));
+            });
+        }
 
         void ClearFilters()
         {
@@ -312,7 +372,7 @@ namespace Spacetide.UI.Views
                 if (!said) Look();
                 else
                 {
-                    using var loading = Loading.Begin(this, Words.Get("Reading file history"), report: false, delayBar: true);
+                    using var loading = Loading.Begin(this, Words.Get(This.Reading), report: false, delayBar: true);
                     await Task.Run(Look);
                 }
             }
@@ -325,7 +385,7 @@ namespace Spacetide.UI.Views
 
             ShowRows(shown);
             // (a run nothing is known of is of no kind)
-            Days.Show(fitting.ConvertAll(e => (e.When, e.Kinds == 0 ? _source.Kinds.Length : e.Kind)), _source.Kinds.Select(k => k.Ink).Append(NoKind).ToArray(), span, _source.Count);
+            if (_source is not NotificationSource) Days.Show(fitting.ConvertAll(e => (e.When, e.Kinds == 0 ? _source.Kinds.Length : e.Kind)), _source.Kinds.Select(k => k.Ink).Append(NoKind).ToArray(), span, count => _source.Count(count));
             for (int i = 0; i < Legend.Children.Count; i++) Legend.Children[i].Visibility = all.Any(e => e.Kind == i && e.Kinds != 0) ? Visibility.Visible : Visibility.Collapsed;
             string time = span == null ? null : _range == null ? (string)Picked(Times).Content : Between(span.Value.From, span.Value.Through);
             ShowFilters(kinds, time, size?.Content as string, state?.Content as string, said ? Search.Text.Trim() : null);
@@ -333,7 +393,8 @@ namespace Spacetide.UI.Views
                 : " " + string.Format(Words.Get("since {0}"), Format.ShortDay(all[all.Count - 1].When)));
             bool empty = all.Count == 0;
             Nothing.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-            List.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+            // (with nothing to filter, to sort or to choose, the page is what it says)
+            List.Visibility = Top.Visibility = Foot.Visibility = Strip.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
             Panes.SideUseful = !empty;
             Days.Visibility = empty || !ChartShown ? Visibility.Collapsed : Visibility.Visible;
             Hint.Show(shown.Count == 0 && !empty, words.Problem);
@@ -351,7 +412,7 @@ namespace Spacetide.UI.Views
                 ActiveFilters.ShowNone();   // (there is nothing to filter yet)
                 return;
             }
-            ActiveFilters.Say(string.Format(Words.Get("{0} of {1} shown"), _shown.Count.ToString("N0"), _source.Count(_all.Count)), Search.PatternNotice);
+            ActiveFilters.Say(string.Format(Words.Get("{0} of {1} shown"), _shown.Count.ToString("N0"), _source.Count(_all.Count, of: true)), Search.PatternNotice);
             ActiveFilters.Show(() => Change(ClearFilters),
                 (KindFilter.Chip(names), () => Change(() => SetKinds(0)), string.Join(", ", names), KindPicker),
                 (time, () => Change(() => { _range = null; AnyTime.IsChecked = true; }), null, Times),
@@ -456,17 +517,17 @@ namespace Spacetide.UI.Views
         {
             var chosen = ChosenEntries();
             var one = chosen.Count == 1 ? chosen[0] : null;
-            UndoChosen.Visibility = _source.Columns.Contains("undo") ? Visibility.Visible : Visibility.Collapsed;
+            UndoChosen.Visibility = one?.Undo != null ? Visibility.Visible : Visibility.Collapsed;
             UndoChosen.IsEnabled = one?.Undo != null;
             UndoChosen.ToolTip = one == null ? Words.Get("Choose one action to undo it.") : one.UndoTip;
-            CopyPaths.Visibility = UndoChosen.Visibility;
+            CopyPaths.Visibility = _source.Columns.Contains("undo") ? Visibility.Visible : Visibility.Collapsed;
             CopyPaths.IsEnabled = one is ActionSource.Entry action && action.Action.Record != null;
             OpenFolder.IsEnabled = one?.Folder != null;
             MoreActions.IsEnabled = chosen.Count > 0;
             if (one != null) Chosen.Show(one.Icon, (one.Title + " " + one.What).Trim(), one.Where, one.Bytes > 0 ? new Fact(Format.Bytes(one.Bytes), Words.Get("Size")) : null,
-                one.Took is TimeSpan took ? new Fact(Format.Duration(took), Words.Get("Took")) : null, one.When == default ? null : new Fact(Words.Age(one.When.ToFileTime()), Words.Get("When")));
+                one.Took is TimeSpan took ? new Fact(Format.Duration(took), Words.Get("Took")) : null, one.When == default ? null : new Fact(Words.Alone(Words.Age(one.When.ToFileTime())), Words.Get("When")));
             else if (chosen.Count > 0) Chosen.Show(ItemSymbol.Sign("IcFiles", "Text"), string.Format(Words.Get("{0} selected"), chosen.Count.ToString("N0")), _source.Total(chosen));
-            else Chosen.Say(_shown.Count > 1 ? Words.Get("Ctrl or Shift and click chooses several") : null);
+            else Chosen.Say(_shown.Count > 1 ? Words.Get("Hold Ctrl or Shift and click to choose several") : null);
             ShowDetails();
         }
 
@@ -474,22 +535,28 @@ namespace Spacetide.UI.Views
 
         public void FillMenu(PageMenu menu)
         {
-            menu.Add(Words.Get("Chart of days"), () =>
+            if (_source is not NotificationSource) menu.Add(Words.Get("Chart of days"), () =>
             {
                 ChartShown = !ChartShown;
                 Days.Visibility = ChartShown ? Visibility.Visible : Visibility.Collapsed;
             }, on: ChartShown);
-            Panes.Offer(menu, Words.Get("What is known of the chosen entry, beside the list"));
+            Panes.Offer(menu, Words.Get("What is known about the chosen entry, beside the list"));
             menu.Line();
             menu.Add(ReadAgain, Reload, "IcRefresh", keys: "F5");
             menu.Add(Words.Get("Export this list to CSV…"), SaveList, "IcDownload", enabled: _shown.Count > 0);
+            if (_source is NotificationSource notifications)
+            {
+                menu.Add(Words.Get("Clear list"), () => { notifications.Clear(); Reload(); }, "IcClose", tip: notifications.EmptyText, enabled: _all.Count > 0);
+                return;
+            }
+            if (_source.Key == "errors") return;   // (it keeps itself small)
             menu.Line();
             menu.Add(Words.Get("How much is kept…"), () => _main.OpenSettings("data"), "IcCog");
         }
 
         bool ChartShown
         {
-            get => !ColumnFit.Load("panes").ContainsKey(_source.Key + ".chart");
+            get => _source is not NotificationSource && !ColumnFit.Load("panes").ContainsKey(_source.Key + ".chart");
             set
             {
                 var saved = ColumnFit.Load("panes");
@@ -512,12 +579,12 @@ namespace Spacetide.UI.Views
         {
             var chosen = ChosenEntries();
             var one = chosen.Count == 1 ? chosen[0] : null;
-            if (UndoChosen.Visibility == Visibility.Visible)
+            if (CopyPaths.Visibility == Visibility.Visible)
             {
-                menu.Add(one?.Undo ?? Words.Get("Undo…"), () => Undo(one), "IcUndo", enabled: one?.Undo != null);
+                if (one?.Undo != null) menu.Add(one.Undo, () => Undo(one), "IcUndo");
                 menu.Add(Words.Get("Copy paths"), () => CopyPaths_Click(null, null), "IcCopy", enabled: CopyPaths.IsEnabled);
             }
-            menu.Add(Words.Get("Open folder"), () => Actions.OpenFolder(one.Folder), "IcFolderOpen", enabled: one?.Folder != null);
+            if (_source is not NotificationSource) menu.Add(Words.Get("Open folder"), () => Actions.OpenFolder(one.Folder), "IcFolderOpen", enabled: one?.Folder != null);
             menu.Add(Words.Get("Copy details"), () => Actions.CopyText(string.Join(Environment.NewLine + Environment.NewLine, chosen.Select(Told)), _main, "Could not copy details"), "IcCopy", enabled: chosen.Count > 0);
         }
 
@@ -543,20 +610,9 @@ namespace Spacetide.UI.Views
         async void SaveList()
         {
             var entries = _shown;
-            await ExploreView.SaveText(_main, _source.Key == "log" ? "Action log" : "Scan history", Words.Get("Exporting the list to CSV"), (file, stop) =>
-            {
-                using var writer = new StreamWriter(file, false, new System.Text.UTF8Encoding(true));
-                writer.WriteLine(string.Join(",", new[] { _source.KindCaption, Words.Get("Items"), Words.Get("When"), Words.Get("Size (bytes)"), Words.Get("Time (seconds)"),
-                    Words.Get("Where"), Words.Get("Result") }.Select(Export.Quote)));
-                foreach (var entry in entries)
-                {
-                    stop.ThrowIfCancellationRequested();
-                    var plain = System.Globalization.CultureInfo.InvariantCulture;
-                    writer.WriteLine(string.Join(",", new[] { entry.Title, entry.What, entry.When.ToString("yyyy-MM-dd HH:mm:ss", plain), entry.Bytes < 0 ? "" : entry.Bytes.ToString(plain),
-                        entry.Took?.TotalSeconds.ToString("0.###", plain) ?? "", entry.Where, string.Join(" ", new[] { entry.Note, entry.Status, entry.Result }.Where(s => s.Length > 0)) }.Select(Export.Quote)));
-                }
-                return entries.Count;
-            });
+            string kind = _source.KindCaption;
+            await ExploreView.SaveText(_main, This.Name, Words.Get("Exporting the list to CSV"),
+                (path, stop) => _source.Key == "errors" ? Export.WriteErrors(entries, path, stop) : Export.WriteHistory(entries, kind, path, stop));
         }
     }
 }

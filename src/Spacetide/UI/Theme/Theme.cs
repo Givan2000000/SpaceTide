@@ -39,7 +39,7 @@ namespace Spacetide.UI
         public static Brush TipBack, TipText, FlatHover;
         /// <summary>What the mouse is over in a chart: a see-through brightening, so the name on it stays readable.</summary>
         public static Brush HoverTint;
-        public static Pen HoverPen, SelectPen, SelectEdge, MapZoomPen;
+        public static Pen HoverPen, HoverStrong, SelectPen, SelectEdge, MapZoomPen;
         /// <summary>What a chart writes over its parts: names, their sizes, and both on what is chosen.</summary>
         public static Brush ChartText, ChartSoft, ChartFaint, ChartPick, ChartOnPick;
         /// <summary>The box round a folder in a map: each one inside another is a step lighter (in a light look darker).</summary>
@@ -86,7 +86,7 @@ namespace Spacetide.UI
             public uint Edge;
             // what is chosen (Selection is its ground): its letters, the quieter ones, the line round a chosen part of a
             // picture, the ground of everything else that belongs to it, and the size bar behind a chosen row
-            public uint OnPick, OnPickSoft, PickLine, PickTint, PickBar;
+            public uint OnPick, OnPickSoft, PickLine, PickTint, PickBar, PickShare;
             // the colors of files and charts: turned towards Key (0: the accent) and this vivid (Hues)
             public uint Key;
             public double Vivid = 1;
@@ -182,7 +182,9 @@ namespace Spacetide.UI
         /// <summary>True when a name on this chart colour takes the dark ink: white would stand at less than 3 to 1 on it.</summary>
         internal static bool DarkInkOn(uint colour) => Contrast(colour, 0xFFFFFFFF) < 3;
 
-        internal static bool DarkInkOn(Color colour) => DarkInkOn(0xFF000000 | (uint)colour.R << 16 | (uint)colour.G << 8 | colour.B);
+        internal static bool DarkInkOn(Color colour) => DarkInkOn(Opaque(colour));
+
+        internal static uint Opaque(Color colour) => 0xFF000000 | (uint)colour.R << 16 | (uint)colour.G << 8 | colour.B;
 
         /// <summary>The letters on this colour, the same in every chart and map: the one chosen for them wherever it can be read,
         /// black or white elsewhere.</summary>
@@ -198,6 +200,8 @@ namespace Spacetide.UI
         // Chart colours are bright on dark surfaces. Keep small file silhouettes legible on light lists too.
         internal static uint ItemInk(Palette p, FileCategory category) => category == FileCategory.Other ? p.Text2 :
             OnCard(p, p.Of(category));
+        internal static uint OnCard(uint color) => OnCard(Look, color);
+        internal static uint OnPicked(uint color) => OnPicked(Look, color);
         static uint OnCard(Palette p, uint color) => Clear(color, p.Text, 3, p.Card, p.Panel, p.PickTint);
 
         /// <summary>The same icon in a chosen row.</summary>
@@ -207,14 +211,15 @@ namespace Spacetide.UI
 
         /// <summary>The first colour on the way from one to another that stands at <paramref name="ratio"/> to 1 or
         /// more against every surface it is drawn on.</summary>
-        static uint Clear(uint from, uint to, double ratio, uint first, uint second, uint third)
+        static uint Clear(uint from, uint to, double ratio, uint first, uint second, uint third, uint? fourth = null)
         {
-            double a = Luminance(first), b = Luminance(second), d = Luminance(third);
+            double a = Luminance(first), b = Luminance(second), d = Luminance(third), e = fourth.HasValue ? Luminance(fourth.Value) : 0;
             for (int step = 0; step < 40; step++)
             {
                 uint c = Mix(from, to, step / 40.0);
                 double candidate = Luminance(c);
-                if (Ratio(candidate, a) >= ratio && Ratio(candidate, b) >= ratio && Ratio(candidate, d) >= ratio) return c;
+                if (Ratio(candidate, a) >= ratio && Ratio(candidate, b) >= ratio && Ratio(candidate, d) >= ratio &&
+                    (!fourth.HasValue || Ratio(candidate, e) >= ratio)) return c;
             }
             return to;
         }
@@ -257,6 +262,7 @@ namespace Spacetide.UI
                 Contrast(0xFFFFFFFF, p.Selection) >= 4.5 ? 0xFFFFFFFF : 0xFF0A1116;
             p.PickLine = Luminance(p.Selection) > 0.4 ? Mix(p.Selection, p.Accent, 0.6) : Mix(p.Selection, Mix(p.Accent, 0xFFFFFFFF, 0.5), p.Light ? 0.2 : 0.62);
             p.PickBar = Mix(p.Selection, Luminance(p.Selection) > 0.4 ? p.Accent : 0xFFB4D6F5, 0.16);
+            p.PickShare = Mix(p.Selection, p.PickBar, 0.55);   // (a bar in the chosen row: still one row)
             p.OnPickSoft = Clear(Mix(p.OnPick, p.Selection, 0.27), p.OnPick, 4.5, p.Selection, p.PickBar, p.PickBar);
             // the small words and the accent's are read on the raised parts of the window too
             p.Muted = Clear(Clear(p.Muted, p.Text2, 4.5, p.Card, p.Bar, p.Elevated), p.Text2, 5.9, p.Card, p.Bar, p.Card);   // (with room for the pointer's veil under them)
@@ -270,6 +276,13 @@ namespace Spacetide.UI
             p.SegOn = p.Selection;
             // (a line round it only where buttons have one, or where its fill alone would not be found)
             p.SegOnLine = p.Edged || !Hues.Plain(p.SegOn, p.Card) || !Hues.Plain(p.SegOn, p.SegHost) ? Clear(p.PickLine, p.OnPick, 3, p.SegHost, p.SegOn, p.Card) : p.SegOn;
+            // In flat dark looks the other choices have plates lighter than the bar behind them.
+            if (!p.Light && !p.Edged)
+            {
+                uint card = PlateOn(p, p.Card), bar = PlateOn(p, p.Bar);
+                if (p.SegOnLine != p.SegOn || !Hues.Plain(p.SegOn, card) || !Hues.Plain(p.SegOn, bar))
+                    p.SegOnLine = Clear(p.PickLine, p.OnPick, 3, card, bar, p.SegOn);
+            }
             p.ButtonLine = Clear(p.Border, p.Text, 3, p.Bg, p.Panel, p.Card);
             // (round what floats over a page, a menu or a card: told from its own ground too)
             p.FloatLine = Clear(p.Border, p.Text, 2.2, p.Elevated, p.Card, p.Bar);
@@ -278,7 +291,7 @@ namespace Spacetide.UI
             // and where one section ends and the next begins: nearly black in a dark look, unless its sections are as dark
             uint gap = Mix(p.Bg, 0xFF000000, 0.6);
             p.SectionLine = !p.Light && Contrast(gap, p.Card) >= 1.22 && Luminance(p.Card) >= Luminance(p.Bg) ? gap : Clear(p.Border, p.Text, p.Light ? 1.7 : 1.6, p.Bg, p.Card, p.Bar);
-            uint Readable(uint colour, uint soft) => Clear(colour, p.Text, 4.5, Over(soft, p.Bg), Over(soft, p.Panel), Over(soft, p.Card));
+            uint Readable(uint colour, uint soft) => Clear(colour, p.Text, 4.5, Over(soft, p.Bg), Over(soft, p.Panel), Over(soft, p.Card), Over(soft, p.Bar));
             p.Success = Readable(p.Success, p.SuccessSoft);
             p.Warning = Readable(p.Warning, p.WarningSoft);
             p.DangerText = Readable(p.DangerText, p.DangerSoft);
@@ -316,6 +329,15 @@ namespace Spacetide.UI
             while (share > 0.04 && Contrast(ink, Mix(p.Card, colour, share)) < 4.5) share -= 0.02;
             return Mix(p.Card, colour, share);
         }
+
+        /// <summary>How strongly a bar behind a row takes its color: weaker where it would be taken for the row that is chosen.</summary>
+        internal static double BarShare(Palette p, uint colour, double share)
+        {
+            while (share > 0.12 && Hues.Apart(Mix(p.Card, colour, share), p.Selection) < 10) share -= 0.02;
+            return share;
+        }
+
+        internal static uint BarGround(Palette p, uint colour, double share) => Ground(p, colour, BarShare(p, colour, share), p.Text2);
 
         /// <summary>The row that says where one is: a shade of the open tab's own color, clearly another one than the heads of the
         /// lists under it.</summary>
@@ -464,7 +486,7 @@ namespace Spacetide.UI
             Skin("Terminal", "Green letters on black, framed", false, ButtonShape.Frame, 0,
                 0xFF040704, 0xFF070B07, 0xFF0B120C, 0xFF1F3D26, 0xFF020402, 0xFF102014, 0xFFC2F8CC, 0xFF74C486, 0xFF5CA86F, 0xFFFFB627, 0xFF7DF292, 0xFF1C1200, 0xFF124A25, 0xFFF0FFF3, 0xFF2B5736, vivid: 0.9, key: 0xFF7DF292),
             Skin("Blueprint", "White lines on blue paper", false, ButtonShape.Frame, 2,
-                0xFF0A2550, 0xFF0C2D61, 0xFF0F3670, 0xFF3A66AB, 0xFF081F45, 0xFF15458A, 0xFFF1F6FF, 0xFFB6CDEF, 0xFF9AB8E2, 0xFF86E1FF, 0xFFA9D0FF, 0xFF06254A, 0xFFF1F6FF, 0xFF0A2550, 0xFF4A77BC, vivid: 0.9),
+                0xFF0A204B, 0xFF0C2D61, 0xFF0F316B, 0xFF3A66AB, 0xFF081F45, 0xFF15458A, 0xFFF1F6FF, 0xFFB6CDEF, 0xFF9AB8E2, 0xFF86E1FF, 0xFFA9D0FF, 0xFF06254A, 0xFFF1F6FF, 0xFF0A2550, 0xFF4A77BC, vivid: 0.9),
             Skin("High contrast", "Black, white and yellow", false, ButtonShape.Frame, 3,
                 0xFF000000, 0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFF2F2F2, 0xFFD6D6D6, 0xFFFFE600, 0xFF9AD8FF, 0xFF000000, 0xFFFFE600, 0xFF000000, 0xFFFFFFFF, vivid: 1.2),
             Make("Studio", "Charcoal editor panels with a clear blue accent", false,
@@ -615,10 +637,12 @@ namespace Spacetide.UI
                 : used < 0.5 ? Mix(Shallow, Look.PrimaryA, 2 * used) : Mix(Look.PrimaryA, Deep, 2 * used - 1);
             bool white = Contrast(fill, 0xFFFFFFFF) >= 4.5;
             uint crest = Mix(fill, white ? 0xFFFFFFFF : 0xFF000000, 0.45);
-            return (B(fill), B(Mix(fill, Look.Bg, 0.43)), new Pen(B(crest), 1.5), white ? Brushes.White : Brushes.Black);
+            uint ink = white ? 0xFFFFFFFF : 0xFF000000;
+            if (VolumeInfo.IsFull(used)) ink = Clear(Look.Warning, ink, 4.5, fill, fill, fill);
+            return (B(fill), B(Mix(fill, Look.Bg, 0.43)), new Pen(B(crest), 1.5), B(ink));
         }
 
-        static (Palette Look, uint, uint, uint, uint, uint, int, int, bool) _appliedAs;
+        static (Palette Look, uint, uint, uint, uint, uint, int, int, bool, string, uint) _appliedAs;
         /// <summary>The look in use without what someone changed about it.</summary>
         internal static Palette PlainLook => _appliedAs.Look ?? Look;
 
@@ -643,7 +667,7 @@ namespace Spacetide.UI
             bool light = mode == ThemeMode.Classic || mode == ThemeMode.Light || (mode == ThemeMode.System && WindowsPrefersLight());
             var look = mode == ThemeMode.Classic ? Classic : mode == ThemeMode.ClassicDark ? ClassicDark : Find(light, light ? LightName : DarkName);
             var own = Settings.Current;
-            var now = (look, own.OwnAccent, own.OwnPick, own.OwnShallow, own.OwnDeep, own.OwnText, own.OwnShape, own.OwnCorner, own.ColorBlind);
+            var now = (look, own.OwnAccent, own.OwnPick, own.OwnShallow, own.OwnDeep, own.OwnText, own.OwnShape, own.OwnCorner, own.ColorBlind, PageCharts.Painted, own.FolderInk);
             bool changed = !now.Equals(_appliedAs);
             _appliedAs = now;
             var p = WithOwn(look, own);
@@ -682,6 +706,7 @@ namespace Spacetide.UI
             }
             bool classic = look == Classic || look == ClassicDark;
             Look = p;
+            Boxes = PageCharts.Boxes(p);
             if (res != null)
             {
                 res["HeadingSize"] = 20d;
@@ -728,9 +753,11 @@ namespace Spacetide.UI
             }
             Put("OnPick", p.OnPick);
             Put("OnPickSoft", p.OnPickSoft);
+            Put("OnPickWarning", Clear(p.Warning, p.OnPick, 4.5, p.Selection, p.Selection, p.Selection));
             Put("PickEdge", p.PickLine);
             Put("PickTint", p.PickTint);
             Put("PickBar", p.PickBar);
+            Put("PickShare", p.PickShare);
             Put("PrimaryInk", p.PrimaryInk);
             Put("ButtonFill", p.ButtonFill);
             Put("ButtonInk", p.ButtonInk);
@@ -755,6 +782,8 @@ namespace Spacetide.UI
             Put("DangerSoft", p.DangerSoft);
             Put("DangerText", p.DangerText);
             Put("DangerBorder", p.Edged ? p.DangerBorder : 0);
+            Put("ActionBack", Alpha(p.Text, p.Light ? 0x12u : 0x14u));
+            Put("ActionOver", Alpha(p.Text, p.Light ? 0x22u : 0x26u));
             Put("HoverOverlay", p.Hover);
             Put("PressOverlay", p.Press);
             Put("HoverEdge", Alpha(p.Hover, 0x90));
@@ -783,27 +812,70 @@ namespace Spacetide.UI
             Plate("ButtonBack", "ButtonLine", p.Shape == ButtonShape.Plain ? ButtonShape.Solid : p.Shape);
             Plate("ChipBack", "ChipLine", p.Shape);
             Plate("CommandBack", "CommandLine", p.Edged ? p.Shape : ButtonShape.Plain);
-            Folder = Share("FolderIcon", p.Folder);
+            // (each choice of a switch, unless the look draws an edge round all of them)
+            Plate("ChoiceBack", "ChoiceLine", p.Edged ? ButtonShape.Plain : ButtonShape.Solid);
+            Folder = Share("FolderIcon", own.FolderInk == 0 ? p.Folder : OnCard(p, own.FolderInk));
             File = Share("FileIcon", p.File);
             Meta = Share("MetaIcon", p.Meta);
             foreach (var category in FileTypes.All)
             {
                 Put("ItemInk" + category, ItemInk(p, category));
-                Put("RowBar" + category, Ground(p, p.Of(category), p.Light ? 0.26 : 0.34, p.Text2));
+                Put("NameInk" + category, Clear(p.Of(category), p.Text, 4.5, p.Card, p.Panel, p.PickTint));   // (words need more than a picture)
+                Put("RowBar" + category, BarGround(p, p.Of(category), p.Light ? 0.26 : 0.34));
             }
-            var boxes = Hues.Boxes(p);
+            for (int i = 0; i < Hues.Labels.Length; i++) Put("Label" + (i + 1), Clear(Hues.Labels[i], 0xFF000000, 1.7, p.Card, p.Panel, p.Panel));
+            Put("ItemInkOwn", 0);
+            var boxes = Boxes;
             for (int i = 0; i < boxes.Length; i++)   // the row of what has a box in a map, in the box's color
             {
                 Put("ItemInkBox" + i, OnCard(p, boxes[i]));
                 Put("RowBarBox" + i, Ground(p, boxes[i], p.Light ? 0.3 : 0.56, p.Text2));
             }
             Put("RowBar" + FileCategory.Folder, Ground(p, p.Muted, p.Light ? 0.2 : 0.24, p.Text2));   // a folder of many kinds
-            Put("RowBar", Ground(p, p.Accent, p.Light ? 0.22 : 0.26, p.Text2));
+            Put("RowBar", BarGround(p, p.Accent, p.Light ? 0.22 : 0.26));
             Put("DiffGone", p.DiffGone);
             Put("DiffGoneText", p.DiffGoneText);
-            Put("DiffAdd", p.DiffAdd);
-            Put("DiffAddText", p.DiffAddText);
             var (tints, lines) = MarkColours(p);
+            // the pictures of the pages: the theme's colors, or those chosen for them
+            if (now.Item10 != null) PutChosen();
+            else
+            {
+                Put("NewNames", SuccessFill(p));
+                Put("DiffAdd", p.DiffAdd);
+                Put("DiffAddText", p.DiffAddText);
+                Put("CopySpeed", p.Accent);
+                Put("CopyDrive", p.Selection);
+                Put("CopyDriveText", p.OnPick);
+                Put("CopyDriveSoft", p.OnPickSoft);
+                Put("RecoverIntact", SuccessFill(p));
+                Put("RecoverLost", p.Warning);
+                Put("RecoverDone", p.PrimaryA);
+            }
+            void PutChosen()
+            {
+                var names = PageCharts.Of(PageCharts.Names);
+                uint added = names.Own(0);
+                Put("NewNames", names.Color(0));
+                Put("DiffAdd", added == 0 ? p.DiffAdd : Ground(p, added, p.Light ? 0.3 : 0.45, p.Text));
+                Put("DiffAddText", added == 0 ? p.DiffAddText : p.Text);
+                for (int i = 0; i < PageCharts.Marks; i++)
+                {
+                    uint mark = names.Own(i + 1);
+                    if (mark == 0) continue;
+                    lines[i] = Clear(mark, p.Text, 3, p.Card, p.Panel, p.PickTint);
+                    tints[i + 1] = Ground(p, mark, p.Light ? 0.3 : 0.34, p.Text);
+                }
+                var copy = PageCharts.Of(PageCharts.Route);
+                uint drive = copy.Own(PageCharts.CopyDrive), onDrive = DarkInkOn(copy.Color(PageCharts.CopyDrive)) ? 0xFF000000 : 0xFFFFFFFF;
+                Put("CopySpeed", copy.Color(PageCharts.CopySpeed));
+                Put("CopyDrive", copy.Color(PageCharts.CopyDrive));
+                Put("CopyDriveText", drive == 0 ? p.OnPick : onDrive);
+                Put("CopyDriveSoft", drive == 0 ? p.OnPickSoft : Mix(onDrive, drive, 0.12));
+                var recover = PageCharts.Of(PageCharts.Recovered);
+                Put("RecoverIntact", recover.Color(0));
+                Put("RecoverLost", recover.Color(1));
+                Put("RecoverDone", recover.Color(2));
+            }
             Put("MatchMark", tints[0]);
             for (int i = 1; i < tints.Length; i++) Put("GroupMark" + i, tints[i]);
             for (int i = 0; i < lines.Length; i++) Put("GroupLine" + (i + 1), lines[i]);
@@ -817,6 +889,7 @@ namespace Spacetide.UI
             FlatHover = B(p.Hover);
             HoverTint = B(light ? 0x4CFFFFFFu : 0x3DFFFFFFu);
             HoverPen = Pen(B(p.ChartHover), 1.5);
+            HoverStrong = Pen(B(p.ChartHover), 3);
             SelectPen = Pen(B(p.PickLine), 2);
             SelectEdge = Pen(B(p.Bg), 4);   // under it, where it goes over colors: it is told from any of them
             ChartText = B(p.Text);
@@ -845,6 +918,8 @@ namespace Spacetide.UI
 
         /// <summary>The colours of the look in use, for the parts that work out one of their own.</summary>
         internal static Palette Look { get; private set; } = Darks[0];
+        /// <summary>The colors of the boxes in Cleanup, and of the rows that go with them.</summary>
+        internal static uint[] Boxes { get; private set; } = Hues.Boxes(Darks[0]);
 
         /// <summary>The face and the edge of a button of this shape.</summary>
         internal static (Brush Back, Brush Line) PlateOf(Palette p, ButtonShape shape, bool classic = false)
@@ -887,9 +962,15 @@ namespace Spacetide.UI
             Ink("PressOverlay", Alpha(p.OnPick, veil * 3 / 2));
             Ink("ChipLine", p.Edged ? Alpha(p.OnPick, 0x58) : 0);
             Ink("Panel", p.Selection);   // (the check in a box that is filled with "Text")
-            foreach (var category in FileTypes.All) Ink("ItemInk" + category, PickedItemInk(p, category));
-            var boxes = Hues.Boxes(p);
-            for (int i = 0; i < boxes.Length; i++) Ink("ItemInkBox" + i, OnPicked(p, boxes[i]));
+            foreach (var category in FileTypes.All)
+            {
+                Ink("ItemInk" + category, PickedItemInk(p, category));
+                Ink("NameInk" + category, Clear(p.Of(category), p.OnPick, 4.5, p.Selection, p.PickBar, p.PickBar));
+            }
+            if (Settings.Current.FolderInk != 0) Ink("FolderIcon", OnPicked(p, Settings.Current.FolderInk));
+            Ink("ItemInkOwn", p.OnPick);
+            for (int i = 0; i < Boxes.Length; i++) Ink("ItemInkBox" + i, OnPicked(p, Boxes[i]));
+            for (int i = 0; i < Hues.Labels.Length; i++) Ink("Label" + (i + 1), Clear(Hues.Labels[i], p.OnPick, 2, p.Selection, p.Selection, p.PickBar));
             style.Seal();
             return style;
         }
@@ -900,6 +981,8 @@ namespace Spacetide.UI
             g.Freeze();
             return g;
         }
+
+        internal static Brush Solid(uint argb) => B(argb);
 
         static Brush B(uint argb)
         {

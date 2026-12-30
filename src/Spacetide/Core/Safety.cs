@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SpecialFolder = System.Environment.SpecialFolder;
 
 namespace Spacetide.Core
 {
@@ -11,40 +12,56 @@ namespace Spacetide.Core
 
         public static readonly string WindowsDir = InitWindowsDir();
 
-        static string InitWindowsDir() => Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        static string InitWindowsDir() => Environment.GetFolderPath(SpecialFolder.Windows);
 
         static readonly List<(string Folder, string Why)> OrganizeNever;
 
         static Safety()
         {
-            var resolved = new Dictionary<Environment.SpecialFolder, string>();
-            void AddSpecial(Environment.SpecialFolder f)
+            OrganizeNever = new List<(string Folder, string Why)>(6);
+            void Never(string path, string why)
+            {
+                if (!string.IsNullOrEmpty(path)) OrganizeNever.Add((path, why));
+            }
+            string AddSpecial(SpecialFolder f)
             {
                 try
                 {
-                    string p = f == Environment.SpecialFolder.Windows ? WindowsDir : Environment.GetFolderPath(f);
+                    string p = f == SpecialFolder.Windows ? WindowsDir : Environment.GetFolderPath(f);
                     if (!string.IsNullOrEmpty(p))
                     {
                         string trimmed = p.TrimEnd('\\');
-                        resolved[f] = trimmed;
                         ProtectedFolders.Add(trimmed);
+                        return trimmed;
                     }
                 }
                 catch { }
+                return null;
             }
-            foreach (Environment.SpecialFolder f in new[]
-            {
-                Environment.SpecialFolder.Windows, Environment.SpecialFolder.System, Environment.SpecialFolder.SystemX86,
-                Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
-                Environment.SpecialFolder.CommonProgramFiles, Environment.SpecialFolder.CommonProgramFilesX86,
-                Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolder.UserProfile,
-                Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData,
-                Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.MyPictures,
-                Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.StartMenu,
-                Environment.SpecialFolder.Programs, Environment.SpecialFolder.Startup, Environment.SpecialFolder.Fonts,
-            }) AddSpecial(f);
 
-            resolved.TryGetValue(Environment.SpecialFolder.UserProfile, out string profile);
+            const string programs = "inside Program Files: programs expect their files where they put them";
+            const string appData = "inside AppData, where programs keep their settings and data";
+            AddSpecial(SpecialFolder.Windows);
+            AddSpecial(SpecialFolder.System);
+            AddSpecial(SpecialFolder.SystemX86);
+            Never(AddSpecial(SpecialFolder.ProgramFiles), programs);
+            Never(AddSpecial(SpecialFolder.ProgramFilesX86), programs);
+            AddSpecial(SpecialFolder.CommonProgramFiles);
+            AddSpecial(SpecialFolder.CommonProgramFilesX86);
+            Never(AddSpecial(SpecialFolder.CommonApplicationData), "inside ProgramData, where programs keep their data");
+            string profile = AddSpecial(SpecialFolder.UserProfile);
+            Never(AddSpecial(SpecialFolder.ApplicationData), appData);
+            Never(AddSpecial(SpecialFolder.LocalApplicationData), appData);
+            AddSpecial(SpecialFolder.Desktop);
+            AddSpecial(SpecialFolder.MyDocuments);
+            AddSpecial(SpecialFolder.MyPictures);
+            AddSpecial(SpecialFolder.MyMusic);
+            AddSpecial(SpecialFolder.MyVideos);
+            AddSpecial(SpecialFolder.StartMenu);
+            AddSpecial(SpecialFolder.Programs);
+            AddSpecial(SpecialFolder.Startup);
+            AddSpecial(SpecialFolder.Fonts);
+
             var profileSubs = new[] { "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "AppData", "OneDrive" };
             var profileRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(profile))
@@ -52,7 +69,9 @@ namespace Spacetide.Core
                 string users = Path.GetDirectoryName(profile);
                 if (!string.IsNullOrEmpty(users)) ProtectedFolders.Add(users.TrimEnd('\\'));
                 ProtectedFolders.Add(Path.Combine(profile, "Downloads"));
-                ProtectedFolders.Add(Path.Combine(profile, "AppData"));
+                string settings = Path.Combine(profile, "AppData");
+                ProtectedFolders.Add(settings);
+                Never(settings, appData);
                 ProtectedFolders.Add(Path.Combine(profile, "OneDrive"));
                 profileRoots.Add(profile);
             }
@@ -66,8 +85,6 @@ namespace Spacetide.Core
                 foreach (string sub in profileSubs)
                     ProtectedFolders.Add(Path.Combine(other, sub));
             }
-
-            OrganizeNever = MakeOrganizeNever(resolved, profile);
 
             // and each as its drive has it, where a link is on the way to it (Documents moved to another drive and
             // linked back): a scan of that drive finds it under that path.
@@ -102,7 +119,8 @@ namespace Spacetide.Core
             {
                 const int cap = 16384;
                 byte* buf = stackalloc byte[cap];
-                var found = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                // Only the requested children matter. A directory's attributes are always nonzero.
+                var found = new uint[subs.Length];
                 byte restart = 1;
                 for (;;)
                 {
@@ -117,16 +135,30 @@ namespace Spacetide.Core
                         uint attr = *(uint*)(e + 56);
                         int chars = *(int*)(e + 60) / 2;
                         if ((attr & Native.FILE_ATTRIBUTE_DIRECTORY) != 0 && chars > 0)
-                            found[new string((char*)(e + 68), 0, chars)] = attr;
+                        {
+                            char* text = (char*)(e + 68);
+                            string name = null;
+                            for (int i = 0; i < subs.Length; i++)
+                            {
+                                string sub = subs[i];
+                                if (sub.Length != chars) continue;
+                                // Reject a different ASCII initial before allocating a name. Compare the rest normally.
+                                if ((*text | sub[0]) < 128 && (*text | 32) != (sub[0] | 32)) continue;
+                                name ??= new string(text, 0, chars);
+                                if (string.Equals(sub, name, StringComparison.OrdinalIgnoreCase)) found[i] = attr;
+                            }
+                        }
                         if (next == 0) break;
                         e += next;
                     }
                 }
-                foreach (string sub in subs)
+                for (int i = 0; i < subs.Length; i++)
                 {
+                    string sub = subs[i];
                     string child = Path.Combine(root, sub);
                     handled.Add(child);
-                    if (!found.TryGetValue(sub, out uint attr)) continue;
+                    uint attr = found[i];
+                    if (attr == 0) continue;
                     if ((attr & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0)
                     {
                         string real = RealPath(child);
@@ -240,25 +272,6 @@ namespace Spacetide.Core
 
         // ------------------------------------------------------------------ renaming and moving (Organize)
 
-        static List<(string Folder, string Why)> MakeOrganizeNever(Dictionary<Environment.SpecialFolder, string> resolved, string profile)
-        {
-            var list = new List<(string Folder, string Why)>();
-            void Never(string path, string why)
-            {
-                if (!string.IsNullOrEmpty(path)) list.Add((path.TrimEnd('\\'), why));
-            }
-            string Of(Environment.SpecialFolder f) => resolved.TryGetValue(f, out string p) ? p : null;
-            const string programs = "inside Program Files: programs expect their files where they put them";
-            const string appData = "inside AppData, where programs keep their settings and data";
-            Never(Of(Environment.SpecialFolder.ProgramFiles), programs);
-            Never(Of(Environment.SpecialFolder.ProgramFilesX86), programs);
-            Never(Of(Environment.SpecialFolder.CommonApplicationData), "inside ProgramData, where programs keep their data");
-            Never(Of(Environment.SpecialFolder.ApplicationData), appData);
-            Never(Of(Environment.SpecialFolder.LocalApplicationData), appData);
-            if (!string.IsNullOrEmpty(profile)) Never(Path.Combine(profile, "AppData"), appData);
-            return list;
-        }
-
         /// <summary>
         /// Why a file may not be moved by the organize tools, or a folder not be moved into (null: allowed).
         /// Unlike deleting, a whole place is out of bounds - Windows, Program Files, ProgramData, AppData and the folder
@@ -302,7 +315,7 @@ namespace Spacetide.Core
         {
             string why = CannotRenameFile(path);
             if (why != null) return why;
-            if (ScanSet.IsDriveRoot(path)) return "This is the root of a drive.";
+            if (ScanSet.IsDriveRoot(path)) return "This is a whole drive, not a folder.";
             return WhyKept(path, true);
         }
 
@@ -338,7 +351,7 @@ namespace Spacetide.Core
             reason = null;
             if (t == null || (uint)id >= (uint)t.Count || !t.Has(id, NodeFlags.Exists) || !t.IsAlive(id))
             { reason = "The item is no longer in this scan."; return false; }
-            if (id == t.Root) { reason = "The scanned root itself cannot be deleted."; return false; }
+            if (id == t.Root) { reason = "The scanned drive or folder itself cannot be deleted."; return false; }
             if (t.IsSet && t.Parent[id] == t.Root) { reason = "This location is part of the scan and cannot be deleted here. Open it to review its contents."; return false; }
             var f = t.Flags[id];
             if ((f & NodeFlags.Virtual) != 0) { reason = "This entry is a summary, not a real file or folder."; return false; }
@@ -376,7 +389,7 @@ namespace Spacetide.Core
             if (linux != null) return linux;
             if (IsUnder(path, WindowsDir))
                 return "Windows manages these files. Deleting them could stop Windows from working.\n\n" +
-                       "Use the Cleanup page instead (temporary files, Windows Update cache, component store clean-up).";
+                       "Use the Cleanup page instead (temporary files, Windows Update cache, old parts of Windows updates).";
             if (ProtectedFolders.Contains(path.TrimEnd('\\')))
                 return "SpaceTide protects this Windows or profile folder. Open it and select individual items inside.";
             int start = SafetyFast.RootLength(path);
@@ -542,7 +555,7 @@ namespace Spacetide.Core
                 }
                 if (Wsl.WhyLeftAlone(path) != null || (folder && Wsl.WhyHolderLeftAlone(path) != null))
                 {
-                    immediateBlock = "This is not moved. Windows or a program needs it where it is" + (folder ? ", or something in it." : ".") + "\n" + path;
+                    immediateBlock = "This item cannot be moved. Windows or a program needs it" + (folder ? ", or something inside it," : "") + " in its current place.\n" + path;
                     return false;
                 }
                 if (!local) return false;
@@ -610,7 +623,7 @@ namespace Spacetide.Core
         // Avoids registry and filesystem probes on the main thread; callers still run full WhyNotMoved.
         internal static string QuickMoveBlock(string path, bool folder)
         {
-            if (string.IsNullOrEmpty(path)) return "It is no path.";
+            if (string.IsNullOrEmpty(path)) return "This is not a path.";
             if (IgnoredPaths.Current.Block(path, folder) is string ignored) return ignored;
             if (Wsl.TryParse(path, out string distro, out _))
                 return string.Format(SafetyReasons.InsideDistro, distro);
@@ -637,27 +650,31 @@ namespace Spacetide.Core
     /// </summary>
     public static class SafetyReasons
     {
-        internal const string InsideApp = "inside {0}'s folder: the program expects its files where they are";
-        internal const string ManagedPlace = "a place Windows manages ({0})";
+        internal const string InsideApp = "inside {0}'s folder: the program needs its files in their current location";
+        internal const string ManagedPlace = "a location managed by Windows ({0})";
         internal const string Installation = "This is the installation folder for {0}.";
         internal const string HoldsInstallation = "This folder contains {0}'s installation.";
-        internal const string HoldsKept = "This folder holds a Windows system or profile folder ({0}), which would go with it. Look inside the folder for what else is large.";
-        internal const string NotMovedIt = "This is not moved. It is {0}.";
-        internal const string NotMoved = "This is not moved. {0}";
-        internal const string InsideDistro = "It is inside the Linux distro {0}, where SpaceTide only looks.";
-        internal const string ItIsManagedPlace = "It is a place Windows manages ({0}).";
+        internal const string HoldsKept = "This folder contains a Windows system or profile folder ({0}), which would be removed too. Look inside the folder for other large items.";
+        internal const string NotMovedIt = "This item cannot be moved. It is {0}.";
+        internal const string NotMoved = "This item cannot be moved. {0}";
+        internal const string InDistro = "inside the Linux distro {0}, which SpaceTide can only read";
+        internal const string InDistro1 = "inside the Linux distro {0}, whose files should only be changed from Linux";
+        internal const string DistroDisk = "the virtual disk of the Linux distro {0}, which contains all of its files";
+        internal const string DockerDisk = "the virtual disk with Docker Desktop's images and containers";
+        internal const string InsideDistro = "It is inside the Linux distro {0}, which SpaceTide can only read.";
+        internal const string ItIsManagedPlace = "It is a location managed by Windows ({0}).";
         // a distro's name is {0} and, where it is said twice, {1} as well
-        internal const string InWslDistro = "This is inside the Linux distro {0} (WSL). SpaceTide only looks there: Linux has its own rules about who may change a file, and nothing deleted there goes to the Recycle Bin. Change it from Linux.";
-        internal const string WholeWslDistro = "This file is the whole Linux distro {0} (WSL): every file in it is inside this one. To remove the distro, use \"wsl --unregister {1}\"; to see what is in it, use its card on Overview.";
-        internal const string InWsl1Distro = "This is inside the Linux distro {0} (WSL 1). Its files carry Linux's own details, which a change made from Windows loses. Change it from Linux.";
-        internal const string HoldsWslDistro = "This folder holds the Linux distro {0} (WSL), which would go with it. To remove the distro, use \"wsl --unregister {1}\". Look inside the folder for what else is large.";
+        internal const string InWslDistro = "This is inside the Linux distro {0} (WSL), which SpaceTide can only read. Linux has its own file permissions, and nothing deleted there goes to the Recycle Bin. Change it from Linux.";
+        internal const string WholeWslDistro = "This file is the virtual disk of the Linux distro {0} (WSL) and contains all of its files. To remove the distro, use \"wsl --unregister {1}\"; to see what is in it, use its card on Overview.";
+        internal const string InWsl1Distro = "This is inside the Linux distro {0} (WSL 1). Its files have Linux metadata, which is lost when they are changed from Windows. Change it from Linux.";
+        internal const string HoldsWslDistro = "This folder contains the Linux distro {0} (WSL), which would be removed too. To remove the distro, use \"wsl --unregister {1}\". Look inside the folder for other large items.";
         internal const string NotVerified = "Could not verify the contents of {0}";
         internal const string CouldNotRead = "Could not read {0}";
 
         // (in this order: the longer start first; true where {0} is itself a reason to put into words)
         static readonly (string Template, bool Nested)[] Templates =
         {
-            (InsideApp, false), (ManagedPlace, false), (Installation, false), (HoldsInstallation, false), (HoldsKept, false),
+            (InsideApp, false), (ManagedPlace, false), (InDistro, false), (InDistro1, false), (DistroDisk, false), (Installation, false), (HoldsInstallation, false), (HoldsKept, false),
             (NotMovedIt, true), (NotMoved, true), (InsideDistro, false), (ItIsManagedPlace, false),
             (InWslDistro, false), (WholeWslDistro, false), (InWsl1Distro, false), (HoldsWslDistro, false), (NotVerified, false), (CouldNotRead, false),
         };

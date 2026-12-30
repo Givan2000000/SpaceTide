@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace Spacetide.UI
@@ -15,16 +16,27 @@ namespace Spacetide.UI
     {
         /// <summary>The words of a search as they are compared: folded, British spellings as the app writes them,
         /// each once.</summary>
-        internal static string[] Words(string query)
+        /// <param name="names">What the app calls its charts and sections: such a name counts as one word, so that "folder map" is that
+        /// chart and not every setting of Disk usage that has to do with folders.</param>
+        internal static string[] Words(string query, IEnumerable<string> names = null)
         {
             var words = new List<string>();
-            foreach (string part in (query ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string word = Spelling(Fold(part, null));
-                if (word.Length > 0 && !words.Contains(word)) words.Add(word);
-            }
+            string text = " " + Spaced(query) + " ";
+            if (names != null)
+                foreach (string name in names.Select(Spaced).Where(name => name.IndexOf(' ') > 0).OrderByDescending(name => name.Length))
+                {
+                    int at = text.IndexOf(" " + name + " ", StringComparison.Ordinal);
+                    if (at < 0) continue;
+                    if (!words.Contains(name)) words.Add(name);
+                    text = text.Remove(at, name.Length + 1);
+                }
+            foreach (string word in text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                if (!words.Contains(word)) words.Add(word);
             return words.ToArray();
         }
+
+        static string Spaced(string text) =>
+            string.Join(" ", (text ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(part => Spelling(Fold(part, null))));
 
         static string Spelling(string word)
         {
@@ -94,11 +106,21 @@ namespace Spacetide.UI
 
         /// <summary>Every word is in the text; with <paramref name="near"/>, a word may also be a letter or two off one
         /// of its words (<paramref name="textWords"/>).</summary>
-        internal static bool Matches(string folded, string[] textWords, string[] words, bool near)
+        /// <param name="name">How long the section's name at the front of the text is.  Every setting of the section has it, so a word of up
+        /// to three letters has to begin a word there: "age" is not "Disk usage".</param>
+        internal static bool Matches(string folded, string[] textWords, string[] words, bool near, int name = 0)
         {
             foreach (string word in words)
-                if (folded.IndexOf(word, StringComparison.Ordinal) < 0 && !(near && NearAny(word, textWords))) return false;
+                if (!Has(folded, word, name) && !(near && NearAny(word, textWords))) return false;
             return true;
+        }
+
+        static bool Has(string folded, string word, int name)
+        {
+            int at = folded.IndexOf(word, StringComparison.Ordinal);
+            if (word.Length <= 3)
+                while (at > 0 && at < name && folded[at - 1] >= 'a' && folded[at - 1] <= 'z') at = folded.IndexOf(word, at + 1, StringComparison.Ordinal);
+            return at >= 0;
         }
 
         static bool NearAny(string word, string[] textWords)

@@ -36,6 +36,17 @@ namespace Spacetide.UI.Controls
             runner.Move();
         }
 
+        static double Lap(double span) => Math.Max(1, Math.Min(4, span / 180));
+
+        internal void Preview(double seconds)
+        {
+            if (!Travel || Child == null) return;
+            double span = Math.Max(0, ActualWidth - Child.RenderSize.Width);
+            double at = seconds / Lap(span) % 2;
+            _position.X = span * (1 - Math.Abs(1 - at));
+            _direction.ScaleX = at < 1 ? 1 : -1;
+        }
+
         void Move()
         {
             if (Child == null) return;
@@ -54,7 +65,8 @@ namespace Spacetide.UI.Controls
                 _position.X = Math.Max(0, Math.Min(span, Front - size / 2));
                 return;
             }
-            var lap = TimeSpan.FromSeconds(Math.Max(1, Math.Min(4, span / 180)));
+            if (TemplatedParent is ProgressBar bar && PreviewMotion.GetSample(bar)) return;
+            var lap = TimeSpan.FromSeconds(Lap(span));
             _position.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, span, lap)
             {
                 AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever

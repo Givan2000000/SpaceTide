@@ -95,6 +95,13 @@ namespace Spacetide.UI.Controls
             base.EndInit();
             _share = Usual;
             if (Key == null) return;
+            MainWindow.OnResetLayouts(this, () =>
+            {
+                _share = Usual;
+                _open = true;
+                Place();
+                LowerChanged?.Invoke();
+            });
             var saved = ColumnFit.Load("panes");
             if (saved.TryGetValue(Key, out double parts) && parts != 1000) _share = parts % 1000 / 1000;
             _open = parts < 1000;

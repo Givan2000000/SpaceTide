@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,12 +37,11 @@ namespace Spacetide.UI.Controls
             new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.Inherits, Redraw));
         internal static void SetEnd(DependencyObject list, double end) => list.SetValue(EndProperty, end);
 
-        /// <summary>Set on a list whose rows begin with a check box: its bars begin where the column after the boxes does, so that a short one is not hidden under them.</summary>
-        public static readonly DependencyProperty PastBoxesProperty = DependencyProperty.RegisterAttached("PastBoxes", typeof(bool), typeof(RowBar),
-            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, Redraw));
-        public static void SetPastBoxes(DependencyObject list, bool value) => list.SetValue(PastBoxesProperty, value);
-        public static bool GetPastBoxes(DependencyObject list) => (bool)list.GetValue(PastBoxesProperty);
-        internal double Start => GetPastBoxes(this) ? GridColumns.RowStart(this) + GridColumns.BoxWidth : 0;
+        /// <summary>How wide the column of check boxes is that the rows of a list begin with: its bars begin where the column after them does, so that a short one is not hidden under them.</summary>
+        internal static readonly DependencyProperty PastBoxesProperty = DependencyProperty.RegisterAttached("PastBoxes", typeof(double), typeof(RowBar),
+            new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.Inherits, Redraw));
+        internal static void SetPastBoxes(DependencyObject list, double width) => list.SetValue(PastBoxesProperty, width);
+        internal double Start => GetValue(PastBoxesProperty) is double boxes && boxes > 0 ? GridColumns.RowStart(this) + boxes : 0;
 
         // (of all that is in the list only the bars: AffectsRender would draw every text in it anew)
         static void Redraw(DependencyObject at, DependencyPropertyChangedEventArgs e) => (at as RowBar)?.InvalidateVisual();
@@ -60,7 +60,22 @@ namespace Spacetide.UI.Controls
             };
         }
 
+        // (a row that is used for another item may have the same bar, but not the same folders above it)
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            if (e.Property == DataContextProperty && FolderLines.Of(this) != null) InvalidateVisual();
+        }
+
         protected override void OnRender(DrawingContext dc)
+        {
+            var lines = FolderLines.Of(this);
+            lines?.Draw(dc, this, under: true);
+            DrawBar(dc);
+            lines?.Draw(dc, this, under: false);
+        }
+
+        void DrawBar(DrawingContext dc)
         {
             double share = Share, within = Within;
             var ink = Ink;
@@ -70,10 +85,11 @@ namespace Spacetide.UI.Controls
             double room = GetValue(EndProperty) is double end && end > 0 ? end : ActualWidth;
             if (TemplatedParent is ListViewItem row && ItemsControl.ItemsControlFromItemContainer(row) is ListView list && list.ActualWidth > 0 && list.ActualWidth < room)
                 room = list.ActualWidth;
-            double start = Start;
+            double start = Start, indent = FolderLines.Of(this)?.BarStart(this) ?? 0;
             room -= start;
-            dc.PushTransform(new TranslateTransform(start, 0));
-            Draw(dc, kind, PickedInk ?? ShareBars.Toned(ink, share, full: kind == RowBars.Line), room * share, room * within, ActualHeight - 1);   // a hair of the ground between two rows
+            double most = room - Math.Max(0, indent - start);    // (all bars have one scale; the largest end at the list's edge)
+            dc.PushTransform(new TranslateTransform(Math.Max(start, indent), 0));
+            Draw(dc, kind, PickedInk ?? ShareBars.Toned(ink, share, full: kind == RowBars.Line), Math.Min(most, room * share), Math.Min(most, room * within), ActualHeight - 1);   // a hair of the ground between two rows
             dc.Pop();
         }
 
@@ -94,7 +110,7 @@ namespace Spacetide.UI.Controls
                 dc.DrawRectangle(ink, null, new Rect(0, top, within, height));
                 dc.Pop();
             }
-            if (share > 0) dc.DrawRectangle(ink, null, new Rect(0, top, System.Math.Max(1, share), height));
+            if (share > 0) dc.DrawRectangle(ink, null, new Rect(0, top, Math.Max(1, share), height));
         }
     }
 }

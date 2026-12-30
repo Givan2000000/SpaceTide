@@ -17,11 +17,13 @@ namespace Spacetide.UI.Views
     {
         public async void PrepareForRender(string action)
         {
-            if (!NothingRunningForScreenshots || _items == null) return;
+            // The page checks supply their own rows. A pending picture must not select one of those.
+            if (!NothingRunningForScreenshots || _items == null || action is "clean-check" or "clean-lists-check") return;
             while (!DevReady) await Task.Delay(10);
             CleanRow.RightsInPicture = action != "rights";
             Refilter();
             foreach (var row in _rows) row.Changed();
+            if (await PictureOfLists(action)) return;
             var temp = _rows.First(row => row.Item.PreviewTempFiles);
             if (action is null or "marked" or "folders" or "rights" or "row-menu") Choose(temp);
             switch (action)
@@ -41,6 +43,7 @@ namespace Spacetide.UI.Views
                 case "running": Choose(_rows.First(row => row.Blocked)); break;
                 case "filtered": _filter.Text = "cache"; break;
                 case "no-match": _filter.Text = "zebra"; break;
+                case { } typed when typed.StartsWith("find:"): _filter.Text = typed.Substring(5); break;
                 case "folded": FoldAll(true); break;
                 case "nothing":
                     foreach (var row in _rows.Where(row => row.Cleans)) (row.Item.Bytes, row.Item.Files) = (0, 0);
@@ -66,17 +69,55 @@ namespace Spacetide.UI.Views
             if (action == "confirm") Mark(_builds.Take(1), true);
             if (action == "confirm") Ask(Everything().Where(row => row.Marked != false).Select(row => new Job { Row = row, Bytes = row.MarkedBytes, Files = row.MarkedFiles }).ToList(), Waiting(), 0);
             if (action == "confirm-one") Ask(new List<Job> { new Job { Row = _builds[0], Bytes = _builds[0].Bytes, Files = _builds[0].Files } }, null, 0);
-            if (action is "done" or "stopped") ShowSampleResult(action == "stopped");
+            if (action is "done" or "stopped" or "cleaned") ShowSampleResult(action == "stopped");
+            if (action == "cleaned") { _headings[CleanRow.Done].Folded = false; Refilter(); }
+            if (action == "picked") Mark(SuggestedRows().Where(row => row.CanMark), true);
             if (action?.StartsWith("wash") == true) ShowSampleWash(int.Parse(action.Substring(4)) / 100.0);
             if (action == "mark-menu") DrawMenu(MarkChoices(), MarkMenu.TranslatePoint(new Point(0, MarkMenu.ActualHeight + 4), Dialogs.PictureIn));
             if (action == "source-menu") DrawMenu(SourceMenu(), _sourceMenu.TranslatePoint(new Point(0, _sourceMenu.ActualHeight + 4), Dialogs.PictureIn));
             if (action == "row-menu") DrawMenu(RowMenu(Items, temp), new Point(260, 190));
         }
 
+        /// <summary>What is clean already stands under one folded heading at the end, and goes back to its group once there is something in it.</summary>
+        internal async Task CheckClean(Action<bool, string> check)
+        {
+            while (!DevReady || _measuring) await Task.Delay(20);
+            var emptied = _rows.Where(row => row.CanMark && row.Bytes > 0).Take(3).ToList();
+            var were = emptied.Select(row => (row.Item.Bytes, row.Item.Files)).ToList();
+            var done = _headings[CleanRow.Done];
+            int before = done.Under.Count;
+            long free = _items.Sum(item => item.Bytes);
+            Mark(emptied, true);
+            check(_free.Picture.PartsForTest.Values is { Length: 2 } room && room[1] > 0, "Cleanup: what is marked stands on the free space bar");
+            Mark(emptied, false);
+            foreach (var row in emptied) (row.Item.Bytes, row.Item.Files) = (0, 0);
+            Refilter();
+            check(done.Under.Count == before + 3 && done.Folded && Items.Items.Contains(done) && !emptied.Any(Items.Items.Contains), $"Cleanup: {done.Under.Count} clean rows are under one folded heading");
+            check(Items.Items.IndexOf(done) == Items.Items.Count - 1, "Cleanup: that heading is the last one");
+            Fold(done, false);
+            check(emptied.All(Items.Items.Contains), "Cleanup: opened, it lists them");
+            Fold(done, true);
+            _filter.Text = Words.Get(CleanRow.Done);
+            check(!done.Folded && emptied.All(Items.Items.Contains), "Cleanup: a filter opens the folded section with matches");
+            Fold(done, true);
+            Refilter();
+            check(done.Folded && Items.Items.Contains(done) && !emptied.Any(Items.Items.Contains), "Cleanup: a section can be folded while filtered and stays folded on refresh");
+            FoldAll(false);
+            check(emptied.All(Items.Items.Contains), "Cleanup: Expand all shows the matching rows");
+            FoldAll(true);
+            check(!emptied.Any(Items.Items.Contains), "Cleanup: Collapse all hides the matching rows");
+            Fold(done, false);
+            _filter.Clear();
+            check(done.Folded && !emptied.Any(Items.Items.Contains), "Cleanup: clearing the filter restores the earlier folds");
+            for (int i = 0; i < emptied.Count; i++) (emptied[i].Item.Bytes, emptied[i].Item.Files) = were[i];
+            Refilter();
+            check(done.Under.Count == before && emptied.All(Items.Items.Contains) && _items.Sum(item => item.Bytes) == free, "Cleanup: with something in them again they are back in their groups");
+        }
+
         async void ShowSampleWash(double share)
         {
             var going = SuggestedRows().Where(row => row.CanMark).Concat(_builds).ToList();
-            var card = _main.ShowBusy("clean", string.Format(Words.Get("Cleaning {0} ({1} of {2})…"), going[0].Name, 1, going.Count), () => { }, holdsResults: false, pause: new WorkPause(), about: Words.Get("Files that are in use stay where they are."));
+            var card = _main.ShowBusy("clean", string.Format(Words.Get("Cleaning {0} ({1} of {2})…"), going[0].Name, 1, going.Count), () => { }, holdsResults: false, pause: new WorkPause(), about: Words.Get("Files that are in use are skipped."));
             var wash = new Washing(going.ConvertAll(row => (row.Name, row.Bytes, true, row.Hue))) { Height = _main.ActualHeight < 760 ? 160 : 210, Drive = _drives.Of(@"C:\") };
             card.Shows(wash);
             double left = share * going.Sum(row => row.Bytes);
@@ -92,7 +133,7 @@ namespace Spacetide.UI.Views
             var going = Everything().Where(row => row.Marked != false).ToList();
             double all = going.Sum(row => row.MarkedBytes);
             long files = going.Sum(row => (long)row.MarkedFiles);
-            var card = _main.ShowBusy("clean", string.Format(Words.Get("Cleaning {0} ({1} of {2})…"), going[0].Name, 1, going.Count), () => { }, holdsResults: false, pause: new WorkPause(), about: Words.Get("Files that are in use stay where they are."));
+            var card = _main.ShowBusy("clean", string.Format(Words.Get("Cleaning {0} ({1} of {2})…"), going[0].Name, 1, going.Count), () => { }, holdsResults: false, pause: new WorkPause(), about: Words.Get("Files that are in use are skipped."));
             var drive = _drives.Of(@"C:\");
             long before = drive.FreeBytes;
             var wash = new Washing(going.ConvertAll(row => (row.Name, row.MarkedBytes, true, row.Hue))) { Height = _main.ActualHeight < 760 ? 160 : 210, Drive = drive };
@@ -142,12 +183,13 @@ namespace Spacetide.UI.Views
         {
             var went = SuggestedRows().Where(row => row.CanMark).Concat(_rows.Where(row => row.Item.PreviewTempFiles)).ToList();
             _result = new CleanupOutcome.Result { Took = TimeSpan.FromSeconds(5.6), Drive = @"C:\", FreeBefore = _drives.Of(@"C:\").FreeBytes, ChartsAreOld = true, Stopped = stopped,
-                More = stopped ? Words.Get("What was not reached is still marked.") : null };
+                More = stopped ? Words.Get("Items that were not reached are still marked.") : null };
             foreach (var row in went)
             {
                 long left = row.Item.PreviewTempFiles ? row.Bytes / 9 : 0;
                 _result.Lines.Add(new CleanupOutcome.Line(row, row.Bytes - left, row.Item.PreviewTempFiles ? 107 : 0));
                 row.Item.Bytes = left;
+                row.Changed();
             }
             _drives.Of(@"C:\").FreeBytes += _result.Freed;
             Refilter();

@@ -83,6 +83,7 @@ namespace Spacetide.UI.Views
 #if TESTS   // the developer copy only: screenshots show made-up drives, never this PC's
         internal static List<DriveHealth> Fake;
         internal static List<SpeedResult> FakeTests;
+        internal static List<HealthRecord.Entry> FakeRecord;
         public bool IsReady => _drives != null && !_reading;
 #endif
 
@@ -106,19 +107,28 @@ namespace Spacetide.UI.Views
                 .Add(NameColumn, "name", min: 130, max: 300, texts: () => _smartRows.Select(row => row.Name))
                 .Add(CurrentColumn, "current", min: 56, max: 110, texts: () => _smartRows.Select(row => row.Current.ToString()))
                 .Add(WorstColumn, "worst", min: 56, max: 110, texts: () => _smartRows.Select(row => row.Worst.ToString()))
+                .Add(LimitColumn, "limit", min: 56, max: 110, texts: () => _smartRows.Select(row => row.LimitText))
                 .Add(RawColumn, "raw", min: 76, max: 150, texts: () => _smartRows.Select(row => row.RawText), semiBold: true)
-                .Add(DecimalColumn, "decimal", min: 76, max: 170, texts: () => _smartRows.Select(row => row.DecimalText))
-                .Fill(NameColumn).GiveWay(DecimalColumn, WorstColumn);
+                .Add(HexColumn, "hex", min: 76, max: 170, texts: () => _smartRows.Select(row => row.HexText))
+                .Fill(NameColumn).GiveWay(HexColumn, WorstColumn, LimitColumn).LeaveEmpty(LimitColumn);
             ButtonMenu.Under(SmartColumnsButton, _smartColumns.Menu);
+            CacheSign.Symbol = ItemSymbol.Sign("IcInfo", "Text2");
+            ButtonMenu.Under(SpeedView, () =>
+            {
+                var menu = new ContextMenu();
+                FillSpeedView(new PageMenu(menu.Items));
+                return menu;
+            });
             _smartSort = new HeaderSort(Smart, (key, descending) => ShowSmart())
                 .Column(IdColumn, "id", descendingFirst: false)
                 .Column(NameColumn, "name", descendingFirst: false)
                 .Column(CurrentColumn, "current", descendingFirst: false)
                 .Column(WorstColumn, "worst", descendingFirst: false)
+                .Column(LimitColumn, "limit", descendingFirst: true)
                 .Column(RawColumn, "raw", descendingFirst: true)
-                .Column(DecimalColumn, "raw", descendingFirst: true);
+                .Column(HexColumn, "raw", descendingFirst: true);
             _smartSort.Set("id", false);
-            _smartColumns.Choose(_smartSort, NameColumn, column => column != DecimalColumn);
+            _smartColumns.Choose(_smartSort, NameColumn, column => column != HexColumn);
             IEnumerable<string> Texts(Func<DriveRow, string> text) => Enumerable.Range(0, _rows.Count).Select(i => text(_rows[i]));
             _columns = new GridColumns(List, "drives")
                 .Add(DriveColumn, "drive", min: 190, max: 320, texts: () => Texts(row => row.Name), semiBold: true, pad: 22 + 26)
@@ -141,6 +151,7 @@ namespace Spacetide.UI.Views
             var saved = ColumnFit.Load(SplitChoice);
             _helpClosed = saved.ContainsKey("closed");
             saved.TryGetValue("height", out _listHeight);
+            MainWindow.OnResetLayouts(this, () => { _listHeight = 0; _helpClosed = false; PlaceHelp(); });
             ShowDrives(null);
             PlaceHelp();
         }
@@ -200,6 +211,7 @@ namespace Spacetide.UI.Views
             Tell(turn.Waiting ? Words.Get("Drive health check queued") : Words.Get("Reading the drives…"));
             List<DriveHealth> found;
             List<SpeedResult> history;
+            List<HealthRecord.Entry> record = null;
             using var historyRun = new ScanHistory.BackgroundRun("Read drive health", "This PC");
             try
             {
@@ -207,15 +219,18 @@ namespace Spacetide.UI.Views
                 Report();
                 Tell(Words.Get("Reading the drives…"));
 #if TESTS
-                if (Fake != null) (found, history, _windowsSendsTrim) = (Fake, FakeTests ?? new List<SpeedResult>(), true);
+                if (Fake != null) (found, history, record, _windowsSendsTrim) = (Fake, FakeTests ?? new List<SpeedResult>(), FakeRecord, true);
                 else
 #endif
-                (found, history, _windowsSendsTrim) = await Task.Run(() => WorkPause.Run(pause, () =>
-                    (DriveReader.ReadAll(token: stop.Token, early: (some, slow) =>
+                (found, history, record, _windowsSendsTrim) = await Task.Run(() => WorkPause.Run(pause, () =>
+                {
+                    var read = DriveReader.ReadAll(token: stop.Token, early: (some, slow) =>
                     {
                         var (tests, trim) = (SpeedHistory.Load(), TrimStatus.WindowsSendsTrim());
                         Dispatcher.BeginInvoke(new Action(() => ShowEarly(some, slow, tests, trim)));
-                    }), SpeedHistory.Load(), TrimStatus.WindowsSendsTrim())));
+                    });
+                    return (read, SpeedHistory.Load(), HealthRecord.Note(read, DateTime.Now), TrimStatus.WindowsSendsTrim());
+                }));
             }
             catch (OperationCanceledException)
             {
@@ -237,11 +252,25 @@ namespace Spacetide.UI.Views
             await historyRun.FinishAsync("Completed", $"{found.Count:N0} drives");
             _drives = found;
             _history = history;
-            ReadAt.Text = string.Format(Words.Get("read at {0}"), Format.Clock(DateTime.Now));
+            _record = record;
+            ReadAt.Text = Words.Alone(string.Format(Words.Get("read at {0}"), Format.Clock(DateTime.Now)));
             _reading = false;
             _main.UpdateNavigation();
             Build();
+            ReadChecks(found);
             if (_trackingRevision != TrackingSetup.Revision || _drivesChanged && IsVisible) _ = Dispatcher.BeginInvoke(new Action(Read));
+        }
+
+        List<HealthRecord.Entry> _record;   // what the drives counted before
+
+        /// <summary>Windows' reports about checking the volumes, once the page shows all else: small files, and none of a disk that rests.</summary>
+        async void ReadChecks(IEnumerable<DriveHealth> drives)
+        {
+            if (!Elevation.IsAdministrator) return;
+            var volumes = drives.Where(d => !d.Asleep && !d.Silent).SelectMany(d => d.Volumes).Where(v => v.Checks == null && v.Info.IsReady && v.Info.IsNtfs).ToList();
+            if (volumes.Count == 0) return;
+            await Task.Run(() => { foreach (var volume in volumes) volume.Checks = VolumeCheck.Read(volume.Info.Root); });
+            if (Chosen is DriveHealth shown && shown.Volumes.Any(v => v.Checks?.Count > 0 && volumes.Contains(v))) ShowReadings();
         }
 
         // The first time, one drive that takes long does not keep the others from the page.
@@ -270,6 +299,7 @@ namespace Spacetide.UI.Views
             if (at < 0) return;
             _drives[at] = fresh;
             Build();
+            ReadChecks(new[] { fresh });
         }
 
         void Wake_Click(object sender, RoutedEventArgs e)
@@ -296,7 +326,7 @@ namespace Spacetide.UI.Views
             if (!string.IsNullOrEmpty(target))
                 target = ScanSet.Canonical(Array.ConvertAll(ScanSet.Parts(target), p => VolumeInfo.GetVolumeRoot(Safety.RealPath(p) ?? p)));
             Locations.SetTarget(target);
-            if (string.IsNullOrEmpty(target)) Locations.SetSummary(Words.Get("This PC"), Words.Get("Filter physical drives by volume"));
+            if (string.IsNullOrEmpty(target)) Locations.SetSummary(Words.Get("This PC"), Words.Get("Choose which drives are listed"));
             _volumeRoots = string.IsNullOrEmpty(target) ? null : new HashSet<string>(ScanSet.Parts(target), StringComparer.OrdinalIgnoreCase);
             if (_drives != null) Build();
         }
@@ -522,6 +552,7 @@ namespace Spacetide.UI.Views
             d.Reasons.Count > 0 ? d.ReasonTextIn(Words.Get)
             : d.Asleep ? Words.Get("Wake this drive to read its health. This can take a few seconds.")
             : d.Verdict == HealthVerdict.Good ? d.Hot ? DriveAdvice.Heat(d, Words.Get) : Words.Get("The drive reports no health issues.")
+            : d.NeedsAdministrator ? Words.Get("As administrator, SpaceTide may be able to read this drive’s health.")
             : Words.Get("Health readings are unavailable. This is common for USB drives, memory cards and drives connected through RAID.");
 
         /// <summary>The colour of a temperature that is too high; null: it is fine.</summary>
@@ -529,8 +560,8 @@ namespace Spacetide.UI.Views
             d.TempC is int heat ? d.TempCritC is int critical && heat >= critical ? "DangerText" : heat >= d.WarnAt ? "Warning" : null : null;
 
         internal static string HeatTip(DriveHealth d) => d.TempC == null ? null : d.TempCritC is int critical
-            ? string.Format(Words.Get("It warns at {0} °C and is in danger at {1} °C. Above that it slows itself down to cool off."), d.WarnAt, critical)
-            : string.Format(Words.Get("It warns at {0} °C. Above that it slows itself down to cool off."), d.WarnAt);
+            ? string.Format(Words.Get("Warning at {0} °C, critical at {1} °C. Above that, the drive slows down to cool off."), d.WarnAt, critical)
+            : string.Format(Words.Get("Warning at {0} °C. Above that, the drive slows down to cool off."), d.WarnAt);
 
         // ------------------------------------------------------------------ what would help
 
@@ -540,10 +571,11 @@ namespace Spacetide.UI.Views
             var all = new List<(AdviceLevel Level, DriveHealth Drive, string Text, char Letter, string Link, string Icon, Action Act)>();
             foreach (var drive in shown)
             {
-                var tests = SpeedHistory.Of(drive.Key, _history);
+                var tests = SpeedHistory.Of(drive.Key, _history).Where(test => test.SeqRead > 0).ToList();
                 foreach (var a in DriveAdvice.For(drive, tests.FirstOrDefault(), tests.Skip(1).FirstOrDefault(), _windowsSendsTrim, Words.Get))
                     all.Add((a.Level, drive, a.Text, a.Letter, ActionName(a.Action), Leaves(a.Action) ? "IcOpenExternal" : "IcArrowRight", () => Act(a.Action)));
                 if (drive.Asleep) all.Add((AdviceLevel.Tip, drive, WhyOf(drive), '\0', Words.Get("Wake drive"), "IcPulse", () => Wake(drive)));
+                else if (drive.NeedsAdministrator) all.Add((AdviceLevel.Tip, drive, WhyOf(drive), '\0', Words.Get("Restart as administrator…"), "IcShield", _main.RestartAsAdmin));
                 else if (!drive.HasHealth) all.Add((drive.Silent ? AdviceLevel.Watch : AdviceLevel.Tip, drive, WhyOf(drive), '\0', null, null, null));
             }
             HelpRows.Children.Clear();
@@ -562,7 +594,7 @@ namespace Spacetide.UI.Views
 
         static string ActionName(AdviceAction action) => action switch
         {
-            AdviceAction.Backup => Words.Get("Backup settings"),
+            AdviceAction.Backup => Words.Get("Open Windows Backup"),
             AdviceAction.Cleanup => Words.Get("Free up space"),
             AdviceAction.LargestFiles => Words.Get("Largest files"),
             AdviceAction.Optimize => Words.Get("Optimize Drives"),

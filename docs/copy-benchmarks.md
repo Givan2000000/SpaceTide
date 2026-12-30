@@ -3,8 +3,8 @@
 SpaceTide was fastest in **10 of 12** tests against File Explorer’s own copy, Robocopy, FastCopy and TeraCopy.
 File Explorer’s copy, FastCopy and TeraCopy were slower in all 12. Robocopy led in the other two:
 
-- Two 64 MiB files, on one SSD: 43.9 ms (/MT:16 /J) against 45.4 ms.
-- Move 146 mixed files, every copy checked first (default), between two SSDs: 66.5 ms (/MT:32 /J) against 94.5 ms.
+- Two 64 MiB files, on one SSD: 44.5 ms (/MT:16 /J) against 46.0 ms.
+- Move 146 mixed files, every copy checked first (default), between two SSDs: 66.4 ms (/MT:32 /J) against 94.7 ms.
 
 ## Results
 
@@ -19,12 +19,12 @@ Both folders on the same Samsung 990 PRO.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 100 office documents | **27.1** | 28.5 | /MT:32 | 120.1 | 239.1 | 1,405.7 |
-| 146 mixed files | **66.7** | 69.4 | /MT:32 /J | 177.1 | 355.4 | 1,439.6 |
-| 100 photo-sized files | **100.0** | 112.2 | /MT:16 | 220.2 | 353.7 | 1,558.8 |
-| 10,000 project files | **574.6** | 1,070.3 | /MT:16 | 1,848.5 | 11,166.5 | 2,792.1 |
-| Two 64 MiB files | 45.4 | **43.9** | /MT:16 /J | 127.3 | 109.3 | 1,418.3 |
-| One 5 GiB file | **1,306.3** | 1,511.8 | /MT:16 /J | 1,462.8 | 2,210.1 | 3,428.8 |
+| 100 office documents | **28.4** | 31.4 | /MT:16 | 129.3 | 247.0 | 1,404.3 |
+| 146 mixed files | **69.1** | 71.0 | /MT:16 /J | 181.2 | 356.1 | 1,443.8 |
+| 100 photo-sized files | **99.9** | 114.0 | /MT:16 | 224.9 | 360.4 | 1,455.3 |
+| 10,000 project files | **940.6** | 1,564.0 | /MT:32 /J | 1,646.3 | 12,362.6 | 2,692.9 |
+| Two 64 MiB files | 46.0 | **44.5** | /MT:16 /J | 131.6 | 107.4 | 1,335.3 |
+| One 5 GiB file | **1,299.5** | 1,521.7 | /MT:32 /J | 1,475.9 | 2,222.6 | 3,568.9 |
 
 ### Between two SSDs
 
@@ -32,10 +32,10 @@ From one Samsung 990 PRO to another.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 146 mixed files | **55.8** | 67.1 | /MT:32 /J | 169.5 | 357.4 | 1,436.6 |
-| One 1,152 MiB file | **232.3** | 320.8 | /MT:32 /J | 351.6 | 594.8 | 1,789.2 |
-| Move 146 mixed files, every copy checked first (default) | 94.5 | **66.5** | /MT:32 /J | 177.2 | 505.8 | 1,441.9 |
-| Move 146 mixed files, without that check | **59.0** | 66.2 | /MT:32 /J | 178.2 | 505.2 | 1,491.2 |
+| 146 mixed files | **55.3** | 67.3 | /MT:16 /J | 176.8 | 362.4 | 1,448.7 |
+| One 1,152 MiB file | **227.9** | 326.5 | /MT:32 /J | 354.8 | 611.0 | 1,697.5 |
+| Move 146 mixed files, every copy checked first (default) | 94.7 | **66.4** | /MT:32 /J | 180.2 | 508.2 | 1,432.5 |
+| Move 146 mixed files, without that check | **59.7** | 66.6 | /MT:16 /J | 182.6 | 506.8 | 1,433.4 |
 
 ### SSD to hard drive
 
@@ -43,7 +43,7 @@ From a Samsung 990 PRO to a WD Gold hard drive.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 100 photo-sized files | **1,464.6** | 1,720.7 | /MT:32 | 1,695.7 | 1,921.7 | 2,920.4 |
+| 100 photo-sized files | **1,473.8** | 1,736.8 | /MT:32 | 2,043.7 | 2,042.4 | 3,085.2 |
 
 ### Hard drive to SSD
 
@@ -51,7 +51,7 @@ From a WD Gold hard drive to a Samsung 990 PRO.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 146 mixed files | **1,149.5** | 1,375.9 | /MT:32 /J | 1,362.6 | 1,509.8 | 2,476.6 |
+| 146 mixed files | **1,222.9** | 1,400.6 | /MT:32 | 1,366.2 | 1,534.3 | 2,414.4 |
 
 When SpaceTide moves files to another drive, it checks every copy before it removes the original. None of the
 other programs did that here. The row “without that check” has SpaceTide do the same work as they do.
@@ -68,12 +68,12 @@ Both folders on the same Samsung 990 PRO.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 100 office documents | 21.4 | **18.6** | /MT:32 | 115.3 | 229.2 | 1,393.8 |
-| 146 mixed files | 61.0 | **39.1** | /MT:32 | 162.6 | 316.6 | 1,395.3 |
-| 100 photo-sized files | 94.8 | **60.7** | /MT:32 | 213.5 | 301.8 | 1,507.0 |
-| 10,000 project files | **371.2** | 633.4 | /MT:16 | 1,493.5 | 10,711.7 | 2,324.8 |
-| Two 64 MiB files | 42.8 | **28.6** | /MT:16 | 125.5 | 87.7 | 1,394.8 |
-| One 5 GiB file | **1,302.5** | 1,509.8 | /MT:16 /J | 1,461.3 | 1,632.8 | 2,836.9 |
+| 100 office documents | 23.0 | **20.8** | /MT:32 | 123.9 | 236.2 | 1,392.2 |
+| 146 mixed files | 63.2 | **38.8** | /MT:16 | 170.3 | 316.6 | 1,404.2 |
+| 100 photo-sized files | 95.5 | **61.5** | /MT:32 | 219.2 | 308.1 | 1,403.1 |
+| 10,000 project files | **527.9** | 1,391.0 | /MT:32 | 1,114.1 | 11,931.0 | 2,277.6 |
+| Two 64 MiB files | 43.9 | **29.4** | /MT:16 | 129.6 | 86.6 | 1,312.2 |
+| One 5 GiB file | **1,298.0** | 1,520.1 | /MT:32 /J | 1,473.4 | 1,591.1 | 2,918.7 |
 
 **Between two SSDs**
 
@@ -81,10 +81,10 @@ From one Samsung 990 PRO to another.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 146 mixed files | 52.2 | **38.5** | /MT:16 | 158.9 | 317.1 | 1,397.5 |
-| One 1,152 MiB file | **231.4** | 279.2 | /MT:16 | 350.1 | 323.0 | 1,517.3 |
-| Move 146 mixed files, every copy checked first (default) | 89.3 | **44.2** | /MT:32 | 164.9 | 466.0 | 1,401.8 |
-| Move 146 mixed files, without that check | 54.0 | **44.2** | /MT:16 | 165.9 | 466.0 | 1,452.7 |
+| 146 mixed files | 51.7 | **39.4** | /MT:16 | 166.2 | 323.4 | 1,410.1 |
+| One 1,152 MiB file | **227.4** | 280.6 | /MT:32 | 353.4 | 324.1 | 1,416.5 |
+| Move 146 mixed files, every copy checked first (default) | 89.1 | **44.0** | /MT:16 | 169.8 | 468.8 | 1,394.9 |
+| Move 146 mixed files, without that check | 54.9 | **44.0** | /MT:16 | 171.2 | 464.6 | 1,395.9 |
 
 **SSD to hard drive**
 
@@ -92,7 +92,7 @@ From a Samsung 990 PRO to a WD Gold hard drive.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 100 photo-sized files | 1,416.0 | **61.5** | /MT:16 | 1,688.5 | 307.4 | 1,295.5 |
+| 100 photo-sized files | 1,363.2 | **60.7** | /MT:32 | 1,927.1 | 311.1 | 1,400.7 |
 
 **Hard drive to SSD**
 
@@ -100,15 +100,15 @@ From a WD Gold hard drive to a Samsung 990 PRO.
 
 | Selection | SpaceTide | Robocopy | Its fastest setting | FastCopy | Windows copy | TeraCopy |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| 146 mixed files | **1,145.8** | 1,354.0 | /MT:32 | 1,352.3 | 1,473.2 | 2,434.4 |
+| 146 mixed files | **1,218.7** | 1,362.7 | /MT:32 | 1,359.5 | 1,498.2 | 2,374.7 |
 
 </details>
 
 ## What was used
 
-- 22 December 2026, Windows 11 Pro x64 build 26300, AMD Ryzen 9 9950X3D. Two Samsung 990 PRO 4 TB NVMe SSDs
+- 29 December 2026, Windows 11 Pro x64 build 26300, AMD Ryzen 9 9950X3D. Two Samsung 990 PRO 4 TB NVMe SSDs
   and a WD Gold WD261KRYZ 26 TB hard drive, all NTFS. Every program read the files from the drive.
-- SpaceTide 1.5.0 preview.
+- SpaceTide 1.6.0.
 - Windows copy is the copy File Explorer uses (IFileOperation), started by
   [a small program](../scripts/windows-copy.cpp) without a progress window.
 - Robocopy 10.0.26100.1 with /E, and /MOVE for moves.

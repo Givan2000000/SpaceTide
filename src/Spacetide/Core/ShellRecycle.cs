@@ -135,7 +135,7 @@ namespace Spacetide.Core
         internal const string TooLong = "Windows can't move this item to the Recycle Bin. Its path is too long for it. You can delete it permanently instead.";
         internal const string Skipped = "Windows did not move it to the Recycle Bin and gave no reason. You can delete it permanently instead.";
 
-        internal const string OddName = "Windows can't recycle this item because its name ends in a dot or a space. It would refer to another item.";
+        internal const string OddName = "Windows can't move this item to the Recycle Bin. Its name ends in a dot or a space. You can delete it permanently instead.";
         internal const string OddInside = "Windows can't move this folder to the Recycle Bin. Something in it has a very long path, or a name that ends in a dot or a space. You can delete it permanently instead.";
 
         /// <summary>The Recycle Bin does not take the item, however often it is asked: it can only be deleted permanently.</summary>

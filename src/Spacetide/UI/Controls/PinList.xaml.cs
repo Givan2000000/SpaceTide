@@ -20,13 +20,13 @@ namespace Spacetide.UI.Controls
             /// <summary>The folder in the scan that is open, as the list of folders has it; null where it is not part of it.</summary>
             public TreeRow Row { get; private set; }
             public ItemSymbol Icon => Row?.Icon ?? ItemSymbol.ForPath(Path, true);
-            /// <summary>Fainter while its drive is not connected.</summary>
-            public double Strength => Row != null || Pins.Connected(Path) ? 1 : .5;
+            /// <summary>Its drive is not connected: the sign is fainter and the name muted, which can still be read in every look.</summary>
+            public bool Away => Row == null && !Pins.Connected(Path);
 
-            internal void Refresh(FileTree tree, int scope, bool alike)
+            internal void Refresh(FileTree tree, int scope, bool alike, Func<int, uint?> colors)
             {
                 int node = tree?.FindByPath(Path) ?? -1;
-                Row = node < 0 || !tree.IsAlive(node) ? null : new TreeRow { Node = node, Depth = 1 };
+                Row = node < 0 || !tree.IsAlive(node) ? null : new TreeRow { Node = node, Depth = 1, Colors = colors };
                 Row?.Refresh(tree, scope);
                 // where it is, for one that is elsewhere or shares its name with another
                 Place = ScanSet.IsDriveRoot(Path) || Row != null && !alike ? null : "   " + FileTree.FolderOf(Path);
@@ -65,11 +65,14 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>Their sizes follow the scan that is open and what the list measures.</summary>
+        /// <summary>The colors the items have on the chart beside the list, which its pins have too.</summary>
+        internal Func<int, uint?> Colors;
+
         internal void Refresh()
         {
             var scope = ExploreScope.I;
             foreach (var pin in _pins)
-                pin.Refresh(scope.Tree, scope.ExploreRoot, _pins.Count(p => string.Equals(p.Name, pin.Name, StringComparison.OrdinalIgnoreCase)) > 1);
+                pin.Refresh(scope.Tree, scope.ExploreRoot, _pins.Count(p => string.Equals(p.Name, pin.Name, StringComparison.OrdinalIgnoreCase)) > 1, Colors);
         }
 
         void Head_Click(object sender, RoutedEventArgs e)
@@ -85,7 +88,7 @@ namespace Spacetide.UI.Controls
             Settings.Current.PinsShown = shown;
             Settings.Current.Save();
             Fill();
-            if (!shown) Main.Toast(Words.Get("Pinned folders are hidden. View brings them back."), kind: NoteKind.Done);
+            if (!shown) Pins.SayHidden(Main);
         }
 
         void Hide_Click(object sender, RoutedEventArgs e) => Show(false);
@@ -131,7 +134,7 @@ namespace Spacetide.UI.Controls
                 m.Line();
             }
             ContextMenu menu;
-            if (pin.Row != null) menu = Views.ItemMenu.For(Main, ExploreScope.I.Tree, new[] { pin.Row.Node }, Own, keys: false);
+            if (pin.Row != null) menu = Views.ItemMenu.For(Main, ExploreScope.I.Tree, new[] { pin.Row.Node }, Own, keys: false, map: true);
             else
             {
                 menu = new ContextMenu();

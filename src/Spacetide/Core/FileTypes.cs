@@ -24,14 +24,17 @@ namespace Spacetide.Core
         static readonly FileCategory[] Categories;
         static readonly int HashShift;
 
-        // The extensions too long for a key (over 9 characters: safetensors, msixbundle, regtrans-ms).  Looked for only in
-        // a name with no dot among its last ten characters, so a name the table answers costs nothing more.
+        // Look up the longer extensions separately only when a dot is in range (as far as FileTree.GetExtension looks).
+        static int Longest = 15;
         static string[] LongExtensions = new string[0];
         static FileCategory[] LongCategories = new FileCategory[0];
 
         // Their place in the File types table: a key no packed one equals (one of 9 characters has bit 63 set too, but
         // then its first character, 32 or more, in the seven bits below it).
         const ulong LongKey = 0x8000000000000002;
+
+        // Windows' memory files are of another kind than all other .sys files, so they have a line of their own there (no packed key is this small).
+        const ulong MemoryKey = 3;
 
         public static readonly FileCategory[] All =
         {
@@ -47,7 +50,7 @@ namespace Spacetide.Core
                 (FileCategory.Video, "mp4 mkv avi mov wmv flv webm m4v mpg mpeg m2ts mts vob 3gp ogv divx rm rmvb f4v asf mxf braw r3d prproj"),
                 (FileCategory.Audio, "mp3 wav flac aac ogg oga m4a wma aiff aif alac opus mid midi ape dsf dff caf amr ac3 dts mka"),
                 (FileCategory.Images, "jpg jpeg png gif bmp tif tiff webp heic heif raw cr2 cr3 nef arw dng orf rw2 raf psd psb ai svg ico icns tga exr hdr dds kra xcf avif jxl"),
-                (FileCategory.Documents, "pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt md epub mobi azw azw3 djvu pages numbers key one onepkg pst ost msg eml csv tex xps oxps vsdx pub"),
+                (FileCategory.Documents, "pdf doc docx xls xlsx xlsm xlsb ppt pptx pps ppsx odt ods odp rtf txt md epub mobi azw azw3 djvu pages numbers key one onepkg pst ost msg eml csv tsv tex xps oxps vsdx pub"),
                 (FileCategory.Archives, "zip rar 7z tar gz tgz bz2 xz zst lz lzma cab iso img vhd vhdx vmdk vdi qcow2 dmg wim esd swm jar war apk xapk appx appxbundle msix msixbundle nupkg whl gem crx deb rpm"),
                 (FileCategory.Apps, "exe dll msi msp msu sys drv ocx cpl scr com bat cmd ps1 vbs efi mui winmd node pyd so dylib lib a appref-ms lnk url"),
                 (FileCategory.Code, "cs c cpp cc h hpp hxx java kt py pyc pyo js mjs cjs ts tsx jsx go rs rb php swift m mm scala lua pl r dart vue svelte html htm css scss sass less json jsonl xml yaml yml toml ini cfg sln csproj vcxproj props targets gradle cmake mk sql sh map pdb obj o ilk ipynb lock wasm class xaml baml resx resources"),
@@ -76,6 +79,7 @@ namespace Spacetide.Core
                 ulong key = Pack(exts, start, end - start);
                 if (end - start > 9)
                 {
+                    Longest = Math.Max(Longest, end - start);
                     Array.Resize(ref LongExtensions, LongExtensions.Length + 1);
                     Array.Resize(ref LongCategories, LongCategories.Length + 1);
                     LongExtensions[LongExtensions.Length - 1] = exts.Substring(start, end - start);
@@ -131,15 +135,21 @@ namespace Spacetide.Core
         internal static FileCategory OfFile(NativeArray<byte> names, NativeArray<char> wide, int start, int len)
             => start >= 0 ? Of(new ByteLetters(names), start, len, out _) : Of(new CharLetters(wide), ~start, len, out _);
 
-        static FileCategory Of<T>(T names, int start, int len, out ulong extension) where T : struct, ILetters
+        static readonly string[] MemoryFiles = { "pagefile.sys", "hiberfil.sys", "swapfile.sys" };
+
+        /// <summary>Windows keeps memory in it, at the top of a drive: it grows and shrinks by itself.</summary>
+        internal static bool IsMemoryFile(string path) => path.Length == 15 && path[1] == ':' && path[2] == '\\' &&
+            Array.Exists(MemoryFiles, name => string.Compare(path, 3, name, 0, name.Length, StringComparison.OrdinalIgnoreCase) == 0);
+
+        internal static FileCategory Of<T>(T names, int start, int len, out ulong extension) where T : struct, ILetters
         {
             extension = 1;
             int dot = -1;
-            for (int i = len - 1; i > 0 && i >= len - 10; i--)
+            for (int i = len - 1, first = Math.Max(1, len - 1 - Longest); i >= first; i--)
                 if (names[start + i] == '.') { dot = i; break; }
-            if (dot < 0 && len > 11) return Long(names, start, len, ref extension);
             if (dot < 0 || dot == len - 1) return FileCategory.Other;
             int el = len - dot - 1;
+            if (el > 9) return Long(names, start + dot + 1, el, ref extension);
             ulong k = (ulong)el;
             for (int i = dot + 1; i < len; i++)
             {
@@ -155,23 +165,24 @@ namespace Spacetide.Core
             extension = k + 2;
             // Windows' memory files are system data, not programs, despite the .sys extension.
             if (k == Sys && len == 12 && dot == 8 && (Starts(names, start, "pagefile") || Starts(names, start, "hiberfil") || Starts(names, start, "swapfile")))
+            {
+                extension = MemoryKey;
                 return FileCategory.System;
+            }
             return Categories[Slot(k)];
         }
 
-        /// <summary>A name with no dot among its last ten characters: one of the long extensions, or none.</summary>
         static FileCategory Long<T>(T names, int start, int len, ref ulong extension) where T : struct, ILetters
         {
             var longer = LongExtensions;
             for (int e = 0; e < longer.Length; e++)
             {
                 string x = longer[e];
-                int dot = len - x.Length - 1;
-                if (dot <= 0 || names[start + dot] != '.') continue;
+                if (x.Length != len) continue;
                 int i = 0;
                 for (; i < x.Length; i++)
                 {
-                    char c = names[start + dot + 1 + i];
+                    char c = names[start + i];
                     if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
                     if (c != x[i]) break;
                 }
@@ -179,37 +190,25 @@ namespace Spacetide.Core
                 extension = LongKey + (ulong)e;
                 return LongCategories[e];
             }
+            extension = 0;
             return FileCategory.Other;
         }
 
         /// <summary>Category of a file by its name alone (files not in the scan, such as a folder listed to be organized).</summary>
-        public static FileCategory OfName(string name)
+        public static FileCategory OfName(string name) =>
+            string.IsNullOrEmpty(name) ? FileCategory.Other : Of(new StringLetters(name), 0, name.Length, out _);
+
+        // A path on a list or in a log. Use the same letters as in a scan without making a copy of the name.
+        internal static FileCategory OfPath(string path)
         {
-            if (string.IsNullOrEmpty(name)) return FileCategory.Other;
-            int dot = name.LastIndexOf('.', name.Length - 1, Math.Min(name.Length, 10));
-            if (dot < 0 && name.Length > 11)
-            {
-                for (int e = 0; e < LongExtensions.Length; e++)
-                {
-                    string x = LongExtensions[e];
-                    int at = name.Length - x.Length - 1;
-                    if (at > 0 && name[at] == '.' && string.Compare(name, at + 1, x, 0, x.Length, StringComparison.OrdinalIgnoreCase) == 0)
-                        return LongCategories[e];
-                }
-                return FileCategory.Other;
-            }
-            if (dot <= 0 || dot == name.Length - 1) return FileCategory.Other;
-            ulong key = Pack(name, dot + 1, name.Length - dot - 1);
-            if (dot == 8 && name.Length == 12 && key == Sys)
-            {
-                if (string.Equals(name, "pagefile.sys", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "hiberfil.sys", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(name, "swapfile.sys", StringComparison.OrdinalIgnoreCase)) return FileCategory.System;
-            }
-            return Categories[Slot(key)];
+            int start = path.LastIndexOf('\\') + 1;
+            return Of(new StringLetters(path), start, path.Length - start, out _);
         }
 
         static readonly ulong Sys = Pack("sys", 0, 3);
+
+        /// <summary>The files with this extension are not all of one kind (see MemoryKey).</summary>
+        internal static bool OfSeveralKinds(string extension) => string.Equals(extension, "sys", StringComparison.OrdinalIgnoreCase);
 
         static bool Starts<T>(T names, int start, string s) where T : struct, ILetters
         {

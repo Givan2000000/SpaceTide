@@ -34,9 +34,9 @@ namespace Spacetide.UI.Views
             }
         }
 
-        static Found Look(FileTree t, int scope, int kinds, (long From, long Through) dates, NameSearch.Query query, CancellationToken stop)
+        static Found Look(FileTree t, int scope, NameSearch.Query query, CancellationToken stop)
         {
-            var found = new Found { Files = Collect(t, scope, kinds, dates, query, stop, out long bytes, out _, int.MaxValue) };
+            var found = new Found { Files = Collect(t, scope, 0, (0, long.MaxValue), query, stop, out long bytes, out _, int.MaxValue) };
             var files = found.Files;
             found.Bytes = bytes;
             if (files.Count == 0) return found;
@@ -203,6 +203,21 @@ namespace Spacetide.UI.Views
             var text = NameSearch.InputForRegex(t, query, n0, out var repeated, out var fastRegex, below, reach, bits);
             var regexRanks = NameSearch.RegexRanks(t, query, text, n0, out bool fresh);
             bool filterAge = dates.From != 0 || dates.Through != long.MaxValue;
+            if (query.Extra != null && query.Problem == null)
+            {
+                // A kind and a date written in the search are asked first too, as they cost the least.  Where nothing else is asked, that is all.
+                bool more = query.IsRegex || query.Words.Length > 0 || query.Patterns.Length > 0;
+                foreach (var group in query.Extra)
+                    if (kinds == 0 && group.All(term => term.Kind == NameSearch.TermKind.Category && !term.Not && term.Text == null))
+                        foreach (var term in group) kinds |= KindBit(term.Category);
+                    else if (!filterAge && group.Length == 1 && group[0].Kind == NameSearch.TermKind.Date && !group[0].Not)
+                    {
+                        dates = (group[0].Min, group[0].Max);
+                        filterAge = true;
+                    }
+                    else more = true;
+                hasQuery = more;
+            }
             // One unsigned interval check catches timestamps below From as well as those above Through.
             ulong dateSpan = (ulong)(dates.Through - dates.From);
             bool compile = text?.Text != null && fresh && kinds == 0 && !filterAge && NameSearch.CompileForScan(query, n0);
@@ -242,7 +257,7 @@ namespace Spacetide.UI.Views
                         if ((ns >= 0 ? NameSearch.SkipIndexOf(names, ns, nl, simpleWord, simpleShifts)
                                      : NameSearch.SkipIndexOf(wide, ~ns, nl, simpleWord, simpleShifts)) < 0) continue;
                     }
-                    else if (hasQuery && !NameSearch.MatchesFast(t, n, query, names, wide, metric, memo, text, compile, ref s.Regex, regexRanks, previousNames, repeated, fastRegex)) continue;
+                    else if (hasQuery && !NameSearch.MatchesFast(t, n, query, names, wide, metric, memo, text, compile, ref s.Regex, regexRanks, previousNames, repeated, fastRegex, k)) continue;
                     long m = metric[n];
                     s.Count++;
                     s.Bytes += m;

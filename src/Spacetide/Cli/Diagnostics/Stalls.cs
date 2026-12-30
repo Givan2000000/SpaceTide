@@ -18,7 +18,7 @@ namespace Spacetide.Cli
         readonly Stopwatch _clock = Stopwatch.StartNew();
         readonly DispatcherTimer _beat = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(5) };
         readonly List<string> _lines = new List<string>();
-        long _last;
+        long _last, _resumeAt = long.MaxValue;
         volatile bool _done;
         internal volatile string Doing = "";
         /// <summary>All that the thread does from now on, as one: not only while it gives no answer.</summary>
@@ -28,7 +28,7 @@ namespace Spacetide.Cli
         {
             _beat.Tick += (s, e) => Interlocked.Exchange(ref _last, _clock.ElapsedMilliseconds);
             _beat.Start();
-            new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.Highest }.Start();
+            new Thread(Rescue) { IsBackground = true }.Start();
         }
 
         void Watch()
@@ -60,17 +60,35 @@ namespace Spacetide.Cli
         }
 
 #pragma warning disable CS0618, CS0612   // (Suspend: the only way to see another thread's calls from inside the program)
+        // The window can hold a lock needed to read its stack, even one that keeps the pool
+        // from running a timer. Have a thread already waiting to let it go in that case.
+        void Rescue()
+        {
+            var watch = new Thread(Watch) { IsBackground = true, Priority = ThreadPriority.Highest };
+            watch.Start();
+            while (!watch.Join(25))
+            {
+                if (_clock.ElapsedMilliseconds < Volatile.Read(ref _resumeAt)) continue;
+                try { _window.Resume(); } catch (ThreadStateException) { continue; }
+                lock (_lines) _lines.Add($"At {_clock.ElapsedMilliseconds:N0} ms, {Doing}: reading the stack held the window for at least 50 ms.");
+            }
+        }
+
         IEnumerable<string> Calls()
         {
             StackTrace trace = null;
-            var let = new Timer(_ => { try { _window.Resume(); } catch { } }, null, 300, Timeout.Infinite);   // (it may hold what the look at it needs)
+            Volatile.Write(ref _resumeAt, _clock.ElapsedMilliseconds + 50);
             try
             {
                 _window.Suspend();
                 trace = new StackTrace(_window, false);
             }
             catch { }
-            finally { try { _window.Resume(); } catch { } let.Dispose(); }
+            finally
+            {
+                Volatile.Write(ref _resumeAt, long.MaxValue);
+                try { _window.Resume(); } catch (ThreadStateException) { }
+            }
             var frames = trace?.GetFrames()?.Select(f => f.GetMethod()).Where(m => m != null).ToArray() ?? new System.Reflection.MethodBase[0];
             bool Own(System.Reflection.MethodBase m) => m.DeclaringType?.Assembly == typeof(Stalls).Assembly;
             // of WPF the steps that say what kind of work it is, and always the call it is in

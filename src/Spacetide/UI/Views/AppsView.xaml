@@ -24,7 +24,7 @@
             <DockPanel>
                 <Button x:Name="Act" Style="{StaticResource Danger}" DockPanel.Dock="Right" MinWidth="130" VerticalAlignment="Center" Margin="10,0,0,0" Click="Act_Click" ToolTipService.ShowOnDisabled="True" />
                 <c:OverflowGroup DockPanel.Dock="Right" x:Name="Tools" Strip="True" ReserveWidth="260" Label="{ui:Tr 'Actions'}" MenuTip="{ui:Tr 'What can be done with what is chosen'}">
-                    <Button x:Name="InExplore" Style="{StaticResource StripButton}" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Show in Explore'}" Click="InExplore_Click" />
+                    <Button x:Name="InExplore" Style="{StaticResource StripButton}" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Show in Disk usage'}" Click="InExplore_Click" />
                     <Button x:Name="InFileExplorer" Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolderOpen}" Content="{ui:Tr 'Open in File Explorer'}" Click="InFileExplorer_Click" />
                     <Button x:Name="InSettings" Style="{StaticResource StripButton}" Tag="{DynamicResource IcOpenExternal}" Content="{ui:Tr 'Windows app settings'}" Click="OpenSettings_Click"
                             ToolTip="{ui:Tr 'Open the list of installed apps in Windows Settings'}" />

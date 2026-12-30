@@ -167,7 +167,7 @@ namespace Spacetide.UI
                 foreach (string name in new[] { "copy 1.bin", "copy 2.bin", "copy 3.bin" }) File.WriteAllBytes(At(name), new byte[3 << 20]);
                 ShowView("dupes");
                 var dupes = GetView<DuplicatesView>("dupes");
-                Check(!RefreshBtn.IsEnabled && Tip().StartsWith("Nothing was searched yet"), "Before a search Refresh is off on Duplicates and says why.");
+                Check(!RefreshBtn.IsEnabled && Tip() == "No search yet. Choose Find duplicates.", "Before a search Refresh is off on Duplicates and says why.");
                 dupes.SetLocations(folder);
                 dupes.SkipSystem.IsChecked = false;
                 await dupes.RunSearchForTest();
@@ -206,7 +206,13 @@ namespace Spacetide.UI
                     for (int i = 0; i < 4; i++) File.WriteAllBytes(Path.Combine(side, i + ".dat"), Enumerable.Repeat((byte)(i + 1), 2 << 20).ToArray());
                 }
                 File.WriteAllBytes(Path.Combine(left, "missing.dat"), new byte[1 << 20]);
-                dupes.SetLocations(Core.ScanSet.Canonical(new[] { left, right }));
+                string pair = Core.ScanSet.Canonical(new[] { left, right });
+                var cancelChange = Cli.DeleteFilesPageCheck.AnswerLocationChange(this, false);
+                dupes.SetLocations(pair);
+                Check(await cancelChange && dupes.Marks.Marked == 1, "Cancel keeps the current results and their marks.");
+                var change = Cli.DeleteFilesPageCheck.AnswerLocationChange(this, true);
+                dupes.SetLocations(pair);
+                Check(await change && !dupes.CanRefresh, "Changing locations clears the old results after confirmation.");
                 await dupes.RunSearchForTest();
                 dupes.FoldersTab.IsChecked = true;
                 Check(await WaitForPage(() => dupes.CompareBtn.IsEnabled && dupes.CompareBtn.IsVisible), "Two folders with the same files are found.");
@@ -240,7 +246,9 @@ namespace Spacetide.UI
                         Directory.CreateDirectory(At(side + set));
                         File.WriteAllBytes(Path.Combine(At(side + set), "same.dat"), Enumerable.Repeat((byte)(set + 50), set << 20).ToArray());
                     }
+                change = Cli.DeleteFilesPageCheck.AnswerLocationChange(this, true);
                 dupes.SetLocations(folder);
+                Check(await change, "Changing location also warns with unmarked results.");
                 dupes.UseExistingScan.IsChecked = false;
                 await dupes.RunSearchForTest();
                 dupes.FoldersTab.IsChecked = true;
@@ -251,19 +259,84 @@ namespace Spacetide.UI
                 dupes.ListFoldersAgainForTest();
                 Check(await WaitForPage(() => dupes.CompareBtn.IsEnabled && folders.Items.Count > 0) && off && folders.Items.Count == 1, "A set taken off the list stays off it when the folders are worked out again.");
 
-                foreach (var (page, says) in new[] { ("log", "Read the log again"), ("scans", "Read the scan history again"), ("settings", "Nothing on this page"), ("about", "Nothing on this page") })
+                foreach (var (page, says) in new[] { ("log", "Read the log again"), ("scans", "Read the scan history again"), ("errors", "Read the error log again"), ("notifications", "Refresh"), ("settings", "Nothing on this page"), ("about", "Nothing on this page") })
                 {
                     ShowView(page);
-                    Check(Tip().StartsWith(says) && RefreshBtn.IsEnabled == says.StartsWith("Read"), page + ": Refresh says what it reads, or that there is nothing to read.");
+                    Check(Tip().StartsWith(says) && RefreshBtn.IsEnabled == (page is "log" or "scans" or "errors" or "notifications"), page + ": Refresh says what it reads, or that there is nothing to read.");
                 }
                 ShowView("home");
                 string local = GetView<HomeView>("home").LocalTarget;
                 Check(local == null ? !RefreshBtn.IsEnabled && Tip() == "Nothing is scanned yet." :
-                    RefreshBtn.IsEnabled && Tip() == $"Refresh the scan of {LocationButton.Label(local)} (F5).\nCtrl+F5 scans everything again.",
+                    RefreshBtn.IsEnabled && Tip() == $"Refresh the scan of {LocationButton.Label(local)} (F5).",
                     "Overview: Refresh covers the ready local drives, independently of the open scan.");
+                Check(RefreshMore.IsEnabled == (local != null), "Overview: the arrow beside Refresh goes with it.");
+                await CheckRescan(Path.Combine(folder, "Scan_ned"), Check);
             }
             catch (Exception ex) { File.AppendAllText(report, "FAIL " + ex + Environment.NewLine); }
             finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+        }
+
+        /// <summary>Under the arrow beside Refresh, and with Ctrl+F5: everything read again, in the folder that is open or in all of the scan.
+        /// Two wrong sizes in the scan that nothing was recorded about show what was read.</summary>
+        async Task CheckRescan(string place, Action<bool, string> check)
+        {
+            string inner = Path.Combine(place, "In_ner"), beside = Path.Combine(place, "Beside");
+            string one = Path.Combine(inner, "deep", "one.txt"), other = Path.Combine(beside, "other.txt");
+            foreach (string file in new[] { one, other })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllBytes(file, new byte[5000]);
+            }
+            await StartScanAsync(place, ScanMethod.Enumerate, forceFull: true, resultView: "explore");
+            var state = AppState.I;
+            string Offers() => string.Join(", ", BuildRefreshMenu().Items.OfType<MenuItem>().Where(item => item.IsEnabled).Select(item => item.Header + " " + item.InputGestureText));
+            check(RefreshMore.IsEnabled && Offers() == "Full scan of Scan__ned Ctrl+F5", "At the top of a scan only all of it can be read again: " + Offers());
+            check(BuildRefreshMenu().Items[0] is MenuItem { IsEnabled: false, Header: TextBlock note } && note.Text == Words.Get("Reads everything again, not only what changed. Takes longer."),
+                "The menu begins with what sets a full scan apart from Refresh.");
+            void Mistake()
+            {
+                foreach (string file in new[] { one, other }) state.Tree.AdjustFile(state.Tree.FindByPath(file), 1, 1);
+            }
+            string Sizes() => string.Join(", ", new[] { one, other }.Select(file => state.Tree.Size[state.Tree.FindByPath(file)]));
+            async Task<string> After(Action act)
+            {
+                var before = state.Tree;
+                act();
+                await WaitForPage(() => !IsBusy && state.Tree != before, 20);
+                return Sizes();
+            }
+            state.Navigate(state.Tree.FindByPath(inner));
+            check(Offers() == "Full scan of In__ner Ctrl+F5, Full scan of Scan__ned ", "In a folder that folder comes first, then all of the scan: " + Offers());
+            Mistake();
+            string late = Path.Combine(inner, "late.txt");
+            File.WriteAllText(late, "late");
+            string sizes = await After(() => Answer("Ctrl+F5", false, false, false));
+            check(sizes == "5000, 1" && state.Tree.FindByPath(late) >= 0, "Ctrl+F5 reads the open folder with everything in it, and nothing else: " + sizes);
+            check(state.Tree.Target == place && state.Tree.GetPath(state.Folder) == inner && _current == "explore", "The folder stays open in the same scan.");
+            check(state.Tree.CheckStructure() == "" && state.Tree.JournalId != 0 == (DirectoryScanner.WhyNotRefreshable(state.Tree.FullIndex, VolumeInfo.ForPath(place)) == null),
+                "The scan is sound and can still be refreshed: " + DirectoryScanner.WhyNotRefreshable(state.Tree.FullIndex, VolumeInfo.ForPath(place)));
+            Mistake();
+            sizes = await After(() => Pick(BuildRefreshMenu(), "Full scan of In__ner"));
+            check(sizes == "5000, 1", "The first entry does the same: " + sizes);
+            sizes = await After(() => Pick(BuildRefreshMenu(), "Full scan of Scan__ned"));
+            check(sizes == "5000, 5000" && state.Tree.GetPath(state.Folder) == inner, "The other entry reads all of the scan: " + sizes);
+            foreach (string view in new[] { "files", "types", "changes" })
+            {
+                ShowView(view);
+                check(RefreshMore.IsEnabled && Offers() == "Full scan of Scan__ned Ctrl+F5", view + ": it looks at all of the scan, whatever is open in Explore: " + Offers());
+                await OpenLocations(view, inner);
+                check(_current == view && Offers() == "Full scan of In__ner Ctrl+F5, Full scan of Scan__ned ", view + ": it looks at one folder, which comes first: " + Offers());
+                Mistake();
+                sizes = await After(() => Answer("Ctrl+F5", false, false, false));
+                check(sizes == "5000, 1" && _current == view && state.Tree.Target == place && state.Tree.GetPath(state.ExploreRoot) == inner,
+                    view + ": Ctrl+F5 reads that folder, and the page stays with it: " + sizes);
+                await OpenLocations(view, place);
+            }
+            foreach (string view in new[] { "rename", "copy", "settings" })
+            {
+                ShowView(view);
+                check(!RefreshMore.IsEnabled, view + ": no scan on show, nothing to rescan.");
+            }
         }
     }
 }

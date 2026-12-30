@@ -15,8 +15,8 @@ namespace Spacetide.UI.Views
 {
     /// <summary>
     /// What takes more and more of the space: every recorded scan of the location over time; pick any two of them, and the
-    /// page lists the folders that grew or shrank in between and shows where they are.  Without any history it ranks the
-    /// folders by how much was written to them recently.
+    /// page lists the files and folders that are new, grew, shrank or are gone since, and shows where they are.  Without any
+    /// history it lists those that were written recently.
     /// </summary>
     public partial class GrowthView : UserControl, IActivatable, IDetachable, IPageBar, IPageMenu
     {
@@ -38,18 +38,26 @@ namespace Spacetide.UI.Views
         {
             _main = main;
             InitializeComponent();
+            ButtonMenu.Under(NextScan, ScheduleMenu);
+            ButtonMenu.Under(NextScanSmall, ScheduleMenu);
+            BackgroundTasks.PlanChanged += ShowPlan;
+            ButtonMenu.Under(ChartOptions, ChartMenu);
+            TideLook.Changed += ShowLook;
+            IsVisibleChanged += (s, e) => ShowPlan();
             ButtonMenu.Under(ColumnsButton, () => (Recent ? _recentColumns : _columns).Menu());
-            foreach (var list in new[] { List, RecentList }) RowOnChart.Follow(list, row => row is FolderRow folder ? folder.Node >= 0 ? folder.Node : NodeAround(folder.Path) : -1, Map.Point);
+            foreach (var list in new[] { List, RecentList }) RowOnChart.Follow(list, row => row is ItemRow item ? OnMap(item) : -1, Map.Point);
             Search.Answers = NameSearch.RowFacts.Size | NameSearch.RowFacts.Date | NameSearch.RowFacts.Path;
             Search.LeadsTo(List, () => _filtering.Working);
             Search.LeadsTo(RecentList);
             MakeLists();
             MakeHistory();
+            MainWindow.OnResetLayouts(this, () => { _timeHeight = UsualHeight; _timeOpen = true; ShowParts(); });
             MakeRecent();
             foreach (var figure in new[] { _free, _written, _since, _month, _week }) Figures.Children.Add(figure);
-            Map.Picked += ChooseFolder;
-            Map.MenuOf = node => MenuOf(new List<int> { node });
-            MapHead.Children.Add(Map.Zoom.Head);
+            Map.Closed += () => Panes.SideOpen = false;
+            Map.Picked += ChooseOnMap;
+            Map.MemoryTurned += Refilter;
+            Map.MenuOf = MenuOnMap;
             Panes.SideChanged += () =>
             {
                 ShowParts();
@@ -68,6 +76,8 @@ namespace Spacetide.UI.Views
         public void Detach()
         {
             StopReading();
+            BackgroundTasks.PlanChanged -= ShowPlan;
+            TideLook.Changed -= ShowLook;
             _unwatch();
             FolderKinds.Ready -= KindsReady;
             _columns.Detach();
@@ -80,16 +90,14 @@ namespace Spacetide.UI.Views
             if (tree != _tree) return;
             List.Items.Refresh();
             RecentList.Items.Refresh();
-            Map.Redraw();
-            if (_layers.Length == 0) return;
-            ColorLayers(_layers);
-            Chart.InvalidateVisual();
-            ShowLayers();
+            _colorOf.Clear();
+            _ = ChooseLayers();
         }));
 
 #if TESTS
         /// <summary>Screenshots: --action with any of "oldest" (compare with the first scan), "calendar" (the card a scan is picked in),
-        /// "recent", "first" (the first folder chosen), "grew", "shrank", "line", "changes" (the forms of the chart), "day", "hover",
+        /// "recent", "first" (the first row chosen), "new", "grew", "shrank", "gone", "files", "folders", "bars", "layers", "line" (the forms of the chart), "day", "week", "month", "all" (its range), "hover",
+        /// "point" (the mouse on the first folder beside the chart), "inside" (a click on it),
         /// "earlier" (To is an older scan) or words to filter by, joined with +.</summary>
         public void PrepareForRender(string action)
         {
@@ -102,17 +110,27 @@ namespace Spacetide.UI.Views
                     case "earlier": _pickEarlier = true; if (_snaps.Count > 3) SetComparison(_snaps.Count / 3, _snaps.Count * 2 / 3); break;
                     case "recent": ShowRecent.IsChecked = true; break;
                     case "first": _chooseFirst = true; if (Listing.Items.Count > 0) Listing.SelectedIndex = 0; break;
+                    case "new": NewWay.IsChecked = true; break;
+                    case "gone": GoneWay.IsChecked = true; break;
+                    case "files": KindChoice(NameSearch.Kind.Files).IsChecked = true; break;
+                    case "folders": KindChoice(NameSearch.Kind.Folders).IsChecked = true; break;
                     case "grew": GrewWay.IsChecked = true; break;
                     case "shrank": ShrankWay.IsChecked = true; break;
-                    case "line": Shapes.Choices[1].IsChecked = true; break;
-                    case "changes": Shapes.Choices[2].IsChecked = true; break;
-                    case "day": SpanButton(TideChart.DaySpan).IsChecked = true; break;
+                    case "bars": ((RadioButton)Forms.Children[0]).IsChecked = true; break;
+                    case "layers": ((RadioButton)Forms.Children[1]).IsChecked = true; break;
+                    case "line": ((RadioButton)Forms.Children[2]).IsChecked = true; break;
+                    case "day": Spans.Children.Cast<RadioButton>().First().IsChecked = true; break;
+                    case "week": ((RadioButton)Spans.Children[1]).IsChecked = true; break;
+                    case "month": ((RadioButton)Spans.Children[2]).IsChecked = true; break;
+                    case "all": SpanButton(null).IsChecked = true; break;
                     case "hover": _hoverChart = true; break;
+                    case "point": _pointLayer = true; break;
+                    case "inside": _enterLayer = true; break;
                     default: Search.Text = part; break;
                 }
         }
 
-        bool _showCalendar, _pickOldest, _pickEarlier, _chooseFirst, _hoverChart;
+        bool _showCalendar, _pickOldest, _pickEarlier, _chooseFirst, _hoverChart, _pointLayer, _enterLayer;
 
         /// <summary>Pictures have no popups: the card stands on the page, where it would open.</summary>
         void PictureCard()
@@ -127,7 +145,10 @@ namespace Spacetide.UI.Views
             Parts.Children.Add(card);
         }
 
-        internal int EarlierPointsForTest => _snaps.Count;
+        internal IReadOnlyList<Snapshots.Moment> EarlierPointsForTest => _snaps;
+        /// <summary>What the comparison lists: "small.txt +28.0 KB".</summary>
+        internal string StateForTest => $"{_snaps.Count} earlier, from {Chart.From} to {Chart.To}, {_changes.Count} changes, {_matching.Count} through the filters";
+        internal string[] ListedForTest => List.Items.Cast<ChangedItem>().Take(50).Select(row => row.Name + " " + row.ChangeText).ToArray();
 #endif
 
         // ------------------------------------------------------------------ the page's own menu
@@ -137,7 +158,6 @@ namespace Spacetide.UI.Views
             Panes.Offer(menu, Words.Get("Large numbers and a map beside the list"));
             menu.Add(TimeTitle.Text, () => TimeOpen = !TimeOpen, on: TimeOpen, enabled: _snaps.Count > 0);
             menu.Line();
-            menu.AddRescan(_main);
             menu.AddExport(_main, null);
             menu.Line();
             menu.Add(Words.Get("Pick or delete saved scans…"), () => ShowScanHistory(), "IcCalendar", enabled: _snaps.Count > 0);
@@ -210,8 +230,6 @@ namespace Spacetide.UI.Views
 
         void CloseTime_Click(object sender, RoutedEventArgs e) => TimeOpen = false;
 
-        void CloseMap_Click(object sender, RoutedEventArgs e) => Panes.SideOpen = false;
-
         // ------------------------------------------------------------------ the location
 
         void ChooseLocation_Click(object sender, RoutedEventArgs e) => _main.OfferLocations(Locations, "changes");
@@ -238,7 +256,7 @@ namespace Spacetide.UI.Views
             if (changedLocation) ClearHistory();
             if (t != _tree)
             {
-                Map.Forget();   // (it can be drawn again before the next scan is compared)
+                if (changedLocation || Recent) Map.Clear();   // (else what changed stays there until the next scan is compared)
                 RecentList.ItemsSource = null;   // (its rows are folders of the scan before)
             }
             if (t == null || t.LiveSession != null)
@@ -246,7 +264,7 @@ namespace Spacetide.UI.Views
                 _tree = null;
                 ClearChanges();
                 StopReading();
-                Empty.Content = t != null ? V.Nothing("IcHistory", Words.Get("Changes"), t.IsSet && scope == t.Root
+                Empty.Content = t != null ? V.Nothing("IcHistory", Words.Get("Disk changes"), t.IsSet && scope == t.Root
                         ? Words.Get("Choose a ready location above to see its changes. The combined comparison will appear when the scan finishes.")
                         : Words.Get("Changes will appear when this location finishes scanning."))
                     : V.NeedScan(_main, "IcHistory", Words.Get("Nothing scanned yet"), Words.Get("Scan a drive or folder, then scan it again to compare folder sizes."), "changes");
@@ -270,14 +288,8 @@ namespace Spacetide.UI.Views
             LoadSnapshots();
         }
 
-        /// <summary>What is said about the history: it is of this location, and nothing else is mixed into it.</summary>
-        string ScopeText()
-        {
-            var t = _tree;
-            return !t.IsSet || _scope != t.Root ? string.Format(Words.Get("Only scans of {0} are compared here."), _target)
-                : Words.Get("Only scans of this exact set are compared. Each location also has its own history.") +
-                  (t.MissingParts.Length > 0 ? " " + string.Format(Words.Get("Missing from this scan: {0}"), string.Join(", ", t.MissingParts)) : "");
-        }
+        string MissingText() => _scope != _tree.Root || _tree.MissingParts.Length == 0 ? ""
+            : string.Format(Words.Get("Missing from this scan: {0}"), string.Join(", ", _tree.MissingParts));
 
         internal async void ShowLiveLocations(LiveScan scan)
         {
@@ -338,12 +350,15 @@ namespace Spacetide.UI.Views
 
         bool CurrentScan => _tree != null && _tree == AppState.I.Tree;
 
-        /// <summary>The folders chosen that the scan on screen has; one that is gone has nothing to be done with.</summary>
+        /// <summary>The files and folders chosen that the scan on screen has; one that is gone has nothing to be done with.</summary>
         List<int> PickedNodes() => Picked().Where(row => row.Node >= 0).Select(row => row.Node).ToList();
 
-        FolderRow _onMap;   // a folder chosen on the map that the list does not have
+        ItemRow _onMap;   // chosen on the map, and the list does not have it
 
-        List<FolderRow> Picked() => _onMap != null ? new List<FolderRow> { _onMap } : Listing.SelectedItems.Cast<FolderRow>().ToList();
+        List<ItemRow> Picked() => _onMap != null ? new List<ItemRow> { _onMap } : Listing.SelectedItems.Cast<ItemRow>().ToList();
+
+        /// <summary>The box of a row: its own, or that of the nearest folder around it.</summary>
+        int OnMap(ItemRow row) => Map.Changes is { Memory: { }, MemoryShown: false } && FileTypes.IsMemoryFile(row.Path) ? -1 : Map.Changes?.NodeOf(row.Path) ?? (Map.Tree == null ? -1 : row.Node >= 0 ? row.Node : NodeAround(row.Path));
 
         void List_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -358,21 +373,21 @@ namespace Spacetide.UI.Views
             {
                 var row = chosen[0];
                 Chosen.Show(row.Icon, row.Name, row.FullFolder.TrimEnd('\\') + (row.FullFolder.Length > 0 ? "\\" : ""), row.Facts());
-                // (a folder that is gone is marked where it was)
-                Map.Choose(row.Node >= 0 ? row.Node : NodeAround(row.Path));
+                Map.Choose(OnMap(row));
                 return;
             }
             Map.Choose(-1);
             if (chosen.Count > 1)
                 Chosen.Show(ItemSymbol.Sign("IcFiles", "Text"), string.Format(Words.Get("{0} selected"), chosen.Count.ToString("N0")), string.Join(", ", chosen.Take(3).Select(row => row.Name)) + (chosen.Count > 3 ? ", …" : ""));
-            else Chosen.Say(Listing.Items.Count > 1 ? Words.Get("Ctrl or Shift and click chooses several") : null);
+            else Chosen.Say(Listing.Items.Count > 1 ? Words.Get("Hold Ctrl or Shift and click to choose several") : null);
         }
 
-        /// <summary>A click on the map: the folder in the list, or by itself where the list does not have it.</summary>
-        void ChooseFolder(int node)
+        /// <summary>A click on the map: the file or folder in the list, or by itself where the list does not have it.</summary>
+        void ChooseOnMap(int node)
         {
             var list = Listing;
-            int place = Recent ? Array.IndexOf(_hotFolders, node) : _listed.FindIndex(i => _matching[i].Node == node);
+            string path = Map.Changes?.PathOf(node) ?? _tree.GetPath(node);
+            int place = Recent ? Array.IndexOf(_hotItems, node) : _listed.FindIndex(i => string.Equals(_matching[i].Path, path, StringComparison.OrdinalIgnoreCase));
             if (place >= 0)
             {
                 list.SelectedIndex = place;
@@ -380,28 +395,47 @@ namespace Spacetide.UI.Views
                 return;
             }
             list.UnselectAll();
-            var (then, now) = SizesOf(node);
-            _onMap = Recent ? new WrittenFolder(this, -1, node) : (FolderRow)new ChangedFolder(this, -1, new Snapshots.Change { Path = _tree.GetPath(node), Node = node, Then = then, Now = now });
+            _onMap = Recent ? new WrittenItem(this, -1, node) : (ItemRow)Around(path, node);
             UpdateBar();
         }
 
-        ContextMenu MenuOf(List<int> nodes) => ItemMenu.For(_main, _tree, nodes);
+        /// <summary>A folder that only holds what is listed: what that comes to, and both sizes where the scan on screen says them.</summary>
+        ChangedItem Around(string path, int node)
+        {
+            var (more, less) = Map.Changes.In(node);
+            int here = _tree.FindByPath(path);
+            bool sized = here >= 0 && Chart.To == _snaps.Count;
+            long now = sized ? _tree.FullIndex.Alloc[here] : Math.Max(0, more - less), then = Math.Max(0, now - more + less);
+            return new ChangedItem(this, -1, new Snapshots.Change { Path = path, Node = here, Folder = true, Exact = true, Before = true, After = true, Then = then, Now = now }, sized);
+        }
 
-        /// <summary>What can be done with the rows chosen: of folders that are gone, only their paths can be had.</summary>
+        ContextMenu MenuOnMap(int node)
+        {
+            if (!CurrentScan) return null;
+            string path = Map.Changes?.PathOf(node);
+            int here = path == null ? node : _tree.FindByPath(path);
+            return here >= 0 ? ItemMenu.For(_main, _tree, new[] { here }, keys: false) : PathMenu(() => new[] { path });
+        }
+
+        ContextMenu PathMenu(Func<IEnumerable<string>> paths)
+        {
+            var menu = new ContextMenu();
+            PathCopy.Add(menu, _main, paths);
+            return menu;
+        }
+
+        /// <summary>What can be done with the rows chosen: of what is gone, only the paths can be had.</summary>
         ContextMenu ChosenMenu()
         {
             if (!CurrentScan) return null;
             var nodes = PickedNodes();
             var rows = Picked();
-            if (nodes.Count == rows.Count) return MenuOf(nodes);
-            var menu = new ContextMenu();
-            PathCopy.Add(menu, _main, () => rows.Select(row => row.Path));
-            return menu;
+            return nodes.Count == rows.Count ? ItemMenu.For(_main, _tree, nodes) : PathMenu(() => rows.Select(row => row.Path));
         }
 
         void AttachMenu(ListView list)
         {
-            PathCopy.Keys(list, () => list.SelectedItems.Cast<FolderRow>().Select(row => row.Path));
+            PathCopy.Keys(list, () => list.SelectedItems.Cast<ItemRow>().Select(row => row.Path));
             list.ContextMenu = new ContextMenu();   // without one, the event does not come
             list.ContextMenuOpening += (s, e) =>
             {
@@ -420,7 +454,7 @@ namespace Spacetide.UI.Views
 
         void OpenChosen()
         {
-            if (CurrentScan && Picked().FirstOrDefault() is FolderRow { Node: >= 0 } row) Actions.ShowInExplore(row.Node);
+            if (CurrentScan && Picked().FirstOrDefault() is ItemRow { Node: >= 0 } row) Actions.ShowInExplore(row.Node);
         }
 
         void List_Open(object sender, MouseButtonEventArgs e)

@@ -1304,9 +1304,12 @@ extern "C" int PasteAloneCheck(wchar_t* command, wchar_t* name)
 // on the desktop `name`, each once the one before shows the stage stages[i] in the list (its phase + 1: 3 copying, 5 its
 // report, 6 waiting for its turn). Then step(their windows, programs and processes, count) runs on this thread, on that
 // desktop, and its answer is this one's; at the end what still runs is ended.
+static wchar_t listMissing[200];
+extern "C" const wchar_t* PasteListMissing() { return listMissing; }
 extern "C" int PasteListCheck(const wchar_t* exe, wchar_t* commands, const int* stages, int count, wchar_t* name,
     int (*step)(const HWND*, const DWORD*, const HANDLE*, int))
 {
+    listMissing[0] = 0;
     if (!exe || !*exe || !commands || !stages || !step || count < 1 || count > 8) return 0;
     HDESK desk = TestDesk(name);
     if (!desk) return 0;
@@ -1344,6 +1347,15 @@ extern "C" int PasteListCheck(const wchar_t* exe, wchar_t* commands, const int* 
             there = probe.panel && reinterpret_cast<UINT_PTR>(GetPropW(probe.panel, TransferList::stage)) == static_cast<UINT_PTR>(stages[i]);
         }
     }
+    if (!there || begun != count) {
+        DWORD code = 0;
+        const int last = std::max(begun - 1, 0);
+        if (begun) GetExitCodeProcess(processes[last], &code);
+        swprintf_s(listMissing, L"; %d of %d started; transfer %d: %ls, stage %d instead of %d, %ls %lu", begun, count, last + 1,
+            panels[last] ? L"in the list" : L"never in the list",
+            panels[last] ? static_cast<int>(reinterpret_cast<INT_PTR>(GetPropW(panels[last], TransferList::stage))) : 0, stages[last],
+            code == STILL_ACTIVE ? L"runs" : L"ended with", code);
+    }
     int answer = there && begun == count ? step(panels, programs, processes, count) : 0;
     for (int i = 0; i < begun; i++) {
         if (WaitForSingleObject(children[i].hProcess, 0) == WAIT_TIMEOUT && TerminateProcess(children[i].hProcess, 3))
@@ -1351,7 +1363,10 @@ extern "C" int PasteListCheck(const wchar_t* exe, wchar_t* commands, const int* 
         CloseHandle(children[i].hThread);
         CloseHandle(children[i].hProcess);
     }
-    if (!SetThreadDesktop(previous)) answer = 0;
+    if (!SetThreadDesktop(previous)) {
+        swprintf_s(listMissing, L"; the desktop could not be set back (error %lu)", GetLastError());
+        answer = 0;
+    }
     return answer;
 }
 
@@ -1387,8 +1402,8 @@ static void FitTop()
     GetWindowTextW(controls[Heading], state, ARRAYSIZE(state));
     const wchar_t* copying = FileList::Word(1);
     const bool plainly = *copying && !std::wcscmp(state, copying);
-    if (plainly) SetPropW(window, TransferList::plainly, reinterpret_cast<HANDLE>(1));
-    else RemovePropW(window, TransferList::plainly);
+    if (plainly) TransferList::Say(TransferList::plainly, 1);
+    else TransferList::Unsay(TransferList::plainly);
     const int speed = Width(Speed), left = Width(Estimate), end = right - speed - (speed ? Scale(14) : 0);
     Put(Speed, right - speed, base - normalRise, speed, lineHeight);
     const bool said = !(plainly && (left || percent));
@@ -1692,13 +1707,13 @@ extern "C" void PastePhase(int next, int percent, const wchar_t* share)
             ShowPainted(window, SW_SHOWNOACTIVATE);
         }
         if (phase != 2) {
-            RemovePropW(window, TransferList::paused);
+            TransferList::Unsay(TransferList::paused);
             PasteText(Percent, L"");
         }
-        if (phase == 4 && problem) SetPropW(window, TransferList::troubled, reinterpret_cast<HANDLE>(1));
-        else RemovePropW(window, TransferList::troubled);
+        if (phase == 4 && problem) TransferList::Say(TransferList::troubled, 1);
+        else TransferList::Unsay(TransferList::troubled);
         // (what its row in the list of transfers says and offers)
-        SetPropW(window, TransferList::stage, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(phase + 1)));
+        TransferList::Say(TransferList::stage, phase + 1);
         for (int id : { Label, Target, Browse, Verify, Skip, Go }) Show(id, choosing);
         Show(Fast, choosing && !moving && offerFast && !Checked(Verify));
         Show(Warning, choosing && !moving && offerFast && !Checked(Verify) && Checked(Fast));
@@ -1736,7 +1751,7 @@ extern "C" void PastePhase(int next, int percent, const wchar_t* share)
         // (a transfer that showed its files has its paths in its activity: Show activity)
         bool activity = ended && FileList::count > 0;
         Show(Details, selection && !activity);
-        if (selection && !activity && (!controls[Details] || !controls[Destination])) dispatch(DetailsChanged, 1, nullptr);
+        if (selection && !activity && (expanded || !controls[Details] || !controls[Destination])) dispatch(DetailsChanged, 1, nullptr);
         if (choosing) {
             Show(Destination, false);
             FitPicker(!initializing);
@@ -2202,7 +2217,7 @@ static bool AskClose(HWND owner, bool many)
 {
     // Its words from the program, one a tab: the heading for many and for one, the sentence, Stop all, Stop, Keep going.
     const wchar_t* part[6] = { L"Stop all transfers?", L"Stop the transfer?",
-        L"Files already copied or moved stay where they are now, and the rest are left where they were.", L"Stop all", L"Stop", L"Keep going" };
+        L"Files already copied or moved stay in the destination. The rest stay in their original folders.", L"Stop all", L"Stop", L"Keep going" };
     wchar_t told[1024]{};
     if (waiting[Closing]) {
         wcsncpy_s(told, waiting[Closing].get(), _TRUNCATE);
@@ -2448,6 +2463,7 @@ static INT_PTR CALLBACK Dialog(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 #endif
         if (w == 3) { TransferList::Update(); return TRUE; }
         if (w == 4) { KillTimer(hwnd, 4); TransferList::Update(); return TRUE; }
+        if (w == TransferList::sayTimer) { TransferList::SayAgain(); return TRUE; }
         if (w == 2) {
             if (controls[Bar]) InvalidateRect(controls[Bar], nullptr, FALSE);
             return TRUE;
@@ -2506,8 +2522,8 @@ static INT_PTR CALLBACK Dialog(HWND hwnd, UINT message, WPARAM w, LPARAM l)
         }
         else if (LOWORD(w) == Hold && phase == 2 && HIWORD(w) == BN_CLICKED) {
             barPaused = dispatch(Pause, 0, nullptr) != 0;
-            if (barPaused) SetPropW(hwnd, TransferList::paused, reinterpret_cast<HANDLE>(1));
-            else RemovePropW(hwnd, TransferList::paused);
+            if (barPaused) TransferList::Say(TransferList::paused, 1);
+            else TransferList::Unsay(TransferList::paused);
             for (int id : { Heading, Percent }) if (controls[id]) InvalidateRect(controls[id], nullptr, TRUE);
             if (background && customBar && controls[Bar]) {
                 InvalidateRect(controls[Bar], nullptr, FALSE);

@@ -53,6 +53,9 @@ namespace Spacetide.UI.Controls
         /// <summary>The row at a place if it was looked at, else null.</summary>
         internal T Made(int index) => (uint)index < (uint)Count ? _made[index / Block]?[index % Block] : null;
 
+        /// <summary>A row of the list before this one, at the place it has now.</summary>
+        internal void Keep(T row) => (_made[_place(row) / Block] ??= new T[Block])[_place(row) % Block] = row;
+
         /// <summary>The row at a place, to ask it something: it is not kept.</summary>
         public object Peek(int index) => Made(index) ?? _make(index);
 

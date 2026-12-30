@@ -17,7 +17,7 @@ namespace Spacetide.UI.Controls
     /// The map beside a page's list: where on the drive its files are.  They are in colour, everything else is dark; a click on
     /// one chooses it in the list, and what the list has chosen is marked here.
     /// </summary>
-    public sealed class MapPane : DockPanel
+    public sealed partial class MapPane : DockPanel
     {
         readonly TreemapChart _map = new TreemapChart { ExploreMode = true, ExtensionsOverride = false, Mode = ColorMode.Type, Margin = new Thickness(8 - TreemapChart.Rim) };
         readonly TextBlock _title = new TextBlock { Style = V.StyleOf("PaneTitle") };
@@ -27,8 +27,11 @@ namespace Spacetide.UI.Controls
         readonly Picker _color = new Picker { Quiet = true, Caption = Words.Get("Color by"), ToolTip = Words.Get("Choose what the chart colors represent") };
         // while part of the map is pale: which files have a colour, the kinds with most of them, and the rest
         readonly MapKey _key = new MapKey();
+        readonly KeyLights _chips = new KeyLights();
+        readonly KindSums _sums = new KindSums();
         const int MostKinds = 3, Counted = 20000;
         FileCategory[] _kinds = Array.Empty<FileCategory>();
+        long[] _litSums;
         FileTree _tree;
         int _root = -1, _chosen = -1;
         BitArray _lit;
@@ -40,10 +43,15 @@ namespace Spacetide.UI.Controls
             LastChildFill = true;
             Title = Words.Get("Where the files are");
             _color.SetResourceReference(TagProperty, "IcColor");
+            OfferChange();
             Offer("File types", ColorMode.Type);
             Offer("Folders", ColorMode.Folder);
             Offer("Activity", ColorMode.Age);
-            _zoom = new MapZoom(ShowFolder);
+            _zoom = new MapZoom(() =>
+            {
+                ShowFolder();
+                ShowKey();
+            });
             _close = V.Button(null, (s, e) => Closed?.Invoke(), "PaneClose");
             var head = new Border { Style = V.StyleOf("PaneHead"), Child = new DockPanel { Children = { _close, new OneLine { Children = { _title, _zoom.Head, _color, _tools } } } } };
             OneLine.SetDrop(_zoom.Head, 0);
@@ -124,7 +132,35 @@ namespace Spacetide.UI.Controls
         internal NoteBar Note { get; } = new NoteBar();
 
         /// <summary>The page the map is on, by which it is kept whether the files that are not in colour are on it too.</summary>
-        public string Page { get; set; }
+        public string Page
+        {
+            get => _page;
+            set
+            {
+                _page = value;
+                _map.Chart = PageCharts.MapOf(value);
+                ShowColoring();
+            }
+        }
+        string _page;
+
+        /// <summary>What its colors stand for is chosen here or in Settings, and kept.</summary>
+        void ShowColoring()
+        {
+            var coloring = _map.Look.Coloring;
+            var choice = coloring == ChartColoring.Change && _changes != null ? _byChange : Choice(coloring == ChartColoring.Change ? ColorMode.Type : ChartAppearance.ModeFor(coloring));
+            _following = true;
+            choice.IsChecked = true;
+            _following = false;
+        }
+        bool _following;
+
+        void KeepColoring(ChartColoring coloring)
+        {
+            if (_following || _map.Chart == ChartKind.Treemap) return;
+            Settings.Current.SetChartColoring(_map.Chart, coloring);
+            Settings.Current.Save();
+        }
         /// <summary>Whether they are until someone chooses.</summary>
         public bool RestAtFirst { get; set; } = true;
 
@@ -175,6 +211,11 @@ namespace Spacetide.UI.Controls
             });
         /// <summary>Shows a folder of the map alone, as a double-click does.</summary>
         internal void Open(int folder) => _zoom.In(folder);
+        /// <summary>The key says which kinds of files there are.</summary>
+        internal bool NamesKinds => _map.Mode == ColorMode.Type;
+        internal event Action ColorsTurned;
+        /// <summary>Shows all of the map again.</summary>
+        internal void OpenAll() => _zoom.Reset();
         /// <summary>The scan on show: what is clicked is a place in this one.</summary>
         internal FileTree Tree => _tree;
 #if TESTS
@@ -184,8 +225,15 @@ namespace Spacetide.UI.Controls
 
         void Offer(string name, ColorMode mode)
         {
-            var choice = new RadioButton { Content = Words.Get(name), IsChecked = _map.Mode == mode };
-            choice.Checked += (s, e) => { _map.Mode = mode; _map.Refresh(); ShowKey(); };
+            var choice = new RadioButton { Content = Words.Get(name), Tag = mode, IsChecked = _map.Mode == mode };
+            choice.Checked += (s, e) =>
+            {
+                _map.Mode = mode;
+                KeepColoring(mode == ColorMode.Type ? ChartColoring.FileTypes : mode == ColorMode.Age ? ChartColoring.Activity : ChartColoring.Items);
+                ShowFolder();
+                ShowKey();
+                ColorsTurned?.Invoke();
+            };
             _color.Choices.Add(choice);
         }
 
@@ -197,6 +245,7 @@ namespace Spacetide.UI.Controls
                 Follow();
                 return;
             }
+            LeaveChanges();
             if (_tree != tree) _lit = null;
             _tree = tree;
             _root = root;
@@ -209,10 +258,13 @@ namespace Spacetide.UI.Controls
         internal void Clear()
         {
             StopLighting();
+            LeaveChanges();
+            _sums.Drop();
             _tree = null;
             _lit = null;
             _zoom.Start(null, -1);
             _map.SetData(null, -1);
+            _chips.Start(_map);   // (it would hold on to the scan its colors stood for)
         }
 
         /// <summary>Draws the map again when files were deleted, or sizes or colors are shown another way.</summary>
@@ -220,28 +272,34 @@ namespace Spacetide.UI.Controls
         {
             if (_tree == null || Now == _drawn) return;
             _zoom.StayAlive();
+            ShowColoring();
             ShowFolder();
             ShowKey();
         }
 
-        (int, SizeMetric, int, string) Now => (_tree.Version, _tree.Metric, Format.SizeFormatKey, Settings.Current.TreemapLook);
+        (int, SizeMetric, int, string) Now => (_tree.Version, _tree.Metric, Format.SizeFormatKey, _map.Look.LookNow);
 
         void ShowFolder()
         {
             _drawn = Now;
             _map.Light(_lit, refresh: false);
             _map.Zoomed = _zoom.On;
-            _map.SetData(_tree, _zoom.At);
+            _map.SetData(_tree, _zoom.At, LookOfChanges());
         }
 
         /// <summary>The files and folders of the list, in colour; none given, all of the map is.  Until it is worked out which they are
         /// the map stays as it was; only the last ones given are shown.</summary>
         /// <param name="apart">They may be gone through on another thread.</param>
-        internal async void Light(IEnumerable<int> nodes, bool apart = false)
+        internal void Light(IEnumerable<int> nodes, bool apart = false) => StartLighting(nodes, apart, null);
+
+        /// <summary>Let a long search stop even where it has no matching nodes to return yet.</summary>
+        internal void LightFrom(Func<CancellationToken, IEnumerable<int>> find) => StartLighting(null, true, find);
+
+        async void StartLighting(IEnumerable<int> nodes, bool apart, Func<CancellationToken, IEnumerable<int>> find)
         {
             StopLighting();
             if (_tree == null) return;
-            if (nodes is null or ICollection<int> { Count: 0 })
+            if (find == null && nodes is (null or ICollection<int> { Count: 0 }))
             {
                 Show(nodes == null ? null : new Lit { Nodes = new BitArray(0), Kinds = Array.Empty<FileCategory>() });
                 return;
@@ -252,7 +310,7 @@ namespace Spacetide.UI.Controls
             async Task Work()
             {
                 await Dispatcher.Yield(DispatcherPriority.Loaded);   // (once the list the files are from is drawn)
-                lit = await Task.Run(() => Gather(tree, root, given, stop.Token), stop.Token);
+                lit = await Task.Run(() => Gather(tree, root, find == null ? given : find(stop.Token), stop.Token), stop.Token);
             }
             try { await (Lighting = Work()); }
             catch (Exception) when (stop.IsCancellationRequested) { return; }
@@ -264,17 +322,58 @@ namespace Spacetide.UI.Controls
         {
             _lighting?.Cancel();
             _lighting = null;
+            _previewing?.Cancel();
             Lighting = Task.CompletedTask;
         }
+
+        /// <summary>Only these in color while the mouse rests on what stands for them; none given, what was before.  The key and the words over
+        /// the map stay, and so do its boxes: where the others are left out of it, nothing changes.</summary>
+        internal async void Preview(Func<CancellationToken, IEnumerable<int>> find)
+        {
+            _previewing?.Cancel();
+            _previewing = null;
+            if (find == null || _tree == null || _changes != null || _lit != null && !Rest && !Growing)
+            {
+                if (!_previewed) return;
+                _previewed = false;
+                _map.Spot(_chips.Alone);
+                _map.Light(_lit, folders: _litFolders);
+                return;
+            }
+            var stop = _previewing = new CancellationTokenSource();
+            var (tree, root) = (_tree, _root);
+            Lit lit;
+            try { lit = await Task.Run(() => Gather(tree, root, find(stop.Token), stop.Token), stop.Token); }
+            catch (Exception) when (stop.IsCancellationRequested) { return; }
+            if (stop.IsCancellationRequested || tree != _tree || root != _root) return;
+            _previewed = true;
+            _map.LitOnly = false;
+            _map.Spot(null);
+            _map.Light(lit.Nodes, folders: lit.Folders);
+        }
+
+        CancellationTokenSource _previewing;
+        bool _previewed;
+        FileTree.LitFolders _litFolders;
 
         CancellationTokenSource _lighting;
         internal Task Lighting { get; private set; } = Task.CompletedTask;
 
+        /// <summary>Until what was lit last is on the screen.</summary>
+        internal async Task Painted()
+        {
+            await Lighting;
+            await _map.Lighting;
+            await Dispatcher.Yield(DispatcherPriority.Background);
+        }
+
         internal void Show(Lit lit)
         {
             StopLighting();
-            if (_tree == null || lit == null && _lit == null) return;   // (all of it is in colour already)
-            (_lit, _kinds) = (lit?.Nodes, lit?.Kinds ?? Array.Empty<FileCategory>());
+            if (_tree == null || lit == null && _lit == null && !_previewed) return;   // (all of it is in colour already)
+            if (_previewed) _map.Spot(_chips.Alone);
+            _previewed = false;
+            (_lit, _litFolders, _kinds, _litSums) = (lit?.Nodes, lit?.Folders, lit?.Kinds ?? Array.Empty<FileCategory>(), lit?.Sums);
             (_anyLit, _seen) = (lit?.Any == true, true);
             ShowKey();
             _map.BrowseWhenDim = BrowseTitle != null && _anyLit;
@@ -289,11 +388,14 @@ namespace Spacetide.UI.Controls
             internal FileTree.LitFolders Folders;
             internal bool Any;
             internal FileCategory[] Kinds;
+            internal long[] Sums;   // of all kinds; null where not everything was counted
         }
 
         /// <summary>Works out what <see cref="Show(Lit)"/> shows, on any thread.</summary>
         internal static Lit Gather(FileTree tree, int root, IEnumerable<int> nodes, CancellationToken stop = default)
         {
+            stop.ThrowIfCancellationRequested();
+            bool whole = root == tree.Root && tree.AllReachable;
             var lit = new Lit { Nodes = new BitArray(tree.Count) };
             var kinds = new long[(int)FileCategory.Folder + 1];
             var pending = new Queue<int>();
@@ -303,9 +405,13 @@ namespace Spacetide.UI.Controls
                 if ((++read & 65535) == 0) stop.ThrowIfCancellationRequested();
                 if ((uint)node >= (uint)lit.Nodes.Length || lit.Nodes[node]) continue;
                 lit.Nodes[node] = lit.Any = true;
-                if (pending.Count < Counted && Shown(node)) pending.Enqueue(node);
+                if (tree.IsDir(node) ? pending.Count >= Counted : tree.MetricOf(node) <= 0) continue;
+                if (!whole && !tree.IsAncestorOrSelf(root, node)) continue;
+                if (tree.IsDir(node)) pending.Enqueue(node);
+                else kinds[(int)TreemapChart.KindOf(tree, node)] += tree.MetricOf(node);
             }
-            // (of a folder, the files in it have the colours: all that is listed side by side, one level after another)
+            // (every file is counted: the first of a long list can all be small.  Of a folder, the files in it have the colours:
+            // all that is listed side by side, one level after another)
             for (int counted = 0; pending.Count > 0 && counted < Counted; counted++)
             {
                 int node = pending.Dequeue();
@@ -313,18 +419,9 @@ namespace Spacetide.UI.Controls
                 else for (int k = 0; k < tree.ChildCount[node] && pending.Count < Counted; k++) pending.Enqueue(tree.ChildList[tree.ChildStart[node] + k]);
             }
             if (lit.Any) lit.Folders = new FileTree.LitFolders(tree, lit.Nodes, stop);
+            if (lit.Any && kinds.Sum() == lit.Folders.Bytes(root)) lit.Sums = kinds;
             lit.Kinds = Enumerable.Range(0, kinds.Length).Where(kind => kinds[kind] > 0).OrderByDescending(kind => kinds[kind]).Take(MostKinds).Select(kind => (FileCategory)kind).ToArray();
             return lit;
-
-            bool Shown(int node)
-            {
-                for (int depth = 0; node >= 0 && depth < 256; depth++)
-                {
-                    if (node == root) return true;
-                    node = tree.Parent[node];
-                }
-                return false;
-            }
         }
 
         /// <summary>Which kinds of files there are is known now (told on a background thread).</summary>
@@ -333,29 +430,67 @@ namespace Spacetide.UI.Controls
             if (tree == _tree) ShowKey();
         }));
 
+        /// <summary>Says something in place of the key, as long as the mouse rests on what it is about; null for the key again.</summary>
+        internal void Tell(string words)
+        {
+            if (_told == words) return;
+            _told = words;
+            ShowKey();
+        }
+        string _told;
+
         void ShowKey()
         {
+            if (_told != null)
+            {
+                _key.Say(_told);
+                return;
+            }
+            if (_changes != null)
+            {
+                ShowKeyOfChanges();
+                return;
+            }
             bool all = _lit == null;
             bool browse = !all && !_seen && _map.BrowseWhenDim && Rest;
+            _chips.Start(_map, _tree, _map.Mode);
             _title.Text = browse ? BrowseTitle : _usualTitle;
             _key.Say(all || browse ? _hint : _seen ? _lights : Words.Get("Nothing in color here: it is too small to see, or elsewhere"), all ? 1 : 0);
             int drop = 2;
-            void Add(uint color, string name) => _key.Add(new SolidColorBrush(Visuals.FromArgb(color)), Words.Get(name), drop++);
-            var colors = Settings.Current.Treemap;
+            var colors = _map.Look;
             if (all || browse || _seen) AddColors();
             if (!all && !Growing) _key.AddRest(1, Rest, shown => Rest = shown);
 
             void AddColors()
             {
                 if (_map.Mode == ColorMode.Type)
-                    foreach (var kind in all || browse ? FolderKinds.Present(_tree) ?? (IEnumerable<FileCategory>)FileTypes.All : _kinds) Add(colors.TypeColour(kind), FileTypes.ShortName(kind));
+                {
+                    var sums = !all && !browse ? _litSums : _tree == null ? null : _sums.In(_tree, _zoom.At, ShowKey);
+                    var there = !all && !browse ? _kinds : sums == null ? (IEnumerable<FileCategory>)FileTypes.All : FolderKinds.Largest(sums);
+                    foreach (var kind in there) AddKind(colors.TypeColour(kind), kind, sums, drop++);
+                }
                 else if (_map.Mode == ColorMode.Age)
-                    for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) Add(colors.AgeColour(i), FileTypes.AgeBucketNames[i]);
+                    for (int i = 0; i < FileTypes.AgeBucketNames.Length; i++) AddChip(colors.AgeColour(i), Words.Get(FileTypes.AgeBucketNames[i]), null, null, drop++);
             }
         }
 
+        void AddKind(uint color, FileCategory kind, long[] sums, int drop) =>
+            AddChip(color, Words.Get(FileTypes.ShortName(kind)), KindSums.Share(sums, kind), sums == null ? null : Format.Bytes(sums[(int)kind]), drop);
+
+        void AddChip(uint color, string name, string much, string tip, int drop) =>
+            _key.Add(_chips.Chip(color, MapKey.Swatch(new SolidColorBrush(Visuals.FromArgb(color))), name, much, tip), drop);
+
         /// <summary>Outlines what the mouse rests on in the list; -1 for nothing.</summary>
         internal void Point(int node) => RowOnChart.Outline(_map, _tree, _root, node);
+
+        /// <summary>The same for several files at once (<see cref="TreemapChart.ShowSet"/>).</summary>
+        internal void PointAt(IEnumerable<int> nodes, int one)
+        {
+            if (_map.IsVisible) _map.ShowSet(nodes, one);
+        }
+
+        /// <summary>The folder it is opened at.</summary>
+        internal int Folder => _zoom.At;
 
         /// <summary>Marks what is chosen in the list; -1 for nothing.</summary>
         internal void Choose(int node)
@@ -369,6 +504,9 @@ namespace Spacetide.UI.Controls
         internal TreemapChart ChartForTest => _map;
         internal bool RestForTest { set { Rest = value; ShowKey(); } }
         internal void ClickForTest(int node) => Picked?.Invoke(node);
+        internal KeyLights KeyForTest => _chips;
+        internal string ToldForTest => _told;
+        internal bool PreviewedForTest => _previewed;
 #endif
     }
 }

@@ -4,6 +4,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Spacetide.Core;
 
 namespace Spacetide.UI.Controls
 {
@@ -87,7 +88,7 @@ namespace Spacetide.UI.Controls
         {
             _share = share;
             // Space successive letters around the wave by the golden angle, independent of card order.
-            _phase = letter * 0.382 % 1;
+            _phase = PhaseOf(letter);
             _used = Math.Min(1, used);
             if (_used > 0)
             {
@@ -98,7 +99,7 @@ namespace Spacetide.UI.Controls
                 {
                     _sunk = new Sunk
                     {
-                        Text = text.Text, FontWeight = text.FontWeight, Foreground = ink,
+                        Style = Reading.Texts, Text = text.Text, FontWeight = text.FontWeight, Foreground = ink,
                         HorizontalAlignment = text.HorizontalAlignment, VerticalAlignment = text.VerticalAlignment
                     };
                     Children.Add(_above = new Border { Child = share });
@@ -107,6 +108,28 @@ namespace Spacetide.UI.Controls
                 }
             }
             Children.Add(share);
+        }
+
+        static double PhaseOf(char letter) => letter * 0.382 % 1;
+
+        /// <summary>The same tank without a share in it, for a list.</summary>
+        internal static void Paint(DrawingContext dc, Size size, double corner, double used, char letter) => Paint(dc, size, corner, Math.Min(1, used), PhaseOf(letter), Theme.DriveWater(Math.Min(1, used)), null);
+
+        static void Paint(DrawingContext dc, Size size, double corner, double used, double phase, (Brush Water, Brush Wave, Pen Crest, Brush) of, Transform drift)
+        {
+            var tank = new Rect(0.5, 0.5, size.Width - 1, size.Height - 1);
+            dc.DrawRoundedRectangle(Theme.Live("Bg"), null, tank, corner, corner);
+            if (used > 0)
+            {
+                dc.PushClip(new RectangleGeometry(tank, corner, corner));
+                double swell = Swell(size, used);
+                if (drift != null) dc.PushTransform(drift);
+                dc.DrawGeometry(of.Wave, null, Wave(size, used, phase, -swell, size.Height));
+                dc.DrawGeometry(of.Water, of.Crest, Wave(size, used, phase, swell, size.Height));
+                if (drift != null) dc.Pop();
+                dc.Pop();
+            }
+            dc.DrawRoundedRectangle(null, new Pen(Theme.Live(VolumeInfo.IsFull(used) ? "Warning" : "BorderBrush"), 1), tank, corner, corner);
         }
 
         // (the share is read out once)
@@ -141,8 +164,8 @@ namespace Spacetide.UI.Controls
             foreach (UIElement part in Children) part.Arrange(new Rect(size));
             if (_sunk != null)
             {
-                _above.Clip = Wave(size, Swell(size), 0);
-                _below.Clip = Wave(size, Swell(size), size.Height);
+                _above.Clip = Wave(size, _used, _phase, Swell(size, _used), 0);
+                _below.Clip = Wave(size, _used, _phase, Swell(size, _used), size.Height);
                 _above.Clip.Transform = _below.Clip.Transform = _drift;   // (they sway with the water)
             }
             return size;
@@ -165,32 +188,20 @@ namespace Spacetide.UI.Controls
         {
             if (ActualWidth < 1 || ActualHeight < 1) return;
             double corner = ((CornerRadius)FindResource("Radius8")).TopLeft;
-            var tank = new Rect(0.5, 0.5, ActualWidth - 1, ActualHeight - 1);
-            dc.DrawRoundedRectangle(Theme.Live("Bg"), null, tank, corner, corner);
-            if (_used > 0)
-            {
-                dc.PushClip(new RectangleGeometry(tank, corner, corner));
-                double swell = Swell(RenderSize);
-                dc.PushTransform(_drift);
-                dc.DrawGeometry(_wave, null, Wave(RenderSize, -swell, ActualHeight));
-                dc.DrawGeometry(_water, _crest, Wave(RenderSize, swell, ActualHeight));
-                dc.Pop();
-                dc.Pop();
-            }
-            dc.DrawRoundedRectangle(null, new Pen(Theme.Live("BorderBrush"), 1), tank, corner, corner);
+            Paint(dc, RenderSize, corner, _used, _phase, (_water, _wave, _crest, null), _drift);
         }
 
-        double Swell(Size tank) => Math.Min(tank.Width * 0.03, tank.Height * Math.Min(_used, 1 - _used));
+        static double Swell(Size tank, double used) => Math.Min(tank.Width * 0.03, tank.Height * Math.Min(used, 1 - used));
 
         /// <summary>What lies between the wave and the bottom of the tank, or its top. Draw two periods so the tank always shows
         /// one full wave, even as it slides.</summary>
-        Geometry Wave(Size tank, double swell, double end)
+        static Geometry Wave(Size tank, double used, double phase, double swell, double end)
         {
-            double level = tank.Height * (1 - _used);
+            double level = tank.Height * (1 - used);
             var wave = new StreamGeometry();
             using (var line = wave.Open())
             {
-                double start = -_phase * tank.Width, half = tank.Width / 2;
+                double start = -phase * tank.Width, half = tank.Width / 2;
                 line.BeginFigure(new Point(start, level), true, false);
                 for (int i = 0; i < 4; i++)
                 {

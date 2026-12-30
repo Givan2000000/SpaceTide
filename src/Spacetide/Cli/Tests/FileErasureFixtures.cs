@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -66,6 +67,40 @@ namespace Spacetide.Cli
                 (File.GetAttributes(marked) & FileAttributes.ReadOnly) != 0, "overwriting a read-only file is refused in words, and it stays as it was");
             plain.Remove(Review(marked), default);
             check(!File.Exists(marked), "a single read-only file is deleted, as it is inside a folder");
+            string shared = Directory.CreateDirectory(Path.Combine(root, "Long folder for sharing names")).FullName;
+            string leaf = "naïve 收据.txt", reviewedPath = Path.Combine(shared, leaf);
+            File.WriteAllBytes(reviewedPath, contents);
+            var reviewed = Review(reviewedPath);
+            string previous = null;
+            ListedPath first = Path.Combine(shared, "first.txt");
+            first.Share(ref previous);
+            reviewed.ShareFolder(ref previous);
+            var paths = new Dictionary<ListedPath, Target> { [reviewed.Key] = reviewed };
+            check(reviewed.Key.Text == leaf && reviewed.Name == leaf && reviewed.Path == reviewedPath &&
+                ReferenceEquals(previous, reviewed.Key.Folder) && paths[reviewedPath] == reviewed &&
+                !paths.ContainsKey(Path.Combine(shared, "Naïve 收据.txt")) && !paths.ContainsKey(Path.Combine(root, leaf)),
+                "Delete shares folder text without changing a name, its case or its folder");
+            ListedPath whole = reviewedPath;
+            var map = new TreeBuilder(8, root.Length + shared.Length + 128, false);
+            int top = map.AddNode(-1, root, NodeFlags.Directory);
+            int parent = map.AddNode(top, Path.GetFileName(shared), NodeFlags.Directory);
+            int fileNode = map.AddNode(parent, leaf, NodeFlags.None);
+            var scan = FileTree.Build(map, top, root);
+            string lastFolder = null;
+            int found = -1;
+            ListedPath missing = Path.Combine(shared, "absent.txt");
+            missing = missing.Share(ref previous);
+            check(reviewed.Key.FindIn(scan, ref lastFolder, ref found) == fileNode && found == parent &&
+                missing.FindIn(scan, ref lastFolder, ref found) == -1 && whole.FindIn(scan, ref lastFolder, ref found) == fileNode,
+                "Delete locates shared names in the same scan folder as their full paths and leaves missing files off the map");
+            paths[whole] = reviewed;
+            check(paths.Count == 1 && whole.Equals(reviewed.Key) && reviewed.Key.Equals(whole) &&
+                whole.GetHashCode() == reviewed.Key.GetHashCode() && paths.Remove(whole),
+                "a whole path looks up, replaces and removes the same reviewed entry");
+            File.Move(reviewedPath, reviewedPath + ".old");
+            File.WriteAllBytes(reviewedPath, contents);
+            check(Refused(() => plain.Remove(reviewed, default)) && File.ReadAllBytes(reviewedPath).SequenceEqual(contents),
+                "a reviewed file with a shared folder cannot delete its replacement");
             var stale = Review(Make("stale", contents));
             File.Move(stale.Path, stale.Path + ".old");
             Make("stale", contents);
@@ -194,7 +229,7 @@ namespace Spacetide.Cli
                 try { writer.Remove(target, stop.Token, (pass, offset) => stop.Cancel()); }
                 catch (IOException ex) { said = ex.Message; }
                 var now = AfterDamage(single, target.Id, target.Bytes);
-                check(damaged == single && writer.Damaged && said.EndsWith("The run was stopped before this item was done.") && now != null && !now.Same(target),
+                check(damaged == single && writer.Damaged && said.EndsWith("The run was stopped before this item was finished.") && now != null && !now.Same(target),
                     "a file whose overwriting was stopped is reported as damaged");
                 writer.Remove(now, default);
                 check(!File.Exists(single) && !writer.Damaged, "it can be overwritten and deleted in a second try");

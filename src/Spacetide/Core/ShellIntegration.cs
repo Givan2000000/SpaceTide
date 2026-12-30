@@ -58,6 +58,22 @@ namespace Spacetide.Core
                 ex is System.Security.SecurityException || ex is InvalidOperationException) { }
         }
 
+        /// <summary>Setup turns the scan commands on with it, for the user who started it.</summary>
+        internal const string EnableSwitch = "--enable-explorer-menu";
+        internal static int EnableFromSetup() =>
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SPACETIDE_DATA")) && SetEnabled(true) == null ? 0 : 1;
+
+        // The Recycle Bin verb can only open a review. It takes no paths or answers from Explorer.
+        internal const string BinArg = "--review-recycle-bin";
+        internal static bool ReviewBin(string[] args)
+        {
+#if HOSTED_DESKTOP || TESTS
+            return args.Length == 1 && args[0] == BinArg;
+#else
+            return false;
+#endif
+        }
+
         const string ScanLabel = "SpaceTide…";
         internal const string FileArg = "--explorer-file";
         const string FileKey = @"*\shell\Spacetide";
@@ -272,6 +288,43 @@ namespace Spacetide.Core
 
         internal const string VerifyGeneration = "SPACETIDE_VERIFY_SEQUENCE";
         internal const string PasteFrame = "SPACETIDE_PASTE_FRAME";
+        const string PasteFolder = "SPACETIDE_PASTE_FOLDER";
+
+        static readonly string[] Notes = { ClipboardGeneration, PasteFrame, ReplaceGeneration, VerifyGeneration, PasteFolder };
+        const string NotesSwitch = "--paste-notes";
+
+        /// <summary>What the program that pastes is told beside its order: the clipboard it is for, the window it was asked
+        /// for in, and what was chosen there. Each stands in the environment under its name (<see cref="Notes"/>).</summary>
+        /// <param name="folder">Which folder the destination was when the user was asked (CopyRun.FolderId).</param>
+        internal static string[] PasteNotes(uint sequence, IntPtr owner, bool replace, bool? verify, string folder = "")
+        {
+            string id = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return new[]
+            {
+                id, id + ":" + owner.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture), replace ? id : "",
+                verify.HasValue ? id + (verify.Value ? ":on" : ":off") : "", folder
+            };
+        }
+
+        internal static void Tell(string[] notes, Action<string, string> set)
+        {
+            for (int i = 0; i < Notes.Length; i++) set(Notes[i], notes[i].Length == 0 ? null : notes[i]);
+        }
+
+        /// <summary>The same as arguments: Windows starts a program with administrator rights without this environment.</summary>
+        internal static string AsArguments(string[] notes) => " " + NotesSwitch + " " + string.Join(",", notes);
+
+        /// <summary>The other end of it: the arguments without them.</summary>
+        internal static string[] TakeNotes(string[] args)
+        {
+            int at = Array.IndexOf(args, NotesSwitch);
+            if (at < 2 || at + 1 >= args.Length || args[at + 1].Split(',') is not { } notes || notes.Length != Notes.Length) return args;
+            Tell(notes, Environment.SetEnvironmentVariable);
+            Elevation.TakeData(args);
+            Elevation.TakeSettings(args);
+            Array.Resize(ref args, at);
+            return args;
+        }
 
         // Only check when progress actually appears. The user may have switched
         // away from the Explorer window during the delay for short transfers.
@@ -284,6 +337,13 @@ namespace Spacetide.Core
                 Environment.GetEnvironmentVariable(PasteFrame) ==
                     sequence + ":" + foreground.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
+
+        /// <summary>Which folder the destination was when the user was asked, or empty.</summary>
+        internal static string PasteFolderId => Environment.GetEnvironmentVariable(PasteFolder) ?? "";
+
+        /// <summary>The window the paste was asked for in.</summary>
+        internal static IntPtr PasteWindow =>
+            Environment.GetEnvironmentVariable(PasteFrame) is string frame && long.TryParse(frame.Substring(frame.IndexOf(':') + 1), out long window) ? new IntPtr(window) : IntPtr.Zero;
 
         internal static bool VerifyPaste(bool defaultValue, bool move = false)
         {

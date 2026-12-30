@@ -168,7 +168,26 @@ namespace Spacetide.Core
         /// <summary>Whether a path is inside a distro as Windows shows it (\\wsl.localhost\name\... or \\wsl$\name\...).</summary>
         public static bool IsBridgePath(string path) => TryParse(path, out _, out _);
 
-        /// <summary>Whether a scan - of one folder, or of several - reaches into a distro: such a scan starts it.</summary>
+        internal const string ReadOnlyNote = "WSL is read-only. You can copy files out of Linux.";
+
+        // A write must stay out even if the distro name is not one our scanner recognizes.
+        // Check the host only. Marking duplicates calls this for many files.
+        internal static bool ReadOnly(string path)
+        {
+            if (path == null || path.Length < 7 || (path[0] != '\\' && path[0] != '/')) return false;
+            if (path.IndexOf('/') >= 0) path = path.Replace('/', '\\');
+            int start = path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || path.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase)
+                ? 8 : path.StartsWith(@"\\", StringComparison.Ordinal) ? 2 : 0;
+            if (start == 0) return false;
+            int end = path.IndexOf('\\', start);
+            if (end < 0) end = path.Length;
+            while (end > start && path[end - 1] == '.') --end;
+            int n = end - start;
+            return n == 4 && string.Compare(path, start, "wsl$", 0, n, StringComparison.OrdinalIgnoreCase) == 0
+                || n == 13 && string.Compare(path, start, "wsl.localhost", 0, n, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        /// <summary>Whether a scan - of one folder, or of several - reaches into a Linux distribution.</summary>
         public static bool Touches(string target) => ScanSet.Parts(target).Any(IsBridgePath);
 
         /// <summary>
@@ -217,6 +236,9 @@ namespace Spacetide.Core
         internal static List<WslDistro> Pretend;
 #endif
 
+        internal static bool HasDistros => Known().Count > 0;
+        internal static bool Registered(string name) => Known().Exists(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+
         /// <summary>The distros, asked for at most once a minute (the checks before a delete ask for every file).</summary>
         static List<WslDistro> Known()
         {
@@ -254,7 +276,7 @@ namespace Spacetide.Core
                 case 1: return string.Format(SafetyReasons.InWslDistro, name);
                 case 2: return string.Format(SafetyReasons.WholeWslDistro, name, name);
                 case 3: return string.Format(SafetyReasons.InWsl1Distro, name);
-                case 4: return "This file is the disk Docker Desktop keeps its images, containers and volumes on: all of them are inside this one file. To free space, remove what you no longer need in Docker Desktop.";
+                case 4: return "This file is the virtual disk with Docker Desktop's images, containers and volumes. To free space, remove what you no longer need in Docker Desktop.";
                 default: return null;
             }
         }
@@ -274,7 +296,7 @@ namespace Spacetide.Core
                 if (SafetyFast.Holds(folder, d.DiskFile) || SafetyFast.Holds(folder, d.Folder) || SafetyFast.Holds(folder, d.RealDiskFile) || SafetyFast.Holds(folder, d.RealFolder))
                     return string.Format(SafetyReasons.HoldsWslDistro, d.Name, d.Name);
                 if (SafetyFast.Holds(folder, d.DataDisk) || SafetyFast.Holds(folder, d.RealDataDisk))
-                    return "This folder holds the disk Docker Desktop keeps its images, containers and volumes on, which would go with it. Look inside the folder for what else is large.";
+                    return "This folder contains the virtual disk with Docker Desktop's images, containers and volumes, which would be removed too. Look inside the folder for other large items.";
             }
             return null;
         }
@@ -284,10 +306,10 @@ namespace Spacetide.Core
         {
             switch (Belongs(path, null, out string name))
             {
-                case 1: return "inside the Linux distro " + name + ", where SpaceTide only looks";
-                case 2: return "the disk of the Linux distro " + name + ": the whole distro is this file";
-                case 3: return "inside the Linux distro " + name + ", whose files only Linux may change";
-                case 4: return "the disk Docker Desktop keeps its images and containers on";
+                case 1: return string.Format(SafetyReasons.InDistro, name);
+                case 2: return string.Format(SafetyReasons.DistroDisk, name);
+                case 3: return string.Format(SafetyReasons.InDistro1, name);
+                case 4: return SafetyReasons.DockerDisk;
                 default: return null;
             }
         }
@@ -299,7 +321,12 @@ namespace Spacetide.Core
         {
             name = null;
             if (string.IsNullOrEmpty(path) || path.Length < 3) return 0;
-            if (path[0] == '\\') return TryParse(path, out name, out _) ? 1 : 0;
+            if (path[0] == '\\' || path[0] == '/')
+            {
+                if (!ReadOnly(path)) return 0;
+                if (!TryParse(path, out name, out _)) name = "WSL";
+                return 1;
+            }
             if (path[1] != ':') return 0;   // on a Windows drive: only such a path can be a distro's disk or folder
             foreach (var d in distros ?? Known())
             {

@@ -16,7 +16,11 @@ namespace Spacetide.Core.Duplicates
     {
         /// <summary>A file with copies in more folders than this says little about any two of them, and its pairs grow with the square.</summary>
         const int MostFolders = 32;
+#if TESTS
+        internal static int MostPairs = 1 << 22;
+#else
         const int MostPairs = 1 << 22;
+#endif
         /// <summary>What two folders have in common at least, to be worth a line.</summary>
         internal const long LeastShared = 1L << 20;
         /// <summary>The least alike that can be asked for, in percent.</summary>
@@ -215,7 +219,16 @@ namespace Spacetide.Core.Duplicates
             internal ulong[] Pairs = new ulong[1024];
             internal long[] Bytes = new long[1024];
             internal int Count;
-            internal bool Full => Count >= MostPairs;
+            bool _full;
+
+            /// <summary>Whether there is no room for more pairs.  Two folders are noted again for each file they share, so
+            /// those from <paramref name="from"/> on are summed first.</summary>
+            internal bool Full(int from = 0)
+            {
+                if (Count < MostPairs || _full) return _full;
+                Merge(from);
+                return _full = Count > MostPairs / 4 * 3;
+            }
 
             internal void Add(int a, int b, long bytes)
             {
@@ -228,14 +241,15 @@ namespace Spacetide.Core.Duplicates
                 Bytes[Count++] = bytes;
             }
 
-            internal void Merge()
+            internal void Merge(int from = 0)
             {
-                Array.Sort(Pairs, Bytes, 0, Count);
-                int kept = 0;
-                for (int i = 0; i < Count; i++)
-                    if (kept > 0 && Pairs[kept - 1] == Pairs[i]) Bytes[kept - 1] += Bytes[i];
+                Array.Sort(Pairs, Bytes, from, Count - from);
+                int kept = from;
+                for (int i = from; i < Count; i++)
+                    if (kept > from && Pairs[kept - 1] == Pairs[i]) Bytes[kept - 1] += Bytes[i];
                     else (Pairs[kept], Bytes[kept++]) = (Pairs[i], Bytes[i]);
                 Count = kept;
+                _full = false;
             }
         }
 
@@ -248,7 +262,7 @@ namespace Spacetide.Core.Duplicates
         // with nothing else in common share nothing.
         void Share(Sums sums, int[] files, int from, int to, int counted, long size)
         {
-            if (sums.Full) return;
+            if (sums.Full()) return;
             int folders = 0;
             for (int i = from; i < to; i++)
             {
@@ -274,7 +288,7 @@ namespace Spacetide.Core.Duplicates
         /// <summary>What "2024\Lisbon" in two places shares, the two "2024" around them share too, and so on up while the names agree.</summary>
         void Climb(Sums sums, CancellationToken stop)
         {
-            for (int i = 0, direct = sums.Count; i < direct && !sums.Full; i++)
+            for (int i = 0, direct = sums.Count; i < direct && !sums.Full(direct); i++)
             {
                 if ((i & 1023) == 0) stop.ThrowIfCancellationRequested();
                 var (a, b) = Split(sums.Pairs[i]);
@@ -327,7 +341,7 @@ namespace Spacetide.Core.Duplicates
             return most;
         }
 
-        bool SameName(int a, int b) => Tree.NameEquals(a, Tree.GetName(b));
+        bool SameName(int a, int b) => Tree.NameLen[a] == Tree.NameLen[b] && Tree.NameEquals(a, Tree.GetName(b));
 
         /// <summary>"Projects" and "Desktop" share nothing but the "Harbor" in both: those two are what is alike, and at least as much.</summary>
         static bool OnlyAround(Sums sums, int pair, Dictionary<ulong, long> holders) => holders.TryGetValue(sums.Pairs[pair], out long inside) && inside >= sums.Bytes[pair];

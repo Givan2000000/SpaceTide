@@ -36,7 +36,7 @@ namespace Spacetide.UI.Views
             public override string ToString() => FileTree.NameIn(First);
             int Others => Set.Folders.Count() - 2;
             public string More => !HasMore || Open ? "" : _list.Roomy ? MoreTip : "+" + Others.ToString("N0");
-            public string MoreTip => DuplicatesView.Copies(Others, "and 1 more folder", "and {0} more folders");
+            public string MoreTip => Words.Alone(DuplicatesView.Copies(Others, "and 1 more folder", "and {0} more folders"));
             public Visibility MoreVisibility => HasMore ? Visibility.Visible : Visibility.Hidden;
             public Geometry Chevron => Visuals.Icon(Open ? "IcChevronDown" : "IcChevronRight");
             internal long FreesBytes => Leads && !Open ? Set.Frees : Match.SameOnDisk;
@@ -231,10 +231,10 @@ namespace Spacetide.UI.Views
             var menu = new ContextMenu();
             var items = new PageMenu(menu.Items);
             var row = Chosen;
-            items.Add(Words.Get("Compare 2 folders"), () => Opened?.Invoke(), keys: "Enter");
-            AddKeep(items.Sub(Words.Get("Mark extra copies")), row.Set);
+            items.Add(Words.Get("Compare 2 folders"), () => Opened?.Invoke(), "IcColumns", keys: "Enter");
+            AddKeep(items.Sub(Words.Get("Mark extra copies"), "IcCheck"), row.Set);
             items.Line();
-            items.Add(Words.Get("Open both in File Explorer"), () => OpenBoth(_found.Tree, row.Match), "IcFolderOpen");
+            items.Add(Words.Get("Open both in File Explorer"), () => OpenBoth(_found.Tree, row.Match, this), "IcFolderOpen");
             items.Line();
             items.Add(Words.Get("Remove this set from the list"), () => Removed?.Invoke(row.Set), "IcClose", keys: "Del");
             items.Line();
@@ -246,13 +246,10 @@ namespace Spacetide.UI.Views
         internal void AddKeep(PageMenu items, SimilarFolders.Set set)
         {
             items.Heading(Words.Get("Keep the files in"));
-            foreach (int folder in set.Folders.Take(20)) items.Add(_found.Tree.GetPath(folder).Replace("_", "__"), () => Keep?.Invoke(set, folder));
+            foreach (int folder in set.Folders.Take(20)) items.Add(_found.Tree.GetPath(folder).Replace("_", "__"), () => Keep?.Invoke(set, folder), "IcFolder");
         }
 
-        internal static void OpenBoth(FileTree tree, FolderMatch match)
-        {
-            Actions.OpenFolder(tree.GetPath(match.Left));
-            Actions.OpenFolder(tree.GetPath(match.Right));
-        }
+        internal static void OpenBoth(FileTree tree, FolderMatch match, DependencyObject from) =>
+            ExplorerPair.Open(tree.GetPath(match.Left), tree.GetPath(match.Right), Window.GetWindow(from));
     }
 }

@@ -35,10 +35,18 @@ namespace Spacetide.Core.Duplicates
     [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     public sealed unsafe class RawFiles
     {
-        /// <summary>A search with fewer files to read reads them the normal way.  On a real PC (Windows Defender, NVMe) the
-        /// first direct reads of file data in a run took 1.1 s and 5.1 s in all, later ones 16-150 microseconds; the normal
-        /// way took 4.6-6.4 ms a file, so 500 files take about 2-3 s.</summary>
-        public const int MinFiles = 500;
+        /// <summary>What a search loses by reading straight from the drive, in milliseconds.  The first direct reads of a run
+        /// took 1.1 s to 5.1 s in all on real PCs, later ones 16-150 microseconds, and the files it leaves to the normal
+        /// way are read without what makes that fast on an SSD.</summary>
+        const double Start = 2000, EachFile = 0.03;
+        /// <summary>The longest that opening a file is taken to last, in milliseconds (4.6-6.4 with Windows Defender).</summary>
+        const double SlowOpen = 20;
+
+        /// <summary>Whether reading past the antivirus gains more than it costs.</summary>
+        /// <param name="plain">The files that are large enough to be read so, of all that are read.</param>
+        /// <param name="open">What opening one of them takes, in milliseconds; none, whether it can pay at all.</param>
+        internal static bool Pays(int plain, int files, int readers, double? open = null) =>
+            plain * (open ?? SlowOpen) / Math.Max(1, readers) > Start + EachFile * files;
 
         /// <summary>The largest single read from the volume.</summary>
         public const int MaxRead = 1 << 20;

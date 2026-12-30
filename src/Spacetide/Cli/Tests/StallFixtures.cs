@@ -103,9 +103,7 @@ namespace Spacetide.Cli
         {
             Directory.CreateDirectory(root);
             Calls(check);
-#if NATIVE_PASTE
             Ahead(check);
-#endif
             var drive = VolumeInfo.ForPath(root);
             if (drive.Kind != DriveKind.Fixed || !drive.IsNtfs) return;
             try
@@ -289,17 +287,24 @@ namespace Spacetide.Cli
             }
         }
 
-#if NATIVE_PASTE
-        // The threads of CopyData.cpp, which read ahead of the one that writes.
+        // The threads that read ahead of the one that writes, or write a file together.
         static void Ahead(Action<bool, string> check)
         {
+#if NATIVE_PASTE
             foreach (bool queued in new[] { false, true })
+#else
+            const bool queued = true;     // (here the first kind is a thread as any other)
+#endif
             {
                 using var slow = new Slow(queued);
                 using var stop = new CancellationTokenSource();
                 bool noAnswer = false;
                 int error = 0;
+#if NATIVE_PASTE
                 var work = Task.Factory.StartNew(() => error = CopyRun.StallForTests(slow.Reader.DangerousGetHandle(), queued, stop.Token, out noAnswer),
+#else
+                var work = Task.Factory.StartNew(() => error = CopyRun.StallForTests(slow.Reader.DangerousGetHandle(), stop.Token, out noAnswer),
+#endif
                     TaskCreationOptions.LongRunning);
                 bool waited = !work.Wait(400);
                 var clock = Stopwatch.StartNew();
@@ -308,7 +313,6 @@ namespace Spacetide.Cli
                     $"Stop: the {(queued ? "threads that write one file" : "thread that reads ahead")} ends when the drive does not answer ({clock.ElapsedMilliseconds} ms)");
             }
         }
-#endif
 
         static byte[] Data(int seed, int size)
         {

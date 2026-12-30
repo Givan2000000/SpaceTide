@@ -284,6 +284,8 @@ namespace Spacetide.Core.Copy
             return length == 0 || memcmp(a, b, (UIntPtr)(uint)length) == 0;
         }
 
+        internal static int ErrorOf(int status) => RtlNtStatusToDosError(status);
+
         /// <summary>Windows' own words for one of its answers.</summary>
         internal static string Message(int status)
         {

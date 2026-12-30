@@ -5,8 +5,9 @@ using System.Linq;
 using System.Threading.Tasks;
 
 /// <summary>
-/// A step of the build (Pack.targets): writes the translations as Core\TextPack.cs reads them.  The English keys are stored
-/// once and each language by itself, so that a run opens its own only, and in English none.
+/// A step of the build (Pack.targets): writes the translations as Core\Translation.cs reads them, and for the paste window as
+/// Core\TextPack.cs does.  The English keys are stored once and each language by itself, so that a run opens its own only, and in
+/// English none.
 /// </summary>
 public class PackSpaceTideLanguages : Microsoft.Build.Utilities.Task
 {
@@ -26,20 +27,51 @@ public class PackSpaceTideLanguages : Microsoft.Build.Utilities.Task
             return true;
         }
         var used = string.IsNullOrEmpty(KeyFile) ? null : new HashSet<string>(File.ReadLines(KeyFile), StringComparer.Ordinal);
+        var codes = Sources.Select(source => Path.GetFileNameWithoutExtension(source.ItemSpec)).ToArray();
         var languages = Sources.Select(source => Read(source.ItemSpec)).ToArray();
         // The entire source is checked in every build, also when only the paste window's texts are needed.
-        var keys = languages[0].Keys.ToArray();
+        var keys = languages[Array.FindIndex(codes, code => Whole(code) == null)].Keys.ToArray();
         for (int i = 0; i < languages.Length; i++)
-            if (!keys.SequenceEqual(languages[i].Keys)) throw new InvalidDataException("Translation keys do not match in " + Sources[i].ItemSpec);
+        {
+            if (Whole(codes[i]) == null ? keys.SequenceEqual(languages[i].Keys) : !languages[i].Keys.Except(keys, StringComparer.Ordinal).Any()) continue;
+            throw new InvalidDataException("Translation keys do not match in " + Sources[i].ItemSpec);
+        }
         if (used != null) keys = keys.Where(used.Contains).ToArray();
         if (keys.Length == 0) throw new InvalidDataException("No matching language keys.");
 
         Write("en", keys);
-        // (an empty line stands for a text that stays as it is)
-        Parallel.For(0, languages.Length, i => Write(Path.GetFileNameWithoutExtension(Sources[i].ItemSpec),
-            keys.Select(key => languages[i][key] == key ? "" : languages[i][key])));
+        // Build\Trim.cs numbers the texts from this list, never from the sources: one saved during a build would move every translation by a line.
+        if (used == null) File.WriteAllLines(Path.Combine(Destination, "en.txt"), keys);
+        Parallel.For(0, languages.Length, i =>
+        {
+            int whole = Array.IndexOf(codes, Whole(codes[i]));
+            var from = whole < 0 ? keys : keys.Select(key => languages[whole][key]).ToArray();
+            // (an empty line stands for a text that stays as it is: in English, or for a region as in its language)
+            var rows = keys.Select((key, row) =>
+            {
+                string text;
+                return !languages[i].TryGetValue(key, out text) || text == from[row] ? "" : text;
+            }).ToArray();
+            if (used != null) Write(codes[i], rows);   // the paste window reads its few texts at every start
+            else WriteTranslation(codes[i], from, rows);
+        });
         return true;
     }
+
+    /// <summary>The mark of the whole text, then the pack.  It is read here once, so that no build has one that cannot be read.</summary>
+    void WriteTranslation(string code, string[] from, string[] rows)
+    {
+        byte[] pack = Spacetide.Core.TranslationPack.Pack(from, rows), mark;
+        if (!Spacetide.Core.TranslationPack.Read(from, pack, 0).SequenceEqual(rows))
+            throw new InvalidDataException("The pack does not give its texts back: " + code);
+        string text = string.Join("\n", rows.Select((row, i) => row.Length == 0 ? from[i] : row));
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            mark = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text));
+        File.WriteAllBytes(Path.Combine(Destination, code + ".pack"), mark.Take(16).Concat(pack).ToArray());
+    }
+
+    /// <summary>A file for a region ("fr-CA") has only the texts that differ from its language ("fr").  As in UI\Words.cs.</summary>
+    static string Whole(string code) { return code.Length == 5 && code[2] == '-' ? code.Substring(0, 2) : null; }
 
     static SortedDictionary<string, string> Read(string file)
     {
@@ -65,7 +97,8 @@ public class PackSpaceTideLanguages : Microsoft.Build.Utilities.Task
         // Model the length of a run at the front separately from the position
         // of the next letter. A position takes up to 16 bits, a run up to 31.
         const int Kinds = 3, Sizes = 16, Prefixes = 256;
-        const int RunSize = Kinds + Kinds * Sizes, PlaceBits = RunSize + 31, RunBits = PlaceBits + Prefixes;
+        // Only the chance of a run depends on what came before. Pool the samples for the next position.
+        const int Runs = 2 * Kinds, RunSize = Runs + Sizes, PlaceBits = RunSize + 31, RunBits = PlaceBits + Prefixes;
         readonly MemoryStream _data = new MemoryStream();
         readonly ushort[] _quick = Enumerable.Repeat((ushort)(1 << 15), RunBits + Prefixes).ToArray(), _slow;
         ulong _low;
@@ -151,23 +184,23 @@ public class PackSpaceTideLanguages : Microsoft.Build.Utilities.Task
                 Number((step << 1) ^ (step >> 31));   // small steps in either direction
             }
 
-            int before = 0, run = 0;
+            int run = 0, context = 0;
             foreach (int at in places)
             {
                 char letter = alphabet[round[at + length - 1]];
                 if (letter == latest[0]) { run++; continue; }
-                WriteRun(before, run);
+                WriteRun(context, run);
                 int place = Array.IndexOf(latest, letter);
-                Positive(place, Kinds + before * Sizes, PlaceBits);
+                Positive(place, Runs, PlaceBits);
                 // Only the second letter can displace the first, and only
                 // when the previous letter was not at the front either.
-                int to = place == 1 && before != 0 && run == 0 ? 0 : 1;
+                int to = place == 1 && context != 0 && run == 0 ? 0 : 1;
                 for (int k = place; k > to; k--) latest[k] = latest[k - 1];
                 latest[to] = letter;
-                before = Math.Min(place, Kinds - 1);
+                context = Math.Min(place, Kinds - 1) + (run == 0 ? 0 : Kinds);
                 run = 0;
             }
-            if (run > 0) WriteRun(before, run);
+            if (run > 0) WriteRun(context, run);
             for (int i = 0; i < 5; i++) Shift();
             return _data.ToArray();
         }

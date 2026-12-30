@@ -4,11 +4,15 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using Spacetide.Core;
 using Spacetide.Core.Scanning;
+using Spacetide.Core.Duplicates;
+using Spacetide.Core.Copy;
+using Spacetide.UI.Views;
 using Spacetide.UI;
 
 namespace Spacetide.Cli
@@ -26,6 +30,7 @@ namespace Spacetide.Cli
         {
             sb.AppendLine("-- Linux distros (WSL): paths, records, and a distro's own list of its files (made up) --");
             Paths(check);
+            Locations(check);
             Shown(check);
             Records(check);
             LeftAlone(check);
@@ -34,6 +39,126 @@ namespace Spacetide.Cli
             ByFind(check);
             Broken(check);
             NeverByItself(check);
+            Sessions(check);
+        }
+
+        static void Sessions(Action<bool, string> check)
+        {
+            using (var pipe = new MemoryStream())
+            using (var input = new BufferedStream(pipe))
+            {
+                WslSessions.SendHello(input);
+                check(Encoding.ASCII.GetString(pipe.ToArray()) == "SpaceTide\n" && input.CanWrite,
+                    "The WSL connection sends its greeting before waiting for a reply and keeps the pipe open");
+            }
+            var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Other" };
+            int connections = 0, released = 0;
+            var stopped = new List<string>();
+            bool readable = false;
+            using (var sessions = new WslSessions(
+                () => Task.FromResult(readable ? running.ToArray() : null),
+                (name, token) =>
+                {
+                    ++connections;
+                    running.Add(name);
+                    return Task.FromResult(new WslSessions.Connection { Alive = () => running.Contains(name), Release = () => ++released });
+                },
+                name => { stopped.Add(name); return Task.FromResult(running.Remove(name)); }))
+            {
+                bool Open(string name) => sessions.Open(name, start: true).GetAwaiter().GetResult();
+                bool Stop(string name, bool exiting) => sessions.Stop(name, exiting).GetAwaiter().GetResult();
+                check(!Open("Workspace") && connections == 0, "An unavailable WSL list never counts as permission to start a distro");
+                check(sessions.OpenSession("Workspace", start: false).GetAwaiter().GetResult() == WslSessions.CannotOpen,
+                    "An unreadable WSL status never tells the user their distro is stopped");
+                readable = true;
+                check(sessions.OpenSession("Workspace", start: false).GetAwaiter().GetResult() == WslSessions.StartFirst,
+                    "An explicitly stopped distro points to the Start action on Overview");
+                check(!Open("--all") && !Open("..") && !Open("one two") && !sessions.Available("Workspace") && connections == 0,
+                    "A restored tab, a scan or an invalid name cannot start a stopped distro");
+                using (var cancel = new CancellationTokenSource())
+                {
+                    var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var holder = sessions.WhileRunning("Other", () => release.Task);
+                    var pending = sessions.OpenSession("Other", start: false, cancel.Token);
+                    cancel.Cancel();
+                    bool cancelled = Task.WhenAny(pending, Task.Delay(2000)).GetAwaiter().GetResult() == pending && pending.IsCanceled;
+                    release.SetResult("active");
+                    check(holder.GetAwaiter().GetResult() == "active" && cancelled && connections == 0,
+                        "Cancelling a queued Linux read leaves the active operation alone and opens no connection");
+                }
+                check(Open("Workspace") && sessions.Available("workspace") && Open("WORKSPACE") && connections == 1 &&
+                    sessions.StartedHere().SequenceEqual(new[] { "Workspace" }), "A manual start stays available across scans and tabs with one connection");
+                check(Open("Other") && sessions.StartedHere().Length == 1 && Stop("Other", true) && stopped.Count == 0,
+                    "Exit never stops a distro already running when connected");
+                running.Remove("Workspace");
+                check(sessions.StartedHere().Length == 0 && Stop("Workspace", true) && stopped.Count == 0,
+                    "A disconnected session is no longer offered at exit");
+                check(Open("Workspace") && Stop("Workspace", true) && stopped.SequenceEqual(new[] { "Workspace" }) &&
+                    !sessions.Available("Workspace") && sessions.StartedHere().Length == 0, "A confirmed exit stops only the distribution started here");
+                int probes = 0;
+                string Probe(string name) => sessions.WhileRunning(name, () => { ++probes; return Task.FromResult("active"); }).GetAwaiter().GetResult();
+                check(Probe("Workspace") == null && Probe("Other") == "active" && probes == 1, "Refreshing a menu cannot restart a stopped distribution");
+                check(Stop("Other", false) && stopped.SequenceEqual(new[] { "Workspace", "Other" }) && Open("Keep"),
+                    "An explicit stop on Overview is separate from an exit decision");
+            }
+            check(released == connections && running.SetEquals(new[] { "Keep" }) && stopped.Count == 2,
+                "Leaving without stopping releases just our connections");
+        }
+
+        static void Locations(Action<bool, string> check)
+        {
+            const string folder = @"\\wsl.localhost\Sample\mnt\wsl\disk";
+            check(Wsl.ReadOnly(folder) && Wsl.ReadOnly(@"\\?\UNC\WSL$\Sample\home") && Wsl.ReadOnly("//wsl.localhost/Sample/") &&
+                !Wsl.ReadOnly(@"\\wsl.localhost.example\share") && !Wsl.ReadOnly(@"C:\wsl$\file"), "Only Linux share hosts are read-only.");
+            check(new[] { LocationUse.FindFiles, LocationUse.Recover, LocationUse.Organize, LocationUse.Folder, LocationUse.Drives }
+                .All(use => Places.Unavailable(use, folder) != null) &&
+                new[] { LocationUse.Scan, LocationUse.Browse, LocationUse.Compare, LocationUse.Copy }.All(use => Places.Unavailable(use, folder) == null),
+                "Linux is a copy source and can be scanned for duplicates. A write or a raw disk operation cannot choose it.");
+            check(new[] { @"\\example.org@SFTP\guest\folder", @"\\example.org@FTP2121\guest", "ftp://example.org", "sftp://example.org" }
+                .All(path => Places.Unavailable(LocationUse.Compare, path) == ServerFolder.FileManagerOnly && Places.Unavailable(LocationUse.Browse, path) != null),
+                "File manager server connections are not available as scan locations.");
+            bool blocked = false;
+            try { CopyPlan.Make(Array.Empty<string>(), folder, CopyClash.Skip, 1, default); }
+            catch (IOException ex) { blocked = ex.Message == Wsl.ReadOnlyNote; }
+            check(blocked, "The copy engine rejects a Linux destination before opening it.");
+            var a = new DupFile { Path = folder + @"\a" };
+            var b = new DupFile { Path = @"\\wsl$\Sample\b" };
+            var c = new DupFile { Path = @"T:\c" };
+            a.Size = b.Size = c.Size = 100;
+            var group = new DuplicateGroup { Files = { a, b, c } };
+            var marks = new CopyMarks(null, new List<DuplicateGroup> { group });
+            check(marks.Frees(new DuplicateGroup { Files = { a, b } }) == 0 && marks.Frees(new DuplicateGroup { Files = { c, b, a } }) == 100,
+                "A WSL duplicate counts as a copy but never as space that can be reclaimed");
+            marks.KeepOnly(group, a);
+            check(!a.Selected && !marks.Mark(group, b, true) && !b.Selected && c.Selected && marks.Marked == 1, "Marking by hand and Keep only protect WSL copies.");
+            marks.Apply(group, KeepRule.ShortestPath);
+            check(!a.Selected && !b.Selected, "Bulk duplicate rules never select a Linux file for removal.");
+
+            const string root = "21 1 8:0 / / rw - ext4 /dev/sda rw\n";
+            const string disk = @"31 21 8:17 / /mnt/wsl/Test\040disk rw - ext4 /dev/sdb1 rw" + "\n";
+            var one = WslMount.Attached("Sample", root + disk).Single();
+            check(one.Partition && one.Name == "Test disk" && one.Matches(WslMount.Attached("Sample", disk).Single()) &&
+                !one.Matches(WslMount.Attached("Sample", disk.Replace("31 ", "42 ")).Single()) && !one.Matches(new WslMount("Sample")),
+                "A mount has a stable identity only until the partition is mounted again.");
+            check(new[] { disk.Replace("8:17", "8:0"), disk.Replace("Test", "docker"), disk.Replace(" / /", " /bind /"),
+                disk.Replace("sdb1", "loop0"), disk.Replace("Test", "sub/Test"), disk + disk, disk + disk.Replace("Test", "Alias"),
+                disk + disk.Replace("Test", "Test\\040disk/child").Replace("8:17", "8:18") }
+                .All(lines => WslMount.Attached("Sample", root + lines).Count == 0),
+                "No unmount is offered for system, nested, busy with submounts, bind or ambiguous mounts.");
+            int calls = 0;
+            bool Try(WslMount mount, string now, bool busy = false) =>
+                mount.Unmount(() => Task.FromResult(WslMount.Attached("Sample", root + now)), (args, input) =>
+                {
+                    calls++;
+                    check(args == "-d Sample -u root --exec /bin/sh" && input.Contains("/proc/self/mountinfo") &&
+                        input.EndsWith("exec /bin/umount -i --no-canonicalize -- '/mnt/wsl/Test disk'\n"),
+                        "The final check names just the verified mount and never detaches the drive.");
+                    return Task.FromResult(busy ? null : "");
+                }).GetAwaiter().GetResult();
+            check(!Try(new WslMount("Sample"), disk) && !Try(one, "") && !Try(one, disk.Replace("31 ", "42 ")) && !Try(one, disk + disk) && calls == 0,
+                "Rechecking refuses a distro, a missing, changed or ambiguous mount without issuing an unmount.");
+            check(!Try(one, disk, busy: true) && calls == 1 && Try(one, disk) && calls == 2,
+                "A busy mount stays in place without a forced retry. A single verified mount can be unmounted.");
         }
 
         static void Paths(Action<bool, string> check)

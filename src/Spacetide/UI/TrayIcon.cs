@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using Spacetide.UI.Controls;
@@ -19,11 +20,18 @@ namespace Spacetide.UI
         const int NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4, NIF_INFO = 0x10, NIF_SHOWTIP = 0x80;
         const int NIIF_USER = 4, NIIF_LARGE_ICON = 0x20, NOTIFYICON_VERSION_4 = 4;
 
+        const int Pace = 100;   // milliseconds between two pictures of the turning ring
+
         readonly HwndSource _window;
+        readonly IntPtr _handle;
         readonly int _taskbarCreated;
-        IntPtr _icon, _large;
+        IntPtr _icon, _usual, _signed, _large;
         string _tip = "SpaceTide";
         bool _added;
+        readonly object _turns = new object();
+        readonly IntPtr[] _turned = new IntPtr[ScanSign.Steps];
+        Timer _turn;
+        int _step;
 
         /// <summary>A click on the icon (or Enter on it).</summary>
         public event Action Clicked;
@@ -35,8 +43,10 @@ namespace Spacetide.UI
         public event Action NotificationClicked;
 
 #if TESTS
-        internal IntPtr Handle => _window.Handle;
+        internal IntPtr Handle => _handle;
         internal string Tip => _tip;
+        /// <summary>The icon in view: "usual", "dot" or "ring", and how many pictures of the ring were shown.</summary>
+        internal (string Kind, int Shown) Look => (_icon == _usual ? "usual" : _icon == _signed ? "dot" : "ring", Volatile.Read(ref _step));
 #endif
 
         /// <summary>Windows accepted the icon.</summary>
@@ -49,8 +59,9 @@ namespace Spacetide.UI
             // again the icon - and with it Exit, which is in its menu alone - never came back.
             _window = new HwndSource(new HwndSourceParameters("SpacetideTray") { Width = 0, Height = 0, WindowStyle = 0, ExtendedWindowStyle = 0x80 });
             _window.AddHook(Hook);
+            _handle = _window.Handle;
             _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
-            _icon = LoadAppIcon(49);
+            _icon = _usual = LoadAppIcon(49);
             Add();
         }
 
@@ -58,6 +69,45 @@ namespace Spacetide.UI
         {
             _tip = string.IsNullOrEmpty(text) ? "SpaceTide" : text.Length > 127 ? text.Substring(0, NameText.Whole(text, 126, -1)) + "…" : text;
             var d = Data(NIF_TIP | NIF_SHOWTIP);
+            Shell_NotifyIcon(NIM_MODIFY, ref d);
+        }
+
+        /// <summary>The icon while a scan runs, with its ring turning or with a dot that stays still, or as it is.</summary>
+        internal void Sign(bool on, bool moves)
+        {
+            moves &= on;
+            if (moves && _turn != null) return;
+            lock (_turns)
+            {
+                _turn?.Dispose();
+                _turn = moves ? new Timer(Turn, null, 0, Pace) : null;
+                if (moves) return;
+                if (on && _signed == IntPtr.Zero) _signed = ScanSign.On(_usual);
+                Show(on && _signed != IntPtr.Zero ? _signed : _usual);
+            }
+        }
+
+        /// <summary>The next picture of the ring. Away from the window's thread: each is a call to the taskbar, which answers when it has time.</summary>
+        void Turn(object state)
+        {
+            if (!Monitor.TryEnter(_turns)) return;   // (the taskbar is still at the one before, or the scan just ended)
+            try
+            {
+                if (_turn == null) return;
+                ref var icon = ref _turned[_step % ScanSign.Steps];
+                if (icon == IntPtr.Zero) icon = ScanSign.Turned(_usual, _step % ScanSign.Steps);
+                if (icon == IntPtr.Zero) return;
+                _step++;
+                Show(icon);
+            }
+            finally { Monitor.Exit(_turns); }
+        }
+
+        void Show(IntPtr icon)
+        {
+            if (icon == _icon) return;
+            _icon = icon;
+            var d = Data(NIF_ICON);
             Shell_NotifyIcon(NIM_MODIFY, ref d);
         }
 
@@ -74,7 +124,7 @@ namespace Spacetide.UI
         }
 
         /// <summary>The icon's window, which nobody sees, is the one in use: before a menu opens from the icon.</summary>
-        public void ComeToFront() => SetForegroundWindow(_window.Handle);
+        public void ComeToFront() => SetForegroundWindow(_handle);
 
         void Add()
         {
@@ -87,7 +137,7 @@ namespace Spacetide.UI
         NOTIFYICONDATA Data(int flags) => new NOTIFYICONDATA
         {
             cbSize = Marshal.SizeOf(typeof(NOTIFYICONDATA)),
-            hWnd = _window.Handle,
+            hWnd = _handle,
             uID = 1,
             uFlags = flags,
             uCallbackMessage = WM_APP_TRAY,
@@ -146,14 +196,39 @@ namespace Spacetide.UI
             catch { return IntPtr.Zero; }
         }
 
+        // About uses the largest image from the same Windows icon as the launcher.
+        internal static System.Windows.Media.ImageSource AppPicture()
+        {
+            try
+            {
+                foreach (int id in new[] { 32512, 1 })
+                {
+                    if (LoadIconWithScaleDown(GetModuleHandle(null), new IntPtr(id), 256, 256, out var icon) != 0 || icon == IntPtr.Zero) continue;
+                    try
+                    {
+                        return System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon, System.Windows.Int32Rect.Empty,
+                            System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                    }
+                    finally { ScanSign.DestroyIcon(icon); }
+                }
+            }
+            catch (EntryPointNotFoundException) { }
+            return null;
+        }
+
         public void Dispose()
         {
+            Sign(false, false);
             if (_added)
             {
                 var d = Data(0);
                 Shell_NotifyIcon(NIM_DELETE, ref d);
                 _added = false;
             }
+            if (_signed != IntPtr.Zero) ScanSign.DestroyIcon(_signed);
+            _signed = IntPtr.Zero;
+            foreach (var icon in _turned) if (icon != IntPtr.Zero) ScanSign.DestroyIcon(icon);
+            Array.Clear(_turned, 0, _turned.Length);
             _window.RemoveHook(Hook);
             _window.Dispose();
         }

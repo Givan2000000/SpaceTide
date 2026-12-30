@@ -278,11 +278,11 @@ namespace Spacetide.Core
         // ================================================================== the lock for writers
 
         /// <summary>
-        /// Serializes writers of one history folder: within this process (a monitor) and across processes and sessions (a
+        /// Serializes writers of one history folder, or of another file that several copies write: within this process (a monitor) and across processes and sessions (a
         /// Global\ named mutex that everyone may open, so an elevated and a normal instance can share it; Local\ if that is
         /// not possible).  Released on the thread that took it.
         /// </summary>
-        sealed class RootLock : IDisposable
+        internal sealed class RootLock : IDisposable
         {
             static readonly Dictionary<string, object> Monitors = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             readonly object _mon;

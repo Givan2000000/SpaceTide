@@ -35,6 +35,8 @@ namespace Spacetide.UI
             GlowLightX == GlowX && GlowLightY == GlowY && CushionLightX == CushionX && CushionLightY == CushionY &&
             Brightness == DefaultBrightness && Height == DefaultHeight && Falloff == DefaultFalloff && !Grid && GridColour == 0 && SelectionColour == 0;
 
+        internal TreemapLighting Copy() => (TreemapLighting)MemberwiseClone();
+
         public void Reset()
         {
             GlowLightX = GlowX; GlowLightY = GlowY; CushionLightX = CushionX; CushionLightY = CushionY;
@@ -100,6 +102,9 @@ namespace Spacetide.UI
             y = Math.Max(-range, Math.Min(range, b));
             return true;
         }
+
+        internal static readonly string[] Keys = { "TreemapGlowLight", "TreemapCushionLight", "TreemapBrightness", "TreemapCushionHeight", "TreemapCushionFalloff",
+            "TreemapGrid", "TreemapGridColour", "TreemapSelectionColour" };
 
         internal void Write(Action<string, object> w)
         {

@@ -137,7 +137,7 @@ namespace Spacetide.UI.Controls
     }
 
     /// <summary>
-    /// The card's graph: the last five minutes of the figure, in the look of Changes' tide chart (a line over fading
+    /// The card's graph: the last five minutes of the figure, in the look of Disk changes' tide chart (a line over fading
     /// water), from zero up to a round size above the highest.  Time the figure was not read - the window minimized or
     /// in the notification area - is left empty rather than drawn across.  Drawn in one pass straight from
     /// <see cref="MemoryHistory"/>'s arrays.
@@ -206,7 +206,7 @@ namespace Spacetide.UI.Controls
             }
             var ago = Txt(Words.Get("5 minutes ago"));
             dc.Write(ago, new Point(0, plot.Bottom + 3));
-            var now = Txt(Words.Get("now"));
+            var now = Txt(Words.Alone(Words.Get("now")));
             dc.Write(now, new Point(w - now.Width, plot.Bottom + 3));
             if (n == 0 || top <= 0) return;
 

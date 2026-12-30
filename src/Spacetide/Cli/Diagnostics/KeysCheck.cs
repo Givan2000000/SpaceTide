@@ -34,34 +34,64 @@ namespace Spacetide.UI
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         }
 
+        /// <summary>A key pressed for a check: only this program knows of it.</summary>
+        internal void PressForTest(Key key, ModifierKeys mods = 0, IInputElement on = null, bool processInput = false)
+        {
+            var was = new byte[256];
+            GetKeyboardState(was);
+            var keys = (byte[])was.Clone();
+            foreach (var (mod, at, side) in new[] { (ModifierKeys.Control, 0x11, 0xA2), (ModifierKeys.Shift, 0x10, 0xA0), (ModifierKeys.Alt, 0x12, 0xA4) })
+            {
+                keys[at] = keys[side] = (byte)(mods.HasFlag(mod) ? 0x80 : 0);
+                keys[side + 1] = 0;   // the right-hand key could be held too
+            }
+            // (while someone types in another window, Windows puts their keys over these with the next question for one)
+            for (int i = 0; i < 20; i++)
+            {
+                SetKeyboardState(keys);
+                if (Keyboard.Modifiers == mods) break;
+            }
+            try
+            {
+                // Tab needs WPF's normal input processing for focus traversal, with the same
+                // temporary modifiers as the other checks. Otherwise Shift can reverse the run.
+                if (processInput)
+                {
+                    InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    return;
+                }
+                var at = (UIElement)(on ?? Keyboard.FocusedElement ?? this);
+                foreach (var routed in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent })
+                {
+                    var press = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(at), Environment.TickCount, key) { RoutedEvent = routed };
+                    at.RaiseEvent(press);
+                    if (press.Handled) break;
+                }
+            }
+            finally { SetKeyboardState(was); }
+        }
+
+        internal void UndoForTest() => Undo();
+        internal void RestForTest() => RestLater();
+        internal void StopForTest() { foreach (var card in _cards.ToArray()) card.Stop?.Invoke(); }
+
         /// <summary>--view explore --action keys-check: every set of keys on every page.  No key stands for two things, every command can be asked
         /// whether it is possible, the keys lead where they say, rows are marked one by one, and the keyboard reaches every part of a page.
         /// What would open a program, take the clipboard or change a file is not pressed.</summary>
-        async Task CheckKeys(string output)
+        async Task<bool> CheckKeys(string output)
         {
             var report = new List<string>();
             bool ok = true;
             void Check(bool pass, string what) { ok &= pass; report.Add((pass ? "PASS " : "FAIL ") + what); }
+            void Level(FrameworkElement part, string what)
+            {
+                var off = Cli.TextAlignCheck.Find(part, what);
+                Check(off.Count == 0, what + ": keys and words are level" + string.Concat(off.Select(line => "\n       " + line)));
+            }
             async Task Idle() { for (int i = 0; i < 2; i++) await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle); }
             async Task Press(Key key, ModifierKeys mods = 0, IInputElement on = null)
             {
-                var was = new byte[256];
-                GetKeyboardState(was);
-                var keys = (byte[])was.Clone();
-                foreach (var (mod, at, side) in new[] { (ModifierKeys.Control, 0x11, 0xA2), (ModifierKeys.Shift, 0x10, 0xA0), (ModifierKeys.Alt, 0x12, 0xA4) })
-                    keys[at] = keys[side] = (byte)(mods.HasFlag(mod) ? 0x80 : 0);
-                SetKeyboardState(keys);
-                try
-                {
-                    var at = (UIElement)(on ?? Keyboard.FocusedElement ?? this);
-                    foreach (var routed in new[] { Keyboard.PreviewKeyDownEvent, Keyboard.KeyDownEvent })
-                    {
-                        var press = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(at), Environment.TickCount, key) { RoutedEvent = routed };
-                        at.RaiseEvent(press);
-                        if (press.Handled) break;
-                    }
-                }
-                finally { SetKeyboardState(was); }
+                PressForTest(key, mods, on);
                 await Idle();
             }
             async Task Letters(string keys)
@@ -91,7 +121,7 @@ namespace Spacetide.UI
             var s = AppState.I;
             var explore = GetView<ExploreView>("explore");
             // every chart: the arrow keys reach all that lies side by side, Enter goes in, minus comes out, and the menu key opens a menu at the box
-            // Tab around the whole page: never back to the left within a row
+            // Tab around the whole page in reading order, including mirrored rows.
             async Task CheckTab(string page)
             {
                 static UIElement Within(Panel panel, DependencyObject part)
@@ -100,12 +130,27 @@ namespace Spacetide.UI
                     return null;
                 }
                 static string Say(FrameworkElement part) => part.GetType().Name + " " + System.Windows.Automation.AutomationProperties.GetName(part) + " " + (part as ContentControl)?.Content;
+                if (GetView(page) is Views.CommanderView panels)
+                {
+                    // (from list to list, as in every program of this kind; the rest of the page is reached with F6)
+                    var lists = panels.PanelsForTest;
+                    panels.PressPanel(lists[0]);
+                    lists[0].ToList();
+                    var went = new List<int>();
+                    for (int i = 0; i < lists.Length; i++)
+                    {
+                        await Press(Key.Tab);
+                        went.Add(Array.FindIndex(lists, list => list.ListHasKeys));
+                    }
+                    Check(lists.Length > 1 && went.SequenceEqual(Enumerable.Range(1, lists.Length).Select(i => i % lists.Length)), $"{page}: Tab goes from panel to panel and around: {string.Join(", ", went)}");
+                    return;
+                }
                 BackBtn.Focus();
                 var seen = new List<FrameworkElement>();
                 var wrong = new List<string>();
                 for (int i = 0; i < 300; i++)
                 {
-                    InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), Environment.TickCount, Key.Tab) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    PressForTest(Key.Tab, processInput: true);
                     await Idle();
                     if (Keyboard.FocusedElement is not FrameworkElement at || seen.Contains(at)) break;
                     if (seen.LastOrDefault() is { } last)
@@ -120,7 +165,7 @@ namespace Spacetide.UI
                 }
                 var missed = Descendants<ListBox>(HostInUse).Where(list => list.IsVisible && list.IsEnabled && list.HasItems && list.Focusable && !seen.Any(list.IsAncestorOf)).Select(list => list.Name).ToArray();
                 Check(missed.Length == 0, $"{page}: Tab reaches every list with rows" + (missed.Length == 0 ? "" : ", but not " + string.Join(", ", missed)));
-                Check(seen.Count > 6 && wrong.Count == 0, $"{page}: Tab goes through {seen.Count} parts from left to right" + (wrong.Count == 0 ? "" : ", but " + string.Join("; ", wrong)) + "\r\n     " + string.Join(", ", seen.Select(Say)));
+                Check(seen.Count > 6 && wrong.Count == 0, $"{page}: Tab goes through {seen.Count} parts in reading order" + (wrong.Count == 0 ? "" : ", but " + string.Join("; ", wrong)) + "\r\n     " + string.Join(", ", seen.Select(Say)));
             }
             async Task CheckCharts()
             {
@@ -173,7 +218,7 @@ namespace Spacetide.UI
                     Check(s.Folder == folder && at.IsKeyboardFocused, $"{kind}: minus comes out again: {s.Tree.ShownName(s.Folder)}");
                 }
             }
-            var pages = Pages.Concat(new[] { "settings", "about", "log", "scans" }).ToArray();
+            var pages = Pages.Concat(new[] { "settings", "about", "log", "scans", "errors", "notifications" }).ToArray();
             try
             {
                 foreach (KeySet set in KeysDialog.Sets)
@@ -192,6 +237,8 @@ namespace Spacetide.UI
                     foreach (string page in pages)
                     {
                         ShowView(page);
+                        // (which of its two lists Disk changes shows is known once it has read the history)
+                        for (int i = 0; i < 1000 && page == "changes" && GetView<GrowthView>(page).Chart.Points.Count == 0; i++) await Task.Delay(5);
                         await Idle();
                         string failed = null;
                         foreach (var command in KeyTable.Commands)
@@ -226,7 +273,7 @@ namespace Spacetide.UI
                 SetKeys(KeySet.Windows, false);
                 ShowView("explore");
                 await Idle();
-                var shown = Pages.Take(10).ToArray();
+                var shown = Pages.Where(page => page != "commander").Take(10).ToArray();   // (the pages there were before it keep their digits)
                 for (int i = 0; i < shown.Length; i++)
                 {
                     await Press(i == 9 ? Key.D0 : Key.D1 + i, ModifierKeys.Alt);
@@ -309,6 +356,7 @@ namespace Spacetide.UI
                 Check(files.SelectedIndex == files.Items.Count - 1, $"Vim: G is the last row: {files.SelectedIndex} of {files.Items.Count}");
                 await Letters("g");
                 Check(_next != null && _begun == "g", "Vim: g shows what can follow");
+                Level(_next, "What can follow g");
                 await Letters("g");
                 Check(files.SelectedIndex == 0 && _next == null, $"Vim: g g is the first row: {files.SelectedIndex}");
                 await Letters("gx".Substring(0, 1));
@@ -321,6 +369,15 @@ namespace Spacetide.UI
                 SetKeys(KeySet.Commander, true);
                 await Idle();
                 Check(KeyRow.IsVisible && KeyRow.ActualHeight > 18, $"Commander: the function keys are at the bottom, {KeyRow.ActualHeight:0} high");
+                Level(KeyRow, "The function keys");
+                var picture = Dialogs.PictureIn;
+                Dialogs.PictureIn = RootGrid;
+                KeysDialog.Show(this);
+                await Idle();
+                var card = (FrameworkElement)RootGrid.Children[RootGrid.Children.Count - 1];
+                Level(card, "The window with all keys");
+                RootGrid.Children.Remove(card);
+                Dialogs.PictureIn = picture;
                 ShowView("explore");
                 await Idle();
                 V.GoTo(explore.Folders, 2);
@@ -337,12 +394,13 @@ namespace Spacetide.UI
                 await Press(Key.F5);
                 await CheckHeld();
                 Check(_current == "copy", "Commander: F5 adds to Copy / Move: " + _current);
-                Check(Words.Get("Press F5 to refresh the scan.").IndexOf("F5", StringComparison.Ordinal) < 0 && Words.Get("Ctrl+F5 scans everything again.").Contains("F5"), "Commander: texts name the key that refreshes there: " + Words.Get("Press F5 to refresh the scan."));
+                Check(Words.Get("Press F5 to refresh the scan.").IndexOf("F5", StringComparison.Ordinal) < 0 && Words.Keyed("Ctrl+F5") == "Ctrl+F5", "Commander: texts name the key that refreshes there: " + Words.Get("Press F5 to refresh the scan."));
             }
             catch (Exception ex) { Check(false, ex.ToString()); }
             finally { SetKeys(KeySet.Windows, false); }
             report.Add(ok ? "KEYS PASSED" : "KEYS FAILED");
             File.WriteAllLines(output + ".keys.txt", report);
+            return ok;
         }
     }
 }

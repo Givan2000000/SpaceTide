@@ -43,30 +43,32 @@
                     <TextBlock Text="SpaceTide" FontWeight="SemiBold" Padding="8,0,16,0" VerticalAlignment="Center" c:PageTabs.Fold="5" />
                     <RadioButton x:Name="NavHome" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcHome}" Content="{ui:Tr 'Overview'}" Checked="Nav_Checked"
                                  c:PageTabs.Fold="0" ToolTip="{ui:Tr 'See how full your drives are.'}" IsChecked="True" />
-                    <RadioButton x:Name="NavExplore" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Explore'}" Checked="Nav_Checked"
+                    <RadioButton x:Name="NavExplore" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcTreemap}" Content="{ui:Tr 'Disk usage'}" Checked="Nav_Checked"
                                  c:PageTabs.Fold="0" ToolTip="{ui:Tr 'See what takes up space, and search your files.'}" />
+                    <RadioButton x:Name="NavCommander" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'File manager'}" Checked="Nav_Checked"
+                                 c:PageTabs.Fold="0" c:PageTabs.Group="Files" ToolTip="{ui:Tr 'Open folders side by side, and copy or move files between them.'}" />
                     <RadioButton x:Name="NavFiles" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcFile}" Content="{ui:Tr 'Largest files'}" Checked="Nav_Checked"
                                  c:PageTabs.Fold="4" ToolTip="{ui:Tr 'Find your biggest files.'}" />
                     <RadioButton x:Name="NavTypes" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcShapes}" Content="{ui:Tr 'File types'}" Checked="Nav_Checked"
                                  c:PageTabs.Fold="4" ToolTip="{ui:Tr 'See which kinds of files take the most space.'}" />
-                    <RadioButton x:Name="NavChanges" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcHistory}" Content="{ui:Tr 'Changes'}" Checked="Nav_Checked"
+                    <RadioButton x:Name="NavChanges" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcHistory}" Content="{ui:Tr 'Disk changes'}" Checked="Nav_Checked"
                                  c:PageTabs.Fold="4" ToolTip="{ui:Tr 'See what has been filling up your drives.'}" />
                     <RadioButton x:Name="NavRename" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcLabel}" Content="{ui:Tr 'Rename'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="0" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Rename files and folders, one or thousands at once.'}" />
+                                 c:PageTabs.Fold="0" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Rename files and folders, one or thousands at once.'}" />
                     <RadioButton x:Name="NavCopy" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcCopy}" Content="{ui:Tr 'Copy / Move'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="3" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Copy or move files and folders to another place.'}" />
+                                 c:PageTabs.Fold="3" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Copy or move files and folders to another place.'}" />
                     <RadioButton x:Name="NavDelete" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcTrash}" Content="{ui:Tr 'Delete'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="3" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Delete files and folders you no longer want.'}" />
+                                 c:PageTabs.Fold="3" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Delete files and folders you no longer want.'}" />
                     <RadioButton x:Name="NavClean" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcBroom}" Content="{ui:Tr 'Cleanup'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Free up space by removing leftovers such as temporary files.'}" />
+                                 c:PageTabs.Fold="2" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Free up space by removing leftovers such as temporary files.'}" />
                     <RadioButton x:Name="NavDupes" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcFiles}" Content="{ui:Tr 'Duplicates'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Find files you have more than once, and remove the extra copies.'}" />
+                                 c:PageTabs.Fold="2" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Find files you have more than once, and remove the extra copies.'}" />
                     <RadioButton x:Name="NavApps" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcApps}" Content="{ui:Tr 'Apps &amp; games'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="2" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'See how much space apps and games take, and uninstall them.'}" />
+                                 c:PageTabs.Fold="2" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'See how much space apps and games take, and uninstall them.'}" />
                     <RadioButton x:Name="NavRecover" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcUndo}" Content="{ui:Tr 'Recover'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="1" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Get deleted files back.'}" />
+                                 c:PageTabs.Fold="1" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Get deleted files back.'}" />
                     <RadioButton x:Name="NavDrives" Style="{StaticResource NavTab}" GroupName="nav" Tag="{DynamicResource IcPulse}" Content="{ui:Tr 'Drive health'}" Checked="Nav_Checked"
-                                 c:PageTabs.Fold="1" c:PageTabs.IsTool="True" ToolTip="{ui:Tr 'Check whether your drives are healthy, and how fast they are.'}" />
+                                 c:PageTabs.Fold="1" c:PageTabs.Group="Tools" ToolTip="{ui:Tr 'Check whether your drives are healthy, and how fast they are.'}" />
                 </c:PageTabs>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
                     <!-- what is about all of SpaceTide -->
@@ -112,6 +114,8 @@
                         <StackPanel>
                             <ContentPresenter Content="{ui:Tr 'Browse scans'}" ContentTemplate="{StaticResource NavHeading}" />
                             <StackPanel x:Name="RailBrowse" />
+                            <ContentPresenter Content="{ui:Tr 'Files and folders'}" ContentTemplate="{StaticResource NavHeading}" Visibility="{Binding Visibility, ElementName=NavCommander}" />
+                            <StackPanel x:Name="RailFiles" />
                             <ContentPresenter Content="{ui:Tr 'Tools'}" ContentTemplate="{StaticResource NavHeading}" />
                             <StackPanel x:Name="RailTools" />
                             <!-- not a page: the switch between the short list of a first start and every tool (ApplySimple) -->
@@ -242,6 +246,11 @@
                                     Click="Refresh_Click" ToolTipService.ShowOnDisabled="True">
                                 <Path Data="{DynamicResource IcRefresh}" Style="{StaticResource Icon}" />
                             </Button>
+                            <!-- the slower ways to the same: everything read again, not only what changed -->
+                            <Button x:Name="RefreshMore" Style="{StaticResource IconButton}" Width="20" ClickMode="Press" AutomationProperties.Name="{ui:Tr 'More ways to refresh'}"
+                                    ToolTip="{ui:Tr 'More ways to refresh'}" Click="RefreshMore_Click" ToolTipService.ShowOnDisabled="True">
+                                <Path Style="{StaticResource DropdownChevron}" Margin="0,1,0,-1" Opacity="1" />
+                            </Button>
                         </StackPanel>
                         </Border>
                         <DockPanel x:Name="ScopeBand" Grid.Column="1" Visibility="Collapsed" Margin="4,0,0,0">
@@ -263,10 +272,12 @@
                         </DockPanel>
                         <DockPanel x:Name="StartArea" Grid.Column="2" LastChildFill="False" SizeChanged="PlaceRow_SizeChanged" Margin="4,0,0,0">
                             <ContentControl x:Name="PageStart" Focusable="False" VerticalAlignment="Center" />
+                            <Button x:Name="JobHistory" Style="{StaticResource HeadMenu}" Content="{ui:Tr History}" ContentTemplate="{StaticResource DropdownLabel}"
+                                    Margin="8,0,0,0" Visibility="Collapsed" ClickMode="Press" Click="JobHistory_Click" />
                             <!-- Copy / Move: another list beside a running one, or the choice between several -->
                             <Button x:Name="NewTransfer" Content="{ui:Tr 'New transfer'}" Style="{StaticResource Chip}" Margin="16,0,8,0" Visibility="Collapsed"
                                     Click="NewTransfer_Click" ToolTip="{ui:Tr 'Prepare another copy or move without stopping this one.'}" />
-                            <Button x:Name="PickTransfer" Style="{StaticResource Ghost}" ContentTemplate="{StaticResource DropdownLabel}"
+                            <Button x:Name="PickTransfer" Style="{StaticResource HeadMenu}" ContentTemplate="{StaticResource DropdownLabel}"
                                     Margin="8,0,0,0" Visibility="Collapsed" ClickMode="Press" Click="PickTransfer_Click" ToolTip="{ui:Tr 'Switch between transfers'}" />
                         </DockPanel>
                         <!-- what the page is for, in the room the path leaves; it is there whole or not at all -->
@@ -282,12 +293,9 @@
                     </Grid>
                 </Border>
                 <Grid x:Name="PageRoom" SizeChanged="PageRoom_SizeChanged">
-                    <!-- the page, and a guide beside it (MainWindow.Guide.cs); over it what a search can start with -->
-                    <c:TwoPanes x:Name="PageArea" ListPlain="True" Key="guide" Aside="True" Labels="Page|Guide" Usual="0.4" LeastSide="330">
-                        <c:TwoPanes.List>
-                            <ContentControl x:Name="ViewHost" Focusable="False" />
-                        </c:TwoPanes.List>
-                    </c:TwoPanes>
+                    <ContentControl x:Name="ViewHost" Focusable="False" />
+                    <c:Plate x:Name="GuideCard" Style="{StaticResource PopCard}" Padding="2" Panel.ZIndex="1"
+                             HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" />
                 </Grid>
             </DockPanel>
             <Border x:Name="ScanError" Grid.Row="3" Grid.ColumnSpan="2" Visibility="Collapsed" Padding="21,7,9,7"
@@ -365,7 +373,7 @@
                                                         <TextBlock x:Name="ScanTitle" Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
                                                             <Button x:Name="SwitchToInstant" Content="{ui:Tr 'Switch to Fast scan'}" Click="EnableFastScan_Click" Margin="8,0,0,0"
-                                                                    ToolTip="{ui:Tr 'Restart as administrator to read the drive’s file index directly.'}" />
+                                                                    ToolTip="{ui:Tr 'Restart as administrator for faster full scans.'}" />
                                                             <!-- (last: it goes once the scan is in view, and nothing may take its place under the pointer) -->
                                                             <Button x:Name="BrowseScan" Content="{ui:Tr 'Browse scan'}" Click="BrowseScan_Click" Margin="8,0,0,0" />
                                                         </StackPanel>
@@ -520,14 +528,44 @@
                                 </c:OneLine>
                             </Button>
                         </c:TaskPair>
+                        <!-- opens the log used last; the switch over it goes to the others -->
+                        <ui:SheetButton x:Name="NavLogs" Style="{StaticResource StatusPage}" GroupName="logs" Checked="Logs_Checked" Unchecked="Logs_Unchecked">
+                            <c:OneLine Gap="6">
+                                <TextBlock Text="{ui:Tr 'Logs'}" Style="{StaticResource OwnInk}" />
+                                <!-- errors since the error log was open last -->
+                                <TextBlock x:Name="NewErrors" Visibility="Collapsed" Margin="6,0,0,0" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource OwnInk}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsChecked, ElementName=NavLogs}" Value="False">
+                                                    <Setter Property="Foreground" Value="{DynamicResource Warning}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <Path x:Name="LogsChevron" Data="{StaticResource IcChevronUp}" Width="8" Height="8" Margin="7,1,0,0"
+                                      Fill="{Binding Foreground, ElementName=NavLogs}" Opacity="0.7" Stretch="Uniform" VerticalAlignment="Center" />
+                            </c:OneLine>
+                        </ui:SheetButton>
+                        <!-- the logs as pages, for their keys and names -->
+                        <StackPanel Visibility="Collapsed">
                         <ui:SheetButton x:Name="NavScans" Content="{ui:Tr 'Scan history'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcHistory}"
                                      ToolTip="{ui:Tr 'Scans, searches and drive checks, with their times and results'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
                         <ui:SheetButton x:Name="NavLog" Content="{ui:Tr 'Action log'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcHistory}"
                                      ToolTip="{ui:Tr 'File changes made by SpaceTide on this PC, and Undo'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
+                        <ui:SheetButton x:Name="NavNotifications" Content="{ui:Tr 'Notifications'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcInfo}"
+                                     ToolTip="{ui:Tr 'The last 200 messages are kept until you close SpaceTide.'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
+                        <ui:SheetButton x:Name="NavErrors" Content="{ui:Tr 'Error log'}" Style="{StaticResource StatusPage}" Tag="{StaticResource IcHistory}"
+                                     ToolTip="{ui:Tr 'What did not work, with the files and the reasons'}" Checked="Nav_Checked" Unchecked="Sheet_Unchecked" />
+                        </StackPanel>
                         <!-- how much memory SpaceTide uses, as Task Manager counts it, once a second; pointing at it shows more (Settings: Memory use) -->
                         <c:MemoryReadout x:Name="MemoryUse" c:OneLine.Drop="1" VerticalAlignment="Center" Margin="8,0,0,0" />
-                        <TextBlock x:Name="AccessStatus" c:OneLine.Drop="2" Style="{StaticResource Caption}" Margin="16,0,0,0" VerticalAlignment="Center"
-                                   AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+                        <StackPanel x:Name="AccessFact" c:OneLine.Drop="2" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center" Background="Transparent">
+                            <Path x:Name="AccessShield" Data="{DynamicResource IcShield}" Style="{StaticResource Icon}" Fill="{DynamicResource Muted}" Width="13" Height="13" Margin="0,0,5,0" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AccessStatus" Style="{StaticResource Caption}" VerticalAlignment="Center"
+                                       AutomationProperties.HelpText="{Binding ToolTip, ElementName=AccessFact}" />
+                        </StackPanel>
                     </c:OneLine>
                     <!-- while the scan on screen is brought up to date behind the page; a click says how far it is -->
                     <Button x:Name="UpdatingChip" DockPanel.Dock="Right" Style="{StaticResource StatusCommand}" Margin="0,0,0,2" Visibility="Collapsed" Click="Updating_Click"
@@ -552,7 +590,7 @@
                                     <TextBlock x:Name="UpdatingDetail" Style="{StaticResource Caption}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
                                         <Button x:Name="NoStartupUpdate" Style="{StaticResource Quiet}" Content="{ui:Tr 'Turn off startup refresh'}" Click="NoUpdateAtStart_Click" Margin="0,0,8,0"
-                                                ToolTip="{ui:Tr 'Skip automatic refresh the next time SpaceTide opens. The current refresh continues.'}" />
+                                                ToolTip="{ui:Tr 'SpaceTide no longer refreshes automatically when it opens. The current refresh continues.'}" />
                                         <Button Content="{ui:Tr 'Stop'}" Click="StopUpdate_Click" MinWidth="72" />
                                     </StackPanel>
                                 </StackPanel>

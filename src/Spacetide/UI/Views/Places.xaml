@@ -15,6 +15,10 @@
                 <DockPanel x:Name="Left">
                     <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
                         <DockPanel>
+                            <Button x:Name="RefreshDrives" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Margin="4,0,0,0"
+                                    AutomationProperties.Name="{ui:Tr 'Refresh'}" Click="RefreshDrives_Click">
+                                <Path Data="{StaticResource IcRefresh}" Style="{StaticResource Icon}" Width="14" Height="14" />
+                            </Button>
                             <Button x:Name="Network" DockPanel.Dock="Right" Style="{StaticResource Chip}" Content="{ui:Tr 'Network folder…'}" ToolTip="{ui:Tr 'Choose folders on other PCs, or any place Windows can show.'}"
                                     Click="Network_Click" />
                             <TextBlock Text="{ui:Tr 'Drives'}" Style="{StaticResource PaneTitle}" />
@@ -28,6 +32,22 @@
                         </Grid.RowDefinitions>
                         <ListView x:Name="DriveList" ItemContainerStyle="{StaticResource BarRow}" SelectionMode="Single"
                                   AutomationProperties.Name="{ui:Tr 'Drives'}" SelectionChanged="Place_SelectionChanged" PreviewKeyDown="ListKey">
+                            <ListView.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.HeaderTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="Heading" Style="{StaticResource PaneHead}" BorderThickness="0,2,0,0">
+                                                <TextBlock Text="{Binding Name}" Style="{StaticResource PaneTitle}" />
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding Name}" Value="">
+                                                    <Setter TargetName="Heading" Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </GroupStyle.HeaderTemplate>
+                                </GroupStyle>
+                            </ListView.GroupStyle>
                             <ListView.View>
                                 <GridView AllowsColumnReorder="False">
                                     <GridViewColumn CellTemplate="{StaticResource Mark}" />
@@ -36,9 +56,20 @@
                                             <DataTemplate>
                                                 <DockPanel MinHeight="22">
                                                     <c:ItemIcon Symbol="{Binding Icon, Mode=OneTime}" Margin="0,0,6,0" />
-                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Beside}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0" MaxWidth="110" />
-                                                    <TextBlock c:DiffText.Line="{Binding Line, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip, Mode=OneTime}" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" MinWidth="44" />
+                                                            <ColumnDefinition Width="2*" MaxWidth="158" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="DriveLabel" c:DiffText.Line="{Binding Line, Mode=OneTime}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Beside}" ToolTip="{Binding Beside}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="8,0,0,0" />
+                                                    </Grid>
                                                 </DockPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Beside}" Value="{x:Null}">
+                                                        <Setter TargetName="DriveLabel" Property="Grid.ColumnSpan" Value="2" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
@@ -102,7 +133,7 @@
                                                         <Path x:Name="Arrow" Data="{StaticResource IcChevronRight}" Style="{StaticResource Icon}" Width="8" Height="8" />
                                                     </Button>
                                                     <c:ItemIcon Symbol="{Binding Icon}" Margin="0,0,6,0" />
-                                                    <TextBlock c:DiffText.Line="{Binding Line, Mode=OneTime}" FlowDirection="LeftToRight" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
+                                                    <TextBlock c:DiffText.Line="{Binding Line, Mode=OneTime}" ui:Visuals.Ink="{Binding Ink, Mode=OneTime}" FlowDirection="LeftToRight" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Tip}" />
                                                 </DockPanel>
                                                 <DataTemplate.Triggers>
                                                     <DataTrigger Binding="{Binding CanOpen}" Value="False">

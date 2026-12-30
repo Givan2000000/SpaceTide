@@ -36,10 +36,10 @@ namespace Spacetide.UI.Controls
 
             var entries = EntriesOf(Root);
             int c = entries.Count, n = 0;
-            while (n < c && BytesOf(entries[n]) > 0) n++;
-            if (n == 0) return;
             double avail = h - HeaderH;
             int capacity = Math.Max(1, (int)(avail / (Detail == 0 ? 30 : Detail == 2 ? 50 : MinRowH)));
+            while (n < c && n <= capacity && BytesOf(entries[n]) > 0) n++;
+            if (n == 0) return;
             // When not everything fits, the last row collects the rest so the bars still add up to the folder.
             int shown = n <= capacity ? n : capacity - 1;
             long rest = RestOf(entries, shown);

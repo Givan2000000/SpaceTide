@@ -150,6 +150,20 @@ namespace Spacetide.UI.Controls
 
         Rect Box(int id) => new Rect((Point)VisualTreeHelper.GetOffset(_handles[id]), _handles[id].RenderSize);
 
+        /// <summary>The section at this point, or the one next to it on a divider; -1 where that is the one that is moved.</summary>
+        int Nearest(int id, Point at)
+        {
+            int nearest = -1;
+            double least = DragWay.Off(Box(id), at);
+            for (int i = 0; i < _handles.Length; i++)
+            {
+                if (i == id || !_handles[i].IsVisible) continue;
+                double off = DragWay.Off(Box(i), at);
+                if (off < least) (nearest, least) = (i, off);
+            }
+            return nearest;
+        }
+
         void PreviewSwap(int id, int other, ChartPosition direction)
         {
             var reverse = (ChartPosition)(((int)direction + 2) % 4);
@@ -209,12 +223,11 @@ namespace Spacetide.UI.Controls
                 if (_preview == null) return;
                 var point = new Point(origin.X + e.HorizontalChange, origin.Y + e.VerticalChange);
                 int next = -1;
-                if (MovePreview.Moved(e) && _preview.TrySnapToPane(ref point))
+                if (MovePreview.Moved(e))
                 {
+                    point = _preview.Inside(point);
                     var guide = _preview.GuideAt(point);
-                    if (guide.HasValue) next = neighbours[(int)guide.Value];
-                    else for (int i = 0; i < _handles.Length; i++)
-                        if (i != id && _handles[i].IsVisible && Box(i).Contains(point)) { next = i; break; }
+                    next = guide.HasValue ? neighbours[(int)guide.Value] : Nearest(id, point);
                 }
                 if (next == _destination && next >= 0) return;
                 _destination = next;

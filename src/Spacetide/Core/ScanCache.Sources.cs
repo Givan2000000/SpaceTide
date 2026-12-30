@@ -20,7 +20,8 @@ namespace Spacetide.Core
             return hash.Digest();
         }
 
-        static void WriteSources(BinaryWriter writer, FileTree tree)
+        /// <param name="drives">What each drive brought is written as well.</param>
+        static void WriteSources(BinaryWriter writer, FileTree tree, bool drives)
         {
             using var data = new MemoryStream();
             using var w = new BinaryWriter(data, Encoding.UTF8, leaveOpen: true);
@@ -52,15 +53,16 @@ namespace Spacetide.Core
             w.Write(tree.RootPath);
             w.Write(tree.RequestedPath ?? "");
             w.Write(tree.Count);
-            w.Write(tree.FactsByDrive.Count);
-            foreach (var pair in tree.FactsByDrive)
-            {
-                Source(pair.Key, pair.Value);
-                var folders = pair.Value.Folders;
-                w.Write(folders?.Count ?? 0);
-                if (folders != null)
-                    foreach (var folder in folders) Source(folder.Key, folder.Value);
-            }
+            w.Write(drives ? tree.FactsByDrive.Count : 0);
+            if (drives)
+                foreach (var pair in tree.FactsByDrive)
+                {
+                    Source(pair.Key, pair.Value);
+                    var folders = pair.Value.Folders;
+                    w.Write(folders?.Count ?? 0);
+                    if (folders != null)
+                        foreach (var folder in folders) Source(folder.Key, folder.Value);
+                }
             w.Write(tree.PartUsedBytes?.Count ?? 0);
             if (tree.PartUsedBytes != null)
                 foreach (var pair in tree.PartUsedBytes)
@@ -68,6 +70,16 @@ namespace Spacetide.Core
                     w.Write(pair.Key);
                     w.Write(pair.Value);
                 }
+            // (only where the locations were scanned at different times)
+            if (tree.PartTimes is { } times)
+            {
+                w.Write(times.Count);
+                foreach (var pair in times)
+                {
+                    w.Write(pair.Key);
+                    w.Write(pair.Value.ToBinary());
+                }
+            }
             w.Flush();
             if (data.Length > SourceLimit) return;
             int length = (int)data.Length;
@@ -76,6 +88,55 @@ namespace Spacetide.Core
             writer.Write(data.GetBuffer(), 0, length);
             writer.Write(SourceChecksum(data.GetBuffer(), length));
             writer.Write(SourceTag);
+        }
+
+        // Optional, after the sources: what SpaceTide deleted or changed in the scan and no scan has recorded yet.
+        const ulong EditTag = 0x315444454353;    // SCEDT1
+
+        static void WriteEdits(BinaryWriter writer, DateTime recorded, FileTree.Edit[] edits)
+        {
+            using var data = new MemoryStream();
+            using var w = new BinaryWriter(data);
+            w.Write(recorded.ToBinary());
+            foreach (var edit in edits)
+            {
+                w.Write(edit.Id);
+                w.Write(edit.Size);
+                w.Write(edit.Alloc);
+            }
+            w.Flush();
+            int length = (int)data.Length;
+            writer.Write(EditTag);
+            writer.Write(length);
+            writer.Write(data.GetBuffer(), 0, length);
+            writer.Write(SourceChecksum(data.GetBuffer(), length));
+            writer.Write(EditTag);
+        }
+
+        static void ReadEdits(BinaryReader reader, FileTree tree, int nodes)
+        {
+            var stream = reader.BaseStream;
+            if (stream.Length - stream.Position < 8) return;
+            if (reader.ReadUInt64() != EditTag)
+            {
+                stream.Position -= 8;   // the NTFS index
+                return;
+            }
+            const int Each = 20;
+            int length = reader.ReadInt32();
+            if (length < 8 + Each || (length - 8) % Each != 0 || length > stream.Length - stream.Position - 16) throw new InvalidDataException("Invalid length of the saved changes.");
+            byte[] bytes = reader.ReadBytes(length);
+            if (bytes.Length != length || reader.ReadUInt64() != SourceChecksum(bytes, length) || reader.ReadUInt64() != EditTag)
+                throw new InvalidDataException("The saved changes are incomplete or damaged.");
+            using var r = new BinaryReader(new MemoryStream(bytes, writable: false));
+            var recorded = DateTime.FromBinary(r.ReadInt64());
+            var edits = new FileTree.Edit[(length - 8) / Each];
+            for (int i = 0; i < edits.Length; i++)
+            {
+                edits[i] = new FileTree.Edit { Id = r.ReadInt32(), Size = r.ReadInt64(), Alloc = r.ReadInt64() };
+                if ((edits[i].Id < 0 ? ~edits[i].Id : edits[i].Id) >= nodes) throw new InvalidDataException("The saved changes belong to another scan.");
+            }
+            tree.Reopened(recorded, edits);
         }
 
         static void ReadSources(BinaryReader reader, FileTree tree)
@@ -136,8 +197,13 @@ namespace Spacetide.Core
                 tree.PartUsedBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < used; i++) tree.PartUsedBytes.Add(r.ReadString(), r.ReadInt64());
             }
+            if (r.BaseStream.Position != length)
+            {
+                tree.PartTimes = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+                for (int i = Count(); i > 0; i--) tree.PartTimes.Add(r.ReadString(), DateTime.FromBinary(r.ReadInt64()));
+            }
             if (r.BaseStream.Position != length) throw new InvalidDataException("Unexpected data after the saved sources.");
-            tree.FactsByDrive = drives;
+            if (drives.Count > 0) tree.FactsByDrive = drives;
         }
     }
 }

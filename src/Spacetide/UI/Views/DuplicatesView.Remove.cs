@@ -80,7 +80,7 @@ namespace Spacetide.UI.Views
                 var folders = _groups.Where(group => group.Files.Any(file => file.Selected)).SelectMany(group => group.Files).Select(file => FileTree.FolderOf(file.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 using (Loading.Begin(this, Words.Get("Checking selected items…"), delayBar: true))
                 {
-                    var drives = await Task.Run(() => folders.ToDictionary(folder => folder, VolumeInfo.GetVolumeRoot, StringComparer.OrdinalIgnoreCase));
+                    var drives = await Task.Run(() => folders.ToDictionary(folder => folder, folder => Wsl.ReadOnly(folder) ? Path.GetPathRoot(folder) : VolumeInfo.GetVolumeRoot(folder), StringComparer.OrdinalIgnoreCase));
                     driveOf = path => drives.TryGetValue(FileTree.FolderOf(path), out string root) ? root : VolumeInfo.GetVolumeRoot(path);
                 }
                 if (_searchTree != t || _cts != null) return;
@@ -96,13 +96,15 @@ namespace Spacetide.UI.Views
             foreach (var copy in plan.Concat(elsewhere))
             {
                 if (Safety.CanDelete(t, copy.Copy.Node, out string reason)) continue;
-                Dialogs.Info(owner, Words.Get("Protected item"), copy.Path + "\n\n" + CopyStatus.Reason(reason));
+                Dialogs.Info(owner, Words.Get("Protected item"), copy.Path + "\n\n" + CopyStatus.Sentence(reason));
                 return;
             }
             using (Loading.Begin(this, Words.Get("Checking selected items…"), delayBar: true)) await ReadDrives();
             if (_searchTree != t || _cts != null) return;
             var others = Others.Leave;
             if (!await _main.AnswerOn("dupes") || !(hardLink ? AskLinks(owner, plan, elsewhere, out others) : AskRemove(owner, plan, permanent))) return;
+            using var linux = _main.ReadLinux((others == Others.Leave ? plan : plan.Concat(elsewhere)).Select(copy => copy.Keeper.Path));
+            if (linux != null && (!await linux.Ready() || _searchTree != t || _cts != null)) return;
             // (each copy is compared with the one that stays when its turn comes, so nothing need be asked again)
             using var turn = _main.ScheduleWork("dupes", hardLink ? Words.Get("Link duplicate copies") : Words.Get("Remove duplicate copies"), operation: "remove-copies", resource: MainWindow.WorkResource.FileChanges, places: () =>
             {
@@ -130,7 +132,7 @@ namespace Spacetide.UI.Views
         async Task Carry(DoneRun run, Func<GoingCopy, DuplicateFinder.CopyAction?> actionOf, FileTree t, Window owner)
         {
             using var stop = new CancellationTokenSource();
-            string doing = Words.Get(run.Links ? "Verifying and linking duplicates…" : "Verifying duplicates…");
+            string doing = Words.Get(run.Links ? "Verifying and linking duplicates…" : "Verifying and removing duplicates…");
             using var busy = _main.ShowBusy("dupes", doing, stop.Cancel, about: Words.Get("Each copy is compared byte for byte with the kept file first."));
             busy.Holds(FindRow, FindTools, ResultHeader, Results, Strip);
             IntPtr hwnd = owner != null ? new WindowInteropHelper(owner).Handle : IntPtr.Zero;
@@ -144,7 +146,7 @@ namespace Spacetide.UI.Views
                     void Act(GoingCopy copy, DuplicateFinder.CopyAction action)
                     {
                         if (!verifier.Act(copy.Keeper.Path, copy.Path, copy.Group.Size, action, t, out string reason, copy.Keeper.Node, copy.Copy.Node, stop.Token))
-                            throw new IOException(reason);
+                            throw new IOException(reason == "content changed since the search" && copy.Copy.Likely ? "the contents differ: only the samples were the same" : reason);
                     }
                     var toBin = new List<GoingCopy>();
                     foreach (var copy in run.Going)
@@ -153,7 +155,7 @@ namespace Spacetide.UI.Views
                         if (stop.IsCancellationRequested) break;
                         try { Act(copy, action); }
                         catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
-                        catch (Exception ex) { copy.Problem = CopyStatus.Reason(ShellRecycle.Failure(ex)); went++; continue; }
+                        catch (Exception ex) { copy.Problem = CopyStatus.Sentence(ShellRecycle.Failure(ex)); went++; continue; }
                         bool deleted = action == DuplicateFinder.CopyAction.Delete;
                         copy.Done = Words.Get(deleted ? "Deleted" : action == DuplicateFinder.CopyAction.HardLink ? "Hard link" : "Symbolic link");
                         history.Record(deleted ? FileHistory.Deleted : action == DuplicateFinder.CopyAction.HardLink ? FileHistory.Linked : FileHistory.LinkedTo, copy.Path, copy.Group.Size, copy.Keeper.Path);
@@ -170,7 +172,8 @@ namespace Spacetide.UI.Views
                         {
                             var copy = byPath[path];
                             // (what the bin cannot take is refused before Windows touches it, below; should one go for good all the same, it is said)
-                            copy.Done = Words.Get(recycled ? "Moved" : "Deleted permanently");
+                            copy.Recycled = recycled;
+                            copy.Done = Words.Get(recycled ? "Recycled" : "Deleted permanently");
                             if (recycled) run.Recycled++;
                             history.Record(recycled ? FileHistory.Recycled : FileHistory.Deleted, path, copy.Group.Size, copy.Keeper.Path);
                             RemovedHere.Note(path, recycled);
@@ -181,17 +184,19 @@ namespace Spacetide.UI.Views
                             return true;
                         }, failed: (path, reason) =>
                         {
-                            byPath[path].Problem = CopyStatus.Reason(reason);
+                            byPath[path].Problem = CopyStatus.Sentence(reason);
                             if (ShellRecycle.OnlyForGood(reason)) run.NoBin.Add(byPath[path].Copy);
                             went++;
                         }, stop: stop.Token);
-                        run.Error = error == null ? null : CopyStatus.Reason(error);
+                        run.Error = error == null ? null : CopyStatus.Sentence(error);
                     }
                 }); }
                 // (whatever happens, what went is taken off the sets and said)
-                catch (Exception ex) { run.Error = CopyStatus.Reason(ShellRecycle.Failure(ex)); }
+                catch (Exception ex) { run.Error = CopyStatus.Sentence(ShellRecycle.Failure(ex)); }
             run.Took = clock.Elapsed;
             run.Stopped = stop.IsCancellationRequested;
+            var failed = run.Going.Where(copy => copy.Done == null && copy.Problem != null).ToList();
+            if (failed.Count > 0 || run.Error != null) ErrorLog.Add("dupes", run.Error ?? Words.Get("Not everything was removed"), failed.Select(copy => (copy.Path, copy.Problem)));
             foreach (var copy in run.Going)
                 if (copy.Done == null) copy.Problem ??= run.Stopped ? Words.Get("Stopped before this copy") : run.Error ?? Words.Get("Windows skipped this item.");
             (run.Log, run.Began) = (history.LogFile, history.Began);

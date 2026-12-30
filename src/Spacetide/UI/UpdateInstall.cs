@@ -47,6 +47,14 @@ namespace Spacetide.UI
 #endif
             UpdateDownload.Folder;
 
+        internal static string AccessData =>
+#if TESTS
+            FolderForTest != null ? Path.Combine(FolderForTest, "profile") :
+#endif
+            AppData.Dir;
+
+        internal static bool AccessRevoked => !Free && UpdateDownload.Revoked(AccessData, Folder);
+
         /// <summary>
         /// Whether this copy can fetch and install a newer version itself: a signed copy that its installer put on the PC,
         /// and for the full app one that holds a buyer's key.  A portable copy, or a full app installed without a key (an
@@ -125,12 +133,12 @@ namespace Spacetide.UI
                     }
                 }
                 if (held == null) UpdateDownload.Remove(file);
-                dispatcher.BeginInvoke(new Action(() => Done(run, file, held, why)));
+                dispatcher.BeginInvoke(new Action(() => Done(run, file, held, why, key)));
             }) { IsBackground = true, Name = "SpaceTide update download" };
             thread.Start();
         }
 
-        static void Done(Run run, string file, FileStream held, string why)
+        static void Done(Run run, string file, FileStream held, string why, string key = null)
         {
             if (run != _run)
             {
@@ -148,6 +156,12 @@ namespace Spacetide.UI
             {
                 Problem = why;
                 Now = Stage.Failed;
+            }
+            // Ignore cancellations, connection failures and installers that did not pass every check.
+            if (key != null && (held != null || why == "revoked"))
+            {
+                UpdateDownload.RememberAccess(AccessData, key, why == "revoked");
+                UpdateNotice.AccessChanged(For, why == "revoked");
             }
             Changed?.Invoke();
         }

@@ -24,7 +24,7 @@ namespace Spacetide.UI
                 Tree = t, Nodes = nodes, Paths = nodes.Select(t.GetPath).ToArray(), Workers = 1, Drive = Film, Folders = nodes.Count(t.IsDir),
                 Files = nodes.Sum(node => t.IsDir(node) ? t.Files[node] : 1), Bytes = nodes.Sum(node => t.Alloc[node]),
             };
-            if (!Asked(owner, going, shown, ref permanent)) return;
+            if (!Asked(owner, going, shown, new DeleteChoice(permanent ? FileErasure.Method.Delete : FileErasure.Method.Recycle))) return;
             Film.FreeBytes += going.Bytes;
             t.VolumeFreeBytes += going.Bytes;
             t.RemoveMany(nodes);

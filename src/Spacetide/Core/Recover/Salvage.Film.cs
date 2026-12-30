@@ -127,7 +127,7 @@ namespace Spacetide.Core.Recover
             {
                 Kept = clusters,
                 Share = Percent(kept, kept + gone),
-                What = $"film or sound (Matroska, WebM): {clusters:N0} parts of the film are whole, about {Percent(kept, kept + gone)}% of it; it plays with a skip where the rest was",
+                What = $"video or audio (Matroska, WebM): {clusters:N0} video parts are intact, about {Percent(kept, kept + gone)}% of the file; playback skips the missing parts",
             };
         }
 
@@ -187,7 +187,7 @@ namespace Spacetide.Core.Recover
             {
                 Kept = kept,
                 Share = Percent(kept * size, len),
-                What = $"film (MPEG transport stream): {kept:N0} packets begin as they must, about {Percent(kept * size, len)}% of it; it plays with a skip where the rest was",
+                What = $"video (MPEG transport stream): {kept:N0} packets are intact, about {Percent(kept * size, len)}% of the file; playback skips the missing parts",
             };
         }
     }

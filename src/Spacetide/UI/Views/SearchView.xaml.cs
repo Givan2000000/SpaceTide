@@ -52,7 +52,8 @@ namespace Spacetide.UI.Views
             public string Path => Node < 0 ? "" : _tree.GetPath(Node);
             public override string ToString() => Name;
             public string Folder => FileTree.FolderOf(Path);
-            public string SizeText => Node < 0 ? "" : Format.Bytes(_tree.MetricOf(Node));
+            public string SizeText => Node < 0 ? "" : V.SizeOf(_tree, Node);
+            public string SizeTip => Node < 0 ? null : V.SharedNote(_tree, Node);
             public string AgeText => Node < 0 ? "" : Settings.Current.LastChange(_tree.Modified[Node]);
             public NameLine Line => Node < 0 ? null : _line ??= NameLine.Of(Name, _query);
             public ItemSymbol Icon => Node < 0 ? null : ItemSymbol.For(_tree, Node, Name);
@@ -66,6 +67,7 @@ namespace Spacetide.UI.Views
         {
             public int Files, Folders, Largest = -1;
             public long Bytes;
+            public string Summary => ToolList.Matches(Files, Folders) + ", " + Format.Bytes(Bytes);
             /// <summary>The sizes of the largest files found, and how much each kind of file comes to; each file counted once.</summary>
             public long[] Top, Kinds;
             /// <summary>What was found and everything in the folders found: all that the charts draw.</summary>
@@ -194,10 +196,11 @@ namespace Spacetide.UI.Views
 
         /// <summary>The search as asked: what is in the box - /between slashes/ when the .* button makes it a regular
         /// expression, so that it is one again wherever it is typed or offered next.</summary>
-        string Asked()
+        string Asked() => Asked(_box);
+        internal static string Asked(SearchBox box)
         {
-            string text = _box.Text.Trim();
-            return _box.RegexEnabled && text.Length > 0 && !Slashed(text) ? "/" + text + "/" : text;
+            string text = box.Text.Trim();
+            return box.RegexEnabled && text.Length > 0 && !Slashed(text) ? "/" + text + "/" : text;
         }
 
         static bool Slashed(string text) => text.Length > 2 && text[0] == '/' && text[text.Length - 1] == '/';
@@ -261,6 +264,9 @@ namespace Spacetide.UI.Views
             _total = 0;
             _tree = null;
             _shown = default;
+            Time.Search(null);
+            ActiveFilters.ShowNone();
+            Summary.Text = "";
             List.ItemsSource = _rows = NoRows;
             FoundChanged?.Invoke();
         }
@@ -427,6 +433,7 @@ namespace Spacetide.UI.Views
                 bool pending = !PicksReady;
                 _hits = all;
                 _found = found;
+                Summary.Text = found.Summary;
                 _largest = tree.MetricOf(found.Largest);
                 // rows looked at before their turn came (a jump to the end within these moments), and bars drawn beside another largest one
                 _rows.Each(row => row.Settle(row.Place >= FirstFew));
@@ -445,22 +452,28 @@ namespace Spacetide.UI.Views
             var (paths, at) = _kept;
             _kept = default;
             if (paths == null || List.PickedCount > 0 || all.Count == 0) return;
-            var was = new HashSet<int>(paths.Select(path => AppState.I.Find(tree, path)));
-            var places = Enumerable.Range(0, all.Count).Where(i => was.Contains(all[i])).ToList();
+            var places = LargestFilesView.PlacesOf(tree, all, paths.Select(path => AppState.I.Find(tree, path)).ToArray());
             if (places.Count == 0 && at < 0) return;
-            List.PickOne(places.Count > 0 ? places[0] : Math.Min(at, all.Count - 1));
-            if (places.Count > 1) List.Pick(places);
+            List.PickOne(places.Count > 0 ? places[0].From : Math.Min(at, all.Count - 1));
+            if (places.Count > 0) List.Pick(places);
             List.ScrollIntoView(List.SelectedItem);
             if (List.IsKeyboardFocusWithin) _main.KeysToRow(List);
         }
 
         /// <summary>What was found comes to so much.  What lies in a folder that was found too is counted with it, once.</summary>
-        static Found Weigh(FileTree t, List<int> matches, CancellationToken stop)
+        internal static Found Weigh(FileTree t, List<int> matches, CancellationToken stop)
         {
             var found = new Found { Lit = new BitArray(t.Count) };
             var lit = found.Lit;
+            var sizes = t.MetricArray;
+            var inside = new Stack<int>();
             long largest = -1;
-            long[] kinds = new long[Enum.GetValues(typeof(FileCategory)).Length], top = new long[12];
+            long[] kinds = new long[(int)FileCategory.Folder + 1], top = new long[12];
+            bool many = matches.Count >= 50000;
+            void CountKind(int node, long bytes)
+            {
+                if (bytes != 0) kinds[(int)FileTypes.Of(t, node)] += bytes;
+            }
             void Rank(long bytes)
             {
                 if (bytes <= top[top.Length - 1]) return;
@@ -473,38 +486,56 @@ namespace Spacetide.UI.Views
                 if ((i & 32767) == 0) stop.ThrowIfCancellationRequested();
                 int node = matches[i];
                 lit[node] = true;
-                long bytes = t.MetricOf(node);
-                if (t.IsDir(node)) found.Folders++;
+                long bytes = sizes[node];
+                found.Bytes += bytes;
+                if (t.IsDir(node))
+                {
+                    found.Folders++;
+                    inside.Push(node);
+                }
                 else
                 {
                     found.Files++;
                     Rank(bytes);
+                    if (!many) CountKind(node, bytes);
                 }
                 if (bytes > largest) (largest, found.Largest) = (bytes, node);
             }
-            var inside = new Stack<int>();
-            for (int i = 0; i < matches.Count; i++)
+            // The categories take most of the time for a broad search. Only the bitmap above is
+            // shared between adjacent files. Count the kinds in independent ranges.
+            if (many)
             {
-                if ((i & 32767) == 0) stop.ThrowIfCancellationRequested();
-                int node = matches[i];
-                bool counted = false;
-                if (found.Folders > 0)
-                    for (int up = t.Parent[node]; up >= 0 && !counted; up = t.Parent[up]) counted = lit[up] && t.IsDir(up);
-                if (counted) continue;
-                found.Bytes += t.MetricOf(node);
-                if (t.IsDir(node)) inside.Push(node);
-                else kinds[(int)FileTypes.Of(t, node)] += t.MetricOf(node);
+                const int block = 16384;
+                Parallel.For(0, (matches.Count - 1) / block + 1, new ParallelOptions { CancellationToken = stop },
+                    () => new long[kinds.Length],
+                    (part, state, local) =>
+                    {
+                        int end = (int)Math.Min(matches.Count, (long)(part + 1) * block);
+                        for (int i = part * block; i < end; i++)
+                        {
+                            int node = matches[i];
+                            long bytes = sizes[node];
+                            if (bytes != 0 && !t.IsDir(node))
+                                local[(int)FileTypes.OfFile(t.Names, t.WideNames, t.NameStart[node], t.NameLen[node])] += bytes;
+                        }
+                        return local;
+                    },
+                    local => { lock (kinds) for (int i = 0; i < kinds.Length; i++) kinds[i] += local[i]; });
             }
+            // Every child has one parent. When a folder already includes a match,
+            // remove the extra bytes. Its files were counted or queued above.
             while (inside.Count > 0)
             {
                 stop.ThrowIfCancellationRequested();
                 int folder = inside.Pop();
                 for (int i = t.ChildStart[folder], end = i + t.ChildCount[folder]; i < end; i++)
                 {
+                    if ((i & 32767) == 0) stop.ThrowIfCancellationRequested();
                     int child = t.ChildList[i];
+                    if (lit[child]) { found.Bytes -= sizes[child]; continue; }
                     lit[child] = true;
                     if (t.IsDir(child)) inside.Push(child);
-                    else kinds[(int)FileTypes.Of(t, child)] += t.MetricOf(child);
+                    else CountKind(child, sizes[child]);
                 }
             }
             (found.Kinds, found.Top) = (kinds, top);
@@ -543,13 +574,21 @@ namespace Spacetide.UI.Views
             if (!sorted) _columns.ContentChanged(sameList: same);
             problem ??= q.Problem;
             bool searched = !q.IsEmpty;
-            Summary.Text = searched && problem == null && total > 0 ? FoundText : "";   // (else the page says it, in the place of the list)
+            Summary.Text = searched && problem == null ? string.Format(Words.Get("{0} found"), total.ToString("N0")) : "";
             Summary.ToolTip = q.IsRegex && _box.PatternNotice != null ? Words.Get(_box.PatternNotice)
-                : Settings.Current.ExploreFilter.Active ? Words.Get("Search also finds what the filters of Explore leave out.") : null;
-            if (searched && problem == null) Time.Show(time);
-            else Time.Text = "";
+                : Settings.Current.ExploreFilter.Active ? Words.Get("Search also finds what the filters of Disk usage leave out.") : null;
             ShowHint(t, q, searched, problem);
-            ShowFilters(q);
+            if (searched)
+            {
+                Filters.On = FileSearch.ShowQuery(_box, ActiveFilters, Write, Time, t != null && problem == null ? time : null, keepWords: true);
+                ActiveFilters.Say(problem == null ? ToolList.Count(total, "item", "items") : "", _box.PatternNotice);
+            }
+            else
+            {
+                Time.Search(null);
+                Filters.On = 0;
+                ActiveFilters.ShowNone();
+            }
             _settle.Stop();
             if (total > 0) _settle.Start();
             FoundChanged?.Invoke();
@@ -564,10 +603,8 @@ namespace Spacetide.UI.Views
             Hint.Visibility = _total == 0 && searched ? Visibility.Visible : Visibility.Collapsed;
             if (_total > 0 || !searched) return;
             bool scanning = t?.LiveSession != null;
-            HintTitle.Text = Words.Get(problem != null ? NoMatches.Faulty : scanning ? "No matches yet" : "Nothing found");
-            HintText.Text = problem ?? Words.Get(scanning ? "Matches appear as the scan finds them."
-                : q.HasFilters ? "No file or folder in this location matches these filters." : q.IsRegex ? "No file or folder in this location matches this pattern."
-                : "No file or folder in this location matches your search.");
+            HintTitle.Text = Words.Get(problem != null ? NoMatches.Faulty : scanning ? "No matches yet" : NoMatches.NoneFound);
+            HintText.Text = problem ?? Words.Get(scanning ? "Matches appear as the scan finds them." : NoMatches.WhyNone(q));
             // Nothing found, and what was typed reads like the other kind of search: a regular expression typed as words
             // (\d, ^, [ ...: as words a backslash is a folder and a | is "either", which such a pattern seldom is), or *.mp4
             // typed with .* on.  One click searches that way.
@@ -679,12 +716,12 @@ namespace Spacetide.UI.Views
             return ItemMenu.For(_main, _tree, nodes, m =>
             {
                 if (nodes.Count == 1) m.Add(Words.Get("Show in folders"), ShowFolders, "IcFolderOpen");
-            });
+            }, map: true);
         }
 
         void Send(List<int> nodes, bool move)
         {
-            if (nodes.Count == 0) { _main.Toast(Words.Get("No matching files to open.")); return; }
+            if (nodes.Count == 0) { _main.Toast(Words.Get("No matching files.")); return; }
             Used();
             if (move) _main.MoveFiles(_tree, nodes);
             else _main.RenameFiles(_tree, nodes);

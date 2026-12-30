@@ -57,13 +57,13 @@ namespace Spacetide.UI
     {
         // ------------------------------------------------------------------ the page it opens on
 
-        /// <summary>The pages it can open on, in the order of the tabs.</summary>
-        static readonly string[] Pages = { "home", "explore", "files", "types", "changes", "rename", "copy", "delete", "clean", "dupes", "apps", "recover", "drives" };
+        /// <summary>The pages it can open on, in the order their tabs come in.</summary>
+        static readonly string[] Pages = { "home", "explore", "commander", "files", "types", "changes", "rename", "copy", "delete", "clean", "dupes", "apps", "recover", "drives" };
 
         internal (string Label, string Key)[] StartPages()
         {
             EnsureNavMap();
-            return Pages.Select(key => ((string)_navMap[key].Content, key)).Append((Words.Get("Last page used"), "last")).ToArray();
+            return PagesInOrder().Select(key => ((string)_navMap[key].Content, key)).Append((Words.Get("Last page used"), "last")).ToArray();
         }
 
         static string StartPage
@@ -82,7 +82,7 @@ namespace Spacetide.UI
         /// <summary>The first page.  One that shows a scan waits for the last one to be open; without one, the Overview is shown.</summary>
         void ShowFirstPage()
         {
-            string page = StartPage;
+            string page = App.OneMore != null ? "commander" : StartPage;
             if (!ShowsScan(page)) { OpenAt(page); return; }
             if (page != "explore") _firstPage = page;
             if (StartupPreload.IsPending) _current = "home";
@@ -180,7 +180,7 @@ namespace Spacetide.UI
             if (t == null)
             {
                 RefreshOverview();   // (a damaged one is gone from it)
-                Toast(string.Format(Words.Get("The saved scan of {0} could not be opened."), Words.Label(info.Target)), Words.Get("Scan again"), () => StartScan(info.Target), kind: NoteKind.Problem);
+                Toast(string.Format(Words.Get("The saved scan of {0} could not be opened."), Words.Label(info.Target)), Words.Get("Scan again"), () => StartScan(info.Target), kind: NoteKind.Failure);
                 return;
             }
             // The person opened another page meanwhile, or asked for one (in the icon's menu): that one stays, with this scan when it has none.
@@ -201,6 +201,7 @@ namespace Spacetide.UI
             Mark("loaded");
             _savedTree = new WeakReference<FileTree>(t);
             _savedVersion = t.Version;
+            _openSave = null;
             AppState.I.SetTree(t);
             Mark("set");
             if (stays)
@@ -218,7 +219,7 @@ namespace Spacetide.UI
             _shownAfterMs = sw.ElapsedMilliseconds;
             if (atStart) StartWarmUp();
 
-            bool viaChanges = t.FileId != null && t.JournalId != 0;
+            bool viaChanges = t.ChecksByListing;
             bool viaFastScan = !viaChanges && FastScanOn && Format.ScanName(t.ScanMethod) == "Fast scan";
             // a scan that reaches into a Linux distro starts it: only when asked (F5), never by opening the app
             if (Wsl.Touches(t.Target)) viaChanges = viaFastScan = false;
@@ -231,6 +232,12 @@ namespace Spacetide.UI
 #if TESTS
             if (FullUpdateForTest) mode = StartUpdate.Background;
 #endif
+            // The schedule has been here since, and left the saved scan as it was: Windows' record of changes brings it there at once.
+            if (info.CheckedAt > t.ScannedAt && !Wsl.Touches(t.Target))
+            {
+                await UpdateBehindThePage(t, age, fastScan: !viaChanges);
+                return;
+            }
             if (!atStart || mode == StartUpdate.Off || (!viaChanges && !viaFastScan))
             {
                 // A scan an earlier version saved (two bytes a letter) is saved again in this format behind the page, so
@@ -241,12 +248,14 @@ namespace Spacetide.UI
                     RememberScan(t);
                     TidyUpLater();
                 }
-                if (_current == "home" || ShowsScan(_current)) Toast(string.Format(Words.Get("Showing the scan of {0} from {1}. Press F5 to refresh."), t.RootPath, age));
+                if ((_current == "home" || ShowsScan(_current)) && !(atStart && await OfferScanAtStart(t, age)))
+                    Toast(string.Format(Words.Get("Showing the scan of {0} from {1}. Press F5 to refresh."), t.RootPath, age) +
+                        (t.MissingParts.Length == 0 ? "" : " " + string.Format(Words.Get("Not scanned: {0}"), PlaceNames(t.MissingParts))), kind: t.MissingParts.Length == 0 ? NoteKind.Info : NoteKind.Problem);
                 return;
             }
             if (mode == StartUpdate.Visible)
             {
-                Rescan(full: !viaChanges && !(Settings.Current.JournalRefresh && (t.Mft != null || t.IsSet)));
+                Rescan(full: !viaChanges && !(Settings.Current.JournalRefresh && (t.CanCheckChanges || t.IsSet)));
                 return;
             }
             await UpdateBehindThePage(t, age, viaFastScan);
@@ -341,12 +350,16 @@ namespace Spacetide.UI
 
         Task _quietFinished = Task.CompletedTask;
 
+        // A drive's history can be viewed immediately, but a combined view still
+        // shows the previous set until all of its drives have been refreshed.
+        internal Task UpdatingSet(FileTree tree) => tree == _quietTree && tree.IsSet ? _quietFinished : Task.CompletedTask;
+
         Task UpdateBehindThePage(FileTree t, string age, bool fastScan, ScanOptions manualOptions = null, bool scheduled = false) =>
             _quietFinished = RunSavedScanUpdate(t, age, fastScan, manualOptions, scheduled);
 
         async Task RunSavedScanUpdate(FileTree t, string age, bool fastScan, ScanOptions manualOptions, bool scheduled)
         {
-            using var turn = manualOptions == null ? ScheduleWork("home", string.Format(Words.Get("Check {0}"), Words.Label(t.Target)), resource: WorkResource.LiveBrowser) : null;
+            using var turn = manualOptions == null ? ScheduleWork("home", string.Format(Words.Get("Check {0}"), Words.Label(t.Target)), resource: WorkResource.LiveBrowser, reads: t.Target) : null;
             if (turn != null && (!await turn.Ready || !ReferenceEquals(t, AppState.I.Tree) || IsClosed)) return;
             _quietTree = t;
             _quietAsked = manualOptions != null;
@@ -360,7 +373,9 @@ namespace Spacetide.UI
 #if TESTS
             if (FullUpdateForTest) opts.UseSavedDriveIndex = false;
 #endif
-            opts.HistoryName = scheduled ? null : manualOptions == null ? "Background drive check" : "Check saved scan";
+            opts.HistoryName = scheduled ? null : manualOptions == null ? "Background drive check" : ScanHistory.Again;
+            bool due = opts.ChangedPaths == null && ScanEngine.FastScanDue(t, opts.Method);
+            fastScan |= due;
             using var run = scheduled ? new ScanHistory.BackgroundRun(ScanHistory.Scheduled, t.Target) : null;
             if (t.IsSet || opts.ChangedPaths != null) opts.PreviousSet = t;
             opts.Background = true;   // the window stays first in line for the processor
@@ -372,7 +387,7 @@ namespace Spacetide.UI
             if (manualOptions != null)
             {
                 if (t.IsSet && opts.ChangedPaths == null) progress.Live = CreateLiveScan(t.Target, trackFolders: false);
-                BeginCheckFooter(t, progress, () => { _quietStopped = true; cts.Cancel(); }, journal: opts.ChangedPaths != null);   // (StopShownScan says what is kept)
+                BeginCheckFooter(t, progress, () => { _quietStopped = true; cts.Cancel(); }, journal: opts.ChangedPaths != null, opts.Rescan);   // (StopShownScan says what is kept)
             }
             else ShowToolActivity(GetView("home"), "home", string.Format(Words.Get("Checking {0}"), Words.Label(t.Target)), () =>
             {
@@ -388,13 +403,13 @@ namespace Spacetide.UI
                 fresh = await Task.Run(() =>
                 {
                     if (!fastScan) return ScanEngine.Refresh(t, opts, progress, cts.Token, out _);
-                    bool tryFastRefresh = t.Mft != null;
+                    if (opts.KeepRefreshState && !due && (opts.Rescan != null || opts.ChangedPaths == null)) t.OpenRefreshStart();
+                    bool tryFastRefresh = t.CheckFrom.Mft != null;
 #if TESTS
                     if (FullUpdateForTest) tryFastRefresh = false;
 #endif
-                    if (opts.ChangedPaths == null && opts.KeepRefreshState && !t.IsSet && (tryFastRefresh ||
-                        ((manualOptions != null || scheduled) && t.FileId != null && t.JournalId != 0 &&
-                            (opts.Method == ScanMethod.Enumerate || !FastScanOn || !ScanSet.IsDriveRoot(t.RootPath)))))
+                    if (opts.KeepRefreshState && (opts.Rescan != null || opts.ChangedPaths == null && !t.IsSet && (tryFastRefresh ||
+                        ((manualOptions != null || scheduled) && t.CheckFrom.FileId != null && t.CheckFrom.JournalId != 0 && !due))))
                     {
                         var updated = ScanEngine.Refresh(t, opts, progress, cts.Token, out _);
                         if (updated != null) return updated;
@@ -405,6 +420,7 @@ namespace Spacetide.UI
             }
             catch (OperationCanceledException) { }
             catch (ScanUnavailableException ex) { unavailable = ex.Message; }
+            catch (ScanException ex) when (opts.Rescan != null) { unavailable = ex.Message; }   // (a folder that cannot be opened)
             catch (Exception ex) { App.WriteCrash("refresh saved scan", ex); }
             if (run != null)
             {
@@ -425,8 +441,7 @@ namespace Spacetide.UI
             _refreshing = false;
             _quietUpdate = false;
             if (scheduled && ReferenceEquals(fresh, t) && t.Version == versionBefore) t.ScannedAt = DateTime.Now;
-            if (fresh != null && fresh.StoppedParts == null && t.Version == versionBefore && (scheduled || manualOptions != null || !ReferenceEquals(fresh, t)))
-                QueueScanHistory(fresh, progress.Live);
+            if (fresh != null && fresh.StoppedParts == null && t.Version == versionBefore) QueueScanHistory(fresh, progress.Live, t);
             if (manualOptions == null && fresh?.MissingParts.Length > 0 && t.MissingParts.Length == 0)
             {
                 unavailable = string.Format(Words.Get("Could not check {0}."), string.Join(", ", fresh.MissingParts));
@@ -463,31 +478,21 @@ namespace Spacetide.UI
             {
                 t.FromCache = false;            // checked against Windows' record of changes just now
                 UpdateStatus();
-                RememberScan(t);                // keeps the position that was just checked
-                Toast(string.Format(Words.Get("No changes in {0}, checked in {1}"), Words.Label(t.Target), Format.Duration(Took(t))), kind: NoteKind.Done);
+                RememberScan(t, mayWait: scheduled && BackgroundTasks.Often);   // keeps the position that was just checked
+                Toast(string.Format(Words.Get("No changes in {0}, checked in {1}"), opts.Rescan ?? Words.Label(t.Target), Format.Duration(Took(t))), kind: NoteKind.Done);
                 return;
             }
             fresh.FromCache = false;
-            string folder = AppState.I.Folder >= 0 && AppState.I.Folder < t.Count ? t.GetPath(AppState.I.Folder) : null;
-            string selected = AppState.I.Selected >= 0 && AppState.I.Selected < t.Count ? t.GetPath(AppState.I.Selected) : null;
-            var metric = Settings.Current.LogicalSize ? SizeMetric.Logical : SizeMetric.OnDisk;
-            if (fresh.Metric != metric) fresh.SortChildren(metric);
-            AppState.I.SetTree(fresh, folder, selected);
-            Mark("fresh set");
-
-            (GetView(_current) as IActivatable)?.Activated();
-            RememberScan(fresh, fileChange: manualOptions?.ChangedPaths != null);
-            (GetView("home") as HomeView)?.Refresh();
-            TidyUpLater();
+            PutInPlace(t, fresh, fileChange: manualOptions?.ChangedPaths != null, mayWait: scheduled && BackgroundTasks.Often);
             if (fresh.StoppedParts != null)
             {
                 Toast(StoppedNote(fresh));
                 return;
             }
-            if (manualOptions?.ChangedPaths != null) return;   // after a tool, which already said what it did
+            if (opts.ChangedPaths != null && opts.Rescan == null) return;   // after a tool, which already said what it did
             Toast(manualOptions != null
                 ? string.Format(Words.Get(fresh.IsSet || fresh.LastRefreshElapsed.HasValue ? "{0} refreshed in {1}" : "{0} refreshed in {1} (full scan)"),
-                    Words.Label(fresh.Target), Format.Duration(Took(fresh))) + MissingNote(fresh)
+                    opts.Rescan != null && (fresh.IsSet || fresh.LastRefreshElapsed.HasValue) ? opts.Rescan : Words.Label(fresh.Target), Format.Duration(Took(fresh))) + MissingNote(fresh)
                 : fresh.IsSet
                 ? string.Format(Words.Get("Scanned again in {0}"), Format.Duration(fresh.Elapsed)) + MissingNote(fresh)
                 : !fresh.LastRefreshElapsed.HasValue && fastScan && (fresh.FastScanFailed || Format.ScanName(fresh.ScanMethod) == "Fast scan")
@@ -497,17 +502,95 @@ namespace Spacetide.UI
                 : RefreshedNote(fresh), kind: fresh.MissingParts.Length > 0 ? NoteKind.Problem : NoteKind.Done);
         }
 
+        /// <summary>A newer scan of what is on screen, at the same place in it.</summary>
+        void PutInPlace(FileTree t, FileTree fresh, bool fileChange = false, bool mayWait = false)
+        {
+            string folder = AppState.I.Folder >= 0 && AppState.I.Folder < t.Count ? t.GetPath(AppState.I.Folder) : null;
+            string selected = AppState.I.Selected >= 0 && AppState.I.Selected < t.Count ? t.GetPath(AppState.I.Selected) : null;
+            var metric = Settings.Current.LogicalSize ? SizeMetric.Logical : SizeMetric.OnDisk;
+            if (fresh.Metric != metric) fresh.SortChildren(metric);
+            AppState.I.SetTree(fresh, folder, selected);
+            Mark("fresh set");
+
+            (GetView(_current) as IActivatable)?.Activated();
+            RememberScan(fresh, fileChange: fileChange, mayWait: mayWait);
+            (GetView("home") as HomeView)?.Refresh();
+            TidyUpLater();
+        }
+
+        /// <summary>
+        /// The schedule scanned a drive of what is on screen, or the drive around it, while this one stayed as it was: what it found
+        /// is taken from the saved scan, so that Disk changes has it too.  Nothing is read from the drives.
+        /// </summary>
+        /// <returns>Null: something else is at work with the scan, which can bring it up to date itself.</returns>
+        internal async Task<bool?> TakeNewerScans(FileTree t)
+        {
+            bool Free() => !IsClosed && !IsBusy && !Settings.Disabled && ReferenceEquals(AppState.I.Tree, t);
+            if (!Free()) return null;
+            SaveNow();
+            if (_saving is { IsCompleted: false } saving) await saving;
+            int version = t.Version;
+            FileTree fresh = null;
+            try { fresh = await Task.Run(() => ScanEngine.FromNewerScans(t)); }
+            catch (Exception ex) { App.WriteCrash("take newer scans", ex); }
+            if (!Free() || t.Version != version) return null;
+            if (fresh == null) return false;
+            PutInPlace(t, fresh);
+            return true;
+        }
+
+        /// <summary>A scan was made and recorded that is not the one on screen.</summary>
+        internal void RecordedElsewhere(string target)
+        {
+            if (!IsClosed && _views.TryGetValue("changes", out var view)) ((GrowthView)view).HistorySaved(target, _current == "changes");
+        }
+
+        Task _openingSaved;
+        readonly HashSet<string> _unsaved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // folders no saved scan has
+
+        /// <summary>Whether a scan is held that has this folder: a saved one is opened for it, once, and stays for the other pages too.</summary>
+        internal async Task<bool> HoldSaved(string folder)
+        {
+            for (; ; await _openingSaved)
+                if (PlaceFinder.Held(folder).Tree != null) return true;
+                else if (_openingSaved == null) break;
+            // (the one that is opened with the window tells when it is there)
+            if (Settings.Disabled || !Settings.Current.ReopenLastScan || StartupPreload.IsPending || IsClosed || !_unsaved.Add(folder)) return false;
+            var metric = Settings.Current.LogicalSize ? SizeMetric.Logical : SizeMetric.OnDisk;
+            int days = Settings.Current.RecentDays;
+            var opened = new TaskCompletionSource<bool>();
+            _openingSaved = opened.Task;
+            try
+            {
+                var tree = await Task.Run(() => ScanCache.LoadCovering(folder, metric, days));
+                if (tree == null || IsClosed) return false;
+                _unsaved.Clear();
+                tree = IgnoredPaths.Current.Apply(tree);
+                RememberToolScan(tree, save: false);
+                tree.TrimWorkingSet();
+                return PlaceFinder.Held(folder).Tree != null;
+            }
+            finally
+            {
+                // (in this order: another panel that waits for it must find the scan held and nothing to wait for, or it asks for ever)
+                _openingSaved = null;
+                opened.SetResult(true);
+            }
+        }
+
         internal void RememberToolScan(FileTree tree, bool save)
         {
             var trees = AppState.I.Trees;
             // A folder scan must not evict a scan of its entire drive.
             if (trees.TryGetValue(tree.Target, out var previous) &&
                 (previous.ScannedAt > tree.ScannedAt || tree.MissingParts.Length > 0 && previous.MissingParts.Length == 0)) return;
+            if (save && tree.StoppedParts == null) QueueScanHistory(tree);
             trees[tree.Target] = tree;
             if (save) RememberScan(tree, trackOpen: false);
         }
 
-        void RememberScan(FileTree tree, bool trackOpen = true, bool fileChange = false)
+        /// <param name="mayWait">It is written when the window closes, or after some hours (<see cref="ScanCache.SaveOrWait"/>).</param>
+        void RememberScan(FileTree tree, bool trackOpen = true, bool fileChange = false, bool mayWait = false)
         {
             if (Settings.Disabled || !Settings.Current.ReopenLastScan) return;
             if (trackOpen)
@@ -517,45 +600,78 @@ namespace Spacetide.UI
             }
             // one save at a time, in the order they were asked for
             var before = _saving;
-            // On large drives, finish the history walk before the cache builds its name table.
-            // This also leaves the history writer's buffers free for the saved scan.
-            if (tree.Count >= 2_000_000)
-            {
-                lock (_historyLock) before = before == null ? _historyWrites : Task.WhenAll(before, _historyWrites);
-            }
+            // The history first: it may compare the new scan with the one that is still saved. On large drives this also
+            // finishes its walk before the cache builds its name table, and leaves the history writer's buffers free.
+            lock (_historyLock) before = before == null ? _historyWrites : Task.WhenAll(before, _historyWrites);
             // Consecutive file operations replace the same reopenable scan. Drop an older
             // request only while it is waiting. History still records each change.
-            var save = new ScanSave(tree);
+            var save = new ScanSave(tree, mayWait);
+            if (trackOpen) _openSave = save;
             if (fileChange) _pendingEdit?.Supersede(tree.Target);
+            SaveNow();
             _pendingEdit = fileChange ? save : null;
-            _saving = (before ?? Task.CompletedTask).ContinueWith(save.Write, TaskScheduler.Default);
+            before ??= Task.CompletedTask;
+            _saving = (fileChange ? Task.WhenAll(before, HoldSave()) : before).ContinueWith(save.Write, TaskScheduler.Default);
+        }
+
+        /// <summary>One file deleted, then the next: the whole scan is written again once they pause, not for each of them.</summary>
+        static readonly TimeSpan BetweenChanges = TimeSpan.FromSeconds(4);
+
+        Task HoldSave()
+        {
+            var held = _heldSave = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task.Delay(BetweenChanges).ContinueWith(_ => held.TrySetResult(true), TaskScheduler.Default);
+            return held.Task;
+        }
+
+        /// <summary>A save that waits for more changes is written now: something needs it, or comes after it.</summary>
+        void SaveNow()
+        {
+            _heldSave?.TrySetResult(true);
+            _heldSave = null;
+        }
+
+        /// <summary>The saved scans are being deleted: one that waits is not written after that.</summary>
+        internal void DropHeldSave()
+        {
+            _pendingEdit?.Drop();
+            SaveNow();
         }
 
         Task _saving;
-        ScanSave _pendingEdit;
+        ScanSave _pendingEdit, _openSave;   // (the second: the last one of the scan on screen)
+        TaskCompletionSource<bool> _heldSave;
 
         sealed class ScanSave
         {
             FileTree _tree;
+            readonly bool _mayWait;
 
-            internal ScanSave(FileTree tree) => _tree = tree;
+            internal ScanSave(FileTree tree, bool mayWait) => (_tree, _mayWait) = (tree, mayWait);
 
             internal void Supersede(string target)
             {
-                if (string.Equals(Volatile.Read(ref _tree)?.Target, target, StringComparison.OrdinalIgnoreCase))
-                    Interlocked.Exchange(ref _tree, null);
+                if (string.Equals(Volatile.Read(ref _tree)?.Target, target, StringComparison.OrdinalIgnoreCase)) Drop();
             }
+
+            internal void Drop() => Interlocked.Exchange(ref _tree, null);
 
             internal void Write(Task previous)
             {
-                if (Interlocked.Exchange(ref _tree, null) is { } tree) ScanCache.TrySave(tree);
+                if (Interlocked.Exchange(ref _tree, null) is not { } tree) return;
+                Skipped = AppData.WritesHeld;
+                if (!_mayWait) ScanCache.TrySave(tree);
+                else if (ScanCache.SaveOrWait(tree)) Skipped = true;
             }
+
+            /// <summary>Nothing was written, as Recover looks for deleted files or it can wait: it is done when the window closes.</summary>
+            internal volatile bool Skipped;
         }
 
         bool OpenScanNeedsSave(FileTree tree)
         {
             if (tree == null || !Settings.Current.ReopenLastScan) return false;
-            if (_savedTree != null && _savedTree.TryGetTarget(out var saved) && ReferenceEquals(tree, saved) && tree.Version == _savedVersion) return false;
+            if (_openSave?.Skipped != true && _savedTree != null && _savedTree.TryGetTarget(out var saved) && ReferenceEquals(tree, saved) && tree.Version == _savedVersion) return false;
             return !AppState.I.Trees.TryGetValue(tree.Target, out var newer) || newer.MissingParts.Length != 0 || newer.ScannedAt <= tree.ScannedAt;
         }
 
@@ -564,6 +680,7 @@ namespace Spacetide.UI
         {
             // A save that is still being written is finished first: the program must not end in the middle of it.
             // (or the one made as the window was closed to the notification area)
+            SaveNow();
             foreach (var saving in new[] { _saving, _hiddenSave })
             {
                 if (saving is { IsCompleted: false }) Hide();   // the window goes at once; only the process lingers

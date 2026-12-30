@@ -15,6 +15,11 @@ namespace Spacetide.UI.Controls
             new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.AffectsMeasure, (d, e) => ((PathText)d).Read()));
         public string Path { get => (string)GetValue(PathProperty); set => SetValue(PathProperty, value); }
 
+        /// <summary>All of it for the tip, where only a part of the path is shown.</summary>
+        public static readonly DependencyProperty FullProperty = DependencyProperty.Register(nameof(Full), typeof(string), typeof(PathText),
+            new FrameworkPropertyMetadata(null, (d, e) => ((PathText)d).Read()));
+        public string Full { get => (string)GetValue(FullProperty); set => SetValue(FullProperty, value); }
+
         /// <summary>How far it may go on past its own place, where nothing is written beside it.</summary>
         public static readonly DependencyProperty MoreProperty = DependencyProperty.Register(nameof(More), typeof(double), typeof(PathText),
             new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsMeasure));
@@ -53,6 +58,9 @@ namespace Spacetide.UI.Controls
         /// <summary>Not one path but words, or several paths: read from the start, and cut at the end.</summary>
         public bool Plain { get; set; }
 
+        /// <summary>Copies often share the first folders and the file name. Leave more room for the folders nearest the file.</summary>
+        public bool PreferParents { get; set; }
+
         void Read()
         {
             string path = Path ?? "";
@@ -67,7 +75,7 @@ namespace Spacetide.UI.Controls
             int root = RootEnd(_whole);
             _parts = root == 0 ? Array.Empty<string>() : _whole.Substring(root).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
             _root = _whole.Substring(0, root);
-            if (_ink == null) ToolTip = path;
+            if (_ink == null) ToolTip = Full ?? path;
         }
 
         string _root = "";
@@ -84,7 +92,7 @@ namespace Spacetide.UI.Controls
         // The first folders and the last ones stay as long as they can: they say where it is and what it belongs to.
         string Without(int middle)
         {
-            int kept = _parts.Length - middle, first = kept / 2;
+            int kept = _parts.Length - middle, first = kept / (PreferParents ? 4 : 2);
             string start = _root + (first == 0 ? "" : string.Join("\\", _parts, 0, first) + "\\");
             int last = kept - first;
             return start + "…\\" + (last == 0 ? "" : string.Join("\\", _parts, _parts.Length - last, last) + "\\");

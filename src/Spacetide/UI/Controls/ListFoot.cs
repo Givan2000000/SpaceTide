@@ -31,6 +31,12 @@ namespace Spacetide.UI.Controls
             if (Child is OneLine line) line.Gap = 14;   // (facts stand further apart than commands)
         }
 
+        protected override void OnRender(System.Windows.Media.DrawingContext drawingContext)
+        {
+            // An empty line has no height. Its border would still paint over the list.
+            if (RenderSize.Height > 0 && RenderSize.Width > 0) base.OnRender(drawingContext);
+        }
+
         protected override Size MeasureOverride(Size room)
         {
             var size = base.MeasureOverride(new Size(room.Width, Line));
@@ -40,7 +46,7 @@ namespace Spacetide.UI.Controls
 
     /// <summary>That line in the two windows that choose drives, folders and files: also what is still being looked through, which
     /// can be stopped.</summary>
-    public sealed class PickFoot : ListFoot
+    public sealed class PickFoot : ListFoot, IFindStatus
     {
         readonly TextBlock _said = new TextBlock();
         readonly Button _stop = new Button { Visibility = Visibility.Collapsed };
@@ -65,6 +71,8 @@ namespace Spacetide.UI.Controls
         public FrameworkElement End { set { value.HorizontalAlignment = HorizontalAlignment.Right; _line.Children.Add(value); } }
 
         internal string Text { get => _said.Text; set => Say(value); }
+        string IFindStatus.Text { set => Say(value); }
+        void IFindStatus.Say(string text, Action stops) => Say(text, stops);
 
         /// <param name="stops">What the button beside it ends, while there is something to end.</param>
         internal void Say(string text, Action stops = null)

@@ -32,8 +32,8 @@ namespace Spacetide.UI.Views
             internal VolumeInfo Volume;
             public ItemSymbol Icon => ItemSymbol.ForPath(Volume.Root, true);
             public string Name => Volume.DisplayNameIn(Words.Get);
-            public string Free => Format.Bytes(Volume.FreeBytes);
-            public string About => !CanTake ? Words.Get("The files were deleted from here")
+            public string Free => Volume.Waits ? "" : Format.Bytes(Volume.FreeBytes);
+            public string About => Volume.Waits ? Words.Get("Reading the drive…") : !CanTake ? Words.Get("The files were deleted from here")
                 : Volume.Kind == DriveKind.Network ? Words.Get("Network drive")
                 : Volume.BusType == "USB" || Volume.Kind == DriveKind.Removable ? Words.Get("USB drive")
                 : Volume.SeekPenalty == true ? Words.Get("Hard disk") : Volume.SeekPenalty == false ? Words.Get("Built-in SSD") : Words.Get("Local disk");
@@ -71,6 +71,7 @@ namespace Spacetide.UI.Views
                 (order.InPart > 0 ? " " + string.Format(Words.Get("Partial files get a folder of their own, \"{0}\"."), Core.Recover.Recovery.NotCompleteFolder) : "")));
 
             AutomationProperties.SetName(_folder, Words.Get("Folder"));
+            FolderBox.TakesPaths(_folder);
             _folder.TextChanged += (s, e) => Look();
             var browse = V.Button(Words.Get("Browse…"), (s, e) =>
             {
@@ -111,23 +112,33 @@ namespace Spacetide.UI.Views
         internal static string Ask(Window owner, Order order)
         {
             var dialog = new RestoreToDialog(owner, order);
+            var watch = new DriveWatch();
+            var others = new List<VolumeInfo>();
+            void List()
+            {
+                if (dialog._window.IsLoaded) dialog.Show(watch.All.Concat(others).OrderBy(drive => drive.Letter).ToList());
+            }
             dialog._window.Loaded += async (s, e) =>
             {
                 // (a slow drive, or a server that is off, never keeps the window from opening, nor this PC's own drives from the list)
-                var drives = await Task.Run(() => VolumeInfo.GetAll(localOnly: true));
-                if (!dialog._window.IsLoaded) return;
-                dialog.Show(drives);
-                var others = await Task.Run(() => VolumeInfo.OtherRoots().ConvertAll(VolumeInfo.Query).FindAll(drive => drive.IsReady && drive.TotalBytes > 0 && drive.Kind != DriveKind.Optical));
-                if (others.Count > 0 && dialog._window.IsLoaded) dialog.Show(drives.Concat(others).OrderBy(drive => drive.Letter).ToList());
+                await watch.Began;
+                List();
+                watch.Changed += List;
+#if TESTS
+                if (HomeView.FakeDrives != null) return;
+#endif
+                others.AddRange(await Task.Run(() => VolumeInfo.OtherRoots().ConvertAll(VolumeInfo.Query).FindAll(drive => drive.IsReady && drive.TotalBytes > 0 && drive.Kind != DriveKind.Optical)));
+                if (others.Count > 0) List();
             };
             Dialogs.ShowModal(dialog._window);
+            watch.Close();
             return dialog._answer;
         }
 
         void Show(List<VolumeInfo> drives)
         {
-            _places = drives.Where(drive => drive.TotalBytes > 0 && drive.Kind != DriveKind.Optical)
-                .Select(drive => new Place { Volume = drive, CanTake = !_order.From.Contains(drive.Root, StringComparer.OrdinalIgnoreCase) }).ToList();
+            _places = drives.Where(drive => (drive.TotalBytes > 0 || drive.Waits) && drive.Kind != DriveKind.Optical)
+                .Select(drive => new Place { Volume = drive, CanTake = !drive.Waits && !_order.From.Contains(drive.Root, StringComparer.OrdinalIgnoreCase) }).ToList();
             var row = new Style(typeof(ListViewItem), (Style)Application.Current.FindResource(typeof(ListViewItem)));
             row.Setters.Add(new Setter(UIElement.IsEnabledProperty, new System.Windows.Data.Binding(nameof(Place.CanTake))));
             string Dim(Place place) => place.CanTake ? null : "Muted";
@@ -149,6 +160,7 @@ namespace Spacetide.UI.Views
             var best = _places.Where(place => place.CanTake && place.Volume.IsLocal).OrderBy(place => place.Volume.FreeBytes < _order.Bytes)
                 .ThenBy(place => string.Equals(place.Volume.Root, windows, StringComparison.OrdinalIgnoreCase)).ThenByDescending(place => place.Volume.FreeBytes).FirstOrDefault();
             if (best != null) _table.SelectedItem = best;
+            else if (_places.Exists(place => place.Volume.Waits)) Say("", "Text2");   // (it may be the one)
             else Say(Words.Get("There is no other drive. Connect a USB drive, or type a folder on another PC."), "Warning");
         }
 
@@ -190,12 +202,12 @@ namespace Spacetide.UI.Views
             if (from) Say(Words.Get("Writing to this drive could overwrite files you want to recover. Choose a folder on a different drive, such as a USB drive."), "Warning");
             else if (file) Say(Words.Get("This is a file. Choose a folder."), "Warning");
             else if (free < 0) Say(string.Format(Words.Get("{0} is not ready."), name), "Warning");
-            else Say(Words.Get(there ? "The original folders are made again inside it." : "A new folder. The original folders are made again inside it."), "Text2");
+            else Say(Words.Get(there ? "The original folders are recreated inside it." : "A new folder. The original folders are recreated inside it."), "Text2");
             _ok.IsEnabled = !from && !file && free >= 0;
             if (free < 0 || from) return;
             bool enough = free >= _order.Bytes;
             _room.Text = enough ? string.Format(Words.Get("{0} free on {1}"), Format.Bytes(free), name)
-                : string.Format(Words.Get("Only {0} free on {1}, and {2} are needed"), Format.Bytes(free), name, Format.Bytes(_order.Bytes));
+                : string.Format(Words.Get("Only {0} free on {1}, but {2} is needed"), Format.Bytes(free), name, Format.Bytes(_order.Bytes));
             _room.SetResourceReference(TextBlock.ForegroundProperty, enough ? "Text2" : "Text");
         }
 

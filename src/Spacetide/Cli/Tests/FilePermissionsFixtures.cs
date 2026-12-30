@@ -32,8 +32,8 @@ namespace Spacetide.Cli
 
             var absent = new FilePermissions(new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, guest, null, null, null));
             var empty = new FilePermissions(new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, guest, null, null, new RawAcl(2, 0)));
-            check(absent.Entries.Length == 0 && empty.Entries.Length == 0 && absent.EmptyMessage.Contains("no restrictions")
-                && empty.EmptyMessage.Contains("No access is granted"), "Null and empty access lists have distinct meanings");
+            check(absent.Entries.Length == 0 && empty.Entries.Length == 0 && absent.EmptyMessage.Contains("everyone has full access")
+                && empty.EmptyMessage.Contains("nobody has access"), "Null and empty access lists have distinct meanings");
 
             var special = new RawAcl(GenericAcl.AclRevisionDS, 1);
             var objectType = new Guid("11111111-2222-3333-4444-555555555555");

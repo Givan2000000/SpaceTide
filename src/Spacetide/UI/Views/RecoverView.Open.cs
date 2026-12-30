@@ -35,7 +35,9 @@ namespace Spacetide.UI.Views
         /// <summary>False: there is no drive the copy could go to.</summary>
         async Task<bool> OpenInProgram(RecoverRow row)
         {
+#if TESTS
             if (_demo) return false;
+#endif
             if (row.Saved != null)
             {
                 _launch(row.Saved);

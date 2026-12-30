@@ -66,6 +66,10 @@
                 <Path DockPanel.Dock="Left" Data="{DynamicResource IcInfo}" Fill="{DynamicResource Text2}" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Top" Margin="0,2,0,0" />
                 <TextBlock x:Name="Says" TextWrapping="Wrap" Margin="10,0,0,0" />
             </DockPanel>
+            <c:OneLine x:Name="Saved" Margin="0,0,0,12">
+                <Button Style="{StaticResource StripButton}" Tag="{DynamicResource IcFolderOpen}" Content="{ui:Tr 'Show the backup'}" Click="Saved_Click" />
+                <TextBlock c:OneLine.Drop="1" Text="{ui:Tr 'Open the file to put the registry entries back.'}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />
+            </c:OneLine>
             <c:OneLine x:Name="Charts">
                 <Button x:Name="Refresh" Content="{ui:Tr 'Refresh the charts'}" Click="Refresh_Click" />
                 <TextBlock c:OneLine.Drop="1" Text="{ui:Tr 'The charts still show the old sizes.'}" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="14,0,0,0" />

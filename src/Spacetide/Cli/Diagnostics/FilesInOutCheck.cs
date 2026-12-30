@@ -32,7 +32,7 @@ namespace Spacetide.UI
         /// <summary>--view explore --action files-check: files between Explore and File Explorer, on files made for it: the keys, what would go on
         /// the clipboard and under the pointer, and drops as Windows brings them.  The clipboard and the pointer themselves are left alone,
         /// and no program is started.</summary>
-        async Task CheckFilesInOut(string output)
+        async Task<bool> CheckFilesInOut(string output)
         {
             var report = new List<string>();
             bool ok = true;
@@ -272,9 +272,9 @@ namespace Spacetide.UI
                 new DirectoryInfo(other).SetAccessControl(rights);
                 started = null;
                 await PasteHere.Give(this, new[] { File0(0) }, other, false);
-                Check(started == null && ToastSaid.Contains(other) && ToastAction.Visibility == Visibility.Visible, "files dropped on it: said, with the way to the rights (" + ToastSaid + ")");
+                Check(started?.Order == "administrator copy " + File0(0), "files dropped on it: Windows is to ask for the rights (" + started?.Order + ")");
                 await PasteHere.Clipboard(this, other);
-                Check(started?.Order == "refused", "pasted into it: Windows is to ask for them");
+                Check(started?.Order == "administrator", "pasted into it: Windows is to ask for them");
                 rights.RemoveAccessRule(deny);
                 new DirectoryInfo(other).SetAccessControl(rights);
 
@@ -366,25 +366,41 @@ namespace Spacetide.UI
                 Check(drop.Effect == DragDropEffects.None && started == null, "nor into a folder inside it");
                 drop = await Drop(On(other), new[] { deep }, 0);
                 Check(drop.Effect == DragDropEffects.None && started == null, "nor where it is already");
+                // A folded tool has no drop target until the page names are shown at the side.
+                bool side = Settings.Current.PagesAtSide;
+                async Task ShowTarget(FrameworkElement tab)
+                {
+                    if (tab.IsVisible) return;
+                    Settings.Current.PagesAtSide = true;
+                    ApplySidebar();
+                    await Idle();
+                }
+                await ShowTarget(NavCopy);
                 drop = await Drop(NavCopy, new[] { outside, other }, 0);
                 await Until(() => CurrentPage == "copy" && GetView<CopyView>("copy").Picked.Total == 2);
-                Check(CurrentPage == "copy" && GetView<CopyView>("copy").Picked.Total == 2 && drop.Said == "Add to the list", "dropped on the name of Copy / Move: on its list");
-                // (a tool's name is there to drop on with the page names at the side; in the title row it is under More tools)
-                Settings.Current.PagesAtSide = true;
-                ApplySidebar();
-                await Idle();
+                var copies = GetView<CopyView>("copy").Picked;
+                Check(CurrentPage == "copy" && copies.Total == 2 && drop.Effect == DragDropEffects.Copy && drop.Said == "Add to the list" &&
+                    Enumerable.Range(0, 2).Select(i => copies.Items[i].Path).OrderBy(p => p).SequenceEqual(new[] { outside, other }.OrderBy(p => p)),
+                    "dropped on the name of Copy / Move: on its list");
+                await ShowTarget(NavDelete);
                 drop = await Drop(NavDelete, new[] { outside }, 0);
                 await Until(() => CurrentPage == "delete" && GetView<DeleteFilesView>("delete").Picked.Total == 1);
-                Check(CurrentPage == "delete" && GetView<DeleteFilesView>("delete").Picked.Total == 1, "dropped on the name of Delete: on its list");
-                Settings.Current.PagesAtSide = false;
+                var deletions = GetView<DeleteFilesView>("delete").Picked;
+                Check(CurrentPage == "delete" && deletions.Total == 1 && deletions.Items[0].Path == outside &&
+                    drop.Effect == DragDropEffects.Copy && drop.Said == "Add to the list", "dropped on the name of Delete: on its list");
+                Settings.Current.PagesAtSide = side;
                 ApplySidebar();
                 await Idle();
                 drop = await Drop(NavExplore, new[] { deep }, 0);
                 Check(await Until(() => CurrentPage == "explore" && s.Tree != null && s.Folder >= 0 && s.Tree.GetPath(s.Folder) == deep), "dropped on the name of Explore: shown there (" + drop.Said + ")");
                 drop = await Drop(NavSettings, new[] { deep }, 0);
                 Check(drop.Effect == DragDropEffects.None, "the name of a page without files takes none");
+                await ShowTarget(NavRename);
                 AdminDrop.Drop(target, new[] { outside }, At(NavRename).Item1, At(NavRename).Item2, 0, letGo: false);
-                Check(!await UntilShort(() => CurrentPage == "rename"), "files that only pass over a page's name do not open it");
+                Check(NavRename.IsVisible && !await UntilShort(() => CurrentPage == "rename"), "files that only pass over a page's name do not open it");
+                Settings.Current.PagesAtSide = side;
+                ApplySidebar();
+                await Idle();
 
                 // ---- what was moved away by another program
                 await OpenExplorerItem(root);
@@ -397,6 +413,34 @@ namespace Spacetide.UI
                 MovedAway.Look(this);
                 Check(await Until(() => s.Tree.FindByPath(File0(0)) is int gone && (gone < 0 || !s.Tree.IsAlive(gone))), "moved away by another program, it leaves the scan when the window is used again");
                 Check(s.Tree.FindByPath(File0(1)) is int kept && kept >= 0 && s.Tree.IsAlive(kept), "the one that is still there stays");
+
+                // ---- copied and moved for real, by this program itself: two at once, and the scan takes them in without another one
+                string given3000 = Path.Combine(root, "Batch"), intoA = Path.Combine(other, "First"), intoB = Path.Combine(other, "Second");
+                foreach (string folder in new[] { given3000, intoA, intoB }) Directory.CreateDirectory(folder);
+                for (int i = 0; i < 3000; i++) File.WriteAllBytes(Path.Combine(given3000, $"b{i}.bin"), new byte[1000 + i]);
+                await RescanAsync();
+                await Until(() => !IsBusy && s.Tree?.FindByPath(given3000) >= 0 && s.Tree.FindByPath(intoB) >= 0);
+                int Listed(string folder) => s.Tree.FindByPath(folder) is int at && at >= 0 ? s.Tree.Files[at] : -1;
+                PasteHere.Started = null;
+                Settings.Current.PasteInWindow = false;
+                try
+                {
+                    string[] files = Directory.GetFiles(given3000);
+                    var arrivals = GetView<ExploreView>("explore").Arrivals;
+                    var copying = Task.WhenAll(PasteHere.Give(this, files, intoA, false), PasteHere.Give(this, files, intoB, false));
+                    Check(await Until(() => arrivals.ActualHeight > 30 && arrivals.Children.OfType<WorkStrip>().Count(strip => strip.IsVisible) == 1),
+                        "Disk usage shows the transfer under the list, one strip for two copies");
+                    await copying;
+                    Check(Directory.GetFiles(intoA).Length == 3000 && Directory.GetFiles(intoB).Length == 3000 && CurrentPage == "explore", "two copies of 3,000 files at once arrive whole, and Explore stays open");
+                    Check(await Until(() => Listed(intoA) == 3000 && Listed(intoB) == 3000), $"the open scan has them: {Listed(intoA)} and {Listed(intoB)}");
+                    await PasteHere.Give(this, Directory.GetFiles(intoA), other, true);
+                    Check(Directory.GetFiles(intoA).Length == 0 && await Until(() => Listed(intoA) == 0 && s.Tree.FindByPath(Path.Combine(other, "b2999.bin")) >= 0), $"moved on, they are gone there and listed here: {Listed(intoA)}");
+                    Check(Core.Copy.CopyHistory.Read().OrderByDescending(run => run.When).FirstOrDefault() is { Origin: "explore", Move: true }, "and the log has it as this page's");
+                    Check(await Until(() => arrivals.Children.Count == 0 && arrivals.ActualHeight == 0), "the list gets the whole panel back after the move");
+                }
+                finally { PasteHere.Started = (order, folder) => started = (order, folder); }
+                foreach (string folder in new[] { given3000, intoA, intoB }) Directory.Delete(folder, true);
+                foreach (string file in Directory.GetFiles(other, "b*.bin")) File.Delete(file);
 
                 // ---- a long list keeps its place when it is read again and when something is deleted
                 string many = Path.Combine(root, "Many");
@@ -468,6 +512,7 @@ namespace Spacetide.UI
             }
             report.Add(ok ? "FILES IN AND OUT PASSED" : "FILES IN AND OUT FAILED");
             File.WriteAllLines(output + ".files.txt", report);
+            return ok;
 
             async Task<bool> UntilShort(Func<bool> done)
             {

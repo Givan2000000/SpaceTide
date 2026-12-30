@@ -102,12 +102,11 @@ namespace Spacetide.UI.Views
 
                 if (saved && missing.Count > 0)
                 {
-                    var exact = ScanCache.LoadComplete(source, options.Metric, options.RecentDays);
-                    if (exact != null) return new Index { Tree = exact, Roots = new[] { exact.Root } };
+                    // Newest first, as in Explore. A later scan of several locations can
+                    // have newer results than the last scan of this folder on its own.
                     foreach (var info in ScanCache.List(removeObsolete: false))
                     {
                         token.ThrowIfCancellationRequested();
-                        if (string.Equals(info.Target, source, StringComparison.OrdinalIgnoreCase)) continue;
                         var covers = ScanSet.Parts(info.Target);
                         if (!missing.Any(path => covers.Any(root => ScanSet.Contains(root, path)))) continue;
                         var tree = ScanCache.LoadComplete(info.Target, options.Metric, options.RecentDays);
@@ -136,18 +135,21 @@ namespace Spacetide.UI.Views
             roots = IndexedFolders(previous, source);
             if (roots != null) return previous;
             var state = AppState.I;
-            var tree = state.Tree;
-            if (state.Trees.TryGetValue(source, out var exact) && (tree == null || exact.ScannedAt >= tree.ScannedAt))
-                tree = exact;
-            if (tree != previous && (roots = IndexedFolders(tree, source)) != null) return tree;
-            if (state.Tree != tree && state.Tree != previous && (roots = IndexedFolders(state.Tree, source)) != null) return state.Tree;
-            foreach (var indexed in state.Trees.Values.OrderByDescending(t => t.ScannedAt))
+            FileTree best = null;
+            int[] nodes = null;
+            void Consider(FileTree tree)
             {
-                if (indexed == tree || indexed == previous) continue;
-                roots = IndexedFolders(indexed, source);
-                if (roots != null) return indexed;
+                if (tree == null || tree == previous || best != null && tree.ScannedAt <= best.ScannedAt) return;
+                if (IndexedFolders(tree, source) is int[] match) (best, nodes) = (tree, match);
             }
-            return null;
+
+            // A newer set can include this folder. Prefer the exact scan on a tie.
+            if (state.Trees.TryGetValue(source, out var exact)) Consider(exact);
+            if (state.Tree != exact) Consider(state.Tree);
+            foreach (var tree in state.Trees.Values)
+                if (tree != exact && tree != state.Tree) Consider(tree);
+            roots = nodes;
+            return best;
         }
 
         // A selection can cover several branches of an index already open in the finder or Explore.
@@ -179,7 +181,7 @@ namespace Spacetide.UI.Views
             if (nodes != null)
             {
                 token.ThrowIfCancellationRequested();
-                return new NameSearch.FolderScope { Nodes = Array.FindAll(nodes, n => sizes[n] >= min && sizes[n] <= max) };
+                return new NameSearch.FolderScope { Nodes = Array.FindAll(nodes, n => sizes[n] >= min && sizes[n] <= max && !tree.Has(n, NodeFlags.LinkDuplicate)) };
             }
             var reachable = scope?.Mask ?? (scope == null && !tree.AllReachable ? tree.Reachable() : null);
             var within = scope?.Bits;
@@ -191,18 +193,28 @@ namespace Spacetide.UI.Views
                 {
                     if (reachable != null && !reachable[i] || within != null && (within[i >> 5] & (1u << i)) == 0) continue;
                     long size = sizes[i];
-                    if (size >= min && size <= max) bits[i >> 5] |= 1u << i;
+                    // (a further name of a file has no size of its own: the file is found where its space is counted)
+                    if (size >= min && size <= max && !tree.Has(i, NodeFlags.LinkDuplicate)) bits[i >> 5] |= 1u << i;
                 }
             });
             return new NameSearch.FolderScope { Bits = bits };
         }
 
-        internal static Task<FileTree> Read(string source, CancellationToken token)
+        /// <summary>A location as it is now: from the scans at hand, and only what none of them has is read. A drive that takes long to
+        /// read starts from its saved scan, and only what changed since is read.</summary>
+        internal static async Task<FileTree> Read(string source, CancellationToken token)
         {
-            var tree = MainWindow.AvailableTree("explore", source);
-            if (tree != null && tree.LiveSession == null) return Task.FromResult(tree);
-            var options = new ScanOptions { Path = source, KeepRefreshState = false };
-            return Task.Run(() => ScanEngine.Scan(options, new ScanProgress(), token), token);
+            var options = Settings.Current.ScanOptionsFor(source);
+            options.HistoryName = null;
+            var index = await OpenIndex(options, null, saved: false, token);
+            // (a scan that is reading it now is waited for, and has it then)
+            while (index.Tree == null && System.Windows.Application.Current?.MainWindow is MainWindow main && !await main.ReadsAlone(null, index.Missing, token))
+                index = await OpenIndex(options, null, saved: false, token);
+            if (index.Tree != null) return index.Tree;
+            options.Path = index.Missing;
+            options.UseSavedDriveIndex = Settings.Current.ReopenLastScan;
+            await Task.Run(() => index.Scan(source, options, new ScanProgress(), token), token);
+            return index.Tree;
         }
 
         internal static int Root(FileTree tree, string source)

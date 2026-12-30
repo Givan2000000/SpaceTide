@@ -216,6 +216,15 @@ namespace Spacetide.Cli
             bool Right(FileTree drive) => Enumerable.Range(0, with.Count).Where(i => with.PathOf(i).StartsWith(drive.VolumeRoot)).All(i => with.FileId[i] == drive.IdentityOf(drive.FindByPath(with.PathOf(i))));
             check(without.Count == 10 && without.FileId.All(id => id == 0) && with.Count == 10 && with.FileId.All(id => id != 0) && Right(x) && Right(y),
                 "from a scan of several drives each entry has the id its own drive gave it, while the set knows its drives");
+            FileTree Again() => FileTree.Combine(new[] { (x, x.Root, @"X:\"), (y, y.Root, @"Y:\") }, @"X:\|Y:\", SizeMetric.Logical, 30);
+            FileTree changed = Again(), next = Again();
+            changed.RefreshDrives = new Dictionary<string, FileTree> { [@"Y:\"] = y };   // (not alike any more)
+            next.KeepDrive(set, @"X:\");
+            next.KeepDrive(changed, @"Y:\");
+            next.RefreshDrivesVersion = next.Version;
+            with = From(next, All(next, n => !next.Has(next.Parent[n], NodeFlags.Virtual)));
+            check(Right(x) && Enumerable.Range(0, with.Count).All(i => with.PathOf(i).StartsWith(@"Y:\") == (with.FileId[i] == 0)),
+                "no entry gets an id from a drive's tree that the set has gone on from");
 
             // a long list is asked itself whether it has an item, a short one by its paths: both have to say the same
             var some = From(set, All(set, n => !set.Has(set.Parent[n], NodeFlags.Virtual) && n % 3 != 0));

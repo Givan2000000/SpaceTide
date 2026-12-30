@@ -27,25 +27,11 @@ namespace Spacetide.UI.Views
 
         const string NoAnswer = "Windows did not say why.";
 
-        static string Question(Method method) => method switch
-        {
-            Method.Recycle => "Move {0} to Recycle Bin?",
-            Method.Delete => "Delete {0} permanently?",
-            _ => "Overwrite and delete {0}?"
-        };
-
-        static string Answer(Method method) => method switch
-        {
-            Method.Recycle => "Move {0} to Recycle Bin",
-            Method.Delete => "Delete {0} permanently",
-            _ => "Overwrite and delete {0}"
-        };
-
         /// <summary>Asks once more, with everything it means for these items.</summary>
         /// <param name="gone">How many of the chosen items are no longer there: they are not asked about.</param>
         /// <param name="changed">How many files are not as they were listed.</param>
-        /// <param name="passes">How often each file is written over; 0 for not at all.</param>
-        bool Asked(Target[] batch, int gone, int changed, Method method, int passes, bool verify)
+        /// <param name="choose">The way can still be chosen in the question.</param>
+        bool Asked(Target[] batch, int gone, int changed, DeleteChoice way, bool choose = false)
         {
             int folders = batch.Count(item => item.IsFolder);
             long bytes = batch.Sum(item => item.Bytes);
@@ -54,26 +40,24 @@ namespace Spacetide.UI.Views
             string what = ToolList.Items(batch.Length, folders);
             if (subfolders > 0) what += ", " + CountLabel(subfolders, "subfolder", "subfolders");
             if (folders > 0) what += ", " + CountLabel(batch.Sum(item => (long)item.FileCount), "file", "files");
-            string means = passes > 0 ? string.Format(Words.Get(passes == 1
-                    ? verify ? "{0}. 1 full write per file, then read back and verify before permanent deletion. Stopping can leave a partly overwritten file."
-                        : "{0}. 1 full write per file before permanent deletion. Stopping can leave a partly overwritten file."
-                    : verify ? "{0}. {1} full writes per file, then read back and verify before permanent deletion. Stopping can leave a partly overwritten file."
-                        : "{0}. {1} full writes per file before permanent deletion. Stopping can leave a partly overwritten file."), MethodPicker.Choices[(int)method].Content, passes) :
-                method == Method.Delete ? Words.Get("Skip the Recycle Bin. This cannot be undone.") : Words.Get("You can restore these items until the bin is emptied.");
             var drive = Freeing(batch).Drive;
             var notes = new List<string>();
             if (gone > 0) notes.Add(ToolList.Gone(gone));
-            if (changed > 0) notes.Add(string.Format(Words.Get("Changed since the list was made: {0}. The sizes here are those of now."), ToolList.Items(changed, 0)));
-            if (passes > 0 && drive?.Trim == true)
-                notes.Add(string.Format(Words.Get("{0} is an SSD. It can keep older copies of a file even after overwriting, and so can restore points and backups."), DriveRoom.Short(drive)));
+            if (changed > 0) notes.Add(string.Format(Words.Get("Changed since the list was made: {0}. The sizes shown here are the current ones."), ToolList.Items(changed, 0)));
+            Dialogs.Asking Says() => new Dialogs.Asking
+            {
+                Title = Titled(way.Question), Message = way.Means, Ok = Titled(way.Answer), Warning = string.Join("\n", notes.Concat(new[] { way.Mind(drive) }).Where(note => note != null)),
+                Aside = way.Overwrites ? way.Writes(bytes) : RoomText(MostOn(batch), way.Recycles),
+            };
             var items = new ReviewTable.Items(batch.Length, i => new ReviewTable.Row(batch[i]), null, detailIsSize: true)
             {
                 Largest = batch.Max(item => item.Bytes),
                 Summary = what + ", " + Format.Bytes(bytes),
-                Warning = notes.Count > 0 ? string.Join("\n", notes) : null,
-                Aside = passes == 0 ? RoomText(MostOn(batch)) : string.Format(Words.Get(verify ? "{0} to write, {1} to read back" : "{0} to write"), Format.Bytes(bytes * passes), Format.Bytes(bytes)),
             };
-            return Dialogs.Confirm(_main, Titled(Question(method)), means, Titled(Answer(method)), danger: true, review: true, items: items);   // (Enter on the page opens this question, so it does not answer it too)
+            if (choose) return Dialogs.ConfirmDelete(_main, way, items, Says);
+            var said = Says();
+            (items.Warning, items.Aside) = (said.Warning.Length > 0 ? said.Warning : null, said.Aside);
+            return Dialogs.Confirm(_main, said.Title, said.Message, said.Ok, danger: true, review: true, items: items);   // (Enter on the page opens this question, so it does not answer it too)
         }
 
         void Review_Click(object sender, RoutedEventArgs e) => Run(Choice);
@@ -85,7 +69,8 @@ namespace Spacetide.UI.Views
             if (batch.Length == 0) return;
             bool overwrite = method >= Method.Zero;
             bool verify = overwrite && (method == Method.ThreePass || Verify.IsChecked == true);
-            string action = method == Method.Recycle ? Words.Get("Move to Recycle Bin") : overwrite ? Words.Get("Overwrite and delete") : Words.Get("Delete permanently");
+            var way = new DeleteChoice(method, passes, verify);
+            string action = way.Action;
             using var stop = _stop = new CancellationTokenSource();
             Picked.Locked = true;
             MethodPicker.IsEnabled = OverwriteOptions.IsEnabled = false;
@@ -98,9 +83,11 @@ namespace Spacetide.UI.Views
                 // the question comes with the click, whatever else is at work, and is about what is on the drive now
                 (batch, gone) = await LookOver(batch, fresh, stop);
                 if (batch.Length == 0) return;
-                async Task<bool> Ask() => await _main.AnswerOn("delete") && running.Asked(() => Asked(batch, gone.Length, batch.Count(item => !item.IsFolder && fresh.Contains(item.Path)), method, overwrite ? passes : 0, verify));
+                async Task<bool> Ask() => await _main.AnswerOn("delete", this, stop.Token) && running.Asked(() => Asked(batch, gone.Length, batch.Count(item => !item.IsFolder && fresh.Contains(item.Path)), way));
                 if (!await Ask()) return;
-                using var turn = _main.ScheduleWork("delete", action + ": " + (batch.Length == 1 ? batch[0].Name : ToolList.Items(batch.Length, batch.Count(item => item.IsFolder))), stop.Token,
+                JobSummary = action + ": " + (batch.Length == 1 ? batch[0].Name : ToolList.Items(batch.Length, batch.Count(item => item.IsFolder)));
+                _main.RegisterDeletion(this, starting: true);
+                using var turn = _main.ScheduleWork("delete", JobSummary, stop.Token, transfer: this,
                     resource: MainWindow.WorkResource.FileChanges, places: () => Places(batch, method != Method.Recycle), shows: true);
                 if (!await turn.Ready) return;
                 // (what went ahead of it may have put something into the folders: only then it is asked again)
@@ -112,7 +99,7 @@ namespace Spacetide.UI.Views
             {
                 if (!_main.IsClosed) _main.Toast(Words.Get("Deletion stopped."));
             }
-            catch (Exception ex) { if (!_main.IsClosed) Dialogs.Info(_main, Words.Get("Deletion interrupted"), CopyStatus.Reason(ex.Message)); }
+            catch (Exception ex) { if (!_main.IsClosed) Dialogs.Failure(_main, Words.Get("Deletion interrupted"), CopyStatus.Sentence(ex.Message)); }
             finally
             {
                 Target[] taken = null;
@@ -121,12 +108,12 @@ namespace Spacetide.UI.Views
                     // nothing was done: what was found out about the items stays in the list
                     foreach (var item in gone) _queue[item.Path] = (Target)item.AsGone();
                     foreach (var item in batch)
-                        if (fresh.Contains(item.Path)) _queue[item.Path] = item.Folder == null ? item : new Target(item.Path, item.Stamp, item.Folder, item.Folder.Root);
+                        if (fresh.Contains(item.Path)) _queue[item.Path] = item.Folder == null ? item : Target.Preview(item.Path, item.Stamp, item.Folder, item.Folder.Root);
                 }
                 else
                 {
                     var folders = ToolList.Folders(went.Done.Concat(went.Permanent), StringComparer.Ordinal);
-                    taken = ToolList.TakeOff(_queue, _queue.Values.Where(item => went.Paths.Contains(item.Path) || ToolList.Inside(item.Path, folders)));
+                    taken = ToolList.TakeOff(_queue, _queue.Values.Where(item => went.Paths.Contains(item.Path) || ToolList.Inside(item.Path, folders)), item => item.Key);
                     foreach (var item in went.Gone) _queue.Remove(item.Path);
                     foreach (var part in went.Parts)
                         if (part.Still != null) _queue[part.Was.Path] = part.Still;
@@ -149,7 +136,7 @@ namespace Spacetide.UI.Views
                     _noBin = method == Method.Recycle && left.Count > 0 && went.Left.Where(item => left.Contains(item.Path)).All(item => ShellRecycle.OnlyForGood(went.Reason(item)));
                     _undo = method == Method.Recycle && went.Log.File != null ? (went.Log.File, went.Log.Began, outcome.Title) : default;
                     _forGood = method != Method.Recycle && (went.Paths.Count > 0 || went.Files > 0);
-                    Show(outcome, left, went.Parts.Length > 0);
+                    Show(outcome, left, went.Parts.Length > 0, method == Method.Recycle && went.Done.Length > 0 ? went : null);
                     _taken = _undo.File == null ? null : taken;
                 }
                 if (went != null)
@@ -192,14 +179,16 @@ namespace Spacetide.UI.Views
         /// <summary>What a small file costs beside its bytes, as bytes: opening it, sending each pass to the drive and removing it.</summary>
         const long FileWeight = 1 << 20;
 
-        async Task<Went> Work(Target[] batch, Method method, int passes, bool verify, string action, CancellationTokenSource stop)
+        /// <param name="page">Where it was asked for: its card is there, and what goes is on that page's list.</param>
+        async Task<Went> Work(Target[] batch, Method method, int passes, bool verify, string action, CancellationTokenSource stop, string page = "delete")
         {
             bool overwrite = method >= Method.Zero;
             var pause = new WorkPause();
-            using var busy = _main.ShowBusy("delete", action, stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause);
+            using var busy = _main.ShowBusy(page, action, stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause, transfer: page == "delete" ? this : null);
+            var listed = page == "delete" ? _queue : null;
             var watch = Stopwatch.StartNew();
             var began = DateTime.Now;
-            using var history = Actions.History("Delete");
+            using var history = Actions.History(page == "commander" ? "commander" : page == "explore" ? "Files" : "Delete");
             history.Pause = pause;
             if (overwrite) history.Method = method + " " + passes + (verify ? " verified" : "");
             IntPtr window = new WindowInteropHelper(_main).Handle;
@@ -212,7 +201,7 @@ namespace Spacetide.UI.Views
                 Removed = (path, bytes) =>
                 {
                     history.Record(FileHistory.Deleted, path, bytes);
-                    if (_queue.ContainsKey(path))
+                    if (listed?.ContainsKey(path) == true)
                         lock (went.Paths) went.Paths.Add(path);
                 },
                 Damaged = (path, bytes) => history.Record(FileHistory.Damaged, path, bytes)
@@ -487,8 +476,8 @@ namespace Spacetide.UI.Views
             went.Parts = parts.Where(part => part.Was != null).ToArray();
             went.TakenOut.UnionWith(Those(Removed).Select(item => item.Path));
             went.Stopped = stop.IsCancellationRequested;
-            went.Reason = item => why[indexOf[item.Path]] ?? (went.TakenOut.Contains(item.Path) ? "You took it out of this run." :
-                went.Stopped ? "The run was stopped before this item was done." : interrupted ?? NoAnswer);
+            went.Reason = item => why[indexOf[item.Path]] ?? (went.TakenOut.Contains(item.Path) ? "You removed this item from the list." :
+                went.Stopped ? "The run was stopped before this item was finished." : interrupted ?? NoAnswer);
             (went.Files, went.Bytes) = (progress.Files, progress.Bytes);
             went.Took = watch.Elapsed - pause.Held;
             history.Stopped = went.Stopped;
@@ -551,7 +540,7 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>Looks at the folders of the batch again, once its turn has come: true when one holds more than was asked about.</summary>
-        Task<bool> HoldMoreNow(Target[] batch, CancellationTokenSource stop) => Reading(stop, (progress, at) =>
+        Task<bool> HoldMoreNow(Target[] batch, CancellationTokenSource stop, string page = "delete") => Reading(stop, (progress, at) =>
         {
             bool more = false;
             for (int i = 0; i < batch.Length; i++)
@@ -572,7 +561,7 @@ namespace Spacetide.UI.Views
                 }
             }
             return more;
-        });
+        }, page);
 
         static WorkPlaces Places(Target[] batch, bool frees)
         {
@@ -583,7 +572,7 @@ namespace Spacetide.UI.Views
 
         /// <summary>Reads on the drive while the window stays free, with a card once that takes a moment.</summary>
         /// <param name="read">Given what counts what it reads, and whom to tell where it is.</param>
-        async Task<T> Reading<T>(CancellationTokenSource stop, Func<ScanProgress, Action<string>, T> read)
+        async Task<T> Reading<T>(CancellationTokenSource stop, Func<ScanProgress, Action<string>, T> read, string page = "delete")
         {
             var pause = new WorkPause();
             var progress = new ScanProgress { Pause = pause };
@@ -593,7 +582,7 @@ namespace Spacetide.UI.Views
             {
                 if (stop.IsCancellationRequested || _main.IsClosed) return;
                 string now = Volatile.Read(ref path);
-                busy ??= _main.ShowBusy("delete", Words.Get(now == null ? "Checking selected items…" : "Reviewing current folder contents"), stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause, prepares: true);
+                busy ??= _main.ShowBusy(page, Words.Get(now == null ? "Checking selected items…" : "Reviewing current folder contents"), stop.Cancel, Words.Get("Stop"), holdsResults: false, pause: pause, prepares: true, transfer: page == "delete" ? this : null);
                 string detail = now == null ? "" : $"{CountLabel(Interlocked.Read(ref progress.Files), "file", "files")}, " +
                     $"{CountLabel(Interlocked.Read(ref progress.Dirs), "folder", "folders")}\n{now}";
                 if (detail != lastDetail) busy.Update(null, -1, lastDetail = detail);

@@ -43,10 +43,11 @@ namespace Spacetide.UI.Views
             public bool IsFolder => Entry.IsFolder;
             public bool HasBox => !ReadOnly;
             public bool? Marked => State;
-            public string MarkTip => Entry.IsFolder ? null : Words.Get("A file goes or stays with its folder.");
+            public string MarkTip => Entry.IsFolder ? null : Words.Get("A file is deleted or kept together with its folder.");
             public Thickness Indent => new Thickness(Depth * 18, 0, 0, 0);
+            public string Ink => FolderLines.Ink(Depth);
             public Geometry Sign => Entry.IsFolder ? Visuals.Icon(Open ? "IcChevronDown" : "IcChevronRight") : null;
-            int Depth => Parent.Parent == null ? 0 : Parent.Depth + 1;
+            internal int Depth => Parent.Parent == null ? 0 : Parent.Depth + 1;
 
             public double BarShare => QueueRow.Share(Entry.Bytes, Most);
             public double BarWithin => 0;
@@ -81,7 +82,9 @@ namespace Spacetide.UI.Views
         {
             InitializeComponent();
             ListSelection.OnRowClick(Files, item => Toggle(item as Line));
-            _sort = new HeaderSort(Files, (key, down) => ShowLines()).Column(NameColumn, "name", false).Column(SizeColumn, "size", true).Column(FilesColumn, "files", true);
+            new FolderLines(Files, NameColumn, i => ((Line)Files.Items[i]).Depth, 18, 6);
+            _sort = new HeaderSort(Files, (key, down) => { _orders.Clear(); ShowLines(); })
+                .Column(NameColumn, "name", false).Column(SizeColumn, "size", true).Column(FilesColumn, "files", true);
             _sort.Set("size", true);
             _widths = new GridColumns(Files, "cleanup-preview").Marks(MarkColumn).Add(NameColumn, "name", min: 110)
                 .Add(SizeColumn, "size", min: 76, max: 130, texts: () => Seen(line => line.Size), semiBold: true)
@@ -103,7 +106,7 @@ namespace Spacetide.UI.Views
         internal void Show(CleanRow row, bool readOnly, bool alone)
         {
             Heading.Text = alone ? row.Name : Words.Get("Choose folders");
-            if (_row == row && (_preview != null || _reading != null) && _picked == row.Picked) { Tell(); return; }   // (or it is being read)
+            if (_row == row && _readOnly == readOnly && (_preview != null || _reading != null) && _picked == row.Picked) { Tell(); return; }   // (or it is being read)
             (_row, _readOnly, _picked) = (row, readOnly, row.Picked);
             AsAdmin.Visibility = readOnly ? Visibility.Visible : Visibility.Collapsed;
             Read();
@@ -122,6 +125,7 @@ namespace Spacetide.UI.Views
             _reading?.Cancel();
             _reading = null;
             (_row, _preview, _picked, _root) = (null, null, null, null);
+            _orders.Clear();
             Files.ItemsSource = null;
         }
 
@@ -131,6 +135,8 @@ namespace Spacetide.UI.Views
             var reading = _reading = new CancellationTokenSource();
             var row = _row;
             _preview = null;
+            _root = null;
+            _orders.Clear();
             Files.ItemsSource = null;
             Spent.Show(null);
             Says.Text = "";
@@ -174,7 +180,7 @@ namespace Spacetide.UI.Views
 
         void Fill(Line folder, FilePreview.Entry[] inside)
         {
-            long most = Math.Max(folder.Most, inside.Length == 0 ? 0 : inside.Max(entry => entry.Bytes));
+            long most = Math.Max(folder.Most, inside.Length == 0 ? 0 : inside[0].Bytes);
             folder.Inside = Array.ConvertAll(inside, entry => new Line(entry, folder, most, _readOnly));
             ShowMarks(folder);
         }
@@ -202,30 +208,63 @@ namespace Spacetide.UI.Views
         {
             if (_root == null) return;
             var chosen = Files.SelectedItems.Cast<Line>().ToArray();
-            var lines = new List<Line>();
-            Add(_root);
+            var lines = Listed();
             Files.ItemsSource = lines;
-            foreach (var line in chosen.Where(lines.Contains)) Files.SelectedItems.Add(line);
+            if (chosen.Length == 1) Files.SelectedItem = chosen[0];
+            else if (chosen.Length > 1)
+            {
+                var visible = new HashSet<Line>(lines);
+                Files.SelectRows(chosen.Where(visible.Contains));
+            }
             _widths.ContentChanged();
+        }
+
+        // A folder's children do not change in a preview. Opening a neighbour needs no new sort.
+        readonly Dictionary<Line[], int[]> _orders = new Dictionary<Line[], int[]>();
+
+        List<Line> Listed()
+        {
+            var lines = new List<Line>(_root.Inside.Length);
+            bool size = _sort.Key == "size", down = _sort.Descending;
+            Add(_root);
+            return lines;
 
             void Add(Line folder)
             {
-                foreach (var line in Sorted(folder.Inside))
+                Line[] inside = folder.Inside;
+                int[] order = null;
+                if (!size && inside.Length > 1 && !_orders.TryGetValue(inside, out order))
+                    _orders.Add(inside, order = Order(inside, _sort.Key, down));
+                for (int i = 0; i < inside.Length; i++)
                 {
+                    int at = order != null ? order[i] : size && !down ? inside.Length - 1 - i : i;
+                    var line = inside[at];
                     lines.Add(line);
                     if (line.Open) Add(line);
                 }
             }
         }
 
-        // (they come by size, the largest first)
-        IEnumerable<Line> Sorted(Line[] lines)
+        static int[] Order(Line[] lines, string key, bool down)
         {
-            if (_sort.Key == "size") return _sort.Descending ? lines : lines.Reverse();
-            if (_sort.Key == "files")
-                return _sort.Descending ? lines.OrderByDescending(line => line.Entry.End - line.Entry.First) : lines.OrderBy(line => line.Entry.End - line.Entry.First);
-            var names = Core.Organize.Organizer.LogicalComparer.Instance;
-            return _sort.Descending ? lines.OrderByDescending(line => line.Name, names) : lines.OrderBy(line => line.Name, names);
+            if (key == "files")
+            {
+                // Keep the original position on a tie, including in descending order.
+                var counts = new int[lines.Length];
+                for (int i = 0; i < counts.Length; i++)
+                {
+                    var entry = lines[i].Entry;
+                    counts[i] = down ? entry.First - entry.End : entry.End - entry.First;
+                }
+                return ParallelSort.Order(counts.Length, (a, b) => counts[a] == counts[b] ? a - b : counts[a] - counts[b]);
+            }
+            var names = Array.ConvertAll(lines, line => line.Name);
+            var by = Core.Organize.Organizer.LogicalComparer.Instance;
+            return ParallelSort.Order(lines.Length, (a, b) =>
+            {
+                int c = down ? by.Compare(names[b], names[a]) : by.Compare(names[a], names[b]);
+                return c != 0 ? c : a - b;
+            }, least: 2048);
         }
 
         /// <summary>How much is marked, of how much and in how many folders.</summary>

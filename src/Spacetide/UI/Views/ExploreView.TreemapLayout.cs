@@ -37,9 +37,16 @@ namespace Spacetide.UI.Views
             else FitToolbar();
         }
 
-        void UpdateLegendVisibility() => LegendArea.Visibility = Legend.Visibility = (_fullScreenPanel == null && (_kind == ChartKind.Treemap ?
-            DisplayFor(_kind).Legend ?? Settings.Current.TreemapLegend : _kind == ChartKind.FolderMap || ChartCard.ActualHeight >= 300))
-            ? Visibility.Visible : Visibility.Collapsed;
+        void UpdateLegendVisibility()
+        {
+            LegendArea.Visibility = Legend.Visibility = (_fullScreenPanel == null && (_kind == ChartKind.Treemap ?
+                DisplayFor(_kind).Legend ?? Settings.Current.TreemapLegend : _kind == ChartKind.FolderMap || ChartCard.ActualHeight >= 300))
+                ? Visibility.Visible : Visibility.Collapsed;
+            FullInfo.NamingChanged();
+        }
+
+        /// <summary>The key of the chart says which kinds of files there are.</summary>
+        bool KeyNamesKinds => ChartCard.IsVisible && LegendArea.Visibility == Visibility.Visible && _charts[(int)_kind].Mode == ColorMode.Type && !(_kind == ChartKind.Treemap && Treemap.ByExtension);
 
         static void Place(FrameworkElement pane, int column, int row, int columns = 1, int rows = 1)
         {
@@ -81,7 +88,7 @@ namespace Spacetide.UI.Views
             Edge.AtStart = edgeCol == 0;
             if (edge) Place(charts ? ChartCard : ListCard, 2 - edgeCol, 0, 1, 3);
             else if (!page) Place(ChartCard, 0, 0, 3, 3);
-            GuideArea.ListPlain = !page;
+            ChartPane.Plain = !page;
             ListCard.Visibility = page && list ? Visibility.Visible : Visibility.Collapsed;
             UpdateArrangement();
             ChartCard.Visibility = charts ? Visibility.Visible : Visibility.Collapsed;
@@ -104,12 +111,8 @@ namespace Spacetide.UI.Views
             ApplyColumns();   // a wide list has room for more of them
             if (!_ready) return;
             UpdateFilterBars();   // over the list, or over the chart without one
-            if (ListCard.Visibility == Visibility.Visible) Main.StandGuide();
-            else Main.ShowGuide(null);   // (it goes with the box it explains)
+            if (ListCard.Visibility != Visibility.Visible) Main.ShowGuide(null);   // (it goes with the box it explains)
         }
-
-        /// <summary>Where the guide to the search stands beside the list; null where the window's end is that place.</summary>
-        internal TwoPanes BesideList => Splitter.Visibility == Visibility.Visible && Grid.GetColumn(ChartCard) == 2 ? GuideArea : null;
 
         void Edge_Click(object sender, RoutedEventArgs e)
         {
@@ -201,26 +204,6 @@ namespace Spacetide.UI.Views
             ("Right of the folders", ChartPosition.Right), ("Left of the folders", ChartPosition.Left),
             ("Above the folders", ChartPosition.Top), ("Below the folders", ChartPosition.Bottom),
         };
-
-        internal void UseClassicTreemap()
-        {
-            var settings = Settings.Current;
-            settings.SetChartColoring(ChartKind.Treemap, ChartColoring.Extensions);
-            settings.Treemap.SelectTheme(ChartTheme.Classic);
-            settings.Treemap.Gradient = TileGradient.Cushion;
-            settings.TreemapHeadings = false;
-            settings.Treemap.Strength = GradientStrength.Strong;
-            settings.ExploreChartVisible = true;
-            settings.ExploreChartPosition = ChartPosition.Bottom;
-            var display = DisplayFor(ChartKind.Treemap);
-            display.Coloring = null;
-            display.Labels = false;
-            display.Legend = true;
-            SetDisplay(ChartKind.Treemap, null, display);
-            ApplyDisplay(ChartKind.Treemap, Treemap, display);
-            ShowChart(ChartKind.Treemap);
-            TreemapAppearanceChanged();
-        }
 
         void SetChartPosition(ChartPosition position) => Arrange(() => Settings.Current.ExploreChartPosition = position);
 
@@ -350,7 +333,6 @@ namespace Spacetide.UI.Views
             {
                 AddLegendOption(menu.Items);
                 menu.Items.Add(new Separator());
-                Choice(menu.Items, Words.Get("Use classic treemap"), UseClassicTreemap);
                 Choice(menu.Items, Words.Get("View file types in this folder"), () => (Owner as MainWindow)?.ShowFileTypesIn(S.Folder));
             }
             return menu;

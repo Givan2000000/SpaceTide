@@ -37,7 +37,7 @@ namespace Spacetide.UI
                 BackgroundTasks.Notify(Words.Get("SpaceTide is still running. Click the tray icon to reopen it, or right-click and choose Exit."));
             }
             // the workers and their controls stay until they are done; what they found, and a list or marks somebody made, stay for the next open
-            bool holds = _transfers.Cast<FrameworkElement>().Concat(_views.Values).Any(page => page is IHoldsWork { HoldsWork: true });
+            bool holds = _transfers.Cast<FrameworkElement>().Concat(_deletions).Concat(_views.Values).Any(page => page is IHoldsWork { HoldsWork: true });
             bool works = Works;
             _keptTrayWork = works || holds;
             _keptResults = holds || works && MakesResults;
@@ -53,6 +53,7 @@ namespace Spacetide.UI
         {
             _keptTrayWork = false;
             SaveHistoryNow();
+            SaveNow();
             var t = AppState.I.Tree;
             var inFlight = _saving;
             bool changed = OpenScanNeedsSave(t);
@@ -119,6 +120,14 @@ namespace Spacetide.UI
             return _opening;
         }
 
+        /// <summary>In front of the others: what was chosen in a window beside it goes on here.</summary>
+        internal void Front()
+        {
+            if (!IsVisible) _ = ShowFromTray();
+            if (WindowState == WindowState.Minimized) WindowState = _beforeMinimize;
+            if (ShowActivated) Activate();
+        }
+
         /// <summary>A question that came while the window was closed has none to belong to. It comes to the front of the window
         /// again, which takes no click until it is answered: behind it, SpaceTide would seem to be stuck.</summary>
         void ShowQuestions()
@@ -158,14 +167,33 @@ namespace Spacetide.UI
             for (int i = 0; i < 300 && IsBusy; i++) await Task.Delay(100);
         }
 
-        internal void ShowBackgroundCheck(string target, ScanProgress progress, Action stop = null, bool stopping = false)
+        /// <summary>The alerts were changed on their card.</summary>
+        internal void ShowAlertSettings()
+        {
+            if (_views.TryGetValue("settings", out var page)) (page as SettingsView)?.ShowAlerts();
+        }
+
+        /// <summary>The dot on the button in the taskbar.</summary>
+        internal void Sign(bool on)
+        {
+            if (!on && TaskbarItemInfo == null) return;
+            // A desktop without an Explorer taskbar can decline the overlay while a scan is starting.
+            try { (TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo()).Overlay = on ? ScanSign.Dot : null; }
+            catch (Exception ex) when (ex is NotImplementedException or System.Runtime.InteropServices.COMException) { }
+        }
+
+        /// <summary>A scan runs, in view or behind it.</summary>
+        internal bool Scans => AppState.I.IsScanning || _scansBehind.Count > 0;
+
+        /// <param name="places">What is checked, as people read it.</param>
+        internal void ShowBackgroundCheck(string places, ScanProgress progress, Action stop = null, bool stopping = false)
         {
             if (!_views.TryGetValue("home", out var home))
             {
                 if (progress == null || !IsVisible) return;
                 home = GetView("home");
             }
-            string detail = progress == null ? null : string.Format(Words.Get("Checking {0}"), Words.Label(target));
+            string detail = progress == null ? null : string.Format(Words.Get("Checking {0}"), places);
             ShowToolActivity(home, "home", detail, stop, stopping, operation: "background-check",
                 fraction: progress?.Fraction ?? -1, pause: progress?.Pause, now: progress == null ? null : ScanProgress.Said(progress.Phase, Words.Get));
         }
@@ -181,12 +209,12 @@ namespace Spacetide.UI
         internal async Task<bool> CheckQuietly(bool scheduled)
         {
             var t = AppState.I.Tree;
-            if (t == null || IsBusy) return false;
+            if (t == null || IsBusy || ScanSet.Parts(t.Target).Any(place => ReaderOf(place) != null)) return false;
             if (Wsl.Touches(t.Target)) return true;   // (a Linux distro is never started by a check)
             _quietEnded = false;
             // (a drive without a usable change journal is read again)
             await UpdateBehindThePage(t, Words.Age(t.ScannedAt.ToUniversalTime().ToFileTimeUtc()),
-                scheduled || t.IsSet || t.FileId == null || t.JournalId == 0, scheduled: scheduled);
+                scheduled || t.IsSet || !t.ChecksByListing, scheduled: scheduled);
             if (_quietEnded && _quietStopped) BackgroundTasks.StopChecks();
             return _quietEnded;
         }

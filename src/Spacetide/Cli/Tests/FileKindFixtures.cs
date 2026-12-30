@@ -162,7 +162,7 @@ namespace Spacetide.Cli
             var l1 = Judge("setup.log", SampleFiles.Random(53, 20_000));
             var l2 = Judge("setup.log", Encoding.Unicode.GetBytes(lines));
             var l3 = Judge("setup.log", Encoding.BigEndianUnicode.GetBytes(lines));
-            check(l1.Proof == Proof.NoCheck && l1.What.Contains("nothing in it reads as text") && l2.Proof == Proof.Structure && l3.Proof == Proof.Structure,
+            check(l1.Proof == Proof.NoCheck && l1.What.Contains("the contents are not text") && l2.Proof == Proof.Structure && l3.Proof == Proof.Structure,
                   $"a file named as text in which nothing reads as text is a maybe - data kept under such a name, or another file's - not \"written over\"; text of two bytes a letter is known for text without its mark, " +
                   $"either way round ({l1.Proof}, {l2.Proof}, {l3.Proof})");
 
@@ -193,12 +193,68 @@ namespace Spacetide.Cli
             check(o1.Whole && o2.Proof == Proof.Partly && o2.Left == null, $"this program's own file is whole ({o1.What}), and cut short it is not ({o2.Proof}: a part of it, kept as it is)");
 
             Lists(check);
+            CheckedAtOnce(check);
+            FarLengths(check);
         }
 
         static void Be16(byte[] b, int at, int v) { b[at] = (byte)(v >> 8); b[at + 1] = (byte)v; }
         static void Be32(byte[] b, int at, long v) { for (int k = 0; k < 4; k++) b[at + k] = (byte)(v >> (24 - 8 * k)); }
         static void Le16(byte[] b, int at, int v) { b[at] = (byte)v; b[at + 1] = (byte)(v >> 8); }
         static void Le32(byte[] b, int at, long v) { for (int k = 0; k < 4; k++) b[at + k] = (byte)(v >> (8 * k)); }
+
+        /// <summary>
+        /// Files in free space whose end is found by going through all of them, as their check does: what is said of them
+        /// then must be what the check itself says of the same bytes - whole, cut off, damaged and with anything behind them.
+        /// </summary>
+        static void CheckedAtOnce(Action<bool, string> check)
+        {
+            byte[] flac = SampleFiles.Flac(31), short_ = (byte[])flac.Clone(), wrongSum = SampleFiles.Gzip(32), laterTag = SampleFiles.Mp3(33);
+            Be32(short_, 22, 160 * 256);                    // (it says it has 160 frames; there are 150)
+            wrongSum[wrongSum.Length - 6] ^= 1;
+            laterTag[3] = 5;                                // (a tag of a kind the check does not know)
+            var cover = new byte[flac.Length + 4 + 3000];   // (with a picture in front of the sound, which has no check sum)
+            Array.Copy(flac, cover, 42);
+            cover[4] = 0;
+            Be32(cover, 42, 0x86000000 | 3000);
+            for (int i = 0; i < 3000; i++) cover[46 + i] = (byte)(i * 7);
+            Array.Copy(flac, 42, cover, 3046, flac.Length - 42);
+            var random = new Random(34);
+            int said = 0, tried = 0, wholes = 0;
+            string wrong = "";
+            void Try(string kind, byte[] bytes, int length, bool? expected = null)
+            {
+                long end = FreeSpace.Ends.Of(kind, new MemoryStream(bytes, 0, length), 4096, out string type, out _, out var already);
+                tried++;
+                if (expected != null && (end == 0 || (already.What != null) != expected)) wrong += $" {kind} of {length:N0} bytes: {already.What ?? "not checked on the way"};";
+                if (end <= 0 || already.What == null) return;
+                said++;
+                var result = FileChecks.Check("found." + type, new MemoryStream(bytes, 0, (int)Math.Min(end, length)), out string what);
+                if (result != already.Result || what != already.What) wrong += $" {kind}: \"{already.What}\", but its check says {result} \"{what}\";";
+            }
+            foreach (var (kind, bytes, expected) in new[] { ("flac", flac, true), ("flac", cover, true), ("flac", short_, false), ("ogg", SampleFiles.Ogg(35), true),
+                ("gzip", SampleFiles.Gzip(36), true), ("gzip", wrongSum, false), ("frames", SampleFiles.Mp3(37), true), ("frames", laterTag, false),
+                ("frames", SampleFiles.Aac(38), true), ("jpeg", SampleFiles.Jpeg(39), true) })
+            {
+                // what lies behind a file: nothing, blank clusters, or something else
+                foreach (int fill in new[] { -1, 0, 1 })
+                {
+                    var all = new byte[bytes.Length + (fill < 0 ? 0 : 9000)];
+                    if (fill > 0) random.NextBytes(all);
+                    Array.Copy(bytes, all, bytes.Length);
+                    Try(kind, all, all.Length, expected);
+                    if (expected) wholes++;
+                    for (int k = 0; k < 25; k++)
+                    {
+                        var bad = (byte[])all.Clone();
+                        int length = k % 3 == 0 ? random.Next(20, bad.Length) : bad.Length;
+                        if (k % 3 == 1) bad[random.Next(10, bad.Length)] ^= (byte)(1 << random.Next(8));
+                        if (k % 3 == 2) for (int i = random.Next(10, bad.Length), n = Math.Min(bad.Length, i + 700); i < n; i++) bad[i] = 0;
+                        Try(kind, bad, length);
+                    }
+                }
+            }
+            check(wrong == "" && said >= wholes && said < tried, $"a file in free space that is checked while its end is looked for is told as its check tells it ({said} of {tried} files, cuts and damages)" + wrong);
+        }
 
         /// <summary>
         /// Lists inside a file that name the same parts again and again, or more parts than any file has: each is told
@@ -273,7 +329,7 @@ namespace Spacetide.Cli
             long heicEnd = FreeSpace.Ends.Of("bmff", new MemoryStream(heic), 4096, out string heicType, out _, out _);
             long heicMs = clock.ElapsedMilliseconds;
 
-            check(c == FileChecks.Result.Broken && cabSaid.Contains("more than once") && cabMs < 2000 &&
+            check(c == FileChecks.Result.Broken && cabSaid.Contains("refer to the same blocks") && cabMs < 2000 &&
                   f1 == FileChecks.Result.Structure && fontSaid.Contains("overlap") &&
                   t1 == FileChecks.Result.Broken && tiffSaid.Contains("more parts") && tiffEnd == 0 && tiffMs < 2000 &&
                   z1 == FileChecks.Result.Broken &&
@@ -282,6 +338,54 @@ namespace Spacetide.Cli
                   $"({cabMs:N0} ms), a font with overlapping tables is not called checked over every byte, a TIFF that names 17 million lists is damaged and not taken " +
                   $"for a file in free space ({tiffMs:N0} ms), a ZIP with a count of entries below zero is damaged, a HEIC picture with 4 billion empty parts is gone through in {heicMs:N0} ms " +
                   $"({c}: {cabSaid}; {f1}: {fontSaid}; {t1}: {tiffSaid}; {z1}: {zipSaid})");
+        }
+
+        /// <summary>As a stretch of free space is read: a place before its start is its start.</summary>
+        sealed class Stretch : MemoryStream
+        {
+            public Stretch(byte[] bytes) : base(bytes) { }
+            public override long Position { get => base.Position; set => base.Position = Math.Max(0, value); }
+        }
+
+        /// <summary>Lengths in damaged files that lie so far out that adding to them leads back to the start.</summary>
+        static void FarLengths(Action<bool, string> check)
+        {
+            void Le64(byte[] b, int at, long v) { for (int k = 0; k < 8; k++) b[at + k] = (byte)(v >> (8 * k)); }
+            FileChecks.Result Says(string name, byte[] b)
+            {
+                try { return FileChecks.Check(name, new MemoryStream(b), out _); }
+                catch (ArgumentOutOfRangeException) { return (FileChecks.Result)255; }
+            }
+
+            var found = new byte[35 + 56 + 100];
+            Encoding.ASCII.GetBytes("PK\x3\x4").CopyTo(found, 0);
+            Le32(found, 18, 4); Le32(found, 22, 4); Le16(found, 26, 1); found[30] = (byte)'a';
+            Encoding.ASCII.GetBytes("PK\x6\x6").CopyTo(found, 35);
+            Le64(found, 39, long.MaxValue - 20);
+            var look = System.Threading.Tasks.Task.Run(() => FreeSpace.Ends.Of("zip", new Stretch(found), 4096, out _, out _, out _));
+            check(look.Wait(10000) && look.Result == 0, "a ZIP file in free space whose record says a length past the end of any drive is given up, not gone through for ever");
+
+            byte[] Large(long list, long size, long record)
+            {
+                var b = new byte[30 + 56 + 20 + 22];
+                Encoding.ASCII.GetBytes("PK\x3\x4").CopyTo(b, 0);
+                Encoding.ASCII.GetBytes("PK\x6\x6").CopyTo(b, 30);
+                b[30 + 24] = b[30 + 32] = 1; Le64(b, 30 + 40, size); Le64(b, 30 + 48, list);
+                Encoding.ASCII.GetBytes("PK\x6\x7").CopyTo(b, 86);
+                Le64(b, 86 + 8, record); b[86 + 16] = 1;
+                Encoding.ASCII.GetBytes("PK\x5\x6").CopyTo(b, 106);
+                for (int i = 8; i < 20; i++) b[106 + i] = 0xFF;
+                return b;
+            }
+            var seven = new byte[200];
+            new byte[] { (byte)'7', (byte)'z', 0xBC, 0xAF, 0x27, 0x1C, 0, 4 }.CopyTo(seven, 0);
+            Le64(seven, 12, long.MaxValue - 10); Le64(seven, 20, 100);
+            Le32(seven, 8, ~FileChecks.Crc(0xFFFFFFFF, seven, 12, 20));
+            var picture = new byte[200];
+            Encoding.ASCII.GetBytes("8BPS").CopyTo(picture, 0);
+            Be16(picture, 4, 1); Be16(picture, 12, 32); Be32(picture, 14, 1L << 31); Be32(picture, 18, 1L << 31); Be16(picture, 22, 32); Be16(picture, 24, 3);
+            var all = new[] { Says("a.zip", Large(long.MaxValue - 10, 100, 30)), Says("b.zip", Large(30, 0, long.MaxValue - 10)), Says("c.7z", seven), Says("d.psd", picture) };
+            check(all.All(result => result == FileChecks.Result.Broken), "a ZIP, 7z or Photoshop file with such a length is damaged (" + string.Join(", ", all) + ")");
         }
 
         static byte[] Bytes(byte[] from, Action<byte[]> change)

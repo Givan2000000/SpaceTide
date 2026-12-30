@@ -68,6 +68,17 @@ namespace Spacetide.Core.Copy
             return legacy.HasValue ? (legacy.Value.Item1, legacy.Value.Item2, 0UL) : null;
         }
 
+        /// <summary>Which folder a path leads to now, for a program that is started later (ShellIntegration.PasteNotes): empty for
+        /// one that is not there, or of which Windows does not say.</summary>
+        internal static string FolderId(string path)
+        {
+            using var folder = Native.CreateFileW(Organize.Organizer.Long(path), FILE_READ_ATTRIBUTES, Native.FILE_SHARE_ALL, IntPtr.Zero, Native.OPEN_EXISTING, Native.FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+            return folder.IsInvalid ? "" : AsText(WindowsCopyId(folder.DangerousGetHandle()));
+        }
+
+        internal static string AsText((ulong Volume, ulong Low, ulong High)? id) =>
+            id is { } known ? known.Volume.ToString("x") + "-" + known.Low.ToString("x") + "-" + known.High.ToString("x") : "";
+
         // CopyFileEx accepts paths. Check its actual handles against the names relative
         // to the folders that were listed, before letting Windows transfer any data.
         static bool MatchesName(IntPtr folder, string name, (ulong, ulong, ulong)? expected, bool follow = false)
@@ -240,7 +251,7 @@ namespace Spacetide.Core.Copy
                     // A failed create does not establish ownership of the destination. CopyFileEx
                     // removes its partial file on PROGRESS_CANCEL.
                     if (w.Off || _ct.IsCancellationRequested) { why = Stopped; return; }
-                    why ??= "It could not be copied: " + new Win32Exception(error).Message;
+                    why ??= "This file could not be copied: " + new Win32Exception(error).Message;
                     return;
                 }
 #if TESTS
@@ -254,7 +265,7 @@ namespace Spacetide.Core.Copy
                     System.Threading.Thread.Sleep(delay);
                     status = HoldWindowsCopy(write, copied, _o.Move, out pending, out attributes);
                 }
-                if (status != 0) { why = "The new file could not be identified or held: " + Message(status) + "\n" + write; return; }
+                if (status != 0) { why = "The new file could not be checked or protected from changes: " + Message(status) + "\n" + write; return; }
                 // Windows handled this transfer without our continuous handle protection.
                 // Keep the comparison for moves even when ordinary read-back is off.
                 bool verify = _verify || _o.Move;
@@ -262,14 +273,14 @@ namespace Spacetide.Core.Copy
                 {
                     if (!Organize.OrganizeRun.SameContents(from, write, _ct, false, true, out string lost))
                     {
-                        why = lost != null ? "The drive it goes to cannot keep what is stored beside it (" + StreamName(lost) + ")." : NotTheSame;
+                        why = lost != null ? "The destination drive does not support the extra data stored with this file (" + StreamName(lost) + ")." : NotTheSame;
                         return;
                     }
                 }
                 bool restore = _o.Move && (attributes & Native.FILE_ATTRIBUTE_READONLY) != 0;
                 if (SetBasic(pending, part.Created[i], part.Modified[i], restore ? attributes & Settable : 0) != 0)
                 {
-                    if (restore) { why = "The copy could not be made read-only again."; return; }
+                    if (restore) { why = "The copy could not be made read-only."; return; }
                     w.DatesLeft++;
                 }
                 if (_o.Move && (why = Flush(pending, dataOnly: false)) != null) return;
@@ -277,9 +288,9 @@ namespace Spacetide.Core.Copy
                 if (replace)
                 {
                     long modified = File.GetLastWriteTimeUtc(from).ToFileTimeUtc();
-                    status = Publish(d, pending, targetFolder, final, modified, _plan.Clash, out bool skip, i);
+                    status = Publish(d, pending, targetFolder, final, modified, clash, out bool skip, i);
                     if (skip) { part.Result[i] = CopyPlan.Skipped; w.Skipped++; return; }
-                    if (status != 0) { why = "It could not replace the file that is there: " + Message(status); return; }
+                    if (status != 0) { why = "The existing file could not be replaced: " + Message(status); return; }
                 }
                 if (link)
                 {
@@ -312,7 +323,7 @@ namespace Spacetide.Core.Copy
                 {
                     w.Bytes = w.Off ? before : why == Stopped ? Math.Min(w.Bytes, before + size) : before + size;   // (as a large file's)
                     if (w.Off) { Drop(w, part, i); w.Off = false; }
-                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "It was not copied.");
+                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "This item was not copied.");
                 }
             }
         }

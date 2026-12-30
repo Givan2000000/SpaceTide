@@ -34,18 +34,18 @@ namespace Spacetide.Cli
         internal static readonly string[] DeveloperCommands =
         {
             "--selftest", "--verify-refresh", "--verify-fast-refresh", "--bench", "--compare", "--test-tree",
-            "--fixtures", "--test-mft", "--history-check", "--test-background", "--test-tray", "--demo-history",
+            "--fixtures", "--test-archives", "--test-mft", "--history-check", "--test-background", "--test-tray", "--demo-history",
             "--bench-cache", "--bench-dupes", "--bench-dupe-open", "--check-drive-reads", "--check-raised", "--check-fat",
             "--find-deleted", "--recover-deleted", "--put-back", "--verify-undelete", "--check-files",
             "--restore-points", "--search-free-space", "--free-space-trial", "--bench-open", "--bench-read",
             "--bench-delete", "--bench-rename", "--bench-rename-scan", "--probe-id", "--dev-folders", "--apps", "--recycle", "--make-icon",
-            "--bench-fat", "--bench-search", "--bench-mft", "--bench-organize", "--bench-cleanup", "--bench-permissions",
-            "--bench-copy", "--bench-list-refresh", "--update-check",
+            "--bench-fat", "--bench-search", "--bench-mft", "--bench-organize", "--bench-cleanup", "--bench-cleaning-lists", "--bench-permissions",
+            "--bench-copy", "--bench-unpack", "--bench-list-refresh", "--update-check",
         };
 
         internal static readonly string[] DeveloperWindowModes =
         {
-            "--render", "--render-all", "--scan-test", "--reopen-test", "--tray-test", "--offscreen"
+            "--render", "--render-all", "--scan-test", "--reopen-test", "--tray-test", "--schedule-test", "--offscreen"
         };
 
         // after the lists above: static fields are set up in the order they are written
@@ -83,9 +83,9 @@ namespace Spacetide.Cli
                 },
                 ["--speed-test"] = new Command
                 {
-                    Usage = "<drive> [--mb 1024] [--seconds 2]   measure read and write speeds " +
+                    Usage = "<drive> [--runs 1] [--mb 1024] [--seconds 2] [--only 1]   measure read and write speeds " +
                             "using a temporary test file",
-                    Run = (args, report) => DriveReport.Speed(report, args.Target(""), args.Int("--mb", 1024), args.Int("--seconds", 2))
+                    Run = (args, report) => DriveReport.Speed(report, args.Target(""), args.Int("--mb", 1024), args.Int("--seconds", 2), args.Int("--runs", 1), args.Int("--only", 0))
                 },
                 // the installer runs it as it finishes (installer\Updates.iss): a copy with a key gets its install number
                 ["--take-key"] = new Command

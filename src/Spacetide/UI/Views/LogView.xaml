@@ -50,7 +50,7 @@
             <ContentControl x:Name="Logs" Focusable="False" />
         </Grid>
         <DockPanel>
-            <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
+            <Border x:Name="Strip" DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
                 <DockPanel>
                     <Button x:Name="MoreActions" DockPanel.Dock="Right" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcMore}" Content="{ui:Tr 'More'}" Click="MoreActions_Click"
                             ToolTip="{ui:Tr 'More that can be done with what is chosen'}" Margin="6,0,0,0" />
@@ -96,7 +96,7 @@
                                 <StackPanel x:Name="Legend" c:OneLine.Drop="2" Orientation="Horizontal" HorizontalAlignment="Right" />
                             </c:OneLine>
                         </c:ListTop>
-                        <c:ListFoot>
+                        <c:ListFoot x:Name="Foot">
                             <c:OneLine><TextBlock x:Name="Summary" Style="{StaticResource ListFact}" /></c:OneLine>
                         </c:ListFoot>
                         <c:DayChart x:Name="Days" DockPanel.Dock="Top" Margin="14,2,14,4" />

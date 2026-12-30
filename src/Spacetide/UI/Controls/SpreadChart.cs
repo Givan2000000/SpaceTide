@@ -157,11 +157,13 @@ namespace Spacetide.UI.Controls
             var entries = EntriesOf(Root);
             int c = entries.Count, k = 0;
             var kids = new List<int>();
+            // One stack may round away entirely. Keep several when every child is small.
+            bool dense = c > 0 && BytesOf(entries[0]) < total / 250;
             for (; k < c && kids.Count < MaxStacks; k++)
             {
                 int ch = entries[k];
                 long m = BytesOf(ch);
-                if (m <= 0 || (k > 0 && m < total / 250)) break;
+                if (m <= 0 || !dense && m < total / 250) break;
                 kids.Add(ch);
             }
             _stackNode = kids.ToArray();
@@ -174,21 +176,7 @@ namespace Spacetide.UI.Controls
             // its own children; the pieces are walked side by side, each thread adding up its own, and those are added
             // together: the same sums.  (One walk on one thread took 60-90 ms for a scan of millions the first time the
             // chart was drawn; with the files gathered by one thread and placed by all, that one walk was still 20 ms.)
-            var pieces = new List<KeyValuePair<int, int>>(c);   // an entry, and the stack it is counted in
-            for (int j = 0; j < c; j++) pieces.Add(new KeyValuePair<int, int>(entries[j], j < k ? j : kids.Count));
             int below = t.IsDir(Root) ? Files.Files(t, Root) : 1;
-            int most = Math.Max(2048, below / 64);
-            for (int i = 0; i < pieces.Count; i++)
-            {
-                int node = pieces[i].Key, stack = pieces[i].Value;
-                if (!t.IsDir(node) || Files.Files(t, node) <= most) continue;
-                var inside = EntriesOf(node);
-                int cc = inside.Count;
-                if (cc == 0 || pieces.Count + cc > 8192) continue;   // (a folder of very many items stays one piece)
-                pieces[i] = new KeyValuePair<int, int>(inside[0], stack);
-                for (int x = 1; x < cc; x++) pieces.Add(new KeyValuePair<int, int>(inside[x], stack));
-                i--;   // its first child stands in its place, and is looked at next
-            }
             var metric = t.MetricArray;
             var size = t.Size;
             var modified = t.Modified;
@@ -230,21 +218,53 @@ namespace Spacetide.UI.Controls
             }
             var all = _sum;
             var allFiles = _files;
-            if (below < 50000 || pieces.Count < 2)
+            if (below < 50000)
             {
-                // a small folder: threads would cost more than they save
+                // A small folder needs neither pieces nor workers.
                 var todo = new int[1024];
-                foreach (var p in pieces) Walk(p.Key, p.Value, all, allFiles, ref todo);
+                for (int j = 0; j < c; j++) Walk(entries[j], Math.Min(j, k), all, allFiles, ref todo);
             }
             else
             {
-                // (a piece at a time to each thread: they are far from the same size)
-                System.Threading.Tasks.Parallel.ForEach(
-                    System.Collections.Concurrent.Partitioner.Create(pieces, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering),
-                    () => new Tally { Sum = new long[all.Length], Files = new int[buckets] },
-                    (p, state, mine) =>
+                // Pass ranges of a long list straight to workers. A million files need no second list
+                // and no shared enumerator that every worker has to take for every file.
+                var pieces = new List<(ChartEntries List, int First, int End, int Stack)>();
+                int most = Math.Max(2048, below / 64);
+                void Divide(ChartEntries list, int stack)
+                {
+                    // The heaviest folders come first. Keep them separate even when there are many files
+                    // beside them, so one range does not have almost the whole tree to walk.
+                    int step = list.Count > 4096 ? 512 : 1;
+                    int j = 0;
+                    if (step > 1 && t.Dirs[list.Folder] > 0)
                     {
-                        Walk(p.Key, p.Value, mine.Sum, mine.Files, ref mine.Todo);
+                        for (; j < 128; j++) pieces.Add((list, j, j + 1, stack));
+                        step = Math.Max(32, list.Count / 2048);
+                    }
+                    for (; j < list.Count; j += step)
+                        pieces.Add((list, j, Math.Min(j + step, list.Count), stack));
+                }
+                Divide(entries, -1);
+                for (int i = 0; i < pieces.Count; i++)
+                {
+                    var p = pieces[i];
+                    if (p.End != p.First + 1 || pieces.Count >= 8192) continue;
+                    int node = p.List[p.First];
+                    if (!t.IsDir(node) || Files.Files(t, node) <= most) continue;
+                    var inside = EntriesOf(node);
+                    if (inside.Count == 0) continue;
+                    pieces[i] = pieces[pieces.Count - 1];
+                    pieces.RemoveAt(pieces.Count - 1);
+                    Divide(inside, p.Stack < 0 ? Math.Min(p.First, k) : p.Stack);
+                    i--;
+                }
+                System.Threading.Tasks.Parallel.For(0, pieces.Count,
+                    () => new Tally { Sum = new long[all.Length], Files = new int[buckets] },
+                    (i, state, mine) =>
+                    {
+                        var p = pieces[i];
+                        for (int j = p.First; j < p.End; j++)
+                            Walk(p.List[j], p.Stack < 0 ? Math.Min(j, k) : p.Stack, mine.Sum, mine.Files, ref mine.Todo);
                         return mine;
                     },
                     mine =>
@@ -332,7 +352,7 @@ namespace Spacetide.UI.Controls
                 int firstYear = first / 12, lastYear = last / 12;
                 int from = lastYear - firstYear + 1 > room ? lastYear - (room - 2) : firstYear;
                 if (from > firstYear)
-                    _columns.Add(new Column { From = first, To = from * 12 - 1, Label = Words.Get("earlier"), Long = string.Format(Words.Get("last changed before {0}"), _firstYear + from) });
+                    _columns.Add(new Column { From = first, To = from * 12 - 1, Label = Words.Alone(Words.Get("earlier")), Long = string.Format(Words.Get("last changed before {0}"), _firstYear + from) });
                 for (int y = from; y <= lastYear; y++)
                     _columns.Add(new Column { From = Math.Max(first, y * 12), To = Math.Min(last, y * 12 + 11), Label = (_firstYear + y).ToString(), Short = "'" + ((_firstYear + y) % 100).ToString("00"), Long = string.Format(Words.Get("last changed in {0}"), _firstYear + y) });
             }
@@ -417,8 +437,8 @@ namespace Spacetide.UI.Controls
 
         protected override void DrawOver(DrawingContext dc)
         {
-            DrawHead(dc, ActualWidth, By == Spread.When ? Words.Get("Space by when its files were last changed")
-                : By == Spread.Size ? Words.Get("Space by the size of the files it is in") : Words.Get("Space by kind of file"));
+            DrawHead(dc, ActualWidth, By == Spread.When ? Words.Get("Space by date last changed")
+                : By == Spread.Size ? Words.Get("Space by file size") : Words.Get("Space by file type"));
             if (!ShowNames || _drawn.Count == 0) return;
             double plotH = _plotBottom - _plotTop;
             long tallest = 0;
@@ -433,7 +453,7 @@ namespace Spacetide.UI.Controls
                 var col = _columns[d.Column];
                 if (col.Short != null && Text(col.Label, 12, Ink).Width > d.W - 4) brief = true;
                 for (int b = col.From; b <= col.To; b++) files[d.Column] += _files[b];
-                if (counts == 2 && Text(files[d.Column].ToString("N0") + " " + Words.Get("files"), 11, Ink).Width > d.W - 4) counts = 1;
+                if (counts == 2 && Text(Views.ToolList.Count(files[d.Column], "file", "files"), 11, Ink).Width > d.W - 4) counts = 1;
                 if (counts == 1 && Text(files[d.Column].ToString("N0"), 11, Ink).Width > d.W - 4) counts = 0;
             }
             foreach (var d in _drawn)

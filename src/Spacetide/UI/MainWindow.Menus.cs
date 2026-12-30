@@ -12,7 +12,7 @@ namespace Spacetide.UI
     public partial class MainWindow
     {
         /// <summary>The Options over the list in use; null where there are none.</summary>
-        internal Button OwnMenu => (InUse as IPageBar)?.Bar.Top?.Options;
+        internal Button OwnMenu => InUse is CommanderView panels ? panels.Menu : (InUse as IPageBar)?.Bar.Top?.Options;
 
         internal ContextMenu BuildViewMenu()
         {
@@ -29,10 +29,11 @@ namespace Spacetide.UI
             menu.Line();
             menu.Add(Words.Get("Pages at the side"), ToggleSidebar, on: s.PagesAtSide, keys: "Ctrl+B", tip: Words.Get("Show the pages as a list at the side instead of in the title row"));
             menu.Add(Words.Get("Show all tools"), () => SetSimple(!s.Simple), on: !s.Simple,
-                tip: Words.Get("Off, only the main tools are listed: Overview, Explore and Rename"));
+                tip: Words.Get("Off, only the main tools are listed: Overview, Disk usage and Rename"));
             menu.Line();
             menu.Add(Words.Get("Arrange layout"), () => SetArranging(!Arranging), "IcArrange", on: Arranging ? true : (bool?)null, enabled: CanArrange, tip: ArrangeInstructions);
             menu.Add(Words.Get("Reset layout"), ResetSections, "IcUndo", enabled: CanArrange, tip: Words.Get("Restore this page’s original section order and sizes"));
+            menu.Add(Words.Get("Reset all layouts") + "…", AskResetLayouts, "IcUndo", tip: Words.Get("Restore the original section order, sizes and visibility on every page?"));
             menu.Line();
             menu.Add(Words.Get("All keys and commands"), () => KeysDialog.Show(this), "IcInfo", keys: "F1");
             return built;

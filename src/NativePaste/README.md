@@ -104,6 +104,10 @@ selection: `copy *{list} {target}`. `/OverwriteOlder` is the version that replac
 without asking. The copy starts as it does from Paste. A line the helper cannot read ends it with
 exit code 2 and nothing copied.
 
+What needs administrator rights is asked for once the rest is copied. Windows then starts the helper
+again with those rights, for the remaining files alone (`/Rest:`, which only SpaceTide writes), and the
+first one ends with its exit code.
+
 ## Build the helper
 
 Install the Visual Studio x64 C++ tools, Windows SDK, .NET Framework 4.8 SDK and .NET 10 SDK.

@@ -19,7 +19,7 @@ namespace Spacetide.UI.Controls
     [ContentProperty(nameof(Filters))]
     public sealed class FilterMenu : Button
     {
-        readonly TextBlock _number = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        readonly TextBlock _number = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(top: 1) };
         readonly Border _badge;
 
         /// <summary>The filters, each with its choices; they are only ever seen as this menu.</summary>
@@ -84,11 +84,31 @@ namespace Spacetide.UI.Controls
         {
             passed = false;
             var filter = Filters.Find(one => one.Choices.Any(choice => Equals(choice.Content, label)));
-            if (filter == null) return null;
+            if (filter == null) return Own == null ? null : PickOwnForTest(label, out passed);
             var wanted = filter.Choices.First(choice => Equals(choice.Content, label));
             string reads = PickForTest(filter.Caption, label, closes: !(wanted is CheckBox));
             passed = reads != null && wanted.IsChecked == true && (wanted is CheckBox || filter.Choices.Count(choice => choice.IsChecked == true) == 1);
             return $"\"{filter.Caption}\" of the menu: \"{label}\" chosen: {wanted.IsChecked == true}; the entry says \"{reads}\"";
+        }
+
+        /// <summary>The same where the filters are the page's own: the menu opened again says whether the choice is on.</summary>
+        string PickOwnForTest(string label, out bool passed)
+        {
+            (MenuItem Group, MenuItem Choice) Find()
+            {
+                RaiseEvent(new RoutedEventArgs(ClickEvent));
+                ContextMenu.IsOpen = false;
+                foreach (var group in ContextMenu.Items.OfType<MenuItem>())
+                    if (group.Items.OfType<MenuItem>().FirstOrDefault(item => Equals(item.Header, label)) is { } choice) return (group, choice);
+                return default;
+            }
+            passed = false;
+            var wanted = Find().Choice;
+            if (wanted == null) return null;
+            wanted.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var (entry, now) = Find();
+            passed = now.IsChecked;
+            return $"\"{label}\" of the menu chosen: {passed}; the entry says \"{entry.Header}\"";
         }
 #endif
 

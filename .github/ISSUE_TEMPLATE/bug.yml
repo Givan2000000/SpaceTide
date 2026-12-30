@@ -1,0 +1,38 @@
+name: Something does not work
+description: Tell us what went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thank you for telling us. Pictures and logs can show account names and file paths: please remove them first.
+        If private files could be exposed or changed, use [a private report](https://github.com/zitahdev/SpaceTide/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Open Commander
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SpaceTide version
+      description: It is under About. Add “Free” if you use SpaceTide Free.
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 25H2
+    validations:
+      required: true

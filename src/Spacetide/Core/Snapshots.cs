@@ -36,7 +36,8 @@ namespace Spacetide.Core
     /// under them.  A per-folder index (index.dat, self-healing) keeps listing thousands of scans cheap.</para>
     /// <para>In parts: this file saves a scan; Snapshots.Format.cs is the state of one scan and its encoding,
     /// Snapshots.Load.cs puts a scan back together, Snapshots.Index.cs keeps each folder's index and writer lock,
-    /// Snapshots.Manage.cs lists, thins out and deletes history, and Snapshots.Compare.cs finds what changed.</para>
+    /// Snapshots.Manage.cs lists, thins out and deletes history, and Snapshots.Compare.cs finds what changed.
+    /// Snapshots.Files.cs records which files changed from scan to scan, and Snapshots.Moments.cs compares any two times.</para>
     /// </summary>
     [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     public static partial class Snapshots
@@ -122,8 +123,14 @@ namespace Spacetide.Core
             public int Node = -1;
             public long Then, Now;
             public long Delta => Now - Then;
-            public bool IsNew => Then == 0 && Now > 0;
-            public bool IsGone => Now == 0 && Then > 0;
+            public bool IsNew => Exact ? !Before : Then == 0 && Now > 0;
+            public bool IsGone => Exact ? !After : Now == 0 && Then > 0;
+            /// <summary>From the record of single files: whether it was there before and is there after.  Else its sizes say so.</summary>
+            internal bool Exact, Before, After;
+            internal bool Folder;
+            internal long ThenSize, NowSize;
+            /// <summary>The scan that found it: for a new item the first that had it.</summary>
+            internal DateTime When;
         }
 
         /// <summary>One drive's (or folder's) history, for the settings page.</summary>
@@ -179,10 +186,11 @@ namespace Spacetide.Core
 
         // ================================================================== saving
 
-        public static void TrySave(FileTree t)
+        /// <param name="before">The scan this one was made from, if it is at hand.</param>
+        public static void TrySave(FileTree t, FileTree before = null)
         {
             if (!Enabled || t == null) return;
-            try { Save(t); } catch { }
+            try { Save(t, t.ScannedAt, true, new Earlier(new[] { before })); } catch { }
         }
 
         /// <summary>Records the scan (as a delta against the previous scan of the same root when that is clearly smaller).</summary>
@@ -193,23 +201,51 @@ namespace Spacetide.Core
         static string SaveCaptured(string path, DateTime taken, long used, State state) =>
             SaveState(path, taken, used, state.Alloc[0], state.Files[0], state);
 
-        internal static string SavePart(FileTree tree, int node, string path, DateTime taken) =>
-            SaveCaptured(path, taken, tree.VolumeTotalBytes - tree.VolumeFreeBytes, FromTree(tree, node));
+        internal static string SavePart(FileTree tree, int node, string path, DateTime taken, Earlier earlier = null)
+        {
+            string file = SaveCaptured(path, taken, tree.VolumeTotalBytes - tree.VolumeFreeBytes, FromTree(tree, node));
+            if (earlier != null) SaveStep(tree, node, path, taken, earlier);
+            return file;
+        }
 
 #if TESTS
         [ThreadStatic] internal static Action PartWrittenForTest;
 #endif
 
-        internal static string Save(FileTree t, DateTime taken, bool includeParts)
+        /// <param name="earlier">With them it is also recorded which files changed since the scan before.</param>
+        internal static string Save(FileTree t, DateTime taken, bool includeParts, Earlier earlier = null)
         {
             // nothing of SpaceTide's own goes on a drive while its deleted files are looked for (AppData.HoldWrites)
             if (t.LiveSession != null || AppData.WritesHeld) return null;
             // A change to the ignore list must never look like data was deleted or added.
             t = t.FullIndex;
+            // (found again as it was, it is the scan before as well: then what was done to it since is what changed)
+            bool again = t.RecordedAt != default && t.RecordedAt < taken;
+            int edits = again ? t.Edits.Length : 0;
+            if (again) earlier?.Add(t);
+            string saved = SaveAll(t, taken, includeParts, earlier);
+            t.Recorded(taken, edits);
+            return saved;
+        }
+
+        static string SaveAll(FileTree t, DateTime taken, bool includeParts, Earlier earlier)
+        {
             if (!t.IsSet)
-                return SavePart(t, t.Root, t.RootPath, taken);
+                return SavePart(t, t.Root, t.RootPath, taken, earlier);
             if (!includeParts)
-                return t.MissingParts.Length > 0 ? null : SaveCaptured(t.Target, taken, 0, FromTree(t, t.Root));
+            {
+                // (with a location read later than that it is not the set as it was then: what is recorded of that time stays)
+                bool mixed = t.PartTimes is { } times && times.Values.Any(time => time > taken);
+                string whole = t.MissingParts.Length > 0 || mixed ? null : SaveCaptured(t.Target, taken, 0, FromTree(t, t.Root));
+                // (a location that was kept as it was is not among the parts that recorded themselves as they were read)
+                if (earlier != null)
+                    foreach (string path in t.Parts)
+                    {
+                        var time = t.PartTimes != null && t.PartTimes.TryGetValue(path, out var own) ? own : taken;
+                        if (t.FindByPath(path) is int part && part >= 0 && !StepsOf(path).Any(step => step.To == time)) SaveStep(t, part, path, time, earlier);
+                    }
+                return whole;
+            }
 
             // Capture the set and its individual locations before doing any disk I/O.
             // A concurrent edit can invalidate a walk, but cannot split a saved point in time.
@@ -249,7 +285,11 @@ namespace Spacetide.Core
                 PartWrittenForTest?.Invoke();
 #endif
             }
-            return combined == null ? null : SaveCaptured(t.Target, taken, 0, combined);
+            string saved = combined == null ? null : SaveCaptured(t.Target, taken, 0, combined);
+            if (earlier != null)
+                foreach (var location in locations)
+                    if (t.FindByPath(location.Path) is int part && part >= 0) SaveStep(t, part, location.Path, taken, earlier);
+            return saved;
         }
 
         // Each saved part already contains its sorted paths, totals and additive hash. Put
@@ -563,7 +603,7 @@ namespace Spacetide.Core
                 foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.tmp"))
                 {
                     // snapshot temporaries are only written under the lock we hold; index temporaries by anyone
-                    bool snapTmp = f.Name.EndsWith(".snap.tmp", StringComparison.OrdinalIgnoreCase);
+                    bool snapTmp = f.Name.EndsWith(".snap.tmp", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith(StepEnding + ".tmp", StringComparison.OrdinalIgnoreCase);
                     if (snapTmp || (DateTime.UtcNow - f.LastWriteTimeUtc).TotalMinutes > 10)
                         try { f.Delete(); } catch { }
                 }

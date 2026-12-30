@@ -7,7 +7,7 @@
             <c:OneLine>
                 <TextBlock x:Name="Heading" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="Freed" c:OneLine.Drop="1" VerticalAlignment="Center" Margin="6,0,0,0" />
-                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close. What is left stays where it is.'}" Click="Close_Click" />
+                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close and keep what is left.'}" Click="Close_Click" />
             </c:OneLine>
         </Border>
         <DockPanel DockPanel.Dock="Top" Margin="14,0,12,8">

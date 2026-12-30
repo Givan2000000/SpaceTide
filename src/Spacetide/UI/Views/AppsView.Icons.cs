@@ -56,7 +56,8 @@ namespace Spacetide.UI.Views
                     index = idx;
                     path = s.Substring(0, comma).Trim().Trim('"');
                 }
-                if (!File.Exists(path)) return null;
+                var file = new FileInfo(path);
+                if (!file.Exists || ((uint)file.Attributes & Core.CloudFiles.OnlineOnly) != 0) return null;     // (an icon is not worth a download)
                 var large = new IntPtr[1];
                 if (ExtractIconEx(path, index, large, null, 1) == 0 || large[0] == IntPtr.Zero) return null;
                 try

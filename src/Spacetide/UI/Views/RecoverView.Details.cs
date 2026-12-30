@@ -24,11 +24,43 @@ namespace Spacetide.UI.Views
         RecoverState _detailedState;
         string _detailedTip;
         FrameworkElement _help;
-        bool _helpSearched;
+        bool _helpSearched, _helpBin;
         SavedFiles _saved;
+
+        bool AtStart => _shown.Count == 0 && (ShowBin.IsChecked == true || _runs == null && !HasSearch && _saved == null) && !Work.Running &&
+            (_sources.Length == 0 || ShowDeleted.IsChecked == true || !_listing.Filtered);
+
+        bool? _guideBin;
+
+        void ShowGuide(bool start)
+        {
+            SearchGuide.Visibility = start ? Visibility.Visible : Visibility.Collapsed;
+            bool bin = ShowBin.IsChecked == true;
+            if (!start || _guideBin == bin) return;
+            _guideBin = bin;
+            SearchGuide.Children.Clear();
+            void Point(string title, string text) =>
+                SearchGuide.Children.Add(ToolList.Point(SearchGuide.Children.Count + 1, title, Words.Get(text)));
+            if (bin)
+            {
+                Point("Choose locations", "Select a local drive or folder to see its Recycle Bin items.");
+                Point("Restore", "Moves the items back to their original locations and restores their old names.");
+                Point("Permanently deleted", "Choose \"Permanently deleted\" to search outside the Recycle Bin.");
+            }
+            else
+            {
+                Point("Look for deleted files", "Checks file records for deleted files. Names and original folders may still be available.");
+                Point("Search free space", "Checks file records first, then searches unused space on a whole drive for files without names or folders.");
+                Point("Mark what you want back", "Then choose where to save it. Files are saved to another drive, so that no deleted data is overwritten.");
+            }
+        }
 
         void ShowSide()
         {
+            bool start = AtStart;
+            Panes.SideUseful = !start;
+            Frame.Visibility = List.Visibility = ResultsFoot.Visibility = start ? Visibility.Collapsed : Visibility.Visible;
+            ShowGuide(start);
             var row = List.SelectedItems.Count == 1 ? List.SelectedItem as RecoverRow : null;
             Details.Visibility = row != null ? Visibility.Visible : Visibility.Collapsed;
             SideView.Visibility = row == null ? Visibility.Visible : Visibility.Collapsed;
@@ -64,9 +96,10 @@ namespace Spacetide.UI.Views
         FrameworkElement Help()
         {
             bool searched = HasSearch;
-            if (_help != null && _helpSearched == searched) return _help;
+            bool bin = ShowBin.IsChecked == true;
+            if (_help != null && _helpSearched == searched && _helpBin == bin) return _help;
+            _helpBin = bin;
             _helpSearched = searched;
-            string drive = _sources.Length == 1 ? _sources[0].Volume.Root : Words.Get("a drive");
             var steps = new StackPanel { Margin = V.Space(14, 8, 14, 12) };
             void Step(string icon, string title, string text, params string[] bold)
             {
@@ -82,18 +115,17 @@ namespace Spacetide.UI.Views
                 foreach (string part in text.Split('*')) words.Inlines.Add(new Run(part) { FontWeight = bold.Contains(part) ? FontWeights.SemiBold : FontWeights.Normal });
                 steps.Children.Add(new DockPanel { Margin = V.Space(bottom: 22), Children = { sign, new StackPanel { Children = { V.Text(title, weight: FontWeights.SemiBold), words } } } });
             }
-            string look = Words.Get("Look for deleted files"), free = Words.Get("Search free space");
-            if (searched)
+            if (bin)
             {
-                Step("IcCheck", Words.Get("Mark what you want back"), Words.Get("Then choose where to save it. Files go to another drive, so that nothing is written over what is still being looked for."));
-                Step("IcInfo", Words.Get("Choose a file to see more"), Words.Get("Of a partial file you see what is left of it, and what is gone, before you save it."));
+                Step("IcTrash", Words.Get("Restore"), Words.Get("Moves the items back to their original locations and restores their old names."));
+                Step("IcSearch", Words.Get("Not in the list"), Words.Get("Choose \"Permanently deleted\" to search outside the Recycle Bin."));
             }
             else
             {
-                Step("IcTrash", Words.Get("Still in the Recycle Bin"), Words.Get("Mark it in the list and restore it. It goes back to its original folder."));
-                Step("IcSearch", Words.Get("Not in the list"), string.Format(Words.Get("Files deleted from removable or network drives, or with Shift+Delete, skip the Recycle Bin. {0} finds what {1} still knows about them."), "*" + look + "*", drive), look);
+                Step("IcCheck", Words.Get("Mark what you want back"), Words.Get("Then choose where to save it. Files are saved to another drive, so that no deleted data is overwritten."));
+                Step("IcInfo", Words.Get("Choose a file to see more"), Words.Get("For a partial file, you see which parts are intact and which are missing before you save it."));
+                Step("IcSearch", Words.Get("Look for deleted files"), Words.Get("Choose locations to search for permanently deleted files."));
             }
-            Step("IcDrive", Words.Get("Still not found"), string.Format(Words.Get("{0} then reads the unused part of the drive for files that have lost their name."), "*" + free + "*"), free);
             var head = new Border { Style = V.StyleOf("PaneHead"), Child = V.Text(Words.Get("How to get a file back"), "PaneTitle") };
             DockPanel.SetDock(head, Dock.Top);
             return _help = new DockPanel { Children = { head, new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = steps } } };
@@ -133,8 +165,8 @@ namespace Spacetide.UI.Views
         {
             var (deleted, changed) = row.Times();
             bool ofBin = row.State == RecoverState.InBin;
-            string Known(long time) => time > 0 ? RecoverRow.Moment(time) : Words.Get("not recorded");
-            var facts = new List<(string Name, string Value, bool Path)> { (Words.Get("Original folder"), row.Found >= 0 ? Words.Get("not recorded") : row.Folder, row.Found < 0) };
+            string Known(long time) => time > 0 ? RecoverRow.Moment(time) : Words.Alone(Words.Get("not recorded"));
+            var facts = new List<(string Name, string Value, bool Path)> { (Words.Get("Original folder"), row.Found >= 0 ? Words.Alone(Words.Get("not recorded")) : row.Folder, row.Found < 0) };
             if (!ofBin) facts.Add((Words.Get(row.Found >= 0 ? "Made" : "Last change"), Known(row.Found >= 0 ? row.When : changed), false));
             if (ofBin) facts.Add((Words.Get("Moved to the Recycle Bin"), Known(deleted), false));
             else
@@ -174,7 +206,7 @@ namespace Spacetide.UI.Views
         {
             string apart = row.State == RecoverState.Partly ? Recovery.NotCompleteFolder : row.State == RecoverState.CannotCheck ? Recovery.NotCheckedFolder
                 : row.State == RecoverState.AsOfPoint ? Recovery.AsOfPointFolder : row.Found >= 0 && RecoverStates.CanMark(row.State) ? Recovery.FoundFolder : null;
-            return apart != null ? string.Format(Words.Get("“{0}”, a separate folder"), apart) : RecoverStates.CanMark(row.State) ? Words.Get("the folder you choose") : null;
+            return apart != null ? string.Format(Words.Get("“{0}”, a separate folder"), apart) : RecoverStates.CanMark(row.State) ? Words.Alone(Words.Get("the folder you choose")) : null;
         }
 
         // ------------------------------------------------------------------ what is gone of a partial file, and what is left
@@ -250,7 +282,7 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>What is there of a file, in the green of the complete ones.</summary>
-        static Brush Intact => V.Res("SuccessFill");
+        static Brush Intact => Theme.Live("RecoverIntact");
 
         /// <summary>The file as a map of squares while that is all there is to show, as a thin bar under a picture of what is left.</summary>
         void PlaceDamage()
@@ -270,9 +302,9 @@ namespace Spacetide.UI.Views
             void KeyOf(string text, bool half)
             {
                 var sign = new Grid { Width = 11, Height = 11, Margin = V.Space(left: 14, right: 6), VerticalAlignment = VerticalAlignment.Center };
-                sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = half ? Intact : V.Res("Warning") });
-                if (half) sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = V.Res("Warning"), Height = 5, VerticalAlignment = VerticalAlignment.Bottom });
-                var words = V.Text(text, brush: V.Res("Text2"));
+                sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = half ? Intact : Theme.Live("RecoverLost") });
+                if (half) sign.Children.Add(new System.Windows.Shapes.Rectangle { Fill = Theme.Live("RecoverLost"), Height = 5, VerticalAlignment = VerticalAlignment.Bottom });
+                var words = V.Text(Words.Alone(text), brush: V.Res("Text2"));
                 words.VerticalAlignment = VerticalAlignment.Center;
                 DamageKeys.Children.Add(sign);
                 DamageKeys.Children.Add(words);
@@ -286,9 +318,9 @@ namespace Spacetide.UI.Views
         {
             if (_mapped == null && !_complete) return;
             DamageLegend.Text = _ranges.Length == 0 && !_complete ? Words.Get("The check found damage but could not locate it within the file.")
-                : DamageMap.Visibility == Visibility.Visible ? string.Format(Words.Get("one square is {0}"), Format.Bytes(DamageMap.Unit)) : "";
+                : DamageMap.Visibility == Visibility.Visible ? Words.Alone(string.Format(Words.Get("one square is {0}"), Format.Bytes(DamageMap.Unit))) : "";
             DamageLegend.ToolTip = _mapped != null && _mapped.Blanks.UnmappedFrom < _mapped.Written
-                ? string.Format(Words.Get("Further zero ranges from byte {0} were counted without recording their positions."), _mapped.Blanks.UnmappedFrom.ToString("N0")) : null;
+                ? string.Format(Words.Get("There are more empty stretches after byte {0}. They are counted, but not listed one by one."), _mapped.Blanks.UnmappedFrom.ToString("N0")) : null;
         }
 
         void DamageMap_Chosen(int range)
@@ -307,7 +339,7 @@ namespace Spacetide.UI.Views
                 : string.Format(Words.Get(part.Unavailable ? "Damaged part {0} of {1}, {2}" : "Empty part {0} of {1}, {2}. It may be intact."), number, all, size);
             RangeText.ToolTip = string.Format(part.Unavailable ? Words.Get("Unavailable from byte {0} to {1} ({2} bytes)") : Words.Get("Reads as zero from byte {0} to {1} ({2} bytes)"),
                 part.Start.ToString("N0"), (part.End - 1).ToString("N0"), (part.End - part.Start).ToString("N0")) + "\n" +
-                Words.Get("Byte offsets in the original file, starting at zero. Both endpoints are included.");
+                Words.Get("Counted in bytes from the start of the original file, beginning at zero. The first and last byte are included.");
             RangeButtons.Visibility = _ranges.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
             PrevRange.IsEnabled = _range > 0;
             NextRange.IsEnabled = _range + 1 < _ranges.Length;
@@ -340,15 +372,13 @@ namespace Spacetide.UI.Views
         void UpdatePreviewAction()
         {
             if (PreviewHint.Visibility != Visibility.Visible || PreviewAction.Visibility != Visibility.Visible) return;
-            PreviewAction.Content = Words.Get(!_checkTask.IsCompleted && _checkPause?.Paused == true ? "Resume file checks" : "Check now");
-            PreviewAction.IsEnabled = CheckBtn.IsEnabled;
+            PreviewAction.Content = Words.Get("Check now");
+            PreviewAction.IsEnabled = CheckBtn.IsEnabled && _checkPause?.Paused != true;
         }
 
         void PreviewAction_Click(object sender, RoutedEventArgs e)
         {
             if (_detailed == null) return;
-            if (_detailed.State == RecoverState.NotChecked && !_checkTask.IsCompleted && _checkPause?.Paused == true)
-                CheckPause_Click(sender, e);
             OpenFile(_detailed);
         }
 
@@ -522,7 +552,7 @@ namespace Spacetide.UI.Views
         FrameworkElement ArchiveView(RecoveryPreview part)
         {
             var title = V.Text(Words.Get("What can be recovered"), "PaneTitle");
-            var key = V.Text(Words.Get("missing"), brush: V.Res("Text2"));
+            var key = V.Text(Words.Alone(Words.Get("missing")), brush: V.Res("Text2"));
             key.VerticalAlignment = VerticalAlignment.Center;
             var sign = new Border { Width = 11, Height = 11, BorderThickness = new Thickness(1.5), BorderBrush = V.Res("Warning"), Margin = V.Space(right: 7), VerticalAlignment = VerticalAlignment.Center };
             var legend = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { sign, key } };
@@ -610,7 +640,7 @@ namespace Spacetide.UI.Views
                     text.Margin = V.Space(top: 4, bottom: 4);
                     body.Children.Add(text);
                 }
-                Say(partial == 0 ? Words.Get("Each file was read back after it was written, and matches what was read from the drive.")
+                Say(partial == 0 ? Words.Get("Each file was verified after writing and matches the data read from the drive.")
                     : whole == 0 ? Words.Get("Saved apart from your complete files, so you can tell them apart.")
                     : string.Format(Words.Get("The partial files are in “{0}”, apart from your complete files, so you can tell them apart."), Recovery.NotCompleteFolder));
                 AddLooks(body, rows, look);
@@ -682,7 +712,7 @@ namespace Spacetide.UI.Views
                 try { note ??= File.ReadAllText(Path.Combine(folder, Recovery.NoteName)); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return; }
                 var title = V.Text(Recovery.NoteName, "PaneTitle");
-                var beside = V.Text(Words.Get("saved beside them"), brush: V.Res("Text2"));
+                var beside = V.Text(Words.Alone(Words.Get("saved beside them")), brush: V.Res("Text2"));
                 beside.Margin = V.Space(left: 10);
                 body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(top: 18, bottom: 6), Children = { title, beside } });
                 // (the newest lines are at its end)

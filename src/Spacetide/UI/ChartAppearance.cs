@@ -8,7 +8,7 @@ using Spacetide.UI.Controls;
 namespace Spacetide.UI
 {
     internal enum ChartTheme { Prism, Lagoon, Ember, Custom, Original, Classic, Tide, Rainbow, Pastel, Sandstone, Meadow, Aurora, Slate, Autumn, Vivid, Contrast }
-    internal enum ChartColoring { Items, FileTypes, Activity, Extensions, Folders, Files }
+    internal enum ChartColoring { Items, FileTypes, Activity, Extensions, Folders, Files, Change }
     /// <summary>Fade: a tile is one tone, bright at the top left of its folder and deep at the bottom right.</summary>
     internal enum TileGradient { Glow, Cushion, Flat, Fade }
     internal enum GradientStrength { Soft, Medium, Strong }
@@ -61,18 +61,50 @@ namespace Spacetide.UI
         public ChartAppearance()
         {
             _kind = ChartKind.Treemap;
-            Theme = ChartTheme.Tide;
-            Gradient = TileGradient.Fade;
-            Mode = ColorMode.Type;
+            LikeTreemap();
             _presets = new SortedDictionary<string, uint[]>(StringComparer.OrdinalIgnoreCase);
         }
 
-        public ChartAppearance(ChartKind kind, ChartAppearance library)
+        /// <param name="usual">Its colors in the theme on show, where they are others than those every chart has.</param>
+        /// <param name="fit">What becomes of a set of colors in it.</param>
+        public ChartAppearance(ChartKind kind, ChartAppearance library, Func<ChartColoring, uint[]> usual = null, Func<uint[], uint[]> fit = null)
         {
             _kind = kind;
+            (_usual, _fit) = (usual, fit);
             Detail = DefaultDetail;
             _presets = library._presets;
-            Theme = ChartTheme.Original;
+            if (kind == ChartKind.Treemap) LikeTreemap();
+            else Theme = ChartTheme.Original;
+        }
+
+        void LikeTreemap()
+        {
+            Theme = ChartTheme.Tide;
+            Gradient = TileGradient.Fade;
+            Mode = ColorMode.Type;
+            Light = new TreemapLighting();
+        }
+
+        readonly Func<ChartColoring, uint[]> _usual;
+        readonly Func<uint[], uint[]> _fit;
+
+        /// <summary>Of a treemap: how its tiles are lit, and whether the folders' names stand in lines of their own and the rest of the drive is on it.</summary>
+        internal TreemapLighting Light { get; private set; }
+        internal bool Headings = true, FreeSpace, OtherSpace;
+
+        /// <summary>Another text whenever a treemap is to be drawn another way.</summary>
+        internal string LookNow => string.Join("|", Coloring, ColoursNow, Gradient, Strength, Light.Pad(Gradient), Light.Brightness, Light.Height, Light.Falloff,
+            Light.Grid, Light.GridColour, Light.SelectionColour, Headings, FreeSpace, OtherSpace);
+
+        /// <summary>The colors, the shading and the parts of another treemap; what the colors stand for stays.</summary>
+        /// <param name="byMode">It has a coloring the other does not have, which keeps the colors of the theme.</param>
+        internal void TakeLook(ChartAppearance other, bool byMode)
+        {
+            if (!byMode) (_theme, _preset, _custom) = (other._theme, other._preset, (uint[])other._custom?.Clone());
+            for (int i = 0; i < _own.Length; i++)
+                _own[i] = (uint[])(byMode && other.ThemeFor((ChartColoring)i) != other.DefaultTheme ? i == (int)ChartColoring.Change ? null : other.ColoursFor((ChartColoring)i) : other._own[i])?.Clone();
+            (Gradient, Strength, Light) = (other.Gradient, other.Strength, other.Light.Copy());
+            (Headings, FreeSpace, OtherSpace) = (other.Headings, other.FreeSpace, other.OtherSpace);
         }
 
         internal int DefaultDetail => _kind is ChartKind.Pie or ChartKind.Pie3D ? 0 : 1;
@@ -107,10 +139,15 @@ namespace Spacetide.UI
         public string SelectedPreset => _own[(int)Coloring] == null ? _preset : null;
         public const int PresetNameLimit = 60;
         public uint[] Colours => ColoursFor(Coloring);
-        internal uint[] ColoursFor(ChartColoring coloring) => _own[(int)coloring] ?? ColoursOf(_theme, ModeFor(coloring));
+        internal uint[] ColoursFor(ChartColoring coloring) => _own[(int)coloring] ?? ColoursOf(_theme, coloring);
+        /// <summary>Its colors were changed one by one.</summary>
+        internal bool ByHand => _own[(int)Coloring] != null;
 
-        internal uint[] ColoursOf(ChartTheme theme) => ColoursOf(theme, Mode);
-        uint[] ColoursOf(ChartTheme theme, ColorMode mode) => theme switch
+        internal uint[] ColoursOf(ChartTheme theme) => ColoursOf(theme, Coloring);
+        uint[] ColoursOf(ChartTheme theme, ChartColoring coloring) => theme == DefaultTheme && _usual?.Invoke(coloring) is { } usual ? usual :
+            _fit == null || theme == ChartTheme.Custom ? SetOf(theme, ModeFor(coloring)) : _fit(SetOf(theme, ModeFor(coloring)));
+
+        uint[] SetOf(ChartTheme theme, ColorMode mode) => theme switch
         {
             ChartTheme.Original => OriginalColours(mode),
             ChartTheme.Tide => Tide,
@@ -132,6 +169,12 @@ namespace Spacetide.UI
 
         // The first sets give their own colors to the ages too; with the others a treemap shows them from red for today to deep blue.
         bool AgesOfLook => _kind == ChartKind.Treemap && !(ThemeFor(ChartColoring.Activity) is ChartTheme.Lagoon or ChartTheme.Ember or ChartTheme.Classic or ChartTheme.Custom);
+
+        /// <summary>The colors are those of the app's theme, and change with it.</summary>
+        internal bool OfLook => Theme == ChartTheme.Tide || Theme == ChartTheme.Original && _kind != ChartKind.FolderMap;
+
+        /// <summary>Other colors than it comes with were chosen for it.</summary>
+        internal bool Chosen => !OfLook && Theme != DefaultTheme;
 
         public uint[] EditorColours => Mode == ColorMode.Age && AgesOfLook ? PrismAge : Colours;
 
@@ -216,7 +259,7 @@ namespace Spacetide.UI
             else if (chart is TreemapChart map)
             {
                 map.MaxDepth = display.Levels > 0 ? display.Levels - 1 : TreemapChart.DefaultDepth;
-                map.ExtensionsOverride = display.Coloring.HasValue ? display.Coloring == ChartColoring.Extensions : (bool?)null;
+                map.ExtensionsOverride = display.Coloring.HasValue ? display.Coloring == ChartColoring.Extensions : map.Chart == ChartKind.Treemap ? null : false;
                 map.FreeSpaceOverride = display.FreeSpace;
                 map.OtherSpaceOverride = display.OtherSpace;
             }

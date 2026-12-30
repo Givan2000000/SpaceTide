@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -22,6 +23,7 @@ namespace Spacetide.UI.Views
     {
         readonly Window _window;
         readonly bool _rename;
+        readonly LocationUse _locations;
         readonly bool _copy;   // picked to be copied, moved or ignored: as for Delete a folder is one item, and nothing is refused
         readonly bool _ignore;
         ListedPaths _already;
@@ -37,7 +39,7 @@ namespace Spacetide.UI.Views
         ScanProgress _reading;      // of the locations being scanned
         // The folder that was open when the window closed. Asked for the same location again, it opens there.
         static (string Source, string At) _last;
-        SearchBox Names => Whole.Filter;
+        SearchBox Names => Whole.Search;
         NameSearch.Kind _kind = NameSearch.Kind.All;
         FileTree _tree;
         int[] _roots;
@@ -65,7 +67,7 @@ namespace Spacetide.UI.Views
 
         /// <summary>The picker as it is after a few clicks: items ticked, or a search. Of several, joined with +: "one" ticks a
         /// single item, "inside" takes the files at every depth, "own" gives the second folder a choice of its own, "made:N"
-        /// adds N made-up folders with long names, "path:X" a typed path, "find:X" filters.</summary>
+        /// adds N made-up folders with long names, "path:X" a typed path, "find:X" searches.</summary>
         internal async Task ForRender(string state)
         {
             var parts = state.Split('+');
@@ -111,11 +113,12 @@ namespace Spacetide.UI.Views
         /// <param name="dropped">Files and folders dropped on the Rename page: only what to add from them is asked,
         /// starting from <paramref name="dropRule"/>, the answer given the last time.</param>
         internal FindFilesDialog(Window window, string source, ListedPaths already, string list, bool rename, bool includeSubfolders,
-            IList<(string Path, bool Folder)> dropped = null, FolderUse dropRule = FolderUse.Self, bool copy = false, bool ignore = false)
+            IList<(string Path, bool Folder)> dropped = null, FolderUse dropRule = FolderUse.Self, bool copy = false, bool ignore = false, bool moving = false)
         {
             InitializeComponent();
             _rule = dropped != null ? dropRule : includeSubfolders ? FolderUse.Self | FolderUse.Deep : FolderUse.Self;
-            Source = source ?? "";
+            _locations = copy && !moving ? LocationUse.Copy : LocationUse.FindFiles;
+            Source = source == null ? "" : ScanSet.Canonical(ScanSet.Parts(source).Where(path => Places.Unavailable(_locations, path) == null));
             _rename = rename;
             _copy = copy;
             _ignore = ignore;
@@ -124,20 +127,22 @@ namespace Spacetide.UI.Views
             _already = already;
             _inList = string.Format(Words.Get("In {0}"), list);
             _window = window;
-            _at = !_compact && _last.Source == Source ? _last.At : Top(Source);
-            Whole.Attach(window, Files, paths => TakePaths(paths, show: true), filters: !_compact);
+            _at = !_compact && _last.Source == Source && Places.Unavailable(_locations, _last.At) == null ? _last.At : Top(Source);
+            Whole.Attach(window, Files, paths => TakePaths(paths, show: true), searches: !_compact);
             Whole.Done.Click += (s, e) => Accept();
             Whole.Clear.Click += (s, e) => ClearBasket();
             DriveLabel.Follow(this, DriveRenamed);
             _window.Closed += (s, e) =>
             {
                 _closed = true;
+                _drives?.Close();
                 if (!_compact) _last = (Source, _at);
                 FolderKinds.Ready -= KindsReady;
                 _loading?.Cancel();
                 _typing?.Cancel();
                 _counting?.Cancel();
                 _checking.Cancel();
+                StopReads(new Entry[0]);
                 _widths?.Detach();
                 // What was read from the disk to count goes with the window, unless Add handed it on.
                 long held = 0;
@@ -181,7 +186,7 @@ namespace Spacetide.UI.Views
                 Listed.ItemsSource = new LazyRows<ListedRow>(already.Count, i => new ListedRow(i, already.PathAt(i)), row => row.Place);
                 ListedPane.Visibility = Visibility.Visible;
             }
-            DropHint.Text = Words.Get("Tick items in the list, drop files and folders here, or paste a path.");
+            DropHint.Text = Words.Get("Check items in the list, drop files and folders here, or paste a path.");
             _scan.Click += Scan_Click;
             _about.VerticalAlignment = VerticalAlignment.Center;
             _about.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
@@ -219,14 +224,55 @@ namespace Spacetide.UI.Views
                 .Column(WhereColumn, "where", false).Column(ChangedColumn, "changed", true);
             // The largest first where space is what it is about. Names are looked for by name.
             _sort.Set(_rename ? "name" : "size", !_rename);
-            _widths = new GridColumns(Files, "file-picker").Marks(MarkColumn).Add(NameColumn, "name", min: 190).Add(SizeColumn, "size", min: 76, longest: () => string.Format(Words.Get("{0} free"), Format.Bytes(888L << 30))).Add(FilesColumn, "files", min: 64)
+            _widths = new GridColumns(Files, "file-picker").Marks(MarkColumn).Add(NameColumn, "name", min: 190).Add(SizeColumn, "size", min: 76, longest: LongestSize).Add(FilesColumn, "files", min: 64)
                 .Add(WhereColumn, "folder", min: 110).Add(ChangedColumn, "changed", min: 84)
                 .Add(StatusColumn, "status", min: 90, longest: () => copy && _already.Count > 0 ? _inList : Words.Get(rename || copy ? "Contents only" : "Can’t be deleted"))
                 .Fill(NameColumn, WhereColumn).GiveWay(FilesColumn, ChangedColumn).BarsTo(SizeColumn);
             FolderKinds.Ready += KindsReady;
             Unloaded += (s, e) => _loading?.Cancel();
+            string LongestSize()
+            {
+                string free = string.Format(Words.Get("{0} free"), Format.Bytes(888L << 30)), shared = Words.Get("Shared");
+                return _shared && shared.Length > free.Length ? shared : free;
+            }
+            Whole.RefreshWith(RefreshDrives);
+            if (_locations == LocationUse.Copy)
+            {
+                Linux.Click += (s, e) => ButtonMenu.Toggle(Linux, LinuxMenu);
+                Linux.ToolTip = Words.Get(Wsl.ReadOnlyNote);
+                _ = OfferLinux();
+            }
             Load(Source);
             BasketChanged();
+        }
+
+        WslMount[] _linux = Array.Empty<WslMount>();
+        int _readLinux;
+
+        async Task OfferLinux()
+        {
+            int read = ++_readLinux;
+            var found = await Places.LinuxPlaces();
+            if (_closed || read != _readLinux) return;
+            _linux = found.Where(m => !IgnoredPaths.Current.Hides(m.Path)).ToArray();
+            Linux.Visibility = _linux.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        ContextMenu LinuxMenu()
+        {
+            var menu = new ContextMenu();
+            var places = new PageMenu(menu.Items);
+            foreach (var m in _linux)
+                places.Add(m.Name.Replace("_", "__"), () => Load(m.Path), "IcTerminal", tip: m.Path, keys: m.Partition ? m.Distro : null);
+            return menu;
+        }
+
+        async void RefreshDrives_Click(object sender, RoutedEventArgs e)
+        {
+            if (_closed || _busy || Source.Length != 0) return;
+            VolumeInfo.ForgetGone();
+            Filter(debounce: false);
+            if (_locations == LocationUse.Copy) await OfferLinux();
         }
 
         void Scan_Click(object sender, RoutedEventArgs e)
@@ -238,7 +284,7 @@ namespace Spacetide.UI.Views
                 _loading.Cancel();
                 _scan.Content = Words.Get("Stopping…");
                 _scan.IsEnabled = false;
-                _about.Text = Words.Get("Stopping the location read…");
+                _about.Text = Words.Get("Stopping scan…");
             }
         }
 
@@ -265,9 +311,9 @@ namespace Spacetide.UI.Views
             if (scanIfNeeded && sameSource) AddAll.Visibility = Visibility.Collapsed;
             else Reset();
             _about.Text = "";
-            Locations.SetTarget(source);
             _scan.IsEnabled = source.Length != 0;
             _scan.Visibility = _scan.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+            RefreshDrives.Visibility = source.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             ScanButton("Stop scan");
             ShowHere();
             UpdateAdd();
@@ -282,6 +328,19 @@ namespace Spacetide.UI.Views
                 }
                 _about.Text = Words.Get("Checking for existing scan results…");
                 using var loading = Loading.Begin(_window, Words.Get("Reading the selected locations"), report: false, delayBar: !refresh);
+                // Add can reopen on the same page before an in-place rename or Undo
+                // reaches the scans. Wait for the last batch, including coalesced edits.
+                if (_rename && _window.Owner is MainWindow host && !refresh)
+                {
+                    var changed = host.PendingFileChanges;
+                    if (!changed.IsCompleted)
+                    {
+                        await changed;
+                        token.ThrowIfCancellationRequested();
+                        previous = null;
+                        pending = null;
+                    }
+                }
                 var options = Settings.Current.ScanOptionsFor(source);
                 index = refresh ? new ToolFileSource.Index { Missing = source } :
                     pending ?? await ToolFileSource.OpenIndex(options, previous, Settings.Current.ReopenLastScan, token);
@@ -291,16 +350,21 @@ namespace Spacetide.UI.Views
                 {
                     _pending = index;
                     // (the folder it was left in can have a new name since, given on this very page)
-                    string left = _at, there = await Task.Run(() => Nearest(left, source, System.IO.Directory.Exists), token);
+                    string left = _at, there = await Task.Run(() => Nearest(left, source, path => Core.Scanning.WslSessions.CanRead(path) && System.IO.Directory.Exists(path)), token);
                     token.ThrowIfCancellationRequested();
                     if (_at == left && there != left)
                     {
                         _at = there;
                         ShowHere();
                     }
-                    _about.Text = string.Format(Words.Get("Choose Scan now to see folder sizes in {0} and to filter it faster."), LocationButton.Label(index.Missing));
+                    _about.Text = string.Format(Words.Get("Choose Scan now to see folder sizes in {0} and to search it faster."), LocationButton.Label(index.Missing));
                     Filter(debounce: false);
                     return;
+                }
+                while (scanned && _window.Owner is MainWindow window && !await window.ReadsAlone(null, index.Missing, token, () => _about.Text = Words.Get("Waiting for the current scan to finish")))
+                {
+                    if (!refresh) index = await ToolFileSource.OpenIndex(options, previous, Settings.Current.ReopenLastScan, token);
+                    scanned = index.Tree == null;
                 }
                 if (scanned)
                 {
@@ -366,7 +430,7 @@ namespace Spacetide.UI.Views
             catch (Exception ex)
             {
                 if (read.IsCancellationRequested) return;
-                _about.Text = CopyStatus.Reason(ex.Message);
+                _about.Text = CopyStatus.Sentence(ex.Message);
                 if (refresh && previous != null) Use(previous, previousRoots);   // (what was found before is still there to pick from)
                 else Filter(debounce: false);
             }

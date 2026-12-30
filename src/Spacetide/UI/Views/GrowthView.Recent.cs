@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using Spacetide.Core;
@@ -8,16 +9,16 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
-    // The page Changes, where files were written recently: known from one scan alone, so it is what a first scan shows.
+    // The page Disk changes, where files were written recently: known from one scan alone, so it is what a first scan shows.
     public partial class GrowthView
     {
-        sealed class WrittenFolder : FolderRow
+        sealed class WrittenItem : ItemRow
         {
             readonly long _written, _modified;
 
-            internal WrittenFolder(GrowthView page, int place, int node) : base(page, place, node, page._tree.GetPath(node))
+            internal WrittenItem(GrowthView page, int place, int node) : base(page, place, node, page._tree.GetPath(node), page._tree.IsDir(node))
             {
-                (_written, _modified) = (page._tree.Recent[node], page._tree.Modified[node]);
+                (_written, _modified) = (WrittenTo(page._tree, node), page._tree.Modified[node]);
                 (Amount, Largest) = (_written, page._largestRecent);
             }
 
@@ -30,8 +31,9 @@ namespace Spacetide.UI.Views
         readonly Figure _written = new Figure("") { Visibility = Visibility.Collapsed };
         GridColumns _recentColumns;
         HeaderSort _recentSort;
-        int[] _hotFolders = Array.Empty<int>();     // in the order of the list
-        Dictionary<int, long> _around;              // what was written in the folders around those listed, while the filter leaves some out; else null
+        int[] _recentItems;                        // what the list can show; null: not looked for yet
+        int[] _matchingRecent = Array.Empty<int>(); // matches, still largest first
+        int[] _hotItems = Array.Empty<int>();       // in the order of the list
         long _largestRecent = 1;
         int _recentDays = new[] { 1, 7, 30, 90 }.Contains(Settings.Current.RecentDays) ? Settings.Current.RecentDays : DefaultRecentDays;
 
@@ -46,14 +48,14 @@ namespace Spacetide.UI.Views
                 choice.Checked += (s, e) => SetRecentDays(days);
                 Periods.Choices.Add(choice);
             }
-            IEnumerable<string> Texts(Func<WrittenFolder, string> text) => Enumerable.Range(0, RecentList.Items.Count).Select(i => text((WrittenFolder)RecentList.Items[i]));
+            IEnumerable<string> Texts(Func<WrittenItem, string> text) => Enumerable.Range(0, RecentList.Items.Count).Select(i => text((WrittenItem)RecentList.Items[i]));
             _recentColumns = new GridColumns(RecentList, "recent-changes")
                 .Add(RecentName, "name", min: 130, max: 300, texts: () => Texts(r => r.Name), pad: 22 + 24)
                 .Add(RecentBar, "bar", min: 62)
                 .Add(WrittenColumn, "size", min: 90, max: 150, texts: () => Texts(r => r.WrittenText), semiBold: true)
                 .Add(AgeColumn, "detail", min: 96, max: 212, texts: () => Texts(r => r.AgeText))
                 .Add(RecentFolder, "folder", min: 90).Fill(RecentFolder, RecentName).GiveWay(AgeColumn, RecentFolder);
-            _recentSort = new HeaderSort(RecentList, (key, descending) => ShowRecentRows())
+            _recentSort = new HeaderSort(RecentList, (key, descending) => ListRecent())
                 .Column(RecentName, "name", descendingFirst: false)
                 .Column(RecentBar, "share", descendingFirst: true)
                 .Column(WrittenColumn, "written", descendingFirst: true)
@@ -80,8 +82,6 @@ namespace Spacetide.UI.Views
             List.Visibility = Directions.Visibility = Filters.Visibility = recent ? Visibility.Collapsed : Visibility.Visible;
             RecentList.Visibility = Periods.Visibility = _written.Visibility = recent ? Visibility.Visible : Visibility.Collapsed;
             Shown.Visibility = Chart.Points.Count > 1 ? Visibility.Visible : Visibility.Collapsed;   // (with one scan there is nothing else to show)
-            if (!recent) return;
-            ShowRecentRows();
         }
 
         void SetRecentDays(int days)
@@ -101,61 +101,79 @@ namespace Spacetide.UI.Views
         {
             var t = _tree;
             long total = t.Recent[_scope];
-            _hotFolders = HotFolders(t, _scope, Math.Max(32L << 20, total / 200)).ToArray();
-            _largestRecent = _hotFolders.Length > 0 ? Math.Max(1, t.Recent[_hotFolders[0]]) : 1;
+            _recentItems = null;
+            _matchingRecent = Array.Empty<int>();
             _written.Caption = PeriodText(_recentDays);
             double share = total / (double)Math.Max(1, t.Alloc[_scope]);
-            _written.Show(Format.Bytes(total), string.Format(Words.Get("written, {0} of what is there"), Format.Percent(share)));
+            _written.Show(Format.Bytes(total), string.Format(Words.Get("written, {0} of all files"), Format.Percent(share)));
             _written.Picture.Ring(share);
         }
 
-        /// <summary>Whether the folder is one of those listed, or in one.</summary>
-        bool Listed(FileTree tree, int node)
-        {
-            while (node >= 0 && Array.IndexOf(_hotFolders, node) < 0) node = tree.Parent[node];
-            return node >= 0;
-        }
+        /// <summary>What was written recently of a file, or in a folder.</summary>
+        static long WrittenTo(FileTree t, int node) => t.IsDir(node) ? t.Recent[node] : t.Modified[node] >= t.RecentCutoff ? t.Alloc[node] : 0;
 
-        /// <summary>What was written in a folder, as far as it is listed, and the size it is a part of.</summary>
-        (long Written, long Of) WrittenIn(FileTree tree, int node) =>
-            (_around == null || Listed(tree, node) ? tree.Recent[node] : _around.TryGetValue(node, out long sum) ? sum : 0, tree.MetricOf(node));
+        // With no filter the map covers the whole location, including files below the list's size limit.
+        static IEnumerable<int> RecentFiles(FileTree t, int root, int[] rows, long cutoff, CancellationToken stop)
+        {
+            bool Written(int node) => !t.Has(node, NodeFlags.Directory | NodeFlags.Deleted) && t.Modified[node] >= cutoff;
+            if (rows == null && root == t.Root && t.AllReachable)
+            {
+                for (int node = 0; node < t.Count; node++)
+                {
+                    if ((node & 16383) == 0) stop.ThrowIfCancellationRequested();
+                    if (Written(node)) yield return node;
+                }
+                yield break;
+            }
+
+            // Follow child links for a single location or after a removal. Descendants of a
+            // detached folder can still be present in the scan arrays.
+            int read = 0;
+            foreach (int row in rows ?? new[] { root })
+            {
+                if ((read++ & 16383) == 0) stop.ThrowIfCancellationRequested();
+                if (!t.AllReachable && !t.IsAlive(row)) continue;
+                if (!t.IsDir(row))
+                {
+                    if (Written(row)) yield return row;
+                    continue;
+                }
+                foreach (int node in t.Descendants(row))
+                {
+                    if ((read++ & 16383) == 0) stop.ThrowIfCancellationRequested();
+                    if (Written(node)) yield return node;
+                }
+            }
+        }
 
         void ShowRecentRows()
         {
             var t = _tree;
             var filter = Search.ReadQuery();
             string query = Search.Text.Trim();
-            var all = HotFolders(t, _scope, Math.Max(32L << 20, t.Recent[_scope] / 200));
-            var folders = filter.Problem != null ? Array.Empty<int>()
-                : all.Where(node => query.Length == 0 && _within == null || t.GetPath(node) is string path && InLayer(path) &&
-                    NameSearch.Matches(new NameSearch.Row { Text = path, Size = t.Alloc[node], Modified = t.Modified[node], IsFolder = true }, filter)).ToArray();
-            var text = StringComparer.CurrentCultureIgnoreCase;
-            Array.Sort(folders, (a, b) => _recentSort.Key switch
+            if (_recentItems == null)
             {
-                "name" => text.Compare(t.GetName(a), t.GetName(b)),
-                "folder" => text.Compare(FileTree.Above(t.GetPath(a)), FileTree.Above(t.GetPath(b))),
-                "age" => t.Modified[a].CompareTo(t.Modified[b]),
-                _ => t.Recent[a].CompareTo(t.Recent[b]),
-            });
-            if (_recentSort.Descending) Array.Reverse(folders);
-            _hotFolders = folders;
-            _around = null;
-            if (query.Length > 0)
-            {
-                var around = new Dictionary<int, long>();
-                foreach (int folder in folders)
-                    if (!Listed(t, t.Parent[folder]))   // (else it is a part of that one)
-                        for (int n = t.Parent[folder]; n >= 0; n = t.Parent[n]) around[n] = (around.TryGetValue(n, out long sum) ? sum : 0) + t.Recent[folder];
-                _around = around;
+                _recentItems = HotItems(t, _scope);
+                _largestRecent = _recentItems.Length > 0 ? Math.Max(1, WrittenTo(t, _recentItems[0])) : 1;
             }
+            var all = _recentItems;
+            var items = all;
+            if (query.Length != 0 || _within != null || filter.Problem != null)
+            {
+                items = NameSearch.Matching(filter, all.Length, (i, regex) =>
+                {
+                    int node = all[i];
+                    string path = t.GetPath(node);
+                    return InLayer(path) && NameSearch.Matches(new NameSearch.Row { Text = path, Size = t.Alloc[node], Modified = t.Modified[node], IsFolder = t.IsDir(node) }, filter, regex);
+                }, default);
+                for (int i = 0; i < items.Length; i++) items[i] = all[items[i]];
+            }
+            _matchingRecent = items;
             _onMap = null;
-            var chosen = new HashSet<int>(RecentList.SelectedItems.Cast<FolderRow>().Select(row => row.Node));
-            var rows = new LazyRows<FolderRow>(folders.Length, i => new WrittenFolder(this, i, folders[i]), row => row.Place);
-            RecentList.ItemsSource = rows;
-            if (chosen.Count > 0) RecentList.SelectRows(Enumerable.Range(0, folders.Length).Where(i => chosen.Contains(folders[i])).Select(i => rows[i]).ToList());
-            _recentColumns.ContentChanged();
-            ShowCount(folders.Length, 0);
-            ActiveFilters.Say(folders.Length, all.Count, Search.PatternNotice, "{0} of {1} folders shown");
+            ListRecent();
+            int folders = items.Count(t.IsDir);
+            ShowCount(items.Length, folders);
+            ActiveFilters.Say(items.Length, all.Length, Search.PatternNotice, ShownOf(all.Length, items == all ? folders : all.Count(t.IsDir)));
             ActiveFilters.Show(ClearFilters, (LayerChip, () => LookInside(null), _within?.Path, null),
                 (query.Length == 0 ? null : ActiveFilterBar.Typed(query), () => Search.Text = "", null, null));
             ShowHint();
@@ -163,33 +181,103 @@ namespace Spacetide.UI.Views
             UpdateBar();
             ShowMap();
 #if TESTS
-            if (_chooseFirst && folders.Length > 0) RecentList.SelectedIndex = 0;
+            if (_chooseFirst && items.Length > 0) RecentList.SelectedIndex = 0;
 #endif
         }
 
-        /// <summary>Folders with recent data where no single sub folder accounts for 80% or more of it.</summary>
-        static List<int> HotFolders(FileTree t, int scope, long min)
+        // Sorting changes the order alone. Keep the filter, the map and its selection.
+        void ListRecent()
         {
+            if (_recentItems == null) return;
+            var items = _hotItems = SortRecent(_tree, _matchingRecent, _recentSort.Key, _recentSort.Descending);
+            var chosen = new HashSet<int>(RecentList.SelectedItems.Cast<ItemRow>().Select(row => row.Node));
+            var rows = new LazyRows<ItemRow>(items.Length, i => new WrittenItem(this, i, items[i]), row => row.Place);
+            RecentList.ItemsSource = rows;
+            if (chosen.Count > 0) RecentList.SelectRows(Enumerable.Range(0, items.Length).Where(i => chosen.Contains(items[i])).Select(i => rows[i]).ToList());
+            _recentColumns.ContentChanged();
+        }
+
+        // HotItems is already largest first, and filtering keeps that order. Keep its array
+        // intact so clearing a filter or choosing the usual order takes no further sort.
+        static int[] SortRecent(FileTree t, int[] items, string key, bool descending)
+        {
+            if (items.Length < 2) return items;
+            if (key is "name" or "folder")
+            {
+                var keys = new string[items.Length];
+                if (key == "name")
+                {
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        int node = items[i];
+                        // A scan set stores each top folder under its full path.
+                        keys[i] = t.IsSet && t.Parent[node] == t.Root ? ScanSet.ShortName(t.GetName(node)) : t.GetName(node);
+                    }
+                }
+                else
+                {
+                    var folders = new Dictionary<int, string>();
+                    for (int i = 0; i < items.Length; i++)
+                    {
+                        int node = items[i], parent = t.Parent[node];
+                        if (t.IsSet && parent == t.Root) keys[i] = FileTree.Above(t.GetPath(node));
+                        else if (!folders.TryGetValue(parent, out keys[i])) folders[parent] = keys[i] = FileTree.Above(t.GetPath(node));
+                    }
+                }
+                return ParallelSort.SortBy(items, keys, StringComparer.CurrentCultureIgnoreCase, descending);
+            }
+            if (key == "age") return ParallelSort.SortBy(items, Array.ConvertAll(items, i => t.Modified[i]), Comparer<long>.Default, descending);
+            if (descending) return items;
+            var reversed = (int[])items.Clone();
+            Array.Reverse(reversed);
+            return reversed;
+        }
+
+        /// <summary>The files and folders written recently, the largest first: all of them, or, where they are very many, those with
+        /// most of it.  A folder where one thing in it accounts for 80% or more is left out, as that is listed itself.</summary>
+        internal static int[] HotItems(FileTree t, int scope)
+        {
+            const int Enough = 5000;
+            var found = new List<int>();
+            for (long least = Math.Max(1, t.Recent[scope] / 1000); ; least = Math.Max(1, least / 4))
+            {
+                var more = HotItems(t, scope, least, out bool all);
+                found = all ? more : found.Union(more).ToList();
+                if (!all || least == 1 || found.Count >= Enough) break;
+            }
+            var items = found.ToArray();
+            ParallelSort.Sort(items, (a, b) =>
+            {
+                int order = WrittenTo(t, b).CompareTo(WrittenTo(t, a));
+                return order != 0 ? order : a.CompareTo(b);
+            });
+            return items;
+        }
+
+        /// <summary>Those with at least so much; <paramref name="all"/> is false when it stopped at some that are more than anyone reads.</summary>
+        static List<int> HotItems(FileTree t, int scope, long least, out bool all)
+        {
+            const int Most = 100_000;
             var result = new List<int>();
             var stack = new Stack<int>();
             stack.Push(scope);
-            while (stack.Count > 0)
+            while ((all = result.Count < Most) && stack.Count > 0)
             {
-                int v = stack.Pop();
-                long r = t.Recent[v];
-                if (r < min) continue;
-                long maxChild = 0;
-                int s = t.ChildStart[v], c = t.ChildCount[v];
-                for (int k = 0; k < c; k++)
+                int folder = stack.Pop();
+                long written = t.Recent[folder], most = 0;
+                if (written < least) continue;
+                for (int k = 0, start = t.ChildStart[folder]; k < t.ChildCount[folder] && result.Count < Most; k++)
                 {
-                    int ch = t.ChildList[s + k];
-                    if (!t.IsDir(ch)) continue;
-                    if (t.Recent[ch] > maxChild) maxChild = t.Recent[ch];
-                    if (t.Recent[ch] >= min) stack.Push(ch);
+                    int item = t.ChildList[start + k];
+                    if (t.Metric == SizeMetric.OnDisk && t.Alloc[item] < least) break;   // (the largest stand first)
+                    long part = t.Has(item, NodeFlags.Deleted) ? 0 : WrittenTo(t, item);
+                    if (part < least) continue;
+                    most = Math.Max(most, part);
+                    if (t.IsDir(item)) stack.Push(item);
+                    else result.Add(item);
                 }
-                if (maxChild < r * 0.8 && v != scope) result.Add(v);
+                if (most < written * 0.8 && folder != scope) result.Add(folder);
             }
-            result.Sort((a, b) => t.Recent[b].CompareTo(t.Recent[a]));
             return result;
         }
     }

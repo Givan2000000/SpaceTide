@@ -51,6 +51,15 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <!-- what is left on a drive that is almost full -->
+        <Style x:Key="PlaceLowText" TargetType="TextBlock" BasedOn="{StaticResource PlaceNameText}">
+            <Setter Property="Foreground" Value="{DynamicResource Warning}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, FallbackValue=False}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource OnPickWarning}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <!-- a setting of a drive -->
         <Style x:Key="PlaceLink" TargetType="Button" BasedOn="{StaticResource RowChip}">
             <Setter Property="Margin" Value="0,0,8,6" />
@@ -60,9 +69,9 @@
     <DockPanel>
         <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
             <DockPanel>
-                <Button x:Name="ExploreBtn" Style="{StaticResource Primary}" DockPanel.Dock="Right" Content="{ui:Tr 'Show in Explore'}" Click="OpenExplore_Click" VerticalAlignment="Center" Margin="10,0,0,0"
+                <Button x:Name="ExploreBtn" Style="{StaticResource Primary}" DockPanel.Dock="Right" Content="{ui:Tr 'Show in Disk usage'}" Click="OpenExplore_Click" VerticalAlignment="Center" Margin="10,0,0,0"
                         ToolTip="{ui:Tr 'See which folders use the most space.'}" ToolTipService.ShowOnDisabled="True" />
-                <Button x:Name="ScanAll" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Scan This PC'}" Click="ScanAll_Click" VerticalAlignment="Center" Margin="8,0,0,0" />
+                <Button x:Name="ScanAll" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Scan This PC'}" Click="ScanAll_Click" VerticalAlignment="Center" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True" />
                 <c:ChosenCard x:Name="Chosen" Margin="0,0,12,0" />
             </DockPanel>
         </Border>

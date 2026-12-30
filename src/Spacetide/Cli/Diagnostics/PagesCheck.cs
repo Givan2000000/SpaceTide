@@ -16,7 +16,7 @@ namespace Spacetide.UI
     /// under it with its buttons and its guide, and the strip at the bottom.  One that differs from Explore is named.</summary>
     public partial class MainWindow
     {
-        async Task CheckPages(string output)
+        async Task<bool> CheckPages(string output)
         {
             var lines = new List<string>();
             int failed = 0;
@@ -32,8 +32,19 @@ namespace Spacetide.UI
                 UpdateLayout();
             }
             Rect Of(FrameworkElement part) => part.TransformToVisual(this).TransformBounds(new Rect(part.RenderSize));
+            double Inset(Rect outside, Rect inside) => HostInUse.FlowDirection == FlowDirection.RightToLeft ? outside.Right - inside.Right : inside.Left - outside.Left;
             string Say(Rect at) => $"{at.X:0.#},{at.Y:0.#} {at.Width:0.#}x{at.Height:0.#}";
-            var pages = new[] { "explore", "home", "files", "types", "changes", "rename", "copy", "delete", "clean", "dupes", "apps", "recover", "drives", "log", "settings", "about" };
+            var pages = new[] { "explore", "home", "files", "types", "changes", "rename", "copy", "commander", "delete", "clean", "dupes", "apps", "recover", "drives", "log", "settings", "about" };
+            // (a folder of its own for the log's one entry, so that no one's log is written to)
+            string usualData = Environment.GetEnvironmentVariable("SPACETIDE_DATA"), logData = Path.Combine(Path.GetTempPath(), "spacetide-pages-" + Guid.NewGuid().ToString("N"));
+            void UseData(string folder) => Environment.SetEnvironmentVariable("SPACETIDE_DATA", folder);
+            async Task ShowLog()
+            {
+                var log = GetView<Views.LogView>("log");
+                log.Reload();
+                await log.Settled();
+                await Settle();
+            }
             foreach (double width in new[] { 1040.0, 1500, 1920 })
             {
                 Width = width;
@@ -51,18 +62,46 @@ namespace Spacetide.UI
                 {
                     ShowView(page);
                     await Settle();
+                    if (page == "log")
+                    {
+                        // empty, it has nothing to filter; with an entry it is a page like the others
+                        try
+                        {
+                            UseData(Path.Combine(logData, "empty"));
+                            await ShowLog();
+                            Note(PageBox is not { IsVisible: true } && !FocusPageBox(), $"{width:0} {page}: no box while it is empty");
+                            UseData(logData);
+                            Directory.CreateDirectory(Core.Organize.OrganizeRun.LogFolder);
+                            if (!Directory.EnumerateFiles(Core.Organize.OrganizeRun.LogFolder).Any())
+                                File.WriteAllText(Core.Organize.OrganizeRun.NewLogFile(new DateTime(2026, 1, 1)), "# One move\r\nmove\told\tnew\t3\t1\t1\t1\r\n");
+                            await ShowLog();
+                        }
+                        finally { UseData(usualData); }
+                    }
                     void Same(string what, string now)
                     {
                         if (!first.TryGetValue(what, out var was)) first[what] = (page, now);
                         else Note(was.Is == now || Near(was.Is, now), $"{width:0} {page}: {what} {now}" + (was.Is == now ? "" : $", on {was.Page} {was.Is}"));
                     }
-                    foreach (var part in new FrameworkElement[] { BackBtn, UpBtn, RefreshBtn }) if (part.IsVisible && page != "about") Same(part.Name, Say(Of(part)));
+                    void CheckGuide()
+                    {
+                        var guide = Of(GuideCard);
+                        var room = Of(PageRoom);
+                        Note(GuideCard.IsVisible && _pane?.IsVisible == true && room.Contains(guide) && guide.Height < room.Height &&
+                            guide.Width > 0 && guide.Width <= 449 && guide.Height > 0 && !guide.IntersectsWith(Of(GuideAnchor)),
+                            $"{width:0} {page}: the guide fits over the page and leaves its button free ({Say(guide)} in {Say(room)})");
+                    }
+                    foreach (var part in new FrameworkElement[] { BackBtn, UpBtn, RefreshBtn, RefreshMore }) if (part.IsVisible && page != "about") Same(part.Name, Say(Of(part)));
                     var row = Of(NavigationBand);
                     var top = (HostInUse.Content as IPageBar)?.Bar.Top;
                     Same("the row", Say(row));
                     Note(ViewMenu.IsVisible, $"{width:0} {page}: the menu View is there");
                     Same("the menu View", Say(Of(ViewMenu)));
-                    if (OwnMenu is { IsVisible: true } options)
+                    var panels = HostInUse.Content as Views.CommanderView;
+                    if (panels != null)
+                        Note(OwnMenu == panels.Current.ViewButton && panels.PanelsForTest.All(panel => panel.ViewButton.IsVisible && Of(panel).Contains(Of(panel.ViewButton))),
+                            $"{width:0} {page}: every panel has its own visible Options menu and the keyboard follows the active one");
+                    else if (OwnMenu is { IsVisible: true } options)
                     {
                         // on the first line of its list, right after the other menus there
                         var head = Of(top);
@@ -93,13 +132,28 @@ namespace Spacetide.UI
                     foreach (var strip in Descendants<Border>(HostInUse).Where(b => b.IsVisible && b.Style == FindResource("PageStrip")).Take(1))
                         Same("the strip", $"{Of(strip).Y:0.#} {strip.ActualHeight:0.#}");
                     // under its list, as wide as the list, right on what stands at the page's bottom
-                    foreach (var foot in Descendants<UI.Controls.ListFoot>(HostInUse).Where(f => f.IsVisible && f.ActualHeight > 0 && top?.IsVisible == true && Math.Abs(Of(f).X - Of(top).X) < 1).Take(1))
+                    foreach (var foot in Descendants<UI.Controls.ListFoot>(HostInUse).Where(f => f.IsVisible && f.ActualHeight > 0 && top?.IsVisible == true && Math.Abs(Inset(Of(top), Of(f))) < 1).Take(1))
                     {
                         var words = Descendants<TextBlock>(foot).First(t => t.IsVisible && t.Text.Length > 0);
-                        Same("the line under the list", $"{foot.ActualHeight:0.#} high, {words.TranslatePoint(default, foot).X:0.#} before its words, {top.ActualWidth - foot.ActualWidth:0.#} narrower than its list");
+                        Same("the line under the list", $"{foot.ActualHeight:0.#} high, {Inset(Of(foot), Of(words)):0.#} before its words, {top.ActualWidth - foot.ActualWidth:0.#} narrower than its list");
                         Level("the line under the list", foot);
                     }
                     var box = PageBox;
+                    if (panels != null)
+                    {
+                        FocusManager.SetFocusedElement(this, BackBtn);
+                        FocusPageBox();
+                        await Settle();
+                        Note(FocusManager.GetFocusedElement(this) == panels.Current.SearchField, $"{width:0} {page}: Ctrl+F goes to the search of the panel in use");
+                        CloseStart();
+                        ToggleSearchGuide();
+                        await Settle();
+                        CheckGuide();
+                        ToggleSearchGuide();
+                        panels.Current.Search(false);
+                        await Settle();
+                        continue;
+                    }
                     if (box == null)
                     {
                         Note(page is "about" or "home", $"{width:0} {page}: no box");
@@ -108,7 +162,7 @@ namespace Spacetide.UI
                     // the box is as wide as its list, and in every list at the same distance from its edges
                     var at = Of(box);
                     var host = Of(HostInUse);
-                    double before = HostInUse.FlowDirection == FlowDirection.RightToLeft ? host.Right - at.Right : at.X - host.X;
+                    double before = Inset(host, at);
                     double line = top.Head == null ? UI.Controls.ListTop.Line - (UI.Controls.ListTop.Alone - at.Height) / 2 : 0;   // (the sections of Settings have no line over it)
                     Same("the box", $"{before:0.#},{at.Y - host.Y + line:0.#}, {at.Height:0.#} high, {top.ActualWidth - at.Width:0.#} narrower than its list");
                     var buttons = Descendants<FrameworkElement>(box).Where(b => b is System.Windows.Controls.Primitives.ButtonBase && b.IsVisible).ToList();
@@ -121,10 +175,10 @@ namespace Spacetide.UI
                     Note(FocusManager.GetFocusedElement(this) == box, $"{width:0} {page}: Ctrl+F goes to its box");
                     CloseStart();
                     if (page == "settings") continue;
-                    bool search = page == "explore";
+                    bool search = page is "explore" or "files" or "types";
                     Note(box.HasGuide == search && buttons.Any(b => b.Name == "PART_Guide") == search, $"{width:0} {page}: the guide is there for the search, not for a list's filter");
-                    if (page is not ("explore" or "rename")) continue;
-                    // a guide stands beside what it explains, the same on both pages, and moves nothing it explains
+                    if (!search && page != "rename") continue;
+                    // neither guide moves what it explains
                     var rules = HostInUse.Content as Views.RenameView;
                     FrameworkElement button = search ? buttons.First(b => b.Name == "PART_Guide") : rules.RuleGuide, explains = search ? top : rules.RulesPane;
                     if (!button.IsVisible) continue;
@@ -133,34 +187,14 @@ namespace Spacetide.UI
                     var was = Of(explains);
                     Press();
                     await Settle();
-                    Rect guide = Of(_pane), now = Of(explains);
-                    bool fromRight = HostInUse.FlowDirection == FlowDirection.RightToLeft;
-                    double gap = fromRight ? now.X - guide.Right : guide.X - now.Right;
-                    bool over = _guideRoom.Over;
-                    Same("the guide", $"{guide.Y:0.#}, its button says {((ContentControl)button).Content}");
-                    var side = (Controls.Pane)_guideRoom.Children[2];
-                    double uncovered = _guideRoom.ActualWidth - side.ActualWidth, edge = side.BorderThickness.Left + side.BorderThickness.Right;
-                    if (over) Note(uncovered < 1 ? edge == 0 : uncovered >= _guideRoom.LeastSide - Controls.Pane.Line - 1 && edge == Controls.Pane.Line, $"{width:0} {page}: over the page, the guide covers all of it, or leaves a part wide enough to use with a line between ({uncovered:0.#} left)");
-                    if (!over) Same("the guide's width", $"{guide.Width:0.#}");
-                    Note(Pressed() && (over ? !guide.IntersectsWith(now) : gap >= 0 && gap <= 12), $"{width:0} {page}: the guide opens beside what it explains ({Say(guide)}, that {Say(now)})");
-                    if (search) Note(Math.Abs(was.X - now.X) < 1 && (_guideRoom == PageArea || Math.Abs(was.Width - now.Width) < 1), $"{width:0} {page}: the list and its box stay where they are");
+                    CheckGuide();
+                    Note(Pressed() && Of(explains) == was, $"{width:0} {page}: the guide stays pressed without resizing the list or rules");
                     Press();
                     await Settle();
                     Note(_pane == null && !Pressed() && Of(explains) == was, $"{width:0} {page}: the same button closes it");
                     Press();
                     await Settle();
-                    if (!_guideRoom.Over)
-                    {
-                        bool last = _guideRoom.SideLast;
-                        _guideRoom.SwapForTest();
-                        await Settle();
-                        bool moved = _guideRoom.SideLast != last;
-                        Press();
-                        ResetSections();
-                        Press();
-                        await Settle();
-                        Note(moved && _guideRoom.SideLast == last, $"{width:0} {page}: Reset layout brings back the guide's place, although it was closed");
-                    }
+                    Note(Pressed() && Of(explains) == was && GuideCard.Child == _pane, $"{width:0} {page}: re-opening keeps the same layout");
                     ShowView("about");
                     Note(_pane == null && !Pressed(), $"{width:0} {page}: it closes with the page");
                 }
@@ -220,9 +254,8 @@ namespace Spacetide.UI
                 await Settle();
                 Note(Now() == place + " of " + tree.GetPath(state.ExploreRoot), $"a folder is gone: Back leads to {place} ({Now()})");
             }
-            lines.Add(failed == 0 ? "PAGES PASSED" : "PAGES FAILED");
-            File.WriteAllLines(Path.ChangeExtension(output, ".txt"), lines);
-            if (failed > 0) Environment.ExitCode = 1;
+            try { Directory.Delete(logData, true); } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            return FinishCheck(Path.ChangeExtension(output, ".txt"), lines, "PAGES", failed == 0);
         }
     }
 }

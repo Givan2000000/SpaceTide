@@ -12,7 +12,7 @@ namespace Spacetide.UI.Controls
     internal sealed class Outcome
     {
         // (more rows than anyone reads would only hold memory; the headings count all of them)
-        const int Most = 65536;
+        internal const int Most = 65536;
 
         internal sealed class Group
         {
@@ -51,6 +51,9 @@ namespace Spacetide.UI.Controls
                 (Reason, _why) = (first, null);
             }
 
+            /// <summary>It says why, of all of them or of each.</summary>
+            internal bool Gives => Reason != null || _why != null;
+            internal IEnumerable<(string Path, string Reason)> Reasons() => _items.Select(item => (item.Path, Reason ?? _why(item)));
             internal long Largest => _items.Count == 0 ? 0 : _items.Max(item => item.Bytes);
             internal IReadOnlyList<IPickedItem> Items => _items;
             internal bool LacksRights => !Elevation.IsAdministrator && (Elevation.Lacks(Reason) || _why != null && _items.Any(item => Elevation.Lacks(_why(item))));
@@ -80,6 +83,14 @@ namespace Spacetide.UI.Controls
         internal readonly List<Group> Groups = new List<Group>();
         /// <summary>Only what was not done as asked is listed.</summary>
         internal bool OnlyTrouble;
+
+        /// <summary>What was not done, with the reasons, goes into the error log.</summary>
+        internal void Record(string page)
+        {
+            if (Problem == null) return;
+            var failed = Groups.Where(group => group.Trouble && group.Gives).ToArray();
+            ErrorLog.Add(page, Title + ". " + Problem, failed.SelectMany(group => group.Reasons()), failed.Sum(group => group.Items.Count + group.More));
+        }
 
         /// <summary>Windows refused some of it for lack of rights.</summary>
         internal bool LacksRights => Groups.Any(group => group.LacksRights);

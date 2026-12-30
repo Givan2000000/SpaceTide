@@ -15,7 +15,7 @@ namespace Spacetide.UI.Views
     /// A guide, beside what it explains (MainWindow.Guide.cs): its topics one under the other, each opened and closed by its name,
     /// the first one open.  What it gives as an example can be used with a click, or copied.
     /// </summary>
-    sealed class GuidePane : DockPanel
+    sealed class GuidePane : Decorator
     {
         readonly StackPanel _topics = new StackPanel();
         StackPanel _body;
@@ -26,15 +26,15 @@ namespace Spacetide.UI.Views
             name.Style = V.StyleOf("PaneTitle");
             var sign = V.Icon("IcInfo", 13, V.Res("Text2"));
             sign.Margin = V.Space(right: 9);
-            SetDock(sign, Dock.Left);
+            DockPanel.SetDock(sign, Dock.Left);
             var close = new Button { Style = V.StyleOf("CloseButton") };
             Controls.Pane.SetCloses(close, true);
             close.Click += (s, e) => (Window.GetWindow(this) as MainWindow)?.ShowGuide(null);
-            SetDock(close, Dock.Right);
+            DockPanel.SetDock(close, Dock.Right);
             var head = new Border { Style = V.StyleOf("PaneHead"), Child = new DockPanel { Children = { close, sign, name } } };
-            SetDock(head, Dock.Top);
-            Children.Add(head);
-            Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _topics });
+            DockPanel.SetDock(head, Dock.Top);
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Content = _topics };
+            Child = new Controls.Pane { Child = new DockPanel { Children = { head, scroll } } };
         }
 
         internal IEnumerable<Expander> Topics => _topics.Children.OfType<Expander>();
@@ -79,13 +79,13 @@ namespace Spacetide.UI.Views
             if (copy)
             {
                 var button = Copy(label);
-                SetDock(button, Dock.Right);
+                DockPanel.SetDock(button, Dock.Right);
                 row.Children.Add(button);
             }
             var link = V.Button(Words.Get(act), (s, e) => use(), "Chip");
             link.Margin = new Thickness(12, 0, copy ? 0 : 6, 0);
             AutomationProperties.SetName(link, Words.Get(act) + " " + name.Text);
-            SetDock(link, Dock.Right);
+            DockPanel.SetDock(link, Dock.Right);
             row.Children.Add(link);
             if (icon != null)
             {

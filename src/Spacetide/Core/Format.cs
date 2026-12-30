@@ -5,10 +5,23 @@ namespace Spacetide.Core
 {
     public static class Format
     {
+        /// <summary>A sentence that names a drive: some languages have a colon after the name, and "C:" brings its own.</summary>
+        internal static string Naming(string words, params object[] values) => string.Format(words, values).Replace("::", ":");
+
         /// <summary>What stands where a value is not known.</summary>
         public const string Unknown = "–";
 
-        static readonly string[] Units = { "KB", "MB", "GB", "TB", "PB" };
+        static readonly string[] Units = { " KB", " MB", " GB", " TB", " PB" };
+
+        // Avoid allocating a format string for every row with a chosen precision.
+        static string SizePattern(int digits, bool grouped) => digits switch
+        {
+            0 => grouped ? "N0" : "F0",
+            1 => grouped ? "N1" : "F1",
+            2 => grouped ? "N2" : "F2",
+            3 => grouped ? "N3" : "F3",
+            _ => (grouped ? "N" : "F") + digits
+        };
 
         /// <summary>False (default): 1 GB = 1024^3 bytes, the way Windows shows sizes.  True: 1 GB = 1000^3, the way drive makers count.</summary>
         public static bool DecimalUnits;
@@ -30,14 +43,19 @@ namespace Spacetide.Core
 
         static string Bytes(long bytes, int more)
         {
-            if (DisplayUnit != 0)
+            int unit = DisplayUnit, places = DecimalPlaces;
+            double step = DecimalUnits ? 1000 : 1024;
+            if (unit != 0)
             {
-                if (DisplayUnit == 1) return bytes.ToString("N0", CultureInfo.CurrentCulture) + " B";
-                double value = bytes / Math.Pow(DecimalUnits ? 1000 : 1024, DisplayUnit - 1);
-                return value.ToString("N" + ((DecimalPlaces < 0 ? 2 : DecimalPlaces) + more), CultureInfo.CurrentCulture) + " " + Units[DisplayUnit - 2];
+                if (unit == 1) return bytes.ToString("N0", CultureInfo.CurrentCulture) + " B";
+                string suffix = Units[unit - 2];
+                // All divisors through PB are exact integers. Divide only once to keep rounding the same.
+                double divisor = step;
+                for (int j = 2; j < unit; j++) divisor *= step;
+                int digits = (places < 0 ? 2 : places) + more;
+                return (bytes / divisor).ToString(SizePattern(digits, true), CultureInfo.CurrentCulture) + suffix;
             }
             if (bytes < 0) return "-" + Bytes(bytes == long.MinValue ? long.MaxValue : -bytes, more);
-            double step = DecimalUnits ? 1000 : 1024;
             if (bytes < step) return bytes.ToString(CultureInfo.CurrentCulture) + " B";
             double v = bytes;
             int i = -1;
@@ -45,9 +63,15 @@ namespace Spacetide.Core
             {
                 v /= step;
                 i++;
-            } while (v >= step && i < Units.Length - 1);
-            string fmt = more > 0 ? "F" + ((DecimalPlaces >= 0 ? DecimalPlaces : v >= 100 ? 0 : v >= 10 ? 1 : 2) + more) : DecimalPlaces >= 0 ? "F" + DecimalPlaces : v >= 100 ? "0" : v >= 10 ? "0.0" : "0.00";
-            return v.ToString(fmt, CultureInfo.CurrentCulture) + " " + Units[i];
+            } while (v >= (places > 0 ? 1000 : 999.5) && i < Units.Length - 1);   // (four digits would be more than there is room for: "0.98 GB", as Windows says it)
+            string fmt;
+            if (places < 0 && more == 0) fmt = v >= 100 ? "0" : v >= 10 ? "0.0" : "0.00";
+            else
+            {
+                int decimals = (places >= 0 ? places : v >= 100 ? 0 : v >= 10 ? 1 : 2) + more;
+                fmt = SizePattern(decimals, false);
+            }
+            return v.ToString(fmt, CultureInfo.CurrentCulture) + Units[i];
         }
 
         /// <summary>A size as a limit someone chose, "1 GB" where a measured one would be "1.00 GB".</summary>
@@ -56,7 +80,7 @@ namespace Spacetide.Core
             double step = DecimalUnits ? 1000 : 1024, v = bytes;
             int i = -1;
             for (; v >= step && i < Units.Length - 1; i++) v /= step;
-            return v.ToString("0.##", CultureInfo.CurrentCulture) + " " + (i < 0 ? "B" : Units[i]);
+            return v.ToString("0.##", CultureInfo.CurrentCulture) + (i < 0 ? " B" : Units[i]);
         }
 
         /// <summary>
@@ -66,6 +90,7 @@ namespace Spacetide.Core
         public static string ScanName(string method) =>
             method != null && (method.StartsWith("NTFS MFT", StringComparison.Ordinal) || method == Scanning.FatScanner.Method) ? "Fast scan"
             : method == Scanning.WslScanner.Method ? Scanning.WslScanner.Name   // a Linux distro, listed by itself: neither of the two
+            : method == Scanning.ScanEngine.MixedMethod ? "Fast and standard scan"
             : "Standard scan";
 
         public static string SignedBytes(long bytes) => bytes > 0 ? "+" + Bytes(bytes) : Bytes(bytes);
@@ -97,7 +122,7 @@ namespace Spacetide.Core
 
         public static DateTime FromFileTime(long ft)
         {
-            if (ft <= 0) return DateTime.MinValue;
+            if (!Organize.Organizer.HasFileDate(ft)) return DateTime.MinValue;
             try { return DateTime.FromFileTimeUtc(ft).ToLocalTime(); }
             catch { return DateTime.MinValue; }
         }

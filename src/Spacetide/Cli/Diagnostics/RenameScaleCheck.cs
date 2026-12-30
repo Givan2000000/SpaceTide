@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -50,6 +51,104 @@ namespace Spacetide.UI.Views
                 old.Box = true;
                 if (!picker._entries.Select(e => e.Path).SequenceEqual(expected))
                     throw new InvalidOperationException("A click from a previous list marked other files.");
+            }
+            finally { window.Close(); }
+        }
+
+        void Tick(string folder, bool on = true)
+        {
+            if (on) Put(EntryFor(NewRow(new PlaceFinder.Found { Path = folder, Folder = true, Drive = Core.ScanSet.IsDriveRoot(folder) }, 0)));
+            else Remove(folder);
+            BasketChanged();
+        }
+
+        async Task Counted()
+        {
+            do await Task.Delay(5);
+            while (_counting != null);
+        }
+
+        /// <summary>Folders and drives ticked in a list that was read from the disk are counted from the scan that has them, and what is
+        /// being listed for one goes on when another is ticked or taken out.</summary>
+        /// <param name="held">Takes the scan that has <paramref name="wide"/> away, and gives it back.</param>
+        internal static async Task CheckCounting(string wide, int folders, int scanned, int files, string other, Action<bool> held, Action<bool, string> check)
+        {
+            var window = new Window();
+            var picker = new FindFilesDialog(window, null, ListedPaths.None, "Rename", true, false, Array.Empty<(string, bool)>(), FolderUse.Files | FolderUse.Deep);
+            try
+            {
+                int before = FolderListing.Listed;
+                picker.Tick(wide);
+                await picker.Counted();
+                check(picker._tally.Known == scanned && picker._tally.FromScan && FolderListing.Listed == before,
+                    $"a folder ticked in a list from the disk is counted from the open scan that has it ({picker._tally.Known:N0} files, {FolderListing.Listed - before:N0} folders read)");
+                picker.Tick(wide, on: false);
+                held(false);
+                before = FolderListing.Listed;
+                picker.Tick(wide);
+                const int changes = 20;
+                for (int i = 0; i < changes; i++)
+                {
+                    await Task.Delay(1);
+                    picker.Tick(other);
+                    await Task.Delay(1);
+                    picker.Tick(other, on: false);
+                }
+                await picker.Counted();
+                int read = FolderListing.Listed - before, once = folders + 1, others = changes * 2;
+                check(picker._tally.Known == files && read >= once && read <= once + others,
+                    $"what is read for one folder goes on while another is ticked and taken out ({picker._tally.Known:N0} files, {read:N0} folders read, {once:N0} there)");
+                held(true);
+                check(!picker.FindAgain(unknown: true), "and what was read stays when a scan of it is opened");
+            }
+            finally
+            {
+                held(true);
+                window.Close();
+            }
+        }
+
+        /// <summary>--view rename --action count-drives: ticks every drive of the open or the newest saved scan in This PC, takes one out and puts it back, and says
+        /// how long each count took, and then how long Add takes for each.</summary>
+        internal static async Task TimeCounting(Action<string> say)
+        {
+            var window = new Window();
+            var picker = new FindFilesDialog(window, null, ListedPaths.None, "Rename", true, false, Array.Empty<(string, bool)>(), FolderUse.Files | FolderUse.Deep);
+            try
+            {
+                var opening = Stopwatch.StartNew();
+                var tree = AppState.I.Tree ?? await Task.Run(() => Core.ScanCache.Load(Core.ScanCache.List().First().File, Settings.Current.RecentDays));
+                AppState.I.Trees[tree.Target] = tree;
+                say($"Saved scan opened: {opening.ElapsedMilliseconds:N0} ms, {tree.Count:N0} entries");
+                var drives = Core.ScanSet.Parts(tree.Target).ToArray();
+                async Task Time(string what, Action change)
+                {
+                    int listed = FolderListing.Listed;
+                    var clock = Stopwatch.StartNew();
+                    change();
+                    long window = clock.ElapsedMilliseconds;
+                    await picker.Counted();
+                    say($"{what}: {clock.ElapsedMilliseconds:N0} ms ({window:N0} in the window), {picker._tally.Known:N0} files, {FolderListing.Listed - listed:N0} folders read, from the scan {picker._tally.FromScan}");
+                }
+                foreach (string drive in drives) await Time("Tick " + drive, () => picker.Tick(drive));
+                foreach (string drive in drives)
+                {
+                    await Time("Take out " + drive, () => picker.Tick(drive, on: false));
+                    await Time("Tick it again", () => picker.Tick(drive));
+                }
+                // what Add does then: each brought up to date from the drive
+                foreach (var entry in picker._entries.ToArray())
+                {
+                    int listed = FolderListing.Listed;
+                    var clock = Stopwatch.StartNew();
+                    using var most = new CancellationTokenSource(20_000);
+                    try
+                    {
+                        var tally = await Task.Run(() => picker.Count(new[] { entry }, picker._rule, new string[0], most.Token, exact: true));
+                        say($"Add {entry.Path}: {clock.ElapsedMilliseconds:N0} ms, {tally.Known:N0} files, {FolderListing.Listed - listed:N0} folders read");
+                    }
+                    catch (OperationCanceledException) { say($"Add {entry.Path}: ended after {clock.ElapsedMilliseconds:N0} ms, {FolderListing.Listed - listed:N0} folders read"); }
+                }
             }
             finally { window.Close(); }
         }
@@ -253,7 +352,18 @@ namespace Spacetide.UI.Views
             if (_view?.Length != 1 || _view[0] != 1 || _done != result || result.FinishedGone || _list != renamed ||
                 _shown != plan || !result.Rest.Single(a => a != null).SequenceEqual(retry))
                 throw new InvalidOperationException("Sorting changed the result, its filter or the order of Retry.");
-            _only = Only.All;
+            var switches = Rules.Select(rule => rule.On).ToArray();
+            if (Panes.SideUseful || BackBtn.Visibility != Visibility.Visible || StartOver.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("The result needs the full width and both footer actions.");
+            Back_Click(null, null);
+            await WaitForPreview("Leave stopped result");
+            if (_done != null || _list.Count != read.Entries.Count - 1 || !switches.SequenceEqual(Rules.Select(rule => rule.On)))
+                throw new InvalidOperationException("Back lost the rules or returned finished names after a stop.");
+            ShowDone(_shown, new Outcome { Count = _list.Count });
+            Back_Click(null, null);
+            await WaitForPreview("Leave finished result");
+            if (!_previewAgain || !switches.SequenceEqual(Rules.Select(rule => rule.On)) || !Panes.SideUseful)
+                throw new InvalidOperationException("A new pass must keep the rules and require a fresh preview.");
             SetList(RenameList.Empty, sameFiles: false);
             await WaitForPreview("Clear result");
             RenderReport.Add("RENAME SCALE PASSED");

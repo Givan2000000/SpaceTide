@@ -75,6 +75,191 @@ namespace Spacetide.Cli
                 "after a rest it is worked out again, and without a search a chart draws all of the scan");
             var none = new ChartFiles(t, new System.Collections.BitArray(0));
             check(none.Bytes(t, 0) == 0 && none.Files(t, 0) == 0 && none.In(t, 0).Count == 0 && none.ChainEnd(t, 0) == 0, "with nothing found there is nothing to draw");
+
+            // The folder itself can occupy space. Only its children belong in a chart's group of smaller entries.
+            var flat = new TreeBuilder(5008, 50000, trackFileIds: false);
+            int root = flat.AddNode(-1, @"X:\", NodeFlags.Directory);
+            flat.Alloc[root] = 4096;
+            int outer = flat.AddNode(root, "Outer", NodeFlags.Directory);
+            int empty = flat.AddNode(outer, "Empty", NodeFlags.Directory);
+            flat.Alloc[empty] = 8192;
+            for (int i = 1; i <= 5000; i++)
+            {
+                int file = flat.AddNode(root, i.ToString(), NodeFlags.None);
+                flat.Alloc[file] = 4096L * i;
+                flat.Size[file] = 5001 - i;
+            }
+            var wide = FileTree.Build(flat, root, @"X:\", preferFileBacked: false);
+            bool Remainders()
+            {
+                var entries = ChartFiles.All.In(wide, root);
+                return new[] { 0, 1, 23, entries.Count / 2, entries.Count }.All(start =>
+                    ChartFiles.All.Rest(wide, entries, start) == wide.Children(root).Skip(start).Sum(wide.MetricOf));
+            }
+            var selected = new System.Collections.BitArray(wide.Count);
+            selected[empty] = true;
+            var chosen = new ChartFiles(wide, selected);
+            var placed = chosen.In(wide, root);
+            check(placed.Count == 1 && placed[0] == outer && chosen.Rest(wide, placed, 0) == 8192,
+                "an empty folder with space of its own is drawn through its parents when found");
+            chosen.LetGo();
+            bool rightSize = Remainders();
+            wide.Remove(wide.Count - 1);
+            bool removed = Remainders();
+            wide.SortChildren(SizeMetric.Logical);
+            check(rightSize && removed && Remainders(), "smaller entries add up after deleting a file and switching the size metric");
+
+            var tied = new TreeBuilder(100, 1000, trackFileIds: false);
+            int top = tied.AddNode(-1, @"X:\", NodeFlags.Directory);
+            var marked = new System.Collections.BitArray(100);
+            for (int i = 0; i < 33; i++)
+            {
+                int dir = tied.AddNode(top, i.ToString(), NodeFlags.Directory);
+                int leaf = tied.AddNode(dir, "one", NodeFlags.None);
+                tied.Alloc[leaf] = 4096;
+                marked[leaf] = true;
+                if (i % 3 == 0) marked[dir] = true;
+                else tied.Alloc[tied.AddNode(dir, "two", NodeFlags.None)] = 4096;
+            }
+            var same = FileTree.Build(tied, top, @"X:\", preferFileBacked: false);
+            var equal = new ChartFiles(same, marked);
+            var together = equal.In(same, top);
+            check(together.Count == 33 && Enumerable.Range(0, 33).All(i => together.Place(i) == i),
+                "equal search results keep their scan order across whole and partially selected folders");
+            equal.LetGo();
+            bool stopped = false;
+            try { _ = new FileTree.LitFolders(same, marked, new System.Threading.CancellationToken(true)); }
+            catch (OperationCanceledException) { stopped = true; }
+            check(stopped, "a cancelled chart search also stops when the list has few folders");
+
+            var nested = new TreeBuilder(8, 80, trackFileIds: false);
+            int start = nested.AddNode(-1, @"X:\", NodeFlags.Directory);
+            int first = nested.AddNode(start, "first", NodeFlags.Directory);
+            int second = nested.AddNode(first, "second", NodeFlags.Directory);
+            int leafA = nested.AddNode(second, "a.jpg", NodeFlags.None);
+            int leafB = nested.AddNode(first, "b.jpg", NodeFlags.None);
+            int leafC = nested.AddNode(start, "c.mp4", NodeFlags.None);
+            nested.Alloc[first] = 512;
+            nested.Alloc[second] = 256;
+            nested.Alloc[leafA] = 400;
+            nested.Alloc[leafB] = 300;
+            nested.Alloc[leafC] = 200;
+            var mixed = FileTree.Build(nested, start, @"X:\", preferFileBacked: false);
+            var hits = new List<int> { leafC, second, leafA, first };
+            bool Shares()
+            {
+                var totals = UI.Views.SearchView.Weigh(mixed, hits, default);
+                return totals.Files == 2 && totals.Folders == 2 && totals.Largest == first && totals.Bytes == 1668 &&
+                    totals.Kinds[(int)FileCategory.Images] == 700 && totals.Kinds[(int)FileCategory.Video] == 200 &&
+                    totals.Top[0] == 400 && totals.Top[1] == 200 && totals.Top[2] == 0 &&
+                    !totals.Lit[start] && Enumerable.Range(1, 5).All(i => totals.Lit[i]);
+            }
+            bool forward = Shares();
+            hits.Reverse();
+            check(forward && Shares(), "matching folders, a nested match and a separate file count once in either order");
+        }
+
+        /// <summary>A few files chosen among many folders: only the folders with some of them are kept, and all four answers of
+        /// every folder are those of counting one by one, also after others were added up in the same room.</summary>
+        static void FewLit(Action<bool, string> check)
+        {
+            var random = new Random(20261228);
+            const int folders = 9000;
+            var b = new TreeBuilder(folders * 8, folders * 80, trackFileIds: false);
+            var dirs = new List<int> { b.AddNode(-1, @"X:\", NodeFlags.Directory) };
+            long day = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToFileTimeUtc();
+            for (int i = 1; i < folders * 6; i++)
+            {
+                int around = dirs[random.Next(dirs.Count)];
+                if (dirs.Count < folders && random.Next(4) == 0) dirs.Add(b.AddNode(around, "d" + i, NodeFlags.Directory));
+                else if (b.AddNode(around, "f" + i, NodeFlags.None) is int file)
+                {
+                    b.Size[file] = b.Alloc[file] = 4096L * random.Next(0, 5000);
+                    b.Modified[file] = random.Next(50) == 0 ? DateTime.UtcNow.AddYears(5).ToFileTimeUtc() : day + random.Next(1, 300) * TimeSpan.TicksPerDay;
+                }
+            }
+            var t = FileTree.Build(b, dirs[0], @"X:\");
+            long now = DateTime.UtcNow.ToFileTimeUtc();
+            System.Collections.BitArray Some(int oneOf)
+            {
+                var lit = new System.Collections.BitArray(t.Count);
+                for (int id = 1; id < t.Count; id++) lit[id] = random.Next(t.IsDir(id) ? oneOf * 7 : oneOf) == 0;
+                return lit;
+            }
+            int Wrong(FileTree.LitFolders sums, System.Collections.BitArray lit, out int filled)
+            {
+                int wrong = 0, some = 0;
+                (long Bytes, int Files, long Newest, long Largest) Within(int folder)
+                {
+                    long bytes = 0, newest = 0, largest = -1;
+                    int files = 0;
+                    for (int k = 0; k < t.ChildCount[folder]; k++)
+                    {
+                        int node = t.ChildList[t.ChildStart[folder] + k];
+                        var part = t.IsDir(node) ? Within(node) : (0, 0, 0, -1);
+                        if (lit[node])
+                            part = t.IsDir(node) ? (t.MetricOf(node), t.Files[node], t.Modified[node], t.LargestLeaf(node) is int leaf && leaf >= 0 ? t.MetricOf(leaf) : -1)
+                                : (t.MetricOf(node), 1, t.Modified[node] <= now ? t.Modified[node] : 0, t.MetricOf(node));
+                        if (part.Bytes <= 0 && part.Files == 0) continue;
+                        (bytes, files, newest, largest) = (bytes + part.Bytes, files + part.Files, Math.Max(newest, part.Newest), Math.Max(largest, part.Largest));
+                    }
+                    if (files > 0) some++;
+                    if (!lit[folder])
+                    {
+                        int first = sums.Largest(folder);
+                        if (sums.Bytes(folder) != bytes || sums.Files(folder) != files || sums.Newest(folder) != newest || (first < 0 ? -1 : t.MetricOf(first)) != largest) wrong++;
+                    }
+                    return (bytes, files, newest, largest);
+                }
+                Within(0);
+                filled = some;
+                return wrong;
+            }
+            var few = Some(900);
+            var kept = new FileTree.LitFolders(t, few);
+            int before = Wrong(kept, few, out int filledFew), wrongMany = 0, wrongNext = 0, filledMany = 0;
+            foreach (int oneOf in new[] { 2, 3000, 40, 900 })
+            {
+                var next = Some(oneOf);
+                wrongNext += Wrong(new FileTree.LitFolders(t, next), next, out int filled);
+                if (oneOf == 2) (wrongMany, filledMany) = (wrongNext, filled);
+            }
+            int after = Wrong(kept, few, out _);
+            var none = new FileTree.LitFolders(t, new System.Collections.BitArray(t.Count));
+            bool nothing = dirs.All(d => none.Bytes(d) == 0 && none.Files(d) == 0 && none.Newest(d) == 0 && none.Largest(d) < 0);
+            for (int i = 0; i < 400; i++) if (random.Next(1, t.Count) is int gone && t.IsAlive(gone)) t.Remove(gone);
+            var rest = Some(900);
+            int left = Wrong(new FileTree.LitFolders(t, rest), rest, out _);
+            check(before == 0 && after == 0 && wrongNext == 0 && left == 0 && nothing && filledFew < folders / 2 && filledMany > folders / 2,
+                $"a few files chosen in {folders:N0} folders: bytes, files, newest and largest of each folder are those of counting one by one ({filledFew:N0} folders with some, {before} wrong; {after} after others were added up; " +
+                $"{wrongMany} wrong with {filledMany:N0} filled, {wrongNext} in all others, {left} after deletions)");
+        }
+
+        /// <summary>Where chosen files stand in a long list, looked for by all cores, against looking one by one.</summary>
+        static void PlacesInList(Action<bool, string> check)
+        {
+            var random = new Random(28);
+            const int count = 200000;
+            var b = new TreeBuilder(count + 1, count * 8, trackFileIds: false);
+            int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
+            for (int i = 0; i < count; i++) b.AddNode(root, "f" + i, NodeFlags.None);
+            var t = FileTree.Build(b, root, @"X:\");
+            var listed = Enumerable.Range(1, count).Where(n => n % 7 != 0).OrderBy(_ => random.Next()).ToArray();
+            int wrong = 0, tried = 0;
+            foreach (int length in new[] { 1, 65535, 65536, 65537, listed.Length })
+                foreach (int many in new[] { 1, 40, 30000, count })
+                {
+                    var list = listed.Take(length).ToArray();
+                    var nodes = many == count ? Enumerable.Range(1, count).ToArray() : Enumerable.Range(0, many).Select(_ => random.Next(1, count + 1)).ToArray();
+                    var wanted = new HashSet<int>(nodes);
+                    var want = Enumerable.Range(0, length).Where(i => wanted.Contains(list[i])).ToList();
+                    var got = Spacetide.UI.Views.LargestFilesView.PlacesOf(t, list, nodes);
+                    // (one range is never cut in two, not even where the part of one core ends)
+                    bool apart = Enumerable.Range(1, Math.Max(0, got.Count - 1)).All(i => got[i].From > got[i - 1].To + 1);
+                    if (!apart || !got.SelectMany(r => Enumerable.Range(r.From, r.To - r.From + 1)).SequenceEqual(want)) wrong++;
+                    tried++;
+                }
+            check(wrong == 0, $"chosen files are found again in a list of up to {listed.Length:N0} at the places that looking one by one gives ({wrong} of {tried} wrong)");
         }
 
         /// <summary>What each folder holds of the files chosen in a list, which colors the boxes of the maps, against counting it
@@ -82,6 +267,8 @@ namespace Spacetide.Cli
         static void LitMaps(Action<bool, string> check)
         {
             FoundFiles(check);
+            FewLit(check);
+            PlacesInList(check);
             var random = new Random(20261222);
             foreach (int folders in new[] { 40, 9000 })   // (from 4,096 folders on all cores add them up)
             {
@@ -159,8 +346,8 @@ namespace Spacetide.Cli
                   TreemapChart.Paleness(1, 100) == 8 && TreemapChart.Paleness(0, 100) == 8 && TreemapChart.Paleness(0, 0) == 8,
                 "a box of the map has as much of its color as its files are chosen ones");
             var look = new Settings();
-            var looks = new HashSet<string> { look.TreemapLook };
-            bool Another() => looks.Add(look.TreemapLook);
+            var looks = new HashSet<string> { look.Treemap.LookNow };
+            bool Another() => looks.Add(look.Treemap.LookNow);
             look.Treemap.SelectTheme(ChartTheme.Ember);
             bool seen = Another();
             look.Treemap.SetColour(3, 0xFF102030);

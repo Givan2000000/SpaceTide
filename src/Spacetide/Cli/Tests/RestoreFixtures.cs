@@ -508,7 +508,7 @@ namespace Spacetide.Cli
                 var was = original["shared.txt"];
                 bool archiveOk = apartOk && part1.Proof == Proof.Partly && Judge("torn.docx", archive) == Proof.EveryByte && part1.Left != null && part1.Left.Kept == part1.Left.Of - 1;
                 bool textOk = apartOk && part2.Proof == Proof.Partly && text.Take(cs).SequenceEqual(was.Take(cs)) && text.Skip(text.Length - (was.Length - 2 * cs)).SequenceEqual(was.Skip(2 * cs)) &&
-                              Encoding.ASCII.GetString(text).Contains("bytes of this file are gone") && !Encoding.ASCII.GetString(text).Contains("ANOTHER FILE");
+                              Encoding.ASCII.GetString(text).Contains("bytes of this file are missing") && !Encoding.ASCII.GetString(text).Contains("ANOTHER FILE");
                 string note = File.Exists(Path.Combine(apart, Recovery.NoteName)) ? File.ReadAllText(Path.Combine(apart, Recovery.NoteName)) : "";
                 var inApart = Directory.Exists(apart) ? Directory.GetFiles(apart, "*", SearchOption.AllDirectories) : new string[0];
                 check(apartOk && archiveOk && textOk && note.Contains("Docs\\torn.docx") && note.Contains("Docs\\shared.txt") && inApart.Length == 3 &&
@@ -709,7 +709,7 @@ namespace Spacetide.Cli
             var o3 = Recovery.Restore(d, tune, cs, read, dir, inPart: true, inUse: bits);
             string apart = Path.Combine(dir, Recovery.NotCompleteFolder);
             bool others = new[] { o1, o2, o3 }.Any(o => o.Path != null && Encoding.ASCII.GetString(File.ReadAllBytes(o.Path)).Contains("ANOTHER FILE"));
-            check(before && o1.Proof == Proof.EveryByte && SameFile(o1.Path, archive) && o1.Path == Path.Combine(dir, "in pieces.docx") && o1.What.Contains("in pieces"),
+            check(before && o1.Proof == Proof.EveryByte && SameFile(o1.Path, archive) && o1.Path == Path.Combine(dir, "in pieces.docx") && o1.What.Contains("reassembled from fragments"),
                   "FAT: a file that runs into another file's clusters is read the other way too - its first cluster, then the free ones that follow - and where its own check sums come out over every byte " +
                   $"that way, that is how it lay: restored whole, byte for byte, among the complete files ({o1.Proof}: {o1.What})");
             check(o2.Proof == Proof.Partly && o2.Left != null && o2.Path == Path.Combine(apart, "one piece.docx") && Judge("one piece.docx", o2.Path == null ? new byte[0] : File.ReadAllBytes(o2.Path)) == Proof.EveryByte,
@@ -1310,7 +1310,7 @@ namespace Spacetide.Cli
                 for (int k = 0; k < Math.Min(found.Count, expect.Count); k++)
                     if (found.Cluster[k] != expect[k].Cluster || found.Type[k] != expect[k].Type || found.Bytes[k] != expect[k].Bytes.Length || found.Pieces[k] != expect[k].Pieces || !Bytes(k).SequenceEqual(expect[k].Bytes))
                         wrong.Add($"{k + 1}: a {found.Type[k]} of {found.Bytes[k]:N0} bytes at cluster {found.Cluster[k]} in {found.Pieces[k]} piece(s), where a {expect[k].Type} of {expect[k].Bytes.Length:N0} bytes lies at {expect[k].Cluster} in {expect[k].Pieces}");
-                bool said = found.Count > 0 && found.What[0].Contains("it lay in 2 pieces") && found.NameOf(0) == "Found 0001.png" && boundary > 0;
+                bool said = found.Count > 0 && found.What[0].Contains("reassembled from 2 fragments") && found.NameOf(0) == "Found 0001.png" && boundary > 0;
                 // what a file says of itself goes with it when the files are put in the order they lie: the photo found the
                 // first time round is the second file once the picture around it was put together
                 var unlike = new List<string>();
@@ -1342,7 +1342,7 @@ namespace Spacetide.Cli
                 // (four dots, packed by hand: a code for something that was not made yet stands behind them - and the same picture without it)
                 byte[] Tiny(byte last) => new byte[] { (byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 2, 0, 2, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 3, 0x04, 0x00, last, 0, 0x3B };
                 var tinySaid = FileChecks.Check("a.gif", new MemoryStream(Tiny(0x5B)), out string tinyWhy);
-                bool tiny = tinySaid == FileChecks.Result.Broken && tinyWhy.Contains("does not unpack") && FileChecks.Check("a.gif", new MemoryStream(Tiny(0x05)), out _) == FileChecks.Result.Structure;
+                bool tiny = tinySaid == FileChecks.Result.Broken && tinyWhy.Contains("cannot be decoded") && FileChecks.Check("a.gif", new MemoryStream(Tiny(0x05)), out _) == FileChecks.Result.Structure;
                 // a JPEG whose table names three codes one bit long - damage does this: a verdict, where it was an error
                 // that ended the search of a whole drive
                 var manyCodes = new byte[26];
@@ -1357,9 +1357,9 @@ namespace Spacetide.Cli
                 var filmSaid = FileChecks.Check("a.mp4", new MemoryStream(filmOff), out string filmWhy);
                 // (and one with four pictures of differing sizes to a chunk: each lies behind the one before it)
                 bool films = FileChecks.Check("a.mp4", new MemoryStream(FileKindFixtures.Mp4WithTables(237, out _, out _, pictures: true, perChunk: 4)), out string four) == FileChecks.Result.Structure &&
-                             four.Contains("the 40 pictures looked at lie where it says") &&
-                             FileChecks.Check("a.mp4", new MemoryStream(filmOk), out string filmFine) == FileChecks.Result.Structure && filmFine.Contains("pictures looked at lie where it says") &&
-                             filmSaid == FileChecks.Result.Broken && filmWhy.Contains("do not lie where its index says");
+                             four.Contains("the 40 checked frames are in the right place") &&
+                             FileChecks.Check("a.mp4", new MemoryStream(filmOk), out string filmFine) == FileChecks.Result.Structure && filmFine.Contains("checked frames are in the right place") &&
+                             filmSaid == FileChecks.Result.Broken && filmWhy.Contains("are not where the index says");
                 // the check sum of PNG and ZIP, taken eight bytes at a step, is the sum taken a byte at a time - whatever the length and wherever it begins
                 var summed = SampleFiles.Random(238, 70_000);
                 uint Slow(int from, int n)
@@ -1377,7 +1377,7 @@ namespace Spacetide.Cli
                             FileChecks.Crc(FileChecks.Crc(0xFFFFFFFF, summed, 0, 1001), summed, 1001, 2002) == Slow(0, 3003);
                 var gifSaid = FileChecks.Check("a.gif", new MemoryStream(spoilt), out string gifWhy);
                 var flacSaid = FileChecks.Check("a.flac", new MemoryStream(flacO.Take(cut).ToArray()), out string flacWhy);
-                check(sums && films && tiny && gifSaid == FileChecks.Result.Broken && (gifWhy.Contains("does not unpack") || gifWhy.Contains("cut short")) && cut > 0 && flacSaid == FileChecks.Result.Broken && flacWhy.Contains("cut short") &&
+                check(sums && films && tiny && gifSaid == FileChecks.Result.Broken && (gifWhy.Contains("cannot be decoded") || gifWhy.Contains("the file is incomplete")) && cut > 0 && flacSaid == FileChecks.Result.Broken && flacWhy.Contains("the file is incomplete") &&
                       FileChecks.Check("a.gif", new MemoryStream(gifQ), out _) == FileChecks.Result.Structure && FileChecks.Check("a.flac", new MemoryStream(flacO), out _) == FileChecks.Result.EveryByte,
                       $"the checks: a GIF is unpacked as a viewer unpacks it, and other data in its picture is noticed (a code that cannot stand there, or the picture over before it has its dots); a FLAC that ends with a whole frame but has fewer than it says in front is cut short; a film's pictures are looked up by its index, and something else in their place is noticed; the check sum taken eight bytes at a step is the same sum " +
                       $"({gifSaid}: {gifWhy}; {tinySaid}: {tinyWhy}; {flacSaid}: {flacWhy}; {filmSaid}: {filmWhy})");

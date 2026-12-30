@@ -47,7 +47,7 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>By age and by extension a sum holds for this day and this legend only.</summary>
-        bool Keeps => !_extensionLayout && Mode != ColorMode.Age;
+        bool Keeps => !_extensionLayout && !Painted && Mode != ColorMode.Age;
 
         void StartSums()
         {
@@ -105,7 +105,7 @@ namespace Spacetide.UI.Controls
         {
             _reading = true;
             var (tree, root, mode, version, metric) = (_tree, _root, Mode, _tree.Version, _tree.Metric);
-            var (grouping, groups, tile) = (new Grouping(tree, mode, DateTime.UtcNow.ToFileTimeUtc(), null, 0), Groups, LeastTile * tree.MetricOf(root) / (ActualWidth * ActualHeight));
+            var (grouping, groups, tile) = (new Grouping(tree, mode, DateTime.UtcNow.ToFileTimeUtc(), null, 0, Own?.GroupOf), Groups, LeastTile * tree.MetricOf(root) / (ActualWidth * ActualHeight));
             var sums = new List<(int Folder, SmallItems[] Items)>();
             void Read(int folder, int depth)
             {

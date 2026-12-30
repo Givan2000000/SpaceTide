@@ -57,11 +57,18 @@ namespace Spacetide.Cli
             return reviewed && box.IsChecked == allow;
         }
 
-        internal static async Task Run(MainWindow main, string output)
+        internal static async Task<bool> Run(MainWindow main, string output)
         {
             var report = new List<string>();
             var tree = AppState.I.Tree;
-            void Check(bool ok, string what) => report.Add((ok ? "PASS " : "FAIL ") + what);
+            // (written as it goes too: where a run stands still, the last line says how far it came)
+            File.Delete(output + ".copy.txt");
+            void Check(bool ok, string what)
+            {
+                report.Add((ok ? "PASS " : "FAIL ") + what);
+                try { File.AppendAllText(output + ".copy.txt", report[report.Count - 1] + Environment.NewLine); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            }
             // The default temporary directory is under AppData, where Move is deliberately blocked: Documents, then.
             string place = Path.GetTempPath(), appData = Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
             if (place.StartsWith(appData, StringComparison.OrdinalIgnoreCase)) place = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -78,6 +85,25 @@ namespace Spacetide.Cli
 
                 main.ShowView("copy");
                 var page = main.GetView<CopyView>("copy");
+                // In a narrow window use the actual menu and check its choices against the controls.
+                bool Offered(ContentControl choice)
+                {
+                    if (choice.IsVisible) return true;
+                    var button = (choice == page.InPlace || choice == page.KeepFolders) && page.SortOptions.More.IsVisible
+                        ? page.SortOptions.More : page.Options.More;
+                    if (!button.IsVisible || !button.IsEnabled) return false;
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (button.ContextMenu is not { IsOpen: true } menu) return false;
+                    try
+                    {
+                        var entries = menu.Items.OfType<MenuItem>();
+                        if (choice is UI.Controls.Picker picker)
+                            return entries.Any(item => item.IsEnabled && item.Items.OfType<MenuItem>().Select(i => i.Tag).SequenceEqual(picker.Choices));
+                        return entries.Any(item => Equals(item.Header, choice.Content) && item.IsEnabled == choice.IsEnabled &&
+                            (choice is not CheckBox box || item.IsCheckable && item.IsChecked == box.IsChecked && !item.StaysOpenOnClick));
+                    }
+                    finally { menu.IsOpen = false; }
+                }
                 await Idle(main);
                 Check(Equals(main.NavCopy.Content, "Copy / Move") && page.EmptyPreview.IsVisible && page.Go.IsVisible && !page.Go.IsEnabled && !page.Files.IsVisible,
                     "the page opens with nothing listed and no action to press");
@@ -96,7 +122,7 @@ namespace Spacetide.Cli
                       Equals(page.To.Tag, "Choose a folder") && page.To.Text == "" && Equals(page.Go.ToolTip, "Choose a destination."),
                     "three added items are listed, and the action waits for a destination (" + page.Go.Content + "; " + page.Go.ToolTip + ")");
                 page.To.Text = to;
-                Check(page.Go.IsEnabled && page.Verify.IsVisible && page.Verify.IsChecked == false && page.Verify.IsEnabled, "with a destination the action can be pressed, and Verify is opt-in");
+                Check(page.Go.IsEnabled && Offered(page.Verify) && page.Verify.IsChecked == false && page.Verify.IsEnabled, "with a destination the action can be pressed, and Verify is opt-in");
                 string destination = Path.Combine(root, "to 2");
                 Directory.CreateDirectory(Path.Combine(destination, "deeper"));
                 page.To.Text = root;
@@ -138,21 +164,21 @@ namespace Spacetide.Cli
                 for (int i = 0; i < 250 && page.Steps.InsideForTest.Count != 1; i++) await Task.Delay(20);
                 Check(page.Steps.InsideForTest.Count == 1 && page.Steps.InsideForTest[0].Name == "new", "one that SpaceTide makes in it is there at once");
                 Directory.Delete(Path.Combine(root, "to 2", "deeper", "new"));
-                Check((await Inside(to)).EndsWith("to: This folder is made when you start."), "a folder that is not there yet says when it is made");
+                Check((await Inside(to)).EndsWith("to: This folder is created when you start."), "a folder that is not there yet says when it is made");
                 Directory.Delete(Path.Combine(root, "to 2"), true);
                 await Idle(main);
-                Check(!page.FastCopy.IsVisible, "Copies finish early by default, so Fast copy is not offered");
+                Check(page.FastCopy.Visibility == Visibility.Collapsed, "Copies finish early by default, so Fast copy is not offered");
                 // (one who chose in Settings to wait for the drive is offered Fast copy for one copy)
                 Settings.Current.CopyWaitForDrive = true;
                 CopyView.OfferFastCopy(page.FastCopy);
                 await Idle(main);
-                Check(page.FastCopy.IsVisible && page.FastCopy.IsChecked == false, "Fast copy starts off when copies wait for the drive");
-                Check(page.FastCopy.IsVisible && page.FastCopy.IsEnabled, "An unchecked copy can opt into background writes");
+                Check(Offered(page.FastCopy) && page.FastCopy.IsChecked == false, "Fast copy starts off when copies wait for the drive");
+                Check(Offered(page.FastCopy) && page.FastCopy.IsEnabled, "An unchecked copy can opt into background writes");
                 Check(ChooseBackgroundWrites(page.FastCopy, false), "Declining the warning keeps background writes off");
                 Check(ChooseBackgroundWrites(page.FastCopy, true), "Background writes require explicit approval");
                 page.Verify.IsChecked = true;
                 await Idle(main);
-                Check(!page.FastCopy.IsVisible, "Re-enabling verification hides fast copy");
+                Check(page.FastCopy.Visibility == Visibility.Collapsed, "Re-enabling verification hides fast copy");
                 page.FastCopy.IsChecked = false;
                 issues = TextAlignCheck.Find(page, "Copy / Move with items");
                 Check(issues.Count == 0, "the page's text lines up with items listed");
@@ -194,6 +220,8 @@ namespace Spacetide.Cli
                       Directory.Exists(album) && File.Exists(big),
                     "Copy makes every file at the destination, in a folder that was not there, and the originals stay");
                 Check(page.Files.Items.Count == 0 && page.Picked.Done.IsVisible && page.Picked.BackToList.IsVisible, "what was copied leaves the list, and its result stands there");
+                int finishedNumber = page.JobNumber;
+                var finishedResult = page.Picked.Outcome;
                 page.Picked.BackToList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await Idle(main);
                 Check(page.EmptyPreview.IsVisible && !page.Picked.Done.IsVisible, "Back to the list shows the empty list again");
@@ -201,12 +229,33 @@ namespace Spacetide.Cli
                     !page.After.IsVisible && !page.Picked.ResultsTitle.IsVisible && !page.Picked.BackToList.IsVisible,
                     "Back to the list restores Destination, the folder and the list controls");
 
+                main.JobHistory.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(main);
+                var history = main.JobHistory.ContextMenu;
+                var jobs = history.Items.OfType<MenuItem>().ToArray();
+                var finishedEntry = jobs.SingleOrDefault(entry => entry.Header is string text && text == "Copy #" + finishedNumber + "    " + finishedResult.Title);
+                Check(finishedEntry != null && jobs.All(entry => entry.InputGestureText != "Not started"), "History keeps the completed copy after Back without a phantom job");
+                history.IsOpen = false;
+                if (finishedEntry != null)
+                {
+                    bool reopened = false;
+                    using (Answer(main, "Copy #" + finishedNumber + ",", false, window =>
+                    {
+                        var report = Children<UI.Controls.QueueList>(window).SingleOrDefault();
+                        reopened = report?.Outcome == finishedResult && report.Done.IsVisible && report.Done.Items.Count > 0 && !report.Listed.IsVisible;
+                        window.Close();
+                    }))
+                        finishedEntry.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    Check(reopened && page.Picked.Outcome == null && page.EmptyPreview.IsVisible && page.To.Text == to, "History opens the completed result rows without replacing the working list");
+                }
+
                 // a name that is taken: left, then - once the question is answered - replaced
                 File.WriteAllText(Path.Combine(to, "note.txt"), "theirs");
                 await page.AddPaths(new[] { note });
                 await Press(main, page);
+                Check(page.JobNumber > finishedNumber, "a second run in the same list receives its own history number");
                 var skipped = page.Picked.Outcome?.Groups.SingleOrDefault(group => group.Title == "Skipped");
-                Check(File.ReadAllText(Path.Combine(to, "note.txt")) == "theirs" && page.Picked.Outcome?.Problem == null && page.Picked.Said.Text == "Skipped 1 file to keep the files already there." &&
+                Check(File.ReadAllText(Path.Combine(to, "note.txt")) == "theirs" && page.Picked.Outcome?.Problem == null && page.Picked.Said.Text == "Skipped 1 file to keep the existing files." &&
                     skipped != null && !skipped.Trouble && !skipped.Open && skipped.Items.Single().Path == note && !page.Retry.IsVisible,
                     "Skip it: a file that is already there is left as it is, and the result says so in one calm line (" + page.Picked.Said.Text + ")");
                 await page.AddPaths(new[] { note });
@@ -253,6 +302,12 @@ namespace Spacetide.Cli
 
                 ((RadioButton)page.ClashPicker.Choices[0]).IsChecked = true;
                 await FolderNoScanKnows(main, page, root, Check);
+                string usual = page.To.Text;
+                bool verifies = page.Verify.IsChecked == true, moves = page.MoveMode.IsChecked == true;
+                await WithRights(main, page, root, Check);
+                (moves ? page.MoveMode : page.CopyMode).IsChecked = true;
+                page.Verify.IsChecked = verifies;
+                page.To.Text = usual;
 
                 // a move
                 page.Verify.IsChecked = false;
@@ -260,10 +315,10 @@ namespace Spacetide.Cli
                 page.MoveMode.IsChecked = true;
                 await page.AddPaths(new[] { album, note });
                 await Idle(main);
-                Check(Equals(page.Go.Content, "Move 2 items") && page.RequiredVerify.IsVisible && !page.Verify.IsVisible &&
+                Check(Equals(page.Go.Content, "Move 2 items") && Offered(page.RequiredVerify) && page.Verify.Visibility == Visibility.Collapsed &&
                     Equals(page.RequiredVerify.Content, "Every move is verified"),
                     "Move: verification starts on and is controlled in Settings (" + page.Go.Content + (page.Options.Folded ? $"; behind the menu: {page.ActualWidth} wide, {page.Options.Whole} needed, {page.Space.Text}" : "") + ")");
-                Check(!page.FastCopy.IsVisible, "Move never offers fast copy");
+                Check(page.FastCopy.Visibility == Visibility.Collapsed, "Move never offers fast copy");
                 page.FastCopy.IsChecked = false;
                 Settings.Current.CopyWaitForDrive = false;
                 CopyView.OfferFastCopy(page.FastCopy);
@@ -410,7 +465,7 @@ namespace Spacetide.Cli
                         "a folder of the open scan added from a list arrives with its size and counts (" + listed?.Bytes + ", " + listed?.Contents + ")");
                     RowMenu();
                     string offers = Entries(ItemMenu.All(page.Files.ContextMenu));
-                    Check(new[] { "Remove from list (Del)", "Show in Explore", "Add to Copy / Move… (Already in list)", "Add to Delete…", "Move to Recycle Bin", "Delete permanently…", "Properties (Alt+Enter)" }
+                    Check(new[] { "Remove from list (Del)", "Show in Disk usage", "Add to Copy / Move… (Already in list)", "Add to Delete…", "Move to Recycle Bin", "Delete permanently…", "Properties (Alt+Enter)" }
                             .All(words => (" / " + offers + " / ").Contains(" / " + words + " / ")),
                         "an item of the open scan has the menu every file and folder has, and Del stays with Remove from list: " + offers);
                     await page.AddPaths(new[] { big });
@@ -439,7 +494,7 @@ namespace Spacetide.Cli
                 var items = RowMenu();
                 var formats = items.OfType<MenuItem>().Single(m => Equals(m.Header, "Copy as"));
                 Check(items[0] is MenuItem { IsEnabled: true } action && action.FontWeight == FontWeights.SemiBold && Equals(action.Header, page.Go.Content) &&
-                    Entries(items).EndsWith(" / Remove from list (Del) / - / Open / Open with… / Open in File Explorer / PowerShell here / - / Copy (Ctrl+C) / Copy path / Copy as / Add to ignore list / - / Properties") &&
+                    Entries(items).EndsWith(" / Remove from list (Del) / - / Open / Open with… / Open in File manager / Open in File Explorer / PowerShell here / - / Copy (Ctrl+C) / Copy path / Copy as / Add to ignore list / - / Properties") &&
                     Entries(formats.Items) == "Quoted paths (Ctrl+Shift+C) / Names only / Containing folders",
                     "a row no scan holds offers the page's action first, then Remove from list, opening it, PowerShell in its folder, Copy, Copy path and all three formats with their keys, and Add to ignore list: " + Entries(items));
                 page.Files.PickOne(0);
@@ -469,8 +524,10 @@ namespace Spacetide.Cli
                 await page.AddPaths(new[] { photo, doc });
                 page.SortInto.Choices[1].IsChecked = true;
                 page.InPlace.IsChecked = true;
-                Check(page.SortInto.IsVisible && page.SortOptions.IsVisible && !page.To.IsEnabled && !page.Browse.IsEnabled && page.Go.IsEnabled &&
-                    page.MoveClash.IsVisible && !page.ClashPicker.IsVisible && Equals(page.Go.Content, "Review move…"),
+                await Idle(main);
+                Check(Offered(page.SortInto) && Offered(page.InPlace) && Offered(page.KeepFolders) && !page.KeepFolders.IsEnabled &&
+                    !page.To.IsEnabled && !page.Browse.IsEnabled && page.Go.IsEnabled && Offered(page.MoveClash) &&
+                    page.ClashPicker.Visibility == Visibility.Collapsed && Equals(page.Go.Content, "Review move…"),
                     "sorting in the current folders needs no destination and offers only safe name handling");
                 bool preview = false;
                 using (Answer(main, "Review move", false, w => preview = Children<ListBox>(w).Any(list => list.Items.Count == 2)))
@@ -500,7 +557,11 @@ namespace Spacetide.Cli
                 List<string> Listing() => Directory.EnumerateFileSystemEntries(mixed, "*", SearchOption.AllDirectories)
                     .Select(p => p + " " + (File.Exists(p) ? new FileInfo(p).Length + " " + File.GetLastWriteTimeUtc(p).Ticks : "")).OrderBy(p => p, StringComparer.Ordinal).ToList();
                 var before = Listing();
+                var completed = page;
                 main.SortFolder(mixed);
+                page = main.GetView<CopyView>("copy");
+                filters = page.QueueTools;
+                Check(page != completed && completed.Picked.Outcome != null, "sorting a folder opens a fresh list and keeps the previous result in History");
                 for (int i = 0; i < 500 && page.Files.Items.Count != 3; i++) await Task.Delay(20);
                 await Idle(main);
                 Check(page.Listed.Count() == 3 && page.InPlace.IsChecked == true && Equals(page.SortInto.Choices.First(c => c.IsChecked == true).Tag, "kind") &&
@@ -512,7 +573,7 @@ namespace Spacetide.Cli
                 using (Answer(main, "Review move", true, null)) await Press(main, page);
                 Check(File.Exists(Path.Combine(mixed, "Images", "one.jpg")) && File.Exists(Path.Combine(inside, "Images", "four.jpg")) &&
                     page.UndoRun.IsVisible, "every file goes into a folder of its kind beside it");
-                using (Answer(main, "Put 4 files back?", true, null))
+                using (Answer(main, "Restore 4 files?", true, null))
                 {
                     page.UndoRun.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     for (int i = 0; i < 500 && (!page.UndoRun.IsEnabled || page.UndoRun.IsVisible); i++) await Task.Delay(20);
@@ -543,10 +604,10 @@ namespace Spacetide.Cli
                 Check(page.Route.Left.Count == 1 && page.Route.Left[0].Name == "sort" && page.Route.Left[0].Bytes == 70000L * 70001 / 2,
                     "the picture draws all of them as the one folder they are in (" + string.Join(", ", page.Route.Left.Select(box => box.Name + " " + box.Bytes)) + ")");
                 // (made up: the last run to this drive copied 1 GB in a second)
-                page.RunsForTest = new List<CopyHistory.Entry> { new CopyHistory.Entry { Files = 10, Bytes = 1L << 30, Took = TimeSpan.FromSeconds(1), Target = Path.GetPathRoot(source) } };
+                page.RunsForTest = new List<CopyHistory.Entry> { new CopyHistory.Entry { Files = 10, Bytes = 1L << 30, Took = TimeSpan.FromSeconds(1), Source = source, Target = Path.GetPathRoot(source) } };
                 page.CopyMode.IsChecked = true;
                 page.To.Text = Path.Combine(source, "to");
-                string expected = "10 s, " + string.Format(Words.Get("most of it for {0}"), ToolList.Count(70000, "file", "files"));
+                string expected = "10 s, " + Words.Alone(string.Format(Words.Get("most of it for {0}"), ToolList.Count(70000, "file", "files")));
                 for (int i = 0; i < 250 && page.ExpectedForTest != expected; i++) await Task.Delay(20);
                 Check(page.ExpectedForTest == expected, "the expected time reckons with the number of files too (" + page.ExpectedForTest + ")");
                 page.RunsForTest = null;
@@ -573,9 +634,22 @@ namespace Spacetide.Cli
                     page.Files.ItemContainerGenerator.ContainerFromIndex(69999) is ListViewItem added && added.IsKeyboardFocusWithin &&
                     added.Content is UI.Controls.QueueRow newRow && newRow.Path == extra,
                     "adding a file after scan results focuses its row without picking it");
+                filters.Names.Text = "enTry0000?.TXT";
+                Check(page.Files.Items.Count == 10, "a wildcard filters the scan names in a mixed list");
+                filters.Names.Text = "*results.txt";
+                Check(page.Files.Items.Count == 1 && page.Listed.First().Path == extra, "a wildcard also finds the file added by path");
+                filters.Names.Clear();
                 page.ClearList.RaiseEvent(click);
                 string real = Path.Combine(source, "entry00000.txt");
                 File.WriteAllText(real, "entry");
+                await page.AddPaths(new[] { real });
+                ApplicationCommands.Undo.Execute(null, page);
+                await Idle(main);
+                Check(page.Files.Items.Count == 70000 && page.Picked.Scanned?.FromScan == 69998 &&
+                    page.Listed.Count(item => item.Path == real) == 1 && page.Listed.Single(item => item.Path == real).Bytes == 5 &&
+                    page.Listed.Count(item => item.Path == extra) == 1 && before70000.Count == 70000 && matches.Count == 70000,
+                    "Undo after clearing mixed results keeps a newly added path once, with its current size, and leaves the original results intact");
+                page.ClearList.RaiseEvent(click);
                 string last = Path.Combine(source, "entry69999.txt");
                 File.WriteAllText(last, "last");
                 main.MoveFiles(scan, matches);
@@ -647,8 +721,11 @@ namespace Spacetide.Cli
                 try { Directory.Delete(root, true); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
             }
-            report.Add(report.Any(s => s.StartsWith("FAIL")) ? "COPY PAGE FAILED" : "COPY PAGE PASSED");
+            Check(_notExpected.Count == 0, "no other question than those expected" + string.Concat(_notExpected.Select(said => "\n     " + said.Replace("\n", " "))));
+            bool passed = !report.Any(s => s.StartsWith("FAIL"));
+            report.Add(passed ? "COPY PAGE PASSED" : "COPY PAGE FAILED");
             File.WriteAllLines(output + ".copy.txt", report);
+            return passed;
         }
 
         /// <summary>What the page says of a folder no scan knows, before it is copied and after: its size, what cannot work, what was left.</summary>
@@ -753,7 +830,17 @@ namespace Spacetide.Cli
             // original path must not become part of the next batch, even after a partial Undo.
             File.WriteAllText(beside, "replacement");
             int back;
-            using (Answer(main, "Undo needs attention", true, null))
+            bool explained = false;
+            using (Answer(main, "Restore 1 item?", false, dialog =>
+            {
+                explained = Children<TextBlock>(dialog).Any(t => t.Text.Contains("Cannot be restored: 1 item")) &&
+                    Children<ListBox>(dialog).Any(rows => rows.Items.Count == 1 && rows.Items[0] is ReviewTable.Row row &&
+                        row.Name == "beside.bin" && !string.IsNullOrEmpty(row.Why));
+            }))
+                back = await UndoRuns.Moved(main, "log", logged.File, LogView.TitleOf(logged), 2, folders: 1, ask: false);
+            check(explained && back == -1 && !Directory.Exists(folder) && File.ReadAllText(beside) == "replacement" &&
+                page.Picked.Outcome == both, "partial Undo explains the blocked file before moving anything and Cancel keeps the result");
+            using (Answer(main, "Restore 1 item?", true, null))
                 back = await UndoRuns.Moved(main, "log", logged.File, LogView.TitleOf(logged), 2, folders: 1, ask: false);
             await Idle(main);
             check(back == 1 && Directory.Exists(folder) && File.ReadAllText(beside) == "replacement" &&
@@ -779,7 +866,7 @@ namespace Spacetide.Cli
             var stays = page.Picked.Outcome;
             var row = stays.Groups[0].Row(0, 1, 0);
             check(Equals(page.Retry.Content, "Retry 1 folder") && page.Listed.Single().Path == open && stays.Left.SetEquals(new[] { open }) && !stays.LacksRights &&
-                row.Path == open && row.Size == Format.Bytes(900) && row.Why == "This folder could not be moved: another program has it open",
+                row.Path == open && row.Size == Format.Bytes(900) && row.Why == "This folder could not be moved: another program has it open.",
                 "a folder with an open file in it stays in the list, and Retry takes it (" + page.Retry.Content + "; " + row.Size + "; " + row.Why + ")");
             page.Retry.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             for (int i = 0; i < 500 && page.Running; i++) await Task.Delay(20);
@@ -899,21 +986,35 @@ namespace Spacetide.Cli
             File.WriteAllText(move, "move");
             Directory.CreateDirectory(target);
             void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            // Pause as the actual progress control is attached, before even a tiny file can finish.
+            // Pause as soon as the progress card can pause, before even a tiny file can finish.
             var content = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(
                 ContentControl.ContentProperty, typeof(ContentControl));
-            void Hold(object sender, EventArgs args)
-            {
-                if (main.BusyOverlay.Content is UI.Controls.BusyCard card && card.Pause != null)
-                    card.BusyPause.IsChecked = true;
-            }
             async Task<UI.Controls.BusyCard> Start(CopyView page, string path, bool moving)
             {
+                UI.Controls.BusyCard reading = null;
+                void Hold()
+                {
+                    if (main.BusyOverlay.Content is not UI.Controls.BusyCard card || card.Pause == null) return;
+                    if (reading != null) reading.Changed -= Hold;
+                    check(card == reading && card.BusyPause.IsEnabled && card.BusyPause.Visibility == Visibility.Visible &&
+                        card.BusyCancel.IsEnabled, "the card that read the list can now pause and stop the " + (moving ? "move" : "copy"));
+                    card.BusyPause.IsChecked = true;
+                }
+                void Watch(object sender, EventArgs args)
+                {
+                    if (main.BusyOverlay.Content is not UI.Controls.BusyCard card) return;
+                    if (card.Pause != null) Hold();
+                    else
+                    {
+                        reading = card;
+                        reading.Changed += Hold;
+                    }
+                }
                 await page.AddPaths(new[] { path });
                 page.To.Text = target;
                 if (moving) page.MoveMode.IsChecked = true;
                 await Idle(main);
-                content.AddValueChanged(main.BusyOverlay, Hold);
+                content.AddValueChanged(main.BusyOverlay, Watch);
                 try
                 {
                     Click(page.Go);
@@ -924,7 +1025,11 @@ namespace Spacetide.Cli
                     }
                     throw new InvalidOperationException("The transfer did not get an independent progress card.");
                 }
-                finally { content.RemoveValueChanged(main.BusyOverlay, Hold); }
+                finally
+                {
+                    content.RemoveValueChanged(main.BusyOverlay, Watch);
+                    if (reading != null) reading.Changed -= Hold;
+                }
             }
             async Task Finish(CopyView page, UI.Controls.BusyCard card)
             {
@@ -956,6 +1061,18 @@ namespace Spacetide.Cli
                     check(first.Running && second.Running && a != b && a.Pause.Paused && b.Pause.Paused &&
                         main.ToolActivities.Children.OfType<UI.Controls.ToolActivity>().Count(r => r.Page == "copy") == 2,
                         "independent copy and move have separate active workers and pause controls");
+                    main.ActivityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    main.UpdateLayout();
+                    check(main.BusyOverlay.Content == b && b.Row.IsVisible && a.Row.IsVisible && b.Row.Paused && a.Row.Paused,
+                        "both transfer rows stay visible in Tasks while the current progress card is open");
+                    main.ActivityButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    b.Minimize();
+                    var draft = main.ViewHost.Content as CopyView;
+                    check(!main.BusyOverlay.IsVisible && b.Row.Paused && b.Pause.Paused && draft != null && draft != first &&
+                        draft != second && draft.EmptyList && !draft.Picked.Locked && draft.Picked.Outcome == null,
+                        "minimizing preserves the same paused transfer and leaves a fresh editable list");
+                    b.Row.Open();
+                    check(main.BusyOverlay.Content == b && b.Pause.Paused && a.Pause.Paused, "opening a task restores its own paused card");
                     await main.Capture(output + ".parallel.png");
                     using var undo = main.ScheduleWork("settings", "Undo", resource: MainWindow.WorkResource.FileChanges);
                     check(undo.Waiting, "undo waits for both file transfers");
@@ -973,6 +1090,10 @@ namespace Spacetide.Cli
                 Click(second.ClearList);
                 Click(main.PickTransfer);
                 MainWindow.Pick(main.PickTransfer.ContextMenu, "Close list");
+                check(main.ViewHost.Content is CopyView blank && blank.EmptyList && blank.Picked.Outcome == null,
+                    "closing the second job returns to the empty list");
+                Click(main.PickTransfer);
+                MainWindow.Pick(main.PickTransfer.ContextMenu, "Close list");
                 check(main.ViewHost.Content == first && main.BusyOverlay.Content == a, "return to the original paused copy");
             }
             finally { await Finish(first, a); }
@@ -987,6 +1108,374 @@ namespace Spacetide.Cli
 
         static async Task Idle(MainWindow main) => await main.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
 
+        /// <summary>Only administrators may change this from here on, and everyone may read it; or both as before.</summary>
+        internal static void Shut(string path, bool on)
+        {
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var item = Directory.Exists(path) ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path);
+            var rights = new System.Security.AccessControl.DirectorySecurity();
+            rights.SetAccessRuleProtection(true, false);
+            void Allow(System.Security.Principal.SecurityIdentifier who, System.Security.AccessControl.FileSystemRights what) =>
+                rights.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(who, what, item is DirectoryInfo
+                    ? System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit
+                    : System.Security.AccessControl.InheritanceFlags.None, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            Allow(new System.Security.Principal.SecurityIdentifier("S-1-5-32-544"), System.Security.AccessControl.FileSystemRights.FullControl);
+            Allow(user, on ? System.Security.AccessControl.FileSystemRights.ReadAndExecute | System.Security.AccessControl.FileSystemRights.ChangePermissions : System.Security.AccessControl.FileSystemRights.FullControl);
+            if (item is DirectoryInfo folder) folder.SetAccessControl(rights);
+            else
+            {
+                var own = new System.Security.AccessControl.FileSecurity();
+                own.SetSecurityDescriptorSddlForm(rights.GetSecurityDescriptorSddlForm(System.Security.AccessControl.AccessControlSections.Access), System.Security.AccessControl.AccessControlSections.Access);
+                ((FileInfo)item).SetAccessControl(own);
+            }
+        }
+
+        /// <summary>What needs administrator rights: the page asks for them, once, and what was left is done with them.</summary>
+        static async Task WithRights(MainWindow main, CopyView page, string root, Action<bool, string> check)
+        {
+            const string question = "Needs administrator rights.";
+            string source = Path.Combine(root, "for rights"), target = Path.Combine(root, "with rights"), sorted = Path.Combine(root, "sorted with rights");
+            string set = Path.Combine(source, "set"), shut = Path.Combine(target, "set", "shut"), closed = Path.Combine(target, "closed"), images = Path.Combine(sorted, "Images");
+            foreach (string folder in new[] { Path.Combine(set, "shut"), shut, closed, images }) Directory.CreateDirectory(folder);
+            string one = Path.Combine(set, "one.bin"), two = Path.Combine(set, "shut", "two.bin"), three = Path.Combine(source, "three.bin"),
+                photo = Path.Combine(source, "photo.jpg"), note = Path.Combine(source, "note.txt"), mine = Path.Combine(source, "protected", "mine.bin");
+            Directory.CreateDirectory(Path.GetDirectoryName(mine));
+            foreach (string file in new[] { one, two, three, photo, note, mine }) File.WriteAllBytes(file, Bytes(3000 + file.Length, file.Length));
+
+            // (only administrators may change these)
+            string place = Path.Combine(root, "sorted in place"), held = Path.Combine(place, "held.jpg");
+            string pair = Path.Combine(source, "pair"), halves = Path.Combine(root, "in halves"), first = Path.Combine(halves, "pair", "first"), second = Path.Combine(halves, "pair", "second");
+            foreach (string folder in new[] { Path.Combine(place, "Images"), Path.Combine(pair, "first"), Path.Combine(pair, "second"), first, second }) Directory.CreateDirectory(folder);
+            foreach (string file in new[] { held, Path.Combine(pair, "first", "a.bin"), Path.Combine(pair, "second", "b.bin") }) File.WriteAllBytes(file, Bytes(2000 + file.Length, file.Length));
+            var all = new[] { shut, closed, images, Path.GetDirectoryName(mine), mine, place, held, first, second };
+            foreach (string path in all) Shut(path, true);
+            if (new UI.ExplorerFolder(closed).NeedsAdministrator(() => new[] { three }, false) == null)
+            {
+                check(Core.Elevation.IsAdministrator, "a folder only administrators may change is noticed, unless this is one");
+                foreach (string path in all.Where(path => Directory.Exists(path) || File.Exists(path))) Shut(path, false);
+                return;
+            }
+
+            // Where Windows gives the rights without asking anyone and the program that pastes is there, it is done for real.
+            bool real = !Core.Elevation.WindowsAsks && PasteHere.CanAsk(new[] { three }, closed);
+            int asked = 0;
+            string keptShut = null;   // (what stays closed even to the rights)
+            Action meanwhile = null;
+            var did = new List<long>();
+            Func<string, bool> byHand = null;   // (what is skipped in the window of the program with the rights)
+            (bool, Core.Copy.CopyPlan.Report) Simulated(string[] paths, string folder, bool move, Core.Copy.CopyPlan.Earlier earlier)
+            {
+                asked++;
+                meanwhile?.Invoke();
+                foreach (string path in all.Where(path => path != keptShut && (Directory.Exists(path) || File.Exists(path)))) Shut(path, false);
+                earlier?.MakeFolders();
+                var plan = Core.Copy.CopyPlan.Make(paths, folder, Core.Copy.CopyClash.Skip, 4, CancellationToken.None, move: move, earlier: earlier);
+                var skips = new Core.Copy.CopyItems(plan);
+                for (int d = 0; byHand != null && d < plan.Folders; d++)
+                    for (int i = plan.First[d], end = i + plan.Count[d]; i < end; i++)
+                        if (byHand(plan.Parts[plan.PartOf[d]].Name(i))) skips.Skip(plan.PartOf[d], i);
+                var result = Core.Copy.CopyRun.Run(plan, new Core.Copy.CopyOptions { Move = move, Items = skips }, CancellationToken.None);
+                did.Add(result.Files + result.Moved);
+                foreach (string path in all.Where(path => Directory.Exists(path) || File.Exists(path))) Shut(path, true);
+                return (result.Failed + result.Skipped + result.Kept + result.TakenOff == 0, Core.Copy.CopyPlan.Report.Last(new MemoryStream(plan.Told(result, paths, skips).Saved())));
+            }
+            if (!real) PasteHere.WithRights = Simulated;
+            async Task<bool> Until(Func<bool> done)
+            {
+                for (int i = 0; i < 750 && !done(); i++) await Task.Delay(20);
+                await Idle(main);
+                return done();
+            }
+            string Said() => string.Join(" | ", Children<TextBlock>(page).Where(t => t.IsVisible && t.Text.Length > 0).Select(t => t.Text));
+            try
+            {
+                page.SortInto.Choices[0].IsChecked = true;
+                page.CopyMode.IsChecked = true;
+                page.To.Text = target;
+                await page.AddPaths(new[] { set });
+                string told = null;
+                using (Answer(main, question, ok: false, dialog => told = string.Join(" ", Children<TextBlock>(dialog).Select(t => t.Text))))
+                {
+                    await Press(main, page);
+                    await Until(() => told != null);
+                }
+                check(told?.Contains(shut) == true && Same(one, Path.Combine(target, "set", "one.bin")) && !File.Exists(Path.Combine(shut, "two.bin")) && page.Files.Items.Count == 1 && asked == 0,
+                    "a folder inside that takes nothing without the rights is named once the rest is copied; No leaves it in the list: " + told);
+                using (Answer(main, question, ok: true, null))
+                {
+                    page.Retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(Same(two, Path.Combine(shut, "two.bin")) && page.Files.Items.Count == 0 && !page.Retry.IsVisible && !page.AsAdmin.IsVisible,
+                    "Retry asks again, and Yes copies what was left" + (real ? ", with the rights Windows gave" : "") + ": " + Said());
+
+                page.To.Text = closed;
+                await page.AddPaths(new[] { three });
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(Same(three, Path.Combine(closed, "three.bin")) && page.Files.Items.Count == 0, "a target only administrators may change is asked about before the copy");
+
+                page.MoveMode.IsChecked = true;
+                page.To.Text = target;
+                await page.AddPaths(new[] { mine });
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(!File.Exists(mine) && File.Exists(Path.Combine(target, "mine.bin")) && page.Files.Items.Count == 0, "an original only administrators may take away is moved");
+
+                page.SortInto.Choices[1].IsChecked = true;
+                page.To.Text = sorted;
+                await page.AddPaths(new[] { photo, note });
+                using (Answer(main, "Review move", ok: true, null))
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(!File.Exists(photo) && File.Exists(Path.Combine(images, "photo.jpg")) && File.Exists(Path.Combine(sorted, "Documents", "note.txt")) && page.Files.Items.Count == 0,
+                    "sorting moves the files it may not move with the rights, each to its own folder: " + Said());
+
+                page.InPlace.IsChecked = true;
+                await page.AddPaths(new[] { held });
+                using (Answer(main, "Review move", ok: true, null))
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(!File.Exists(held) && File.Exists(Path.Combine(place, "Images", "held.jpg")) && page.Files.Items.Count == 0,
+                    "sorting inside its own folder moves a file that needs the rights too: " + Said());
+                page.InPlace.IsChecked = false;
+                page.SortInto.Choices[0].IsChecked = true;
+
+                page.CopyMode.IsChecked = true;
+                string fresh = Path.Combine(closed, "new", "deeper");
+                page.To.Text = fresh;
+                await page.AddPaths(new[] { three });
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(Same(three, Path.Combine(fresh, "three.bin")) && page.Files.Items.Count == 0, "a folder that is not there yet is made where only administrators may: " + Said());
+
+                // Two folders that take nothing, and the rights open only one of them at first.
+                PasteHere.WithRights = Simulated;
+                keptShut = second;
+                did.Clear();
+                bool offered = false;
+                meanwhile = () => main.Dispatcher.Invoke(() => offered |= page.Retry.IsEnabled && page.Retry.IsVisible || page.Go.IsEnabled);
+                page.To.Text = halves;
+                await page.AddPaths(new[] { pair });
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => did.Count == 1 && page.Retry.IsVisible && page.Retry.IsEnabled);
+                }
+                check(did.SequenceEqual(new long[] { 1 }) && !offered && page.Picked.Outcome.Title.StartsWith("Copied 1 file") && page.Picked.Outcome.Problem == "1 not copied" && page.Files.Items.Count == 1 && page.Retry.IsVisible && File.Exists(Path.Combine(first, "a.bin")) && !File.Exists(Path.Combine(second, "b.bin")),
+                    "while the rights are at work nothing else can be started, and what they did not do stays to be tried again: " + Said());
+                keptShut = null;
+                using (Answer(main, question, ok: true, null))
+                {
+                    page.Retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(did.SequenceEqual(new long[] { 1, 1 }) && Same(Path.Combine(pair, "second", "b.bin"), Path.Combine(second, "b.bin")) && page.Files.Items.Count == 0,
+                    "Retry then does only what was left (" + string.Join(", ", did) + "): " + Said());
+                meanwhile = null;
+
+                // Several items at once: one is skipped in the window of that program, one stays unread even then.
+                string mixed = Path.Combine(source, "mixed"), unread = Path.Combine(mixed, "unread"), locks = Path.Combine(root, "mixed there");
+                string alpha = Path.Combine(mixed, "alpha.bin"), beta = Path.Combine(mixed, "beta.bin"), box = Path.Combine(mixed, "box");
+                foreach (string folder in new[] { unread, box, locks }) Directory.CreateDirectory(folder);
+                foreach (string file in new[] { alpha, beta, Path.Combine(unread, "hidden.bin"), Path.Combine(box, "c.bin"), Path.Combine(box, "d.bin") }) File.WriteAllBytes(file, Bytes(1000 + file.Length, file.Length));
+                var deny = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+                void Unread(bool on)
+                {
+                    var rights = new DirectoryInfo(unread).GetAccessControl();
+                    if (on) rights.AddAccessRule(deny); else rights.RemoveAccessRule(deny);
+                    new DirectoryInfo(unread).SetAccessControl(rights);
+                }
+                Directory.CreateDirectory(Path.Combine(locks, "box"));
+                all = all.Append(Path.Combine(locks, "box")).ToArray();
+                Shut(Path.Combine(locks, "box"), true);
+                Unread(true);
+                did.Clear();
+                byHand = name => name == "d.bin";
+                string Listed() => string.Join(", ", page.Files.Items.Cast<UI.Controls.QueueRow>().Select(row => row.Name).OrderBy(name => name));
+                try
+                {
+                    page.To.Text = locks;
+                    await page.AddPaths(new[] { alpha, beta, unread, box });
+                    using (Answer(main, question, ok: true, null))
+                    {
+                        await Press(main, page);
+                        await Until(() => did.Count == 1 && page.Retry.IsVisible && page.Retry.IsEnabled);
+                    }
+                    check(page.Files.Items.Count == 2 && page.Picked.Outcome.Title.StartsWith("Copied 3 files") && File.Exists(Path.Combine(locks, "box", "c.bin")) && !File.Exists(Path.Combine(locks, "box", "d.bin")) &&
+                        page.Picked.Outcome.Groups.Any(group => group.Title == "Copied in part" && group.Items.Single().Name == "box") && page.Picked.Outcome.Problem == "1 not copied" && Said().Contains("Retry 2 folders |"),
+                        "a file skipped by hand and a folder still unread stay in the list, and are not said to be copied (" + Listed() + "): " + Said());
+                }
+                finally { Unread(false); }
+                byHand = null;
+                using (Answer(main, question, ok: true, null))
+                {
+                    page.Retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(did.SequenceEqual(new long[] { 1, 2 }) && page.Files.Items.Count == 0 && page.Picked.Outcome.Title.StartsWith("Copied 5 files") && page.Picked.Outcome.Problem == null &&
+                    File.Exists(Path.Combine(locks, "box", "d.bin")) && File.Exists(Path.Combine(locks, "unread", "hidden.bin")),
+                    "... and Retry does those two alone (" + string.Join(", ", did) + "), and counts them with the rest: " + Said());
+                check(!Said().Contains("so not copied"), "... and says of no file that it was left out");
+
+                // Sorted, with two folders that take nothing, of which the rights open one at first.
+                string sorts = Path.Combine(root, "sorted in halves"), pictures = Path.Combine(sorts, "Images"), papers = Path.Combine(sorts, "Documents");
+                foreach (string folder in new[] { pictures, papers }) Directory.CreateDirectory(folder);
+                all = all.Append(pictures).Append(papers).ToArray();
+                Shut(pictures, true);
+                Shut(papers, true);
+                var three3 = new[] { "p.jpg", "q.txt", "r.mp3" }.Select(name => Path.Combine(mixed, name)).ToArray();
+                foreach (string file in three3) File.WriteAllBytes(file, Bytes(1500 + file.Length, file.Length));
+                page.MoveMode.IsChecked = true;
+                page.SortInto.Choices[1].IsChecked = true;
+                page.To.Text = sorts;
+                keptShut = papers;
+                did.Clear();
+                await page.AddPaths(three3);
+                using (Answer(main, "Review move", ok: true, null))
+                using (Answer(main, question, ok: true, null))
+                {
+                    await Press(main, page);
+                    await Until(() => did.Count == 1 && page.Retry.IsVisible && page.Retry.IsEnabled);
+                }
+                check(File.Exists(Path.Combine(pictures, "p.jpg")) && File.Exists(three3[1]) && Listed() == "q.txt" && page.Picked.Outcome.Title.StartsWith("Moved 2 files") && page.Picked.Outcome.Problem == "1 not moved",
+                    "sorting that is done in part with the rights says so, and keeps the rest (" + Listed() + "): " + Said());
+                keptShut = null;
+                using (Answer(main, question, ok: true, null))
+                {
+                    page.Retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Until(() => page.Files.Items.Count == 0);
+                }
+                check(File.Exists(Path.Combine(papers, "q.txt")) && did.SequenceEqual(new long[] { 1, 1 }) && page.Files.Items.Count == 0 && page.Picked.Outcome.Title.StartsWith("Moved 3 files") && page.Picked.Outcome.Problem == null,
+                    "... and Retry moves that too: " + Said());
+                page.SortInto.Choices[0].IsChecked = true;
+
+                // A move whose original could not go: Retry puts it over the copy that move made, and asks nothing.
+                string own = Path.Combine(root, "own copy"), stuck = Path.Combine(mixed, "stuck.bin");
+                Directory.CreateDirectory(own);
+                File.WriteAllBytes(stuck, Bytes(5000, 5));
+                page.To.Text = own;
+                await page.AddPaths(new[] { stuck });
+                bool other = Core.Copy.CopyPlan.OtherDriveForTests, asks = false;
+                Core.Copy.CopyPlan.OtherDriveForTests = true;
+                try
+                {
+                    using (File.Open(stuck, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        await Press(main, page);
+                        await Until(() => page.Retry.IsVisible && page.Retry.IsEnabled);
+                    }
+                    string stayed = page.Picked.Outcome.Problem;
+                    using (Answer(main, "Replace ", ok: false, _ => asks = true))
+                    {
+                        page.Retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await Until(() => page.Files.Items.Count == 0 || asks);
+                    }
+                    check(stayed == "1 copied, original kept" && !asks && !File.Exists(stuck) && Bytes(5000, 5).SequenceEqual(File.ReadAllBytes(Path.Combine(own, "stuck.bin"))) && page.Picked.Outcome.Problem == null,
+                        "a move is finished over its own copy, without asking whether to replace it (" + stayed + (asks ? ", asked" : "") + "): " + Said());
+                }
+                finally { Core.Copy.CopyPlan.OtherDriveForTests = other; }
+                page.CopyMode.IsChecked = true;
+
+                await ManyRefused(main, page, root, Shut, check);
+            }
+            finally
+            {
+                PasteHere.WithRights = null;
+                foreach (string path in all.Where(path => Directory.Exists(path) || File.Exists(path))) Shut(path, false);
+                page.SortInto.Choices[0].IsChecked = true;
+            }
+        }
+
+        /// <summary>A thousand files with long names that this account may not read or take away: one question, and what tells
+        /// of them stays small.</summary>
+        static async Task ManyRefused(MainWindow main, CopyView page, string root, Action<string, bool> shut, Action<bool, string> check)
+        {
+            const string question = "Needs administrator rights.";
+            const int count = 1000;
+            string many = Path.Combine(root, "many refused"), few = Path.Combine(root, "few allowed"), into = Path.Combine(root, "many to");
+            foreach (string folder in new[] { many, few, into }) Directory.CreateDirectory(folder);
+            string name = string.Concat(Enumerable.Repeat("a long name ", 9));
+            for (int i = 0; i < count; i++) File.WriteAllText(Path.Combine(many, name + i + ".txt"), "refused " + i);
+            for (int i = 0; i < 3; i++) File.WriteAllText(Path.Combine(few, "allowed " + i + ".txt"), "allowed " + i);
+            var picked = Directory.GetFiles(many).Concat(Directory.GetFiles(few)).ToArray();
+            var user = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            var rights = new System.Security.AccessControl.DirectorySecurity();
+            rights.SetAccessRuleProtection(true, false);
+            // (the folder can be listed; its files are the administrators' alone)
+            rights.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-32-544"), System.Security.AccessControl.FileSystemRights.FullControl,
+                System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit, System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+            rights.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(user,
+                System.Security.AccessControl.FileSystemRights.ReadAndExecute | System.Security.AccessControl.FileSystemRights.ChangePermissions, System.Security.AccessControl.AccessControlType.Allow));
+            new DirectoryInfo(many).SetAccessControl(rights);
+            var sizes = new List<string>();
+            double tallest = 0;
+            int questions = 0;
+            void Seen(Window dialog)
+            {
+                questions++;
+                // (the window lies over the whole app: its card is what is seen)
+                var card = Children<ScrollViewer>(dialog).Select(text => text.Parent as FrameworkElement).First(stack => stack is StackPanel);
+                tallest = Math.Max(tallest, card.ActualHeight);
+                sizes.Add((int)card.ActualWidth + " x " + (int)card.ActualHeight);
+            }
+            try
+            {
+                double before = main.ActualHeight;
+                page.CopyMode.IsChecked = true;
+                page.To.Text = into;
+                await page.AddPaths(picked);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                using (Answer(main, question, ok: false, Seen))
+                {
+                    await Press(main, page);
+                    for (int i = 0; i < 500 && questions == 0; i++) await Task.Delay(20);
+                    await Idle(main);
+                }
+                long took = watch.ElapsedMilliseconds;
+                page.Picked.Done.UpdateLayout();
+                int rows = Children<ListViewItem>(page.Picked.Done).Count();
+                check(questions == 1 && tallest < 300 && main.ActualHeight == before && rows > 0 && rows < 100 && page.Files.Items.Count == count && Directory.GetFiles(into).Length == 3,
+                    count + " files that need the rights: one question (" + string.Join(", ", sizes) + "), the others are copied, and the list scrolls (" + rows + " rows made, " + took + " ms)");
+
+                foreach (bool move in new[] { false, true })
+                {
+                    string there = Path.Combine(into, move ? "moved" : "copied");
+                    Directory.CreateDirectory(there);
+                    sizes.Clear();
+                    questions = 0;
+                    tallest = 0;
+                    using (Answer(main, question, ok: false, Seen))
+                    using (Answer(main, "1,000 items could not be", ok: !move, Seen))
+                        await TransferHere.Run(main, "commander", picked, there, move);
+                    check(questions == 2 && tallest < 560 && Directory.GetFiles(there).Length == 3,
+                        "a paste of them in the app " + (move ? "after Cut " : "") + "asks once, and what it says at the end is no taller than " + (int)tallest + " (" + string.Join(", ", sizes) + ")");
+                }
+            }
+            finally
+            {
+                shut(many, false);
+                page.Picked.Refresh();
+                page.Picked.ClearList.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Idle(main);
+            }
+        }
+
         /// <summary>Presses the page's action and waits until the run it starts is over.</summary>
         static async Task Press(MainWindow main, CopyView page)
         {
@@ -996,18 +1485,35 @@ namespace Spacetide.Cli
             await Idle(main);
         }
 
+        static readonly List<string> _notExpected = new List<string>();
+
         /// <summary>Answers the message window whose title starts with <paramref name="title"/> when it opens.</summary>
         static IDisposable Answer(MainWindow main, string title, bool ok, Action<Window> seen)
         {
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            bool answered = false;
+            Window other = null;
+            var open = new System.Diagnostics.Stopwatch();
             timer.Tick += (s, e) =>
             {
-                var dialog = main.OwnedWindows.OfType<Window>().FirstOrDefault(w => w.IsVisible && w.Title.StartsWith(title));
-                if (dialog == null) return;
-                timer.Stop();
-                seen?.Invoke(dialog);
-                Children<Button>(dialog).Single(b => ok ? !b.IsCancel && b.Content is string : b.IsCancel)
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var shown = main.OwnedWindows.OfType<Window>().Where(w => w.IsVisible).ToList();
+                var dialog = answered ? null : shown.FirstOrDefault(w => w.Title.StartsWith(title));
+                var button = dialog == null ? null : Children<Button>(dialog).SingleOrDefault(b => ok ? !b.IsCancel && b.Content is string : b.IsCancel);
+                if (button != null)
+                {
+                    answered = true;
+                    seen?.Invoke(dialog);
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    return;
+                }
+                // another question than the one expected: noted with what it says, and closed, or the check would stand still
+                var question = System.Windows.Interop.ComponentDispatcher.IsThreadModal ? shown.LastOrDefault() : null;
+                if (question != other) open.Restart();
+                other = question;
+                if (question == null || open.ElapsedMilliseconds < 5000) return;
+                _notExpected.Add((answered ? "after the answer to" : "instead of") + " \"" + title + "\": " + question.Title + " | " +
+                    string.Join(" | ", Children<TextBlock>(question).Select(t => t.Text).Where(text => text.Length > 0)));
+                question.Close();
             };
             timer.Start();
             return new Stopper(timer);

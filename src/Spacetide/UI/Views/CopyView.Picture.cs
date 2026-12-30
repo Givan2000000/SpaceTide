@@ -20,6 +20,13 @@ namespace Spacetide.UI.Views
         bool _pictureDue, _drawing;
         /// <summary>Why what is chosen cannot go where it should, found when the picture was drawn; null when it can.</summary>
         string _cannot;
+        /// <summary>The drive that has too little room for all of it; null where there is enough.</summary>
+        string _full;
+
+        async void SeeDrive_Click(object sender, RoutedEventArgs e)
+        {
+            if (_full != null) await _main.OpenLocations("explore", _full);
+        }
 
         // Once for all that changes in one go, and never two at a time: a long list is gone through in the background.
         void PictureLater()
@@ -297,7 +304,7 @@ namespace Spacetide.UI.Views
             int cutBefore = -1;
             bool rootStays = false;
             (int Pile, bool Stays) ofPath = default, ofNode = default;
-            int parentBefore = -1;
+            int parentBefore = -1, checkedParent = -1;
             for (int k = from; k < to; k++)
             {
                 int i = shown[k], node = scan?.Node(i) ?? -1, inTree = -1;
@@ -330,11 +337,20 @@ namespace Spacetide.UI.Views
                     if (cut != cutBefore || string.CompareOrdinal(path, 0, before, 0, cut) != 0) ofPath = (PileOf(path, cut), Stays(path));
                     (before, cutBefore, at) = (path, cut, ofPath);
                 }
+                if (ask.Move && lit && found.Cannot == null)
+                {
+                    if (item != null || alone)
+                    {
+                        if (Wsl.ReadOnly(item?.Path ?? items.Path(i))) found.Cannot = Words.Get(Wsl.ReadOnlyNote);
+                    }
+                    else if (parentBefore != checkedParent && Wsl.ReadOnly(folders.Paths[checkedParent = parentBefore]))
+                        found.Cannot = Words.Get(Wsl.ReadOnlyNote);
+                }
                 if (item != null && lit && !ask.Reviewed && target.Length > 0 && found.Cannot == null)
                 {
                     bool here = item.Path.LastIndexOf('\\') == target.Length && item.Path.StartsWith(target, StringComparison.OrdinalIgnoreCase);
                     found.Cannot = item.IsFolder && PathScope.IsUnder(ask.Target, item.Path) ? string.Format(Words.Get("The destination is inside “{0}”"), item.Name) :
-                        here && !ask.Numbered ? string.Format(Words.Get("An item named “{0}” is already there"), item.Name) : null;
+                        here && !ask.Numbered ? string.Format(Words.Get("An item named “{0}” already exists"), item.Name) : null;
                 }
                 int p = at.Pile;
                 var pile = found.Piles[p];
@@ -477,7 +493,7 @@ namespace Spacetide.UI.Views
             if (ask.Root == null || way.Arrives == 0) return way;
             // How fast large files went there last, and what each file cost beside its bytes in a run of small ones. (A small run
             // of large files says nothing: most of its time is not copying.)
-            bool There(CopyHistory.Entry run) => run.Took.TotalSeconds > 0.2 && string.Equals(RootOf(run.Target), ask.Root, StringComparison.OrdinalIgnoreCase);
+            bool There(CopyHistory.Entry run) => run.Timed && run.Took.TotalSeconds > 0.2 && string.Equals(RootOf(run.Target), ask.Root, StringComparison.OrdinalIgnoreCase);
             const long small = 256 << 10;
             way.Last = ask.Runs.Find(run => run.Bytes > 64 << 20 && run.Bytes / Math.Max(1, run.Files) > small && There(run)) ?? ask.Runs.Find(run => run.Bytes > 64 << 20 && There(run));
             if (way.Last == null) return way;
@@ -512,10 +528,11 @@ namespace Spacetide.UI.Views
             if (any) _amount.Picture.Parts(lit.Select(box => (double)box.Bytes).ToArray(), lit.Select(RoutePicture.Ink).ToArray());
 
             // what cannot work is said beside the button before it is pressed
-            _cannot = any ? way.Cannot : null;
+            _cannot = Wsl.ReadOnly(ask.Target) ? Words.Get(Wsl.ReadOnlyNote) : any ? way.Cannot : null;
             Ready();
             string trouble = _cannot;
             Space.Text = "";
+            _full = null;
             bool comes = any && drive != null && _cannot == null && (way.Arrives > 0 || way.AtLeast), room = comes && !way.AtLeast;
             long after = comes ? drive.FreeBytes - way.Arrives : 0;
             _free.Visibility = comes ? Visibility.Visible : Visibility.Collapsed;
@@ -524,7 +541,12 @@ namespace Spacetide.UI.Views
             if (comes)
             {
                 string now = string.Format(Words.Get("{0} free now"), Format.Bytes(drive.FreeBytes));
-                if (after < 0) trouble = string.Format(Words.Get("{0} more room needed on {1}"), Format.Bytes(-after), letter);
+                if (after < 0)
+                {
+                    trouble = string.Format(Words.Get("{0} more room needed on {1}"), Format.Bytes(-after), letter);
+                    _full = drive.Root;
+                    SeeDrive.Content = string.Format(Words.Get("See what fills {0}"), letter);
+                }
                 if (room || after < 0)
                 {
                     _free.Caption = string.Format(Words.Get(after < 0 ? "More room needed on {0}" : "Free on {0} after"), letter);
@@ -537,7 +559,7 @@ namespace Spacetide.UI.Views
                     _free.Show(Format.Bytes(drive.FreeBytes), drive.DisplayName, "Text");
                     after = drive.FreeBytes;
                 }
-                _free.Picture.Meter(Math.Min(1, 1 - after / (double)Math.Max(1, drive.TotalBytes)), V.Res(after < 0 ? "DangerText" : "Text2"));
+                _free.Picture.FreeRoom(drive.FreeBytes, after - drive.FreeBytes);
                 if (way.Last != null)
                 {
                     double bytes = way.Arrives / Speed(way.Last), files = way.ArrivingFiles * way.Each;
@@ -550,7 +572,10 @@ namespace Spacetide.UI.Views
             }
             if (trouble != null) Space.Text = trouble;
             Space.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, trouble != null ? "DangerText" : "Text2");
-            OneLine.SetDrop(Space, trouble != null ? 0 : 1);
+            // (how much is missing stands in the figures too: in a narrow window the strip does without it rather than cut it off)
+            OneLine.SetDrop(Space, trouble != null && (_full == null || !Panes.SideShown) ? 0 : 1);
+            // (it can still be started: what is there already may take no room, and the drive says so exactly once all is read)
+            Go.Style = (Style)FindResource(_full == null ? "Primary" : typeof(System.Windows.Controls.Button));
             FitStrip();
             if (!Panes.SideShown) return;
 
@@ -575,16 +600,16 @@ namespace Spacetide.UI.Views
                 Route.Right = _drives.All.Select(volume => new RoutePicture.Box
                 {
                     Name = volume.DisplayName, Path = volume.Root, Bytes = volume.TotalBytes, Used = volume.UsedBytes / (double)Math.Max(1, volume.TotalBytes),
-                    Note = string.Format(Words.Get("{0} free"), Format.Bytes(volume.FreeBytes)),
+                    Note = volume.Waits ? Words.Get("Reading the drive…") : string.Format(Words.Get("{0} free"), Format.Bytes(volume.FreeBytes)),
                 }).ToList();
             }
             else
             {
-                Route.To = Here ? Words.Get("the folders they are in") : ask.Target.Length <= 3 && drive != null ? drive.DisplayName : FileTree.NameIn(ask.Target.TrimEnd('\\'));
+                Route.To = Here ? Words.Alone(Words.Get("the folders they are in")) : ask.Target.Length <= 3 && drive != null ? drive.DisplayName : FileTree.NameIn(ask.Target.TrimEnd('\\'));
                 Route.Right = way.Right ?? new List<RoutePicture.Box>();
                 Route.Bands = way.Bands ?? new List<(int, int, long)>();
             }
-            OfferFolders(Route.Sorted || Here || !(ask.Target.Length > 2 && (ask.Target[1] == ':' || ask.Target.StartsWith(@"\\"))) ? null : ask.Target);
+            OfferFolders(Route.Sorted || Here || Wsl.ReadOnly(ask.Target) || !(ask.Target.Length > 2 && (ask.Target[1] == ':' || ask.Target.StartsWith(@"\\"))) ? null : ask.Target);
             Route.InvalidateVisual();
         }
 

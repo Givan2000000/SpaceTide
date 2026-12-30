@@ -6,10 +6,10 @@ namespace Spacetide.UI
     {
         internal static readonly (string Key, string Label)[] Sections =
         {
-            ("default", Words.Get("All sections")), ("explore", Words.Get("Explore")), ("files", Words.Get("Largest files")),
+            ("default", Words.Get("All sections")), ("explore", Words.Get("Disk usage")), ("files", Words.Get("Largest files")),
             ("apps", Words.Get("Apps & games")), ("recover", Words.Get("Recover")), ("rename", Words.Get("Rename")),
-            ("types", Words.Get("File types")), ("dupes", Words.Get("Duplicates")), ("delete", Words.Get("Delete")), ("copy", Words.Get("Copy / Move")),
-            ("home", Words.Get("Overview")), ("changes", Words.Get("Changes")), ("clean", Words.Get("Cleanup")), ("drives", Words.Get("Drive health")),
+            ("types", Words.Get("File types")), ("dupes", Words.Get("Duplicates")), ("delete", Words.Get("Delete")), ("copy", Words.Get("Copy / Move")), ("commander", Words.Get("File manager")),
+            ("home", Words.Get("Overview")), ("changes", Words.Get("Disk changes")), ("clean", Words.Get("Cleanup")), ("drives", Words.Get("Drive health")),
             ("settings", Words.Get("Settings")), ("about", Words.Get("About")), ("recent-changes", Words.Get("Recently written data")),
             ("cleanup-preview", Words.Get("Cleanup preview")), ("file-picker", Words.Get("Add files or folders"))
         };

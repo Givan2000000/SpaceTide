@@ -24,7 +24,10 @@ namespace Spacetide.UI.Views
         {
             (FileCategory.Video, "video:"), (FileCategory.Audio, "audio:"), (FileCategory.Images, "pic:"), (FileCategory.Documents, "doc:"),
             (FileCategory.Archives, "zip:"), (FileCategory.Apps, "exe:"), (FileCategory.Code, "code:"),
+            (FileCategory.Data, "data:"), (FileCategory.System, "system:"), (FileCategory.Other, "other:"),
         };
+        /// <summary>So many of them are offered right under the box and for a word typed there; the others are in the menu.</summary>
+        internal const int UsualKinds = 7;
 
         internal static IEnumerable<Offer> Kinds() =>
             KindTokens.Select(kind => new Offer(NameSearch.TermKind.Category, kind.Token, Words.Get(FileTypes.ShortName(kind.Kind)), kind.Kind));
@@ -44,7 +47,8 @@ namespace Spacetide.UI.Views
 
         internal static IEnumerable<Offer> Times() => new[]
         {
-            ("today", "Today"), ("7days", "Last 7 days"), ("30days", "Last 30 days"), ("<1year", "Older than 1 year"), ("<3years", "Older than 3 years"),
+            ("today", "Today"), ("7days", "Last 7 days"), ("30days", "Last 30 days"), ("90days", "Last 90 days"),
+            ("<6months", "Older than 6 months"), ("<1year", "Older than 1 year"), ("<3years", "Older than 3 years"),
         }.Select(time => new Offer(NameSearch.TermKind.Date, "date:" + time.Item1, Words.Get(time.Item2)));
 
         static IEnumerable<Offer> Attributes() => new[]
@@ -53,25 +57,81 @@ namespace Spacetide.UI.Views
             ("is:encrypted", "Encrypted"), ("is:offline", "Online only"), ("is:sparse", "Sparse"), ("is:noext", "No extension"),
         }.Select(mark => new Offer(mark.Item1 == "is:noext" ? NameSearch.TermKind.NoExtension : NameSearch.TermKind.Attribute, mark.Item1, Words.Get(mark.Item2)));
 
-        void FillFilters(ItemCollection items)
+        void FillFilters(ItemCollection items) => FillFilters(items, _box, Choose);
+
+        internal static void FillFilters(ItemCollection items, SearchBox box, Action<Offer> choose)
         {
             var menu = new PageMenu(items);
-            var written = Written();
+            var written = Written(box);
             menu.Heading(Words.Get("Show only"));
             void Group(string name, IEnumerable<Offer> offers)
             {
-                var group = menu.Sub(Words.Get(name));
+                var group = menu.Sub(null);
+                var entry = (MenuItem)items[items.Count - 1];
+                var chosen = new List<string>();
                 foreach (var offer in offers)
                 {
+                    bool on = written.Any(filter => Same(filter, offer.Token));
+                    if (on) chosen.Add(offer.Name);
                     if (offer.Token == KindTokens[0].Token) group.Line();
-                    group.Choice(offer.Name, written.Any(filter => Same(filter, offer.Token)), () => Choose(offer));
+                    group.Choice(offer.Name, on, () => choose(offer));
                 }
+                entry.Header = Saying(name, chosen);
             }
-            Group("Kind", Kinds().Prepend(FoldersOnly).Prepend(FilesOnly));
+            if (box.FilesAlone)
+            {
+                var kinds = menu.Sub(null);
+                KindBoxes((MenuItem)items[items.Count - 1], kinds, box, choose);
+            }
+            else Group("Kind", Kinds().Prepend(FoldersOnly).Prepend(FilesOnly));
             Group("Size", Sizes());
             Group("Last change", Times());
             Group("File attributes", Attributes());
         }
+
+        /// <summary>A list of files can show several kinds: each is switched on and off, and the menu stays open for the next.</summary>
+        static void KindBoxes(MenuItem entry, PageMenu menu, SearchBox box, Action<Offer> choose)
+        {
+            void Name() => entry.Header = Saying("Kind", KindsIn(box)?.Any.Select(term => Words.Get(FileTypes.ShortName(term.Category))).ToList() ?? new List<string>());
+            var all = menu.Add(Words.Get("All"), () => { if (KindsIn(box) is { } filter) choose(new Offer(NameSearch.TermKind.Category, filter.Text, null)); }, on: KindsIn(box) == null);
+            menu.Line();
+            foreach (var offer in Kinds())
+            {
+                bool On() => KindsIn(box)?.Any.Any(term => term.Category == offer.Kind) == true;
+                MenuItem item = null;
+                item = menu.Add(offer.Name, () =>
+                {
+                    var filter = KindsIn(box);
+                    var kinds = Kinds().Where(kind => kind.Kind == offer.Kind ? !On() : filter?.Any.Any(term => term.Category == kind.Kind) == true).Select(kind => kind.Token).ToArray();
+                    choose(new Offer(NameSearch.TermKind.Category, kinds.Length > 0 ? string.Join("|", kinds) : filter.Text, null));   // (the same one again takes it out)
+                    item.IsChecked = On();
+                    all.IsChecked = KindsIn(box) == null;
+                    Name();
+                }, on: On());
+                item.StaysOpenOnClick = true;
+            }
+            Name();
+        }
+
+        /// <summary>A filter of the menu and what is chosen in it: "Kind (Video)".</summary>
+        static string Saying(string filter, List<string> chosen) => Words.Get(filter) +
+            (chosen.Count == 0 ? "" : " (" + (chosen.Count == 1 ? chosen[0] : string.Format(Words.Get("{0} selected"), chosen.Count)) + ")");
+
+        /// <summary>The filter that asks for kinds of files and nothing else: video: or video:|pic:.</summary>
+        static bool IsKinds(NameSearch.Written filter) => filter.Any.All(term => term.Kind == NameSearch.TermKind.Category && !term.Not && term.Text == null);
+        static NameSearch.Written KindsIn(SearchBox box) => Written(box).Find(IsKinds);
+
+        /// <summary>A search that asks for this kind of file too.</summary>
+        internal static string WithKind(string text, bool regex, FileCategory kind)
+        {
+            string token = Array.Find(KindTokens, one => one.Kind == kind).Token;
+            if (new NameSearch.Query(text, regex).IsRegex) return token + " " + (regex && !Slashed(text) ? "/" + text + "/" : text);
+            if (NameSearch.Filters(text).Find(IsKinds) is { } kinds) return text.Remove(kinds.Start, kinds.Length).Insert(kinds.Start, token);
+            return (Finished(text) + " " + token).TrimStart();
+        }
+
+        /// <summary>What is typed, so that one more word can follow it: a quote left open is closed, and a | with nothing after it is left out.</summary>
+        internal static string Finished(string text) => text.Count(c => c == '"') % 2 == 1 ? text + "\"" : text.TrimEnd(' ', '|');
 
         static bool Same(NameSearch.Written filter, string token) => string.Equals(filter.Text, token, StringComparison.OrdinalIgnoreCase);
 
@@ -83,8 +143,6 @@ namespace Spacetide.UI.Views
             return NameSearch.Filters(text);
         }
 
-        List<NameSearch.Written> Written() => Written(_box);
-
         /// <summary>The filter that a word may stand for: "video" or "hidden", in English or as the menus say it, and "1gb".</summary>
         internal static Offer? Meant(string word)
         {
@@ -92,12 +150,15 @@ namespace Spacetide.UI.Views
             bool letters = char.IsLetter(word[0]);
             if (!letters && !char.IsLetter(word[word.Length - 1])) return null;   // (a number is part of a name)
             foreach (string way in letters ? new[] { word + ":", "is:" + word, "date:" + word } : new[] { "size:" + word })
-                if (NameSearch.Filters(way) is { Count: 1 } read && read[0].Any is { Length: 1 } one && one[0].Text == null) return new Offer(one[0].Kind, way, InWords(read[0]));
+                if (NameSearch.Filters(way) is { Count: 1 } read && read[0].Any is { Length: 1 } one && one[0].Text == null && !IsRare(one[0])) return new Offer(one[0].Kind, way, InWords(read[0]));
             if (letters && word.Length > 3)
-                foreach (var offer in Kinds().Append(FilesOnly).Append(FoldersOnly).Concat(Attributes()))
+                foreach (var offer in Kinds().Take(UsualKinds).Append(FilesOnly).Append(FoldersOnly).Concat(Attributes()))
                     if (offer.Name.StartsWith(word, StringComparison.CurrentCultureIgnoreCase)) return offer;
             return null;
         }
+
+        /// <summary>One of the kinds that are only in the menu: their names are common words, and "System" is an attribute too.</summary>
+        static bool IsRare(NameSearch.Term term) => term.Kind == NameSearch.TermKind.Category && Array.FindIndex(KindTokens, kind => kind.Kind == term.Category) >= UsualKinds;
 
         /// <summary>Whether two filters answer the same question, so that one chosen takes the place of the other: a file has one kind, and a
         /// folder has none.</summary>
@@ -109,11 +170,21 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>Writes a filter into the box, in the place of those it would contradict; the same one again takes it out.</summary>
-        internal void Choose(Offer offer)
+        internal void Choose(Offer offer) => Write(With(_box, offer));
+
+        /// <summary>The same for a search that has no page of its own.</summary>
+        internal static void Choose(SearchBox box, Offer offer)
         {
-            var alike = Written().FindAll(filter => filter.Any.All(term => Alike(term.Kind, offer.Of) && !term.Not));
+            box.Text = With(box, offer).TrimStart();
+            box.CaretIndex = box.Text.Length;
+            box.Now?.Invoke();
+        }
+
+        static string With(SearchBox box, Offer offer)
+        {
+            var alike = Written(box).FindAll(filter => filter.Any.All(term => Alike(term.Kind, offer.Of) && !term.Not));
             var on = alike.Find(filter => Same(filter, offer.Token));
-            string text = _box.RegexEnabled ? Asked() : _box.Text.TrimEnd();
+            string text = box.RegexEnabled ? Asked(box) : box.Text.TrimEnd();
             if (on != null) text = Without(text, on);
             else if (alike.Count > 0)
             {
@@ -121,21 +192,15 @@ namespace Spacetide.UI.Views
                 var first = alike[0];
                 // (video:trip asks for a word in the name too, which stays)
                 string name = first.Any.Length == 1 && first.Any[0].Text != null ? first.Text.Substring(first.Text.IndexOf(':') + 1) : "";
-                text = text.Remove(first.Start, first.Length).Insert(first.Start, offer.Token + (name.Length > 0 && !offer.Token.EndsWith(":") ? " " : "") + name);
+                text = text.Remove(first.Start, first.Length).Insert(first.Start, offer.Token + (name.Length > 0 && (!offer.Token.EndsWith(":") || offer.Token.Contains("|")) ? " " : "") + name);
             }
-            else text = _box.ReadQuery().IsRegex ? offer.Token + " " + text.TrimStart() : (text + " " + offer.Token).TrimStart();
-            _box.RegexEnabled = false;   // (an expression stands /between slashes/ behind the filters)
-            Write(text);
-        }
-
-        // (looked up again: what is in front of it in the box may be longer than when its chip was made)
-        void Remove(NameSearch.Written filter)
-        {
-            if (Written().Find(now => now.Text == filter.Text) is NameSearch.Written found) Write(Without(_box.Text, found));
+            else text = box.ReadQuery().IsRegex ? offer.Token + " " + text.TrimStart() : (text + " " + offer.Token).TrimStart();
+            box.RegexEnabled = false;   // (an expression stands /between slashes/ behind the filters)
+            return text;
         }
 
         /// <summary>The words without the filter, and without the space it leaves.</summary>
-        static string Without(string text, NameSearch.Written filter)
+        internal static string Without(string text, NameSearch.Written filter)
         {
             text = text.Remove(filter.Start, filter.Length);
             int at = filter.Start;
@@ -150,29 +215,17 @@ namespace Spacetide.UI.Views
             Run();
         }
 
-        void ShowFilters(NameSearch.Query q)
-        {
-            var filters = q.IsEmpty ? new List<NameSearch.Written>() : Written();
-            Filters.On = filters.Count;
-            ActiveFilters.Show(() =>
-            {
-                string text = _box.Text;
-                foreach (var filter in Enumerable.Reverse(Written())) text = Without(text, filter);
-                Write(text.TrimEnd());
-            }, filters.Select(filter => (InWords(filter), (Action)(() => Remove(filter)), filter.Text)).ToArray());
-        }
-
         /// <summary>A filter in plain words; one that has none stays as it was typed.</summary>
-        static string InWords(NameSearch.Written filter)
+        internal static string InWords(NameSearch.Written filter)
         {
             var terms = filter.Any;
             var first = terms[0];
             if (terms.Length > 1)
-                return terms.All(term => term.Kind == NameSearch.TermKind.Category && !term.Not && term.Text == null)
-                    ? string.Join(", ", terms.Select(term => Words.Get(FileTypes.ShortName(term.Category)))) : filter.Text;
+                return !IsKinds(filter) ? filter.Text : terms.Length > 3 ? string.Format(Words.Get("{0} kinds"), terms.Length)
+                    : string.Join(", ", terms.Select(term => Words.Get(FileTypes.ShortName(term.Category))));
             if (first.Not || first.Text != null && first.Kind != NameSearch.TermKind.Path) return filter.Text;
             string name = Kinds().Concat(Sizes()).Concat(Times()).Concat(Attributes()).FirstOrDefault(offer => Same(filter, offer.Token)).Name;
-            if (name != null) return first.Kind == NameSearch.TermKind.Date ? Words.Get("Last change") + ": " + name : name;
+            if (name != null) return first.Kind == NameSearch.TermKind.Date ? Words.Get("Last change") + ": " + name : IsRare(first) ? Words.Get("Kind") + ": " + name : name;
             switch (first.Kind)
             {
                 case NameSearch.TermKind.Files: return Words.Get("Files only");

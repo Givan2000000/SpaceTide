@@ -33,7 +33,7 @@ namespace Spacetide.UI
         internal static Status Last { get; private set; }
         internal static string Latest => _found?.Number;
         // Check now can show a previously skipped version, without changing either saved preference.
-        static bool _manualCheck;
+        static bool _manualCheck, _revoked;
         static UpdateCheck.Release _requested;
         static DispatcherTimer _timer;
 
@@ -81,9 +81,32 @@ namespace Spacetide.UI
 
         internal static void CheckNow() => Ask(manual: true);
 
+        internal static void AccessChanged(UpdateCheck.Release offer, bool revoked)
+        {
+            // Keep the result of the download the person chose on screen until they acknowledge it.
+            if (revoked && Offer == offer) _requested = offer;
+            _revoked = revoked;
+            if (revoked && Last == Status.Available) Last = Status.None;
+            if (revoked) Changed?.Invoke();
+        }
+
+        internal static void AcknowledgeRevocation()
+        {
+            Dismiss();
+            _found = null;
+            if (Last != Status.Checking) Last = Status.None;
+            Changed?.Invoke();
+        }
+
         static void Ask(bool manual = false)
         {
             if (Last == Status.Checking || Official != true || !manual && !Settings.Current.CheckForUpdates) return;
+            if (!manual)
+            {
+                // Setup may have validated this key since the last check, or installed a different one.
+                _revoked = UpdateInstall.AccessRevoked;
+                if (_revoked) return;
+            }
             Last = Status.Checking;
             _manualCheck = manual;
             Changed?.Invoke();
@@ -104,11 +127,14 @@ namespace Spacetide.UI
             {
                 var found = result?.Item2;
                 if (result?.Item1 == true) _lastAsked = DateTime.UtcNow;
-                if (found == null) Last = result?.Item1 == false ? Status.Offline : Status.Failed;
+                if (_revoked && !_manualCheck) Last = Status.None;
+                else if (found == null) Last = result?.Item1 == false ? Status.Offline : Status.Failed;
                 else
                 {
                     // A second check of the same release keeps its download, progress and held installer.
-                    if (_found?.Version != found.Version || _found.Page != found.Page)
+                    // After revocation, a manual retry or restored access needs a fresh action even for the same version.
+                    if (_found?.Version != found.Version || _found.Page != found.Page ||
+                        UpdateInstall.For == _found && UpdateInstall.Problem == "revoked")
                     {
                         UpdateInstall.Hold();
                         _found = found;
@@ -129,7 +155,7 @@ namespace Spacetide.UI
                 var found = _found;
                 if (found == null || Official != true) return null;
                 if (_requested == found) return UpdateCheck.Offers(found, Running, null) ? found : null;
-                if (!Settings.Current.CheckForUpdates || !UpdateCheck.Offers(found, Running, Settings.Current.UpdateSkip)) return null;
+                if (_revoked || !Settings.Current.CheckForUpdates || !UpdateCheck.Offers(found, Running, Settings.Current.UpdateSkip)) return null;
                 return _notNow != null && found.Version <= _notNow ? null : found;
             }
         }
@@ -200,6 +226,7 @@ namespace Spacetide.UI
 
 #if TESTS
         internal static string AddressForTest;
+        internal static void AutomaticForTest() => Ask();
         /// <summary>The developer copy's checks: what a question would have found, as if this copy were signed.</summary>
         internal static void DeliverForTest(UpdateCheck.Release found)
         {
@@ -212,7 +239,7 @@ namespace Spacetide.UI
         {
             _found = _requested = null;
             _notNow = null;
-            _manualCheck = false;
+            _revoked = _manualCheck = false;
             Last = Status.None;
             AddressForTest = null;
             _lastAsked = default;

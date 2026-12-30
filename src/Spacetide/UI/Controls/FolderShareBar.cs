@@ -47,8 +47,12 @@ namespace Spacetide.UI.Controls
             if (classic) dc.DrawRectangle(Theme.Line, null, new Rect(0, top - 1, ActualWidth, height + 2));
             LayoutMetrics.DrawBox(dc, Theme.Live("Track"), new Rect(0, top, ActualWidth, height), height / 2);
             if (Fraction > 0 && (!CompareFolders || Settings.Current.CompareBars == BarComparison.Both))
-                LayoutMetrics.DrawBox(dc, ShareBars.Share(Depth, Kind),
+            {
+                if (Fill != null) dc.PushOpacity(0.34);
+                LayoutMetrics.DrawBox(dc, Fill ?? ShareBars.Share(Depth, Kind),
                     new Rect(0, top, ActualWidth * Fraction, height), height / 2);
+                if (Fill != null) dc.Pop();
+            }
             double solid = SolidFraction;
             if (solid > 0)
             {

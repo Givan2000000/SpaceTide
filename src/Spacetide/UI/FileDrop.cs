@@ -12,13 +12,13 @@ namespace Spacetide.UI
     static class FileDrop
     {
         [DllImport("kernel32.dll")]
-        static extern IntPtr GlobalLock(IntPtr handle);
+        internal static extern IntPtr GlobalLock(IntPtr handle);
         [DllImport("kernel32.dll")]
-        static extern bool GlobalUnlock(IntPtr handle);
+        internal static extern bool GlobalUnlock(IntPtr handle);
         [DllImport("kernel32.dll")]
-        static extern UIntPtr GlobalSize(IntPtr handle);
+        internal static extern UIntPtr GlobalSize(IntPtr handle);
         [DllImport("ole32.dll")]
-        static extern void ReleaseStgMedium(ref Com.STGMEDIUM medium);
+        internal static extern void ReleaseStgMedium(ref Com.STGMEDIUM medium);
 
         internal static string[] Read(IDataObject data, bool convert = true)
         {
@@ -69,7 +69,8 @@ namespace Spacetide.UI
         internal static uint Capture(uint sequence, bool preview, out string[] paths, out bool move) =>
             Capture(sequence, preview, out paths, out move, out _);
 
-        /// <summary>With how many of the paths are folders, as File Explorer says it (<see cref="Core.PickedKinds"/>), or -1.</summary>
+        /// <summary>With how many of the paths are folders, as File Explorer says it (<see cref="Core.PickedKinds"/>), or -1.
+        /// Without <paramref name="preview"/> the paths are read only of what was cut.</summary>
         internal static unsafe uint Capture(uint sequence, bool preview, out string[] paths, out bool move, out int folders)
         {
             // Clipboard history and sync clients can briefly hold the lock after a copy.
@@ -87,18 +88,9 @@ namespace Spacetide.UI
                     throw new InvalidOperationException(Words.Get("Copy or cut files or folders in File Explorer first."));
                 uint format = RegisterClipboardFormat("Preferred DropEffect");
                 var effect = format == 0 ? IntPtr.Zero : GetClipboardData(format);
-                paths = preview ? ReadHandle(files) : null;
                 move = false;
                 folders = -1;
-                uint kinds = preview && paths.Length > 0 ? RegisterClipboardFormat(Core.PickedKinds.Format) : 0;
-                var list = kinds == 0 ? IntPtr.Zero : GetClipboardData(kinds);
-                var entries = list == IntPtr.Zero ? IntPtr.Zero : GlobalLock(list);
-                if (entries != IntPtr.Zero)
-                {
-                    try { folders = Core.PickedKinds.Folders((byte*)entries, (long)GlobalSize(list).ToUInt64(), paths.Length); }
-                    finally { GlobalUnlock(list); }
-                }
-                if (preview && effect != IntPtr.Zero && GlobalSize(effect).ToUInt64() >= 4)
+                if (effect != IntPtr.Zero && GlobalSize(effect).ToUInt64() >= 4)
                 {
                     var data = GlobalLock(effect);
                     if (data != IntPtr.Zero)
@@ -107,15 +99,24 @@ namespace Spacetide.UI
                         finally { GlobalUnlock(effect); }
                     }
                 }
+                paths = preview || move ? ReadHandle(files) : null;
+                uint kinds = preview && paths.Length > 0 ? RegisterClipboardFormat(Core.PickedKinds.Format) : 0;
+                var list = kinds == 0 ? IntPtr.Zero : GetClipboardData(kinds);
+                var entries = list == IntPtr.Zero ? IntPtr.Zero : GlobalLock(list);
+                if (entries != IntPtr.Zero)
+                {
+                    try { folders = Core.PickedKinds.Folders((byte*)entries, (long)GlobalSize(list).ToUInt64(), paths.Length); }
+                    finally { GlobalUnlock(list); }
+                }
                 return Core.ShellIntegration.GetClipboardSequenceNumber();
             }
             finally { CloseClipboard(); }
         }
 
-        [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
-        [DllImport("user32.dll")] static extern bool CloseClipboard();
+        [DllImport("user32.dll")] internal static extern bool OpenClipboard(IntPtr owner);
+        [DllImport("user32.dll")] internal static extern bool CloseClipboard();
         [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string format);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern uint RegisterClipboardFormat(string format);
 
         // Empty entries terminate the list. Accept zero padding, never another name after the end.
         static unsafe bool Finished(byte* tail, byte* end)

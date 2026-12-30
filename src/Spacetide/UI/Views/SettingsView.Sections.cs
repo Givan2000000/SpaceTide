@@ -26,8 +26,7 @@ namespace Spacetide.UI.Views
             (c.Key != "scanning" || _workersShown == ScanWorkers()) &&
             (c.Key != "schedule" || S.Schedule.IsOff) &&
             (c.Key != "charts" || EditorKind() == _shownEditor) &&
-            (c.Key != "general" || _scanShortcuts == Core.ShellIntegration.ScanStatus) &&
-            (c.Key != "transfers" || PasteCommandsCurrent);
+            (c.Key != "explorer" || _scanShortcuts == Core.ShellIntegration.ScanStatus && PasteCommandsCurrent);
 
         void Discard(Category c)
         {

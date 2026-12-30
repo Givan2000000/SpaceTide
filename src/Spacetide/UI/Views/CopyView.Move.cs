@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Spacetide.Core;
+using Spacetide.Core.Copy;
 using Spacetide.Core.Organize;
 using Spacetide.UI.Controls;
 
@@ -99,7 +100,7 @@ namespace Spacetide.UI.Views
                     {
                         common = Organizer.CommonFolder(Parents());
                         if (common == null && count > 0)
-                            throw new IOException(Words.Get("These files have no common parent. Choose files on one drive or turn off Keep folder structure."));
+                            throw new IOException(Words.Get("These files are on different drives. Choose files on one drive or turn off Keep folder structure."));
                     }
                     var plan = Next();
                     Naturally(plan.Steps, step => step.From.Path);
@@ -110,7 +111,7 @@ namespace Spacetide.UI.Views
             if (!first.CanApply && at == count)
             {
                 string reason = first.Steps.FirstOrDefault(s => s.Note.Length > 0)?.Note;
-                Dialogs.Info(_main, Words.Get("No files to move"), reason != null ? RenameView.Reason(reason) : Words.Get("No files would change folders."));
+                Dialogs.Info(_main, Words.Get("No files to move"), reason != null ? CopyStatus.Sentence(reason) : Words.Get("No files would change folders."));
                 return null;
             }
 
@@ -174,7 +175,7 @@ namespace Spacetide.UI.Views
                     OrganizeRun.ApplySteps(Moves(), string.Format(Words.Get("Moved {0}"), what), progress, token)));
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            catch (Exception ex) { error = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { error = CopyStatus.Sentence(ex.Message); }
             // of rows chosen in the list, those that did not go are what Retry takes; without a choice, all that is left
             if (Picked.Chosen)
                 _left = new HashSet<string>(numbers.Where(i => !(scan?.Node(i) is int node && node >= 0 && removed[node])).Select(i => items[i].Path), StringComparer.OrdinalIgnoreCase);
@@ -194,6 +195,35 @@ namespace Spacetide.UI.Views
                 if (!_main.IsClosed && changed.Count != 0) _main.RefreshAfterFileChanges(changed);
             }
             var took = watch.Elapsed - pause.Held;
+            // What only an administrator may move: each file with the place it was to get.
+            var refused = error == null && !stop.IsCancellationRequested ? await Task.Run(went.Refused) : null;
+            if (refused != null)
+            {
+                string into = target.Length > 0 ? IgnoredPaths.Normalize(target) : FileTree.FolderOf(refused[0].From.Path);
+                var paths = refused.ConvertAll(step => step.From.Path);
+                if (into != null && PasteHere.CanAsk(paths.Concat(refused.Select(step => step.To)).ToArray(), into))
+                {
+                    var still = new List<Step>(refused);
+                    int more = 0;
+                    var copied = new HashSet<string>(refused.Where(step => step.Status == StepStatus.Done).Select(step => step.From.Path), StringComparer.OrdinalIgnoreCase);
+                    _refused = new Refused
+                    {
+                        Paths = paths.ToArray(), Target = into, Move = true, Verify = Settings.Current.VerifyMoves, Locked = went.Locked,
+                        Rest = CopyPlan.Earlier.Sorted(refused.Select(step => (step.From.Path, step.To)), copied.Contains),
+                        With = report =>
+                        {
+                            var now = went.Finished(still, report, ref more);
+                            still.RemoveAll(now.Contains);
+                            report.Left.Files = still.Count;
+                            var gone = now.Select(step => new Item(step.From.Path, false, step.From.Size, modified: step.From.Modified) { Node = step.From.Node }).ToList();
+                            if (folders && progress.Done + more + went.Skipped == count && went.Troubles == 0) gone.AddRange(roots.Select(path => new Item(path, true, -1)));
+                            var left = _left == null ? null : new HashSet<string>(_left, StringComparer.OrdinalIgnoreCase);
+                            left?.ExceptWith(gone.Select(item => item.Path));
+                            return (went.Result(progress.Done + more, count, report.Did.Stopped, null, took), gone, left, still.ConvertAll(step => step.From.Path).ToArray());
+                        }
+                    };
+                }
+            }
             return await Task.Run(() => went.Result(progress.Done, count, stop.IsCancellationRequested, error, took));
         }
 
@@ -211,12 +241,12 @@ namespace Spacetide.UI.Views
                 string such = string.Join("\\", parts.Skip(parts.Length - rule.Subfolders.Trim('\\').Split('\\').Length));
                 details += string.Format(Words.Get("{0}, such as {1}."), SortInto.Chosen, such) + " ";
             }
-            details += Words.Get(clash == ClashMode.Skip ? "A file whose name is taken there stays where it is." : "A file whose name is taken there gets a number.");
-            var items = Reviewed(first.Steps, target, clash, took);
+            details += Words.Get(clash == ClashMode.Skip ? "If a name is already taken, the file is not moved." : "If a name is already taken, the file gets a number.");
+            var items = Reviewed(first.Steps, target, took);
             items.Summary = all
                 ? string.Format(Words.Get(here ? "{0} ({1}) will move in their current folders." : "{0} ({1}) will move to {2}."), files, Format.Bytes(first.Order.Sum(s => s.From.Size)), target)
-                : string.Format(Words.Get(here ? "Reviewing the first {0} of {1} files. All groups will be checked and moved in their current folders."
-                    : "Reviewing the first {0} of {1} files. All groups will be checked and moved to {2}."), at.ToString("N0"), count.ToString("N0"), target);
+                : string.Format(Words.Get(here ? "This shows the first {0} of {1} files. All of them are checked, then sorted inside their current folders."
+                    : "This shows the first {0} of {1} files. All of them are checked, then moved to {2}."), at.ToString("N0"), count.ToString("N0"), target);
             long arrives = first.CrossDriveBytes;
             if (all && arrives > 0 && _drives.Of(target) is VolumeInfo drive)
                 items.Aside = string.Format(Words.Get("{0} {1} free now, {2} after"), DriveRoom.Short(drive), Format.Bytes(drive.FreeBytes), Format.Bytes(drive.FreeBytes - arrives));
@@ -236,7 +266,7 @@ namespace Spacetide.UI.Views
 
         /// <summary>The files of a review: those that get another name first, then those that stay, then the rest.</summary>
         /// <param name="target">Where they go; empty for subfolders of the folders they are in.</param>
-        static ReviewTable.Items Reviewed(List<Step> steps, string target, ClashMode clash, TimeSpan took)
+        static ReviewTable.Items Reviewed(List<Step> steps, string target, TimeSpan took)
         {
             int Rank(Step step) => step.Status != StepStatus.Ready ? 1 : step.Numbered ? 0 : 2;
             var starts = new int[4];
@@ -261,7 +291,7 @@ namespace Spacetide.UI.Views
                 if (to.Length > known.Length && PathScope.IsUnder(to, known)) to = to.Substring(known.Length).TrimStart('\\');
                 return new ReviewTable.Row(step.From.Path, false, moves ? to : Words.Get("Stays here"), stays: !moves, bytes: step.From.Size, modified: step.From.Modified,
                     why: moves ? step.Numbered ? string.Format(Words.Get("{0} already has a file with this name, so this one gets a number."), folder) : null
-                        : step.Note.Length == 0 ? Words.Get("It is already where it would go.") : RenameView.Reason(step.Note)) { Ink = !moves && MoveLog.AsChosen(step, clash) ? "Text2" : "Warning" };
+                        : step.Note.Length == 0 ? Words.Get("This file is already in the right folder.") : CopyStatus.Sentence(step.Note));
             }, (Words.Get("Moves to") + " " + (target.Length < 32 ? target : FileTree.NameIn(target.TrimEnd('\\')))).TrimEnd(), detailIsSize: false) { Largest = largest, Took = took };
             if (taken + stay > 0) review.Parts.Add((Words.Get("All"), 0, steps.Count));
             if (taken > 0) review.Parts.Add((Words.Get("Name taken"), 0, taken));
@@ -276,11 +306,12 @@ namespace Spacetide.UI.Views
             sealed class Moved : IPickedItem
             {
                 readonly Step _step;
+                internal Step Step => _step;
                 internal readonly string Why;
                 internal Moved(Step step)
                 {
                     _step = step;
-                    Why = step.Note.Length == 0 ? step.Status == StepStatus.Unchanged ? Words.Get("It is already where it would go.") : null : RenameView.Reason(step.Note);
+                    Why = step.Note.Length == 0 ? step.Status == StepStatus.Unchanged ? Words.Get("This file is already in the right folder.") : null : CopyStatus.Sentence(step.Note);
                 }
                 public string Path => _step.From.Path;
                 public string Name => _step.From.Name;
@@ -291,6 +322,11 @@ namespace Spacetide.UI.Views
                 public string Contents => "";
                 internal string Now => FileTree.FolderOf(_step.Status == StepStatus.Done ? _step.To : _step.From.Path);
             }
+
+            // What failed for lack of administrator rights. Null once there are too many to hand to another program.
+            List<Step> _refused = new List<Step>();
+            /// <summary>The first thing only an administrator may change.</summary>
+            internal string Locked { get; private set; }
 
             readonly List<Moved> _done = new List<Moved>(), _failed = new List<Moved>(), _stayed = new List<Moved>(), _skipped = new List<Moved>();
             int _failures, _stays, _skips, _taken;
@@ -319,12 +355,68 @@ namespace Spacetide.UI.Views
                 if (step.Status == StepStatus.Done && step.Note.Length == 0) return;
                 _failures++;
                 Add(_failed, step);
+                if (step.Locked && _refused != null)
+                {
+                    _refused.Add(step);
+                    if (_refused.Count > Most) _refused = null;
+                }
+            }
+
+            /// <summary>The files that did not go for lack of administrator rights, or null.</summary>
+            internal List<Step> Refused()
+            {
+                if (Elevation.IsAdministrator || !(_refused?.Count > 0)) return null;
+                Locked = new ExplorerFolder(FileTree.FolderOf(_refused[0].To)).NeedsAdministrator(() => new[] { _refused[0].From.Path }, move: true);
+                return Locked == null ? null : _refused;
+            }
+
+            /// <summary>... once a run with the rights took them on.</summary>
+            /// <param name="more">Counts those moved now that were not, not even as a copy.</param>
+            /// <returns>Those moved now, or left where they are because the user said so.</returns>
+            internal HashSet<Step> Finished(List<Step> steps, CopyPlan.Report report, ref int more)
+            {
+                var why = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string error in report.Did.Errors)
+                    if (error.IndexOf('\n') is > 0 and var line) why[error.Substring(0, line)] = error.Substring(line + 1);
+                var done = new HashSet<Step>();
+                var stayed = new HashSet<Step>();
+                foreach (var step in steps)
+                {
+                    if (!report.Ways.TryGetValue(step.From.Path, out var went)) continue;
+                    if (went.Way == Went.All) done.Add(step);
+                    else if (went.Way == Went.Left && step.Status != StepStatus.Done) stayed.Add(step);
+                    else if (why.TryGetValue(step.From.Path, out string now)) step.Note = now;
+                }
+                _failed.RemoveAll(item => done.Contains(item.Step) || stayed.Contains(item.Step));
+                for (int i = 0; i < _failed.Count; i++)
+                    if (why.ContainsKey(_failed[i].Path)) _failed[i] = new Moved(_failed[i].Step);
+                _done.RemoveAll(item => done.Contains(item.Step));   // (copied, with the original kept)
+                _failures -= done.Count + stayed.Count;
+                _skips += stayed.Count;
+                _taken += stayed.Count;
+                foreach (var step in stayed)
+                {
+                    step.Note = "";
+                    Add(_skipped, step);
+                }
+                foreach (var step in done)
+                {
+                    if (step.Status != StepStatus.Done)
+                    {
+                        more++;
+                        _bytes += step.From.Size;
+                    }
+                    (step.Status, step.Note, step.Locked) = (StepStatus.Done, "", false);
+                    Add(_done, step);
+                }
+                done.UnionWith(stayed);
+                return done;
             }
 
             internal Outcome Result(int done, int count, bool stopped, string error, TimeSpan took)
             {
-                var outcome = new Outcome { Took = took, Bytes = _bytes, Places = Words.Get("Where it is now"),
-                    Note = error ?? (_taken == 0 ? null : string.Format(Words.Get("Skipped {0} to keep the files already there."), ToolList.Count(_taken, "file", "files"))) };
+                var outcome = new Outcome { Took = took, Bytes = _bytes, Places = Words.Get("Current location"),
+                    Note = error ?? (_taken == 0 ? null : string.Format(Words.Get("Skipped {0} to keep the existing files."), ToolList.Count(_taken, "file", "files"))) };
                 outcome.Title = (stopped ? Words.Get("Stopped.") + " " : "") + string.Format(Words.Get("Moved {0}, {1}"), ToolList.Count(done, "file", "files"), Format.Bytes(_bytes));
                 outcome.Did = done > 0;
                 outcome.Amount = ToolList.Count(done, "file", "files");

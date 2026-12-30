@@ -29,7 +29,7 @@ namespace Spacetide.UI.Controls
             Orientation = Orientation.Horizontal;
             Visibility = Visibility.Collapsed;
             ToolTip = Words.Get("How long this took");
-            _watch.Margin = V.Space(top: 1, right: 4, bottom: -1);   // (on the middle of the letters)
+            _watch.Style = V.StyleOf("SmallMark");
             Children.Add(_watch);
             _text.SetResourceReference(TextBlock.ForegroundProperty, "Text2");
             Children.Add(_text);
@@ -49,5 +49,11 @@ namespace Spacetide.UI.Controls
         }
 
         internal void Show(TimeSpan? time) => Text = time == null ? "" : Format.Duration(time.Value);
+
+        internal void Search(TimeSpan? elapsed)
+        {
+            Show(elapsed);
+            if (elapsed.HasValue) ToolTip = Words.Get("Search") + ", " + Words.Get("Elapsed time") + ": " + Text;
+        }
     }
 }

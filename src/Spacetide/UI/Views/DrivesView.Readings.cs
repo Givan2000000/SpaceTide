@@ -22,19 +22,22 @@ namespace Spacetide.UI.Views
 
         internal SmartRow(SmartAttribute attribute, string name) => (_attribute, Name) = (attribute, name);
 
-        bool Counts => _attribute.Raw > 0 && Array.IndexOf(Damage, _attribute.Id) >= 0;
-        internal long Raw => _attribute.Raw;
+        bool Counts => Raw > 0 && Array.IndexOf(Damage, _attribute.Id) >= 0;
+        internal long Raw => _attribute.Number;
 
         public int Id => _attribute.Id;
         public string Name { get; }
         public override string ToString() => Name;
         public int Current => _attribute.Current;
         public int Worst => _attribute.Worst;
-        /// <summary>In hexadecimal, as other programs for drives show it, since many drives pack several numbers into it.</summary>
-        public string RawText => _attribute.Raw.ToString("X");
-        public string DecimalText => _attribute.Raw.ToString("N0");
-        public string RawTip => string.Format(Words.Get("{0} in decimal"), DecimalText);
-        public string RawInk => Counts ? "Warning" : _attribute.Raw == 0 ? "Text2" : "Text";
+        internal byte Limit => _attribute.Limit;
+        public string LimitText => Limit == 0 ? "" : Limit.ToString();
+        public string LimitInk => Limit > 0 && Current <= Limit ? "DangerText" : "Text2";
+        public string RawText => Raw.ToString("N0");
+        /// <summary>All of it in hexadecimal, as other programs for drives show it, since many drives pack several numbers into it.</summary>
+        public string HexText => _attribute.Raw.ToString("X");
+        public string RawTip => string.Format(Words.Get("{0} in hexadecimal"), HexText);
+        public string RawInk => Counts ? "Warning" : Raw == 0 ? "Text2" : "Text";
         public FontWeight RawWeight => Counts ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
@@ -45,7 +48,7 @@ namespace Spacetide.UI.Views
         /// <summary>One reading: what it is, its value, and in words what is to be done where it needs a look.</summary>
         sealed class Fact
         {
-            internal string Label, Value, Note, Ink, Link, Tip;
+            internal string Label, Value, Note, Ink, Link, LinkTip, Tip;
             internal Action Act;
         }
 
@@ -100,12 +103,14 @@ namespace Spacetide.UI.Views
                 if (figure.Visibility == Visibility.Visible) figure.Show(value, note, ink ?? "Text", tip);
             }
             Show(_heat, d.TempC is int heat ? heat + " °C" : null, HeatInk(d) is string hot
-                    ? string.Format(Words.Get(hot == "Warning" ? "too warm, it warns at {0} °C" : "too hot, it is in danger at {0} °C"), hot == "Warning" ? d.WarnAt : d.TempCritC)
+                    ? string.Format(Words.Get(hot == "Warning" ? "too warm, it warns at {0} °C" : "too hot, critical at {0} °C"), hot == "Warning" ? d.WarnAt : d.TempCritC)
                     : d.TempCritC is int critical ? string.Format(Words.Get("warns at {0} °C, critical at {1} °C") + "|" + Words.Get("warns at {0} °C"), d.WarnAt, critical) : string.Format(Words.Get("warns at {0} °C"), d.WarnAt),
                 HeatInk(d), HeatTip(d));
+            if (d.TempC is int now) _heat.Picture.Scale(now, d.WarnAt, HeatInk(d));
+            else _heat.Picture.Clear();
             Show(_life, d.LifeUsedPercent is int used ? Format.Percent(Math.Max(0, 100 - used) / 100.0, 0) : null, d.LifeUsedPercent is int u
                     ? string.Format(Words.Get(u >= 100 ? "{0} used, past its rated life" : u >= 90 ? "{0} used, near its rated life" : "{0} used"), Format.Percent(u / 100.0, 0)) : null,
-                d.LifeUsedPercent >= 90 ? "Warning" : null, Words.Get("Percentage of the drive's rated write life used. It can still work past 100%."));
+                d.LifeUsedPercent >= 90 ? "Warning" : null, Words.Get("How much of the drive's rated write life is left. It can keep working even at 0%."));
             bool counted = d.Ssd == false && (d.Reallocated ?? d.Pending ?? d.Uncorrectable) != null;
             long bad = (d.Reallocated ?? 0) + (d.Pending ?? 0) + (d.Uncorrectable ?? 0);
             Show(_damaged, counted && d.LifeUsedPercent == null ? bad.ToString("N0") : null,
@@ -116,7 +121,7 @@ namespace Spacetide.UI.Views
                 tip: d.PowerOnHours is long total ? DriveHealth.Hours(total, Words.Get) : null);
             Show(_written, d.BytesWritten is long written ? DriveHealth.MakerBytes(written) : null, d.BytesRead is long read ? string.Format(Words.Get("{0} read"), DriveHealth.MakerBytes(read)) : null);
             string carries = d.LinkMBps > 0 ? string.Format(Words.Get("Carries up to about {0} MB/s"), d.LinkMBps.ToString("N0")) : null;
-            Show(_link, d.Link, d.LinkSlower ? string.Format(Words.Get("it can do {0}"), d.LinkMax) : d.Standard, null, carries);
+            Show(_link, d.Link, d.LinkSlower ? string.Format(Words.Get("supports {0}"), d.LinkMax) : d.Standard, null, carries);
             Figures.Visibility = Figures.Children.Cast<UIElement>().Any(figure => figure.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -132,20 +137,22 @@ namespace Spacetide.UI.Views
                 return parts[parts.Count - 1];
             }
             string N(long? count) => count?.ToString("N0");
-            string Look(long? count) => count > 0 ? Words.Get("Keep an eye on it") : null;
+            // a count that grows says more than one that has been the same for years
+            string Look(long? count, string name) => HealthRecord.Grown(_record, d, name, DateTime.Now) is (var more, var since) ? string.Format(Words.Get("{0} more since {1}"), more.ToString("N0"), Format.Day(since))
+                : count > 0 ? Words.Get(name == HealthRecord.Cable ? "Check the cable" : "Keep an eye on it") : null;
             string Degrees(int? heat) => heat == null ? null : heat + " °C";
             string OnOff(bool? on) => on == true ? Words.Get("On") : on == false ? Words.Get("Off") : null;
 
             var errors = Part(Words.Get("Errors"));
-            errors.Add(Words.Get("Data errors"), N(d.MediaErrors), Look(d.MediaErrors));
+            errors.Add(Words.Get("Data errors"), N(d.MediaErrors), Look(d.MediaErrors, HealthRecord.DataErrors));
             errors.Add(Words.Get("Error log entries"), N(d.ErrorLogEntries));
             errors.Add(Words.Get("Power lost without warning"), N(d.UnsafeShutdowns));
-            errors.Add(Words.Get("Replaced sectors"), N(d.Reallocated), Look(d.Reallocated));
-            errors.Add(Words.Get("Sectors waiting to be replaced"), N(d.Pending), Look(d.Pending));
-            errors.Add(Words.Get("Unreadable sectors"), N(d.Uncorrectable), Look(d.Uncorrectable));
-            errors.Add(Words.Get("Read errors it could not correct"), N(d.ReportedUncorrectable), Look(d.ReportedUncorrectable));
-            errors.Add(Words.Get("Cable errors"), N(d.CrcErrors), d.CrcErrors > 0 ? Words.Get("Check the cable") : null);
-            errors.Add(Words.Get("Drive expects to fail"), d.FailurePredicted is bool fails ? Words.Get(fails ? "Yes" : "No") : null,
+            errors.Add(Words.Get("Replaced sectors"), N(d.Reallocated), Look(d.Reallocated, HealthRecord.Replaced));
+            errors.Add(Words.Get("Sectors waiting to be replaced"), N(d.Pending), Look(d.Pending, HealthRecord.Waiting));
+            errors.Add(Words.Get("Unreadable sectors"), N(d.Uncorrectable), Look(d.Uncorrectable, HealthRecord.Unreadable));
+            errors.Add(Words.Get("Uncorrectable read errors"), N(d.ReportedUncorrectable), Look(d.ReportedUncorrectable, HealthRecord.Uncorrected));
+            errors.Add(Words.Get("Cable errors"), N(d.CrcErrors), Look(d.CrcErrors, HealthRecord.Cable));
+            errors.Add(Words.Get("Failure predicted"), d.FailurePredicted is bool fails ? Words.Get(fails ? "Yes" : "No") : null,
                 d.FailurePredicted == true ? Words.Get("Back it up now") : null, "DangerText");
 
             var use = Part(Words.Get("Usage"));
@@ -153,8 +160,8 @@ namespace Spacetide.UI.Views
             use.Add(Words.Get("Write commands"), N(d.HostWrites));
             use.Add(Words.Get("Time busy with commands"), d.BusyMinutes is long busy ? DriveHealth.HeatDuration(busy, Words.Get) : null);
             string Percent(int? part) => part == null ? null : Format.Percent(part.Value / 100.0, 0);
-            use.Add(Words.Get("Spare room left"), Percent(d.SparePercent), d.SparePercent < d.SpareThresholdPercent ? Words.Get("Back it up now") : null, "DangerText");
-            use.Add(Words.Get("Spare room warns below"), d.SparePercent == null ? null : Percent(d.SpareThresholdPercent));
+            use.Add(Words.Get("Spare capacity left"), Percent(d.SparePercent), d.SparePercent < d.SpareThresholdPercent ? Words.Get("Back it up now") : null, "DangerText");
+            use.Add(Words.Get("Spare capacity warning limit"), d.SparePercent == null ? null : Percent(d.SpareThresholdPercent));
 
             var heat = Part(Words.Get("Temperature"));
             heat.Add(Words.Get("Temperature sensors"), d.SensorsC == null ? null : string.Join(", ", d.SensorsC.Select(c => c + " °C")));
@@ -173,7 +180,7 @@ namespace Spacetide.UI.Views
             if (d.Link.Length == 0 || d.LinkSlower) drive.Add(Words.Get("Standard"), d.Standard);
             drive.Add(Words.Get("Features"), d.Features);
             drive.Add(Words.Get("Write caching"), d.WriteCache is bool caching && d.FlushOff == true
-                ? Words.Get(caching ? "On (Windows' flushing of it is turned off)" : "Off (Windows' flushing of it is turned off)") : OnOff(d.WriteCache));
+                ? Words.Get(caching ? "On (write-cache flushing is turned off in Windows)" : "Off (write-cache flushing is turned off in Windows)") : OnOff(d.WriteCache));
             if (d.Trim == true || d.Ssd == true) drive.Add(Words.Get("Device TRIM"), Words.Get(d.Trim == true ? "Enabled" : d.DeviceTrim), tip: Words.Get("With TRIM, Windows can tell the drive which space is free to reuse."));
             if (d.Ssd == true && d.Volumes.Any(v => v.Info.IsNtfs))
                 drive.Add(Words.Get("Windows TRIM setting"), OnOff(_windowsSendsTrim) ?? Words.Get("Unknown"));
@@ -190,7 +197,20 @@ namespace Spacetide.UI.Views
                 {
                     volume.Add(Words.Get("File change tracking"), v.ChangeTrackingText(Words.Get));
                     if (!d.Asleep && TrackingSetup.Offered(info, Settings.Current.JournalRefresh))
-                        (volume.Rows[volume.Rows.Count - 1].Link, volume.Rows[volume.Rows.Count - 1].Act) = (Words.Get("Enable faster rescans…"), () => EnableFaster(info));
+                    {
+                        var row = volume.Rows[volume.Rows.Count - 1];
+                        (row.Link, row.LinkTip, row.Act) = (Words.Get("Enable faster rescans…"), Words.Get("After one full scan, SpaceTide only looks at what changed."), () => EnableFaster(info));
+                    }
+                }
+                if (v.Checks?.Count > 0)
+                {
+                    var check = v.Checks[0];
+                    bool bad = check.Result is CheckResult.Problems or CheckResult.NotRepaired;
+                    string ending = CheckDialog.Ending(check);
+                    volume.Add(Words.Get("Last check (chkdsk)"), Format.Day(check.When) + (bad || ending == null ? "" : ", " + ending), bad ? Words.Alone(ending) : null, check.Result == CheckResult.NotRepaired ? "DangerText" : "Warning");
+                    var row = volume.Rows[volume.Rows.Count - 1];
+                    (row.Link, row.LinkTip, row.Act) = (Words.Get("Show report…"), Words.Get("What Windows reported about its latest checks of this drive."), () => CheckDialog.Show(_main, info.Letter, v.Checks));
+                    if (check.Result != CheckResult.Repaired && v.Checks.Find(one => one.Result == CheckResult.Repaired) is { } repaired) volume.Add(Words.Get("Last repaired"), Format.Day(repaired.When));
                 }
                 volume.Add(Words.Get("Last optimized"), v.Optimized is DateTime when ? Format.Day(when) : Words.Get("Unknown"));
                 volume.Add(Words.Get("Fragmented at last run"), v.FragmentedPercent is int pieces ? Format.Percent(pieces / 100.0, 0) : null);
@@ -221,13 +241,20 @@ namespace Spacetide.UI.Views
         // "errors" what every drive says of them, and "samsung errors" those of the one.
         static string WhatIs(DriveHealth d) => DriveRow.NameOf(d) + "\n" + About(d) + "\n" + Words.Get(d.VerdictText) + "\n";
         static bool Meets(NameSearch.Query filter, string drive, ReadingPart part, Fact row) => Has(filter, drive + part.Title + "\n" + row.Label + "\n" + row.Value + "\n" + row.Note);
-        static bool Meets(NameSearch.Query filter, string drive, SmartRow row) => Has(filter, drive + row.Id + "\n" + row.Name + "\n" + row.RawText);
+        static bool Meets(NameSearch.Query filter, string drive, SmartRow row) => Has(filter, drive + Words.Get("SMART attributes") + "\n" + row.Id + "\n" + row.Name + "\n" + row.RawText + "\n" + row.HexText + "\n" + row.LimitText);
 
         bool Meets(NameSearch.Query filter, DriveHealth d)
         {
             string drive = WhatIs(d);
-            return Has(filter, drive) || PartsOf(d).Any(part => part.Rows.Any(row => Meets(filter, drive, part, row))) || SmartOf(d).Any(row => Meets(filter, drive, row));
+            return Has(filter, drive) || Has(filter, drive + NamesAbove(d)) || PartsOf(d).Any(part => part.Rows.Any(row => Meets(filter, drive, part, row))) || SmartOf(d).Any(row => Meets(filter, drive, row));
         }
+
+        /// <summary>The names of what stands over the readings of a drive, its figures and its speed: no filter takes them away, and a drive is found by them too.</summary>
+        static string NamesAbove(DriveHealth d) => string.Join("\n", new[]
+        {
+            d.TempC == null ? null : "Temperature", d.LifeUsedPercent != null ? "Life left" : d.Ssd == false && (d.Reallocated ?? d.Pending ?? d.Uncorrectable) != null ? "Damaged sectors" : null,
+            d.PowerOnHours == null ? null : "Powered on", d.BytesWritten == null ? null : "Total written", string.IsNullOrEmpty(d.Link) ? null : "Connection", "Speed",
+        }.Where(name => name != null).Select(name => Words.Get(name)));
 
         static IEnumerable<SmartRow> SmartOf(DriveHealth d) => (d?.Attributes ?? Array.Empty<SmartAttribute>()).Select(a => new SmartRow(a, SmartName(a.Id)));
 
@@ -243,7 +270,7 @@ namespace Spacetide.UI.Views
             _parts.RemoveAll(part => part.Rows.Count == 0);
             ShowSmart();
             int left = _parts.Sum(part => part.Rows.Count) + _smartRows.Count;
-            NoReading.Show(left == 0 && all > 0 && _rows.Count > 0, filter.Problem);   // (with no drive left, the list says so)
+            NoReading.Show(left == 0 && all > 0 && _rows.Count > 0 && !Has(filter, drive + NamesAbove(d)), filter.Problem);   // (with no drive left, the list says so)
             Filtered.Say(left, all);
             Filtered.Show(Search.Clear, (left == all ? null : ActiveFilterBar.Typed(typed), Search.Clear, null));
             _columnsPlaced = 0;
@@ -264,6 +291,7 @@ namespace Spacetide.UI.Views
                 "name" => By(row => row.Name, StringComparer.CurrentCultureIgnoreCase),
                 "current" => By(row => row.Current),
                 "worst" => By(row => row.Worst),
+                "limit" => By(row => row.Limit),
                 "raw" => By(row => row.Raw),
                 _ => By(row => row.Id),
             }).ToList();
@@ -346,10 +374,12 @@ namespace Spacetide.UI.Views
                 {
                     var link = V.Button(row.Link, (s, e) => row.Act(), "RowChip");
                     link.IsEnabled = _test == null;
-                    link.ToolTip = Words.Get("After one full scan, SpaceTide only looks at what changed.");
-                    link.Margin = V.Space(top: 5, bottom: 5);   // (room to the reading above it where it stands on a line of its own)
-                    value.Margin = V.Space(right: 14);
-                    value.VerticalAlignment = VerticalAlignment.Center;
+                    link.ToolTip = row.LinkTip;
+                    // Leave the gap under the value so the button also lines up when it fits beside it.
+                    link.VerticalAlignment = VerticalAlignment.Top;
+                    link.Margin = V.Space(bottom: 5);
+                    value.Margin = V.Space(right: 14, bottom: 5);
+                    value.VerticalAlignment = VerticalAlignment.Top;   // line up with the first line of a wrapped label
                     line.Children.Add(link);
                 }
                 rows.Children.Add(line);
@@ -383,7 +413,7 @@ namespace Spacetide.UI.Views
             if (now.Length == 0) WhatNow.Say(null);
             else WhatNow.Show(well ? ItemSymbol.Sign("IcCheck", "Success") : ItemSymbol.Sign("IcAlert", bad ? "DangerText" : "Warning"), now, volumes);
             MainBtn.Visibility = bad || watch || _full ? Visibility.Visible : Visibility.Collapsed;
-            MainBtn.Content = Words.Get(bad ? "Copy files to another drive…" : _full ? "Free up space" : "Backup settings");
+            MainBtn.Content = Words.Get(bad ? "Copy files to another drive…" : _full ? "Free up space" : "Open Windows Backup");
             MainBtn.ToolTip = bad ? Words.Get("Opens Copy / Move, where you add the files and choose the other drive.") : null;
         }
 
@@ -405,17 +435,23 @@ namespace Spacetide.UI.Views
             text.AppendLine(DriveRow.NameOf(d));
             text.AppendLine(About(d));
             text.AppendLine(Words.Get(d.VerdictText) + ". " + WhyOf(d));
+            text.AppendLine(Words.Get("This PC") + ": " + ThisPc.Text(Words.Get));
             foreach (Figure figure in Figures.Children)
                 if (figure.Visibility == Visibility.Visible) text.AppendLine(figure.Caption + ": " + figure.Value + (figure.Note.Length > 0 ? " (" + figure.Note + ")" : ""));
+            if ((_older?.DriveKey == d.Key ? _older : SpeedHistory.Of(d.Key, _history).FirstOrDefault()) is SpeedResult speeds)
+            {
+                text.AppendLine().AppendLine(Words.Get("Speed"));
+                AddSpeeds(text, speeds);
+            }
             foreach (var part in PartsOf(d))
             {
                 text.AppendLine().AppendLine(part.Title);
-                foreach (var row in part.Rows) text.AppendLine("  " + row.Label + ": " + row.Value);
+                foreach (var row in part.Rows) text.AppendLine("  " + row.Label + ": " + row.Value + (row.Note != null ? " (" + row.Note + ")" : ""));
             }
             if (d.Attributes?.Length > 0)
             {
-                var table = new List<string[]> { new[] { Words.Get("ID"), Words.Get("Attribute"), Words.Get("Current"), Words.Get("Worst"), Words.Get("Raw value") } };
-                table.AddRange(d.Attributes.Select(a => new[] { a.Id.ToString(), SmartName(a.Id), a.Current.ToString(), a.Worst.ToString(), a.Raw.ToString("X") }));
+                var table = new List<string[]> { new[] { Words.Get("ID"), Words.Get("Attribute"), Words.Get("Current"), Words.Get("Worst"), Words.Get("Limit"), Words.Get("Raw value") } };
+                table.AddRange(d.Attributes.Select(a => new[] { a.Id.ToString(), SmartName(a.Id), a.Current.ToString(), a.Worst.ToString(), a.Limit == 0 ? "" : a.Limit.ToString(), a.Raw.ToString("X") }));
                 var widths = Enumerable.Range(0, table[0].Length).Select(c => table.Max(row => row[c].Length)).ToArray();
                 text.AppendLine().AppendLine(Words.Get("SMART attributes"));
                 foreach (var row in table)

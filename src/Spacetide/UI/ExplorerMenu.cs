@@ -82,7 +82,7 @@ namespace Spacetide.UI
             }
             catch (Exception ex)
             {
-                if (!main.IsClosed) main.Toast(Words.Get("Could not open the Windows Explorer menu.") + " " + CopyStatus.Reason(ex.GetBaseException().Message), kind: NoteKind.Problem);
+                if (!main.IsClosed) main.Toast(Words.Get("Could not open the File Explorer menu.") + " " + CopyStatus.Sentence(ex.GetBaseException().Message), kind: NoteKind.Failure);
             }
             finally { pipe?.Dispose(); }
         }
@@ -111,7 +111,7 @@ namespace Spacetide.UI
             }
             catch (Exception ex)
             {
-                MessageBox.Show(TextRuns.Boxed(Words.Get("Windows couldn't show commands for this selection. Try files in one folder.") + "\n\n" + CopyStatus.Reason(ex.Message)),
+                MessageBox.Show(TextRuns.Boxed(Words.Get("Windows couldn't show commands for this selection. Try files in one folder.") + "\n\n" + CopyStatus.Sentence(ex.Message)),
                     "SpaceTide", MessageBoxButton.OK, MessageBoxImage.Information);
                 return 1;
             }
@@ -136,7 +136,7 @@ namespace Spacetide.UI
                 if (menu == IntPtr.Zero) throw new Win32Exception();
                 int count = commands.QueryContextMenu(menu, 0, 1, 0x7fff, 0);
                 Marshal.ThrowExceptionForHR(count);
-                if (count == 0) throw new IOException(Words.Get("No shell commands are available."));
+                if (count == 0) throw new IOException(Words.Get("No commands are available for these items."));
                 using var window = new HwndSource(new HwndSourceParameters("SpaceTide", 1, 1)
                 {
                     WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x80, PositionX = at.X, PositionY = at.Y

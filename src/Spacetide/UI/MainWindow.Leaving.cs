@@ -25,6 +25,81 @@ namespace Spacetide.UI
         static readonly string[] OnlyReads = { "clean", "build-folders", "health", "saved-check", "background-check" };
         bool Matters(ToolActivity row) => !_loads.ContainsValue(row) && Array.IndexOf(OnlyReads, row.Key) < 0;
 
+        bool _asksOnClose;   // (screenshot and timing modes close without a question)
+        bool _closeWaits;    // the question before closing is about to come up
+
+        /// <summary>Closing waits for an answer: there are tasks, or they are being asked about or stopped.</summary>
+        bool HoldsForTasks => !BackgroundTasks.KeepsRunning && !Settings.Disabled && !BackgroundTasks.Exiting &&
+            (_leaving || _asksToLeave || Tasks.Any() || _slots.Any(slot => slot.Waiting) || ScanToLeave != null || Refreshes);
+
+        /// <summary>The first close asks: close, or wait in the notification area?  The answer is kept (Settings changes it).</summary>
+        static bool AsksAboutTray => !Settings.Disabled && !BackgroundTasks.Exiting && App.OneMore == null && !Settings.Current.TrayAsked && !Settings.Current.TrayMode;
+
+        /// <summary>
+        /// Asks once the closing is over, not in the middle of it: a window that is closing cannot be closed by anyone else, so
+        /// Windows signing out, or Setup replacing the program, ended in an error while the question was open.
+        /// </summary>
+        void AskThenClose()
+        {
+            if (_closeWaits) return;
+            _closeWaits = true;
+            Dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try
+                {
+                    if (IsClosed || BackgroundTasks.Exiting) return;
+                    if (HoldsForTasks ? StaysForTasks() : AsksAboutTray && !AnsweredAboutTray()) return;
+                    if (AskAboutLinux) await AskLinuxOnExit();
+                }
+                finally { _closeWaits = false; }
+                if (!IsClosed && !BackgroundTasks.Exiting) Close();
+            }));
+        }
+
+        bool _askedAboutLinux;
+        bool AskAboutLinux => !_askedAboutLinux && !BackgroundTasks.KeepsRunning && !BackgroundTasks.Exiting &&
+            WslSessions.Current?.StartedHere().Length > 0;
+
+        internal async Task AskLinuxOnExit()
+        {
+            if (_askedAboutLinux || WslSessions.Current == null) return;
+            _askedAboutLinux = true;
+            foreach (string name in WslSessions.Current.StartedHere())
+                if (WslSessions.Current.InUse(name)) await StopLinux(name, onExit: true);
+        }
+
+        internal async Task<bool> StopLinux(string name, bool onExit)
+        {
+            var sessions = WslSessions.Current;
+            if (sessions == null) return false;
+            string title = string.Format(Words.Get(onExit ? "SpaceTide started {0}. Stop it before exiting?" : "Stop {0}?"), name);
+            string warning = string.Format(Words.Get("This ends every program running in {0}, including programs outside SpaceTide. Save your work first. Unsaved changes may be lost."), name);
+            if (!Dialogs.Confirm(IsVisible ? this : null, title, warning, Words.Get("Stop distro"), danger: true, review: true,
+                cancelText: onExit ? "Exit without stopping" : "Cancel")) return false;
+            if (!onExit && ReadingLinux(Wsl.BridgeRoot + name)) return false;
+            if (await sessions.Stop(name, onExit)) return true;
+            if (!IsClosed) Dialogs.Info(IsVisible ? this : null, Words.Get("Stop distro"), string.Format(Words.Get("Could not stop {0}. Check its status in WSL."), name));
+            return false;
+        }
+
+        /// <summary>False: Cancel or Esc, the window stays.</summary>
+        bool AnsweredAboutTray()
+        {
+            int choice = Dialogs.Choose(this, Words.Get("Keep SpaceTide running in the system tray?"),
+                Words.Get("Keep scans and other work running when you close the window. Click the icon by the clock to return.") +
+                Environment.NewLine + Environment.NewLine + Words.Get("You can change this later in Settings."),
+                new[] { Words.Get("Keep in tray"), Words.Get("Exit SpaceTide"), Words.Get("Cancel") }, -1, 0);
+            if (choice < 0) return false;
+            Settings.Current.TrayAsked = true;
+            Settings.Current.TrayMode = choice == 0;
+            Settings.Current.Save();
+            BackgroundTasks.Apply();
+            return true;
+        }
+
+        /// <summary>The scan in view.  One that is being stopped still counts: it keeps the drives that are done.</summary>
+        RunningScan ScanToLeave => _shownScan is RunningScan scan && (!scan.Stop.IsCancellationRequested || scan.Progress.KeepFinished) ? scan : null;
+
         /// <summary>Asks what becomes of the tasks.  Says whether the program stays for them: for good, or until they have stopped.</summary>
         internal bool StaysForTasks()
         {
@@ -66,8 +141,8 @@ namespace Spacetide.UI
         {
             var tasks = Tasks.Select(row => new LeavingTask(row))
                 .Concat(_slots.Where(slot => slot.Waiting).Select(slot => new LeavingTask(slot.Title, slot.Reason))).ToList();
-            // (what the card in view shows has no row among the tasks.  One that is being stopped still counts: it keeps the drives that are done)
-            if (_shownScan is RunningScan scan && (!scan.Stop.IsCancellationRequested || scan.Progress.KeepFinished))
+            // (what the card in view shows has no row among the tasks)
+            if (ScanToLeave is RunningScan scan)
                 tasks.Insert(0, new LeavingTask(string.Format(Words.Get("Scan {0}"), Words.Label(scan.Progress.Live.Target)), scan.Progress, _scanTimer, scan.Stop.Token));
             else if (Refreshes)
                 tasks.Insert(0, new LeavingTask(string.Format(Words.Get("Refresh {0}"), Words.Label(_quietTree.Target)), _progress, _scanTimer, _quietCts.Token));
@@ -90,13 +165,18 @@ namespace Spacetide.UI
             table.SortedBy(nameof(LeavingTask.Percent), descending: true);
             // (a paused one finishes only when it goes on: chosen here, for nobody sees it in the tray)
             var resume = new CheckBox { Content = Words.Get("Resume what is paused"), IsChecked = true, Margin = V.Space(20, 10, 20, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            // (one more window has no icon by the clock to wait behind)
+            bool more = App.OneMore != null;
+            string stop = tasks.Count == 1 ? Words.Get("Stop and exit") : Words.Get("Stop all and exit"),
+                ends = tasks.Count == 1 ? Words.Get("Stop and exit ends it now. What is done so far is kept.") : Words.Get("Stop all and exit ends them now. What is done so far is kept.");
             int answer = Dialogs.Choose(this, tasks.Count == 1 ? Words.Get("A task is not finished yet") : string.Format(Words.Get("{0} tasks are not finished yet"), tasks.Count.ToString("N0")),
-                tasks.Count == 1 ? Words.Get("Keep in tray closes the window and lets it finish. The icon by the clock opens the window again.")
+                more ? ends : tasks.Count == 1 ? Words.Get("Keep in tray closes the window and lets it finish. The icon by the clock opens the window again.")
                     : Words.Get("Keep in tray closes the window and lets them finish. The icon by the clock opens it again."),
-                new[] { Words.Get("Keep in tray"), tasks.Count == 1 ? Words.Get("Stop and exit") : Words.Get("Stop all and exit"), Words.Get("Cancel") }, table: paused ? new StackPanel { Children = { table, resume } } : table,
-                warning: tasks.Count == 1 ? Words.Get("Stop and exit ends it now. What is done so far stays.") : Words.Get("Stop all and exit ends them now. What is done so far stays."));
+                more ? new[] { stop, Words.Get("Cancel") } : new[] { Words.Get("Keep in tray"), stop, Words.Get("Cancel") }, primaryIndex: more ? 1 : 0,
+                table: paused && !more ? new StackPanel { Children = { table, resume } } : table, warning: more ? null : ends);
+            if (more && answer == 0) answer = 1;
             foreach (var task in tasks) task.Leave();
-            resumes = paused && resume.IsChecked == true;
+            resumes = paused && !more && resume.IsChecked == true;
             return answer;
         }
 
@@ -108,7 +188,7 @@ namespace Spacetide.UI
 
         async Task StopTasks()
         {
-            _leaving = true;
+            _leaving = ScanHistory.Closing = true;
             foreach (var slot in _slots.Where(slot => slot.Waiting).ToList()) slot.Remove();
             foreach (var row in ToolActivities.Children.OfType<ToolActivity>().ToList()) row.RequestStop();
             bool refreshed = Refreshes;

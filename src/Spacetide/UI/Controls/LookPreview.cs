@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using Spacetide.Core;
 using Spacetide.UI.Views;
@@ -22,20 +23,40 @@ namespace Spacetide.UI.Controls
     /// <summary>A small SpaceTide made of the parts the real one is made of, so it always looks as the theme set now does.</summary>
     sealed class LookPreview : DockPanel
     {
+        /// <summary>The page that shows; kept while the app runs, for the next look at a theme.</summary>
+        static int _page = 1;
+#if TESTS
+        /// <summary>Its tab is clicked: 0 Overview, 1 Disk usage, -1 Disk changes.</summary>
+        internal void ClickForTest(int page) => Show(page);
+#endif
+        readonly bool _small;
+
         /// <summary>The first pages, as the title row and the list at the side name them, with the colors of Page icon colors.</summary>
         internal static readonly (string Name, string Icon, string Ink)[] Pages =
         {
-            ("Overview", "IcHome", "ItemInkDocuments"), ("Explore", "IcTreemap", "ItemInkCode"), ("Rename", "IcLabel", "ItemInkDocuments"),
+            ("Overview", "IcHome", "ItemInkDocuments"), ("Disk usage", "IcTreemap", "ItemInkCode"), ("Rename", "IcLabel", "ItemInkDocuments"),
             ("Copy / Move", "IcCopy", "ItemInkCode"), ("Delete", "IcTrash", "ItemInkVideo"), ("Cleanup", "IcBroom", "ItemInkArchives"),
         };
+        const int Changes = -1;
 
         public LookPreview(bool small)
         {
+            _small = small;
             SetResourceReference(BackgroundProperty, "Bg");
             AutomationProperties.SetName(this, Words.Get("Preview"));
+            Show(_page);
+        }
+
+        /// <summary>The first of its tabs, Disk usage and the page Disk changes: what the theme's colors do in each.</summary>
+        void Show(int page)
+        {
+            _page = page;
+            Children.Clear();
+            bool small = _small;
             void Add(FrameworkElement part)
             {
                 SetDock(part, Dock.Top);
+                part.IsHitTestVisible = Children.Count == 0;   // (of all of it only the tabs, the first line, are clicked)
                 Children.Add(part);
             }
             var place = V.Text("Windows (C:)", weight: FontWeights.SemiBold);
@@ -45,36 +66,70 @@ namespace Spacetide.UI.Controls
             var bar = Line(null, drive, place, Menu("Filters", "IcFilter"), Menu("Columns", "IcColumns"));
             var copy = V.Button(Words.Get("Copy"), (s, e) => { }, "Primary");
             copy.Margin = V.Space(left: 8);
-            Add(Line("TitleFill", Tab(0, false), Tab(1, true), Tab(2, false)));
+            copy.VerticalAlignment = VerticalAlignment.Center;
+            Border Open(int at)
+            {
+                var tab = Tab(at, at == page);
+                tab.Cursor = System.Windows.Input.Cursors.Hand;
+                if (tab.Background == null) tab.Background = Brushes.Transparent;   // (all of it takes the click)
+                tab.MouseLeftButtonDown += (s, e) => { if (at != _page) Show(at); };
+                return tab;
+            }
+            Add(Line("TitleFill", Open(0), Open(1), Open(Changes)));
+            if (page == 0)
+            {
+                Add(Lined(new UniformGrid { Rows = 1, Children = { Tank('C', 0.31, "Windows (C:)"), Tank('D', 0.68, "Data (D:)"), Tank('E', 0.93, "Backup (E:)") } }, new Thickness(0, Pane.Line, 0, 0)));
+                return;
+            }
+            if (page == Changes)
+            {
+                Add(Lined(SettingsView.RecordSample(small), new Thickness(0, Pane.Line, 0, 0)));
+                return;
+            }
+            var settings = Settings.Current;
+            var chart = new ChartPreview(settings.Chart, settings.ChartDisplays[0]?[(int)settings.Chart] ?? default);
             if (small)
             {
                 // the same, the map beside the rows and no more than there is room for
-                ((Panel)bar.Child).Children.Add(copy);
-                var map = Map(new ChartPreview(ChartKind.Treemap));
+                var map = Map(chart);
                 Grid.SetColumn(map, 1);
                 Add(new Grid { ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition() }, Children = { Section(true, bar, Rows(3)), map } });
             }
             else
             {
                 Add(Section(false, bar, Rows(5)));
-                Add(Map(new ChartPreview(ChartKind.Treemap) { Height = 176 }));
+                chart.Height = 176;
+                Add(Map(chart));
+                Add(Lined(Line("TitleFill", V.Text(Words.Get("Examples"), weight: FontWeights.SemiBold)), new Thickness(0, Pane.Line, 0, 0)));
                 var values = V.Segments("preview", 0, v => { }, (Words.Get("Size"), 0), (Words.Get("Files"), 1));
                 var on = new CheckBox { IsChecked = true, Content = Words.Get("Selected"), Margin = V.Space(right: 16) };
                 Add(Line(null, on, new CheckBox { Content = Words.Get("Not selected"), Margin = V.Space(right: 16) }, values));
-                Add(new ProgressBar { Value = 47, Margin = V.Space(12, 4, 12, 4) });
+                Add(PreviewMotion.Show(new ProgressBar { Value = 47, Margin = V.Space(12, 4, 12, 4) }));
                 TextBlock Word(string text, string ink)
                 {
                     var word = V.Text(text, brush: V.Res(ink));
                     word.Margin = V.Space(right: 14);
                     return word;
                 }
-                Add(Line(null, new Control { Style = V.StyleOf("TaskIndicator"), Width = 16, Height = 16, Margin = V.Space(right: 8) },
+                Add(Line(null, PreviewMotion.Show(new Control { Style = V.StyleOf("TaskIndicator"), Width = 16, Height = 16, Margin = V.Space(right: 8) }),
                     Word(Format.Percent(0.47, 0), "Text"), Word("138 MB/s", "Text2"), Word("+" + 51.0.ToString("0.0") + " GB", "DangerText"), Word(8.49.ToString("0.00") + " GB", "Success"), Word("2", "Warning")));
                 Add(Line(null, V.Button(Words.Get("Cancel"), (s, e) => { }), copy));
             }
         }
 
         protected override AutomationPeer OnCreateAutomationPeer() => new PicturePeer(this);
+
+        /// <summary>A drive as Overview shows it: how full it is, in the colors of the water.</summary>
+        static FrameworkElement Tank(char letter, double used, string name)
+        {
+            var share = V.Text(Format.Percent(used, 0), size: 15, weight: FontWeights.SemiBold);
+            share.HorizontalAlignment = HorizontalAlignment.Center;
+            share.VerticalAlignment = VerticalAlignment.Center;
+            var label = V.Text(name);
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.Margin = V.Space(top: 8);
+            return new StackPanel { Margin = V.Space(8, 14, 8, 12), Children = { new WaterGauge(letter, used, share) { Width = 96, Height = 96 }, label } };
+        }
 
         /// <summary>A section of the page: its parts under each other, and the dark lines that end it.</summary>
         static Pane Section(bool beside, params FrameworkElement[] parts)
@@ -132,7 +187,7 @@ namespace Spacetide.UI.Controls
 
         internal static Border Tab(int page, bool open, bool atSide = false)
         {
-            var (word, icon, ink) = Pages[page];
+            var (word, icon, ink) = page == Changes ? ("Disk changes", "IcHistory", "ItemInkDocuments") : Pages[page];
             var name = V.Text(Words.Get(word), brush: V.Res(open ? "OnPick" : "Text2"), weight: open ? FontWeights.SemiBold : FontWeights.Normal);
             name.VerticalAlignment = VerticalAlignment.Center;
             var parts = new StackPanel { Orientation = Orientation.Horizontal, Children = { name } };
@@ -169,13 +224,15 @@ namespace Spacetide.UI.Controls
                 DockPanel.SetDock(column, Dock.Right);
                 content.Children.Add(column);
             }
-            content.Children.Add(new ItemIcon { Symbol = folder ? ItemSymbol.FolderFilledWith(kind) : ItemSymbol.File(kind), Margin = V.Space(right: 6) });
+            // The sample Users folder has mostly small documents, with no one type dominating its size.
+            var contents = kind == FileCategory.Folder && Settings.Current.FolderColors == FolderColoring.Count ? FileCategory.Documents : kind;
+            content.Children.Add(new ItemIcon { Symbol = folder ? ItemSymbol.FolderFilledWith(contents) : ItemSymbol.File(kind), Margin = V.Space(right: 6) });
             content.Children.Add(V.Text(Words.Get(name)));
             var room = new Border { Child = content };
             room.SetResourceReference(Border.PaddingProperty, "RowPadding");
             var bar = new RowBar { Share = share };
             if (!ShareBars.BehindRows) bar.Visibility = Visibility.Collapsed;
-            else if (chosen) bar.SetResourceReference(RowBar.InkProperty, "PickBar");
+            else if (chosen) bar.SetResourceReference(RowBar.InkProperty, "PickShare");
             else bar.Ink = ShareBars.Row(folder ? 1 : 2, kind, changed);
             var row = new Border { Child = new Grid { Children = { bar, room } } };
             if (chosen)
@@ -228,7 +285,7 @@ namespace Spacetide.UI.Controls
                 bool chosen = i == 1;
                 uint color = p.Of(kinds[i]);
                 if (chosen) Fill(p.Selection, 0, y, list, 10);
-                Fill(chosen ? p.PickBar : Theme.Mix(p.Card, color, p.Light ? 0.26 : 0.34), 0, y, list * shares[i], 10);
+                Fill(chosen ? p.PickShare : Theme.BarGround(p, color, p.Light ? 0.26 : 0.34), 0, y, list * shares[i], 10);
                 Fill(Theme.ItemInk(p, kinds[i]), 5, y + 3, 5, 4);
                 Fill(chosen ? p.OnPick : p.Text2, 13, y + 4, 22 - i * 2, 2);
                 Fill(chosen ? p.OnPick : p.Text2, list - 16, y + 4, 11, 2);

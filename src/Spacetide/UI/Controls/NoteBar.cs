@@ -26,6 +26,9 @@ namespace Spacetide.UI.Controls
         /// <summary>The name it is known by once closed; none, and it stays.</summary>
         public string Key { get; set; }
 
+        /// <summary>It says what just happened: its cross closes that alone, and the next one shows.</summary>
+        public bool Passing { get; set; }
+
         /// <summary>It is a warning: an amber sign stands before it.</summary>
         public bool Warns
         {
@@ -68,7 +71,7 @@ namespace Spacetide.UI.Controls
             SetResourceReference(BackgroundProperty, "Elevated");
             SetResourceReference(BorderBrushProperty, "SectionLine");
             _sign = V.Icon("IcInfo", 14, V.Res("Text2"));
-            _sign.Margin = V.Space(top: 1, bottom: -1);   // (on the middle of the letters)
+            _sign.Margin = new Thickness(0, .5, 0, -.5);   // center on the letters in both odd and even row heights
             _action = V.Button("", (s, e) => _act?.Invoke(), "Chip");
             _action.Margin = new Thickness(12, 0, 8, 0);
             _close = V.Button(null, (s, e) => Hide(), "CloseButton");
@@ -93,13 +96,13 @@ namespace Spacetide.UI.Controls
             _action.Content = action;
             _action.Visibility = action == null ? Visibility.Collapsed : Visibility.Visible;
             _act = act;
-            _close.Visibility = Key == null ? Visibility.Collapsed : Visibility.Visible;
+            _close.Visibility = Key == null && !Passing ? Visibility.Collapsed : Visibility.Visible;
             Visibility = _wanted && (Key == null || Settings.Current.ShowNotes && !Closed.Contains(Key)) ? Visibility.Visible : Visibility.Collapsed;
         }
 
         internal void Hide()
         {
-            Closed.Add(Key);
+            if (Key != null) Closed.Add(Key);
             Visibility = Visibility.Collapsed;
             Closing?.Invoke();
         }

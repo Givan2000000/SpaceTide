@@ -115,7 +115,7 @@ namespace Spacetide.UI
             check("Kept in the tray it goes on, though it was paused, and is done", goesOn);
             inView = await InView("ended with the program");
             await StopTasks();
-            _leaving = false;
+            _leaving = ScanHistory.Closing = false;
             check("Stop all and exit ends the scan in view before the program goes", inView.IsCompleted && run.Scan.IsCompleted && Idle());
             run.Progress.Pause.Set(false);
             await inView;

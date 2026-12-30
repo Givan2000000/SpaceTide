@@ -8,11 +8,22 @@
   <a href="docs/readme/README.pl.md">Polski</a> |
   <a href="docs/readme/README.pt.md">Português (Brasil)</a> |
   <a href="docs/readme/README.sv.md">Svenska</a> |
+  <a href="docs/readme/README.da.md">Dansk</a> |
+  <a href="docs/readme/README.nb.md">Norsk</a> |
+  <a href="docs/readme/README.fi.md">Suomi</a> |
   <a href="docs/readme/README.cs.md">Čeština</a> |
+  <a href="docs/readme/README.sk.md">Slovenčina</a> |
+  <a href="docs/readme/README.hu.md">Magyar</a> |
+  <a href="docs/readme/README.ro.md">Română</a> |
+  <a href="docs/readme/README.hr.md">Hrvatski</a> |
+  <a href="docs/readme/README.sr.md">Srpski</a> |
   <a href="docs/readme/README.tr.md">Türkçe</a> |
+  <a href="docs/readme/README.el.md">Ελληνικά</a> |
+  <a href="docs/readme/README.bg.md">Български</a> |
   <a href="docs/readme/README.ru.md">Русский</a> |
   <a href="docs/readme/README.uk.md">Українська</a> |
   <a href="docs/readme/README.zh.md">简体中文</a> |
+  <a href="docs/readme/README.zh-Hant.md">繁體中文</a> |
   <a href="docs/readme/README.ja.md">日本語</a> |
   <a href="docs/readme/README.ko.md">한국어</a> |
   <a href="docs/readme/README.vi.md">Tiếng Việt</a> |
@@ -22,6 +33,7 @@
   <a href="docs/readme/README.hi.md">हिन्दी</a> |
   <a href="docs/readme/README.bn.md">বাংলা</a> |
   <a href="docs/readme/README.ar.md">العربية</a> |
+  <a href="docs/readme/README.he.md">עברית</a> |
   <a href="docs/readme/README.fa.md">فارسی</a> |
   <a href="docs/readme/README.ur.md">اردو</a>
 </p>
@@ -34,35 +46,63 @@
 
 ### Your drive is full. See why in seconds.
 
-A fast, beautiful app for the drives in your Windows PC. It shows what fills them, finds any file in about a
-millisecond, clears the junk, and copies, renames and recovers files too.
+A fast, beautiful app for your Windows PC. It shows what fills your drives, opens your folders side by side, finds any
+file in about a millisecond, clears the junk, and copies, renames and recovers files too.
+
+<a href="https://github.com/zitahdev/SpaceTide/releases/latest"><img src="https://img.shields.io/github/v/release/zitahdev/SpaceTide?label=latest%20release&amp;color=2468a6" alt="Latest release" /></a>
+<a href="https://github.com/zitahdev/SpaceTide/stargazers"><img src="https://img.shields.io/github/stars/zitahdev/SpaceTide?style=flat&amp;label=stars&amp;color=2468a6" alt="Stars on GitHub" /></a>
+<img src="https://img.shields.io/badge/Windows-7%20SP1%20to%2011-2468a6" alt="Windows 7 SP1 to 11, 64-bit" />
+<a href="docs/RELEASING.md#verify-a-download"><img src="https://img.shields.io/badge/signed%20by-Zitah%20LLC-2468a6" alt="Signed by Zitah LLC" /></a>
+<a href="LICENSE.md"><img src="https://img.shields.io/badge/open%20source-GPL--3.0-2468a6" alt="Open source, GPL-3.0" /></a>
+
+[![Listed on Are We Clean Yet?](https://arewecleanyet.org/badges/listed.svg)](https://arewecleanyet.org/apps/spacetide/)
 
 <a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-free.svg" width="250" alt="Download free" /></a>
-<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Get the full app, $10 once" /></a>
+<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Buy SpaceTide, $10 once" /></a>
 
-[Website](https://www.spacetide.app) &nbsp;·&nbsp; [What it does](#tour) &nbsp;·&nbsp; [How fast](#speed) &nbsp;·&nbsp; [Free or full](#free) &nbsp;·&nbsp; [Build it yourself](#build) &nbsp;·&nbsp; [User guide](docs/user-guide.md)
+<a href="https://www.spacetide.app/support"><img src="docs/screenshots/button-tip.svg" width="250" alt="Support SpaceTide" /></a>
 
-<sub>Windows 7 SP1 to 11, 64-bit &nbsp;·&nbsp; [FSL-1.1-MIT license](LICENSE.md) &nbsp;·&nbsp; [Donate with PayPal](https://www.paypal.com/donate/?business=support%40zitah.dev&item_name=SpaceTide&currency_code=USD)</sub>
+[Verify your download](docs/RELEASING.md#verify-a-download) &nbsp;·&nbsp; [Release checks and checksums](https://github.com/zitahdev/SpaceTide/releases/latest) &nbsp;·&nbsp; [Report a security issue privately](SECURITY.md)
+
+[Website](https://www.spacetide.app) &nbsp;·&nbsp; [What it does](#tour) &nbsp;·&nbsp; [How fast](#speed) &nbsp;·&nbsp; [Paid vs Free](#free) &nbsp;·&nbsp; [Build it yourself](#build) &nbsp;·&nbsp; [User guide](https://www.spacetide.app/guide?lang=en)
 
 </div>
 
 ![SpaceTide shows a full drive as a map, opens the largest folder and turns the map into other charts](docs/screenshots/tour.webp)
 
-<p align="center"><strong>No ads. No account. Your scans stay on your PC.</strong></p>
+<p align="center"><strong>Open source. No ads. No account. Your scans stay on your PC.</strong></p>
+
+## Careful with your files
+
+- **Check the publisher.** Download SpaceTide only from [spacetide.app](https://www.spacetide.app/get).
+  Right-click the installer and choose **Properties → Digital Signatures**.
+  Select **Zitah LLC** and check **Details**. The [212 KB downloader](docs/RELEASING.md#verify-a-download)
+  stays the same across releases. It checks the latest installer’s SHA-256, signature, publisher and edition before opening it.
+- **Start without administrator rights.** Standard scan reads what your Windows account can access.
+  [Fast scan](docs/how-it-works.md#two-scanners) asks for permission to read the drive's filesystem records.
+- **See what leaves your PC.** You can turn off automatic update checks.
+  [What the app sends for updates and paid installations](docs/how-it-works.md#checking-for-a-newer-version) · [Privacy policy](https://www.spacetide.app/privacy)
+- **Review changes first.** Delete, Rename and Cleanup show what they will change. Delete defaults to the
+  [Recycle Bin](docs/how-it-works.md#moving-items-to-the-recycle-bin). Cleanup permanently removes the items you approve.
+  You can [empty the Recycle Bin](docs/how-it-works.md#emptying-the-recycle-bin) with live progress, Pause and Stop on supported NTFS drives.
+- **Keep the original if a copy fails.** By default, a move to another drive [reads the copy back](docs/how-it-works.md#move-checks-before-removing-originals)
+  before removing the original. You can undo moves and renames from the action log.
+
+[Read the file safety tests](src/Spacetide/Cli/Tests/DataSafetyFixtures.cs) · [Run the tests yourself](CONTRIBUTING.md#testing-a-change)
 
 <a id="speed"></a>
 
 ## Fast, and measured
 
-<img src="docs/screenshots/speed-small-files.svg" alt="Copy 10,000 small files: SpaceTide 0.57 s, Robocopy 1.07 s, FastCopy 1.85 s, TeraCopy 2.79 s, Windows 11.17 s" width="100%" />
+<img src="docs/screenshots/speed-small-files.svg" alt="Copy 10,000 small files: SpaceTide 0.94 s, Robocopy 1.56 s, FastCopy 1.65 s, TeraCopy 2.69 s, Windows 12.36 s" width="100%" />
 
-<img src="docs/screenshots/speed-large-file.svg" alt="Copy one 5 GB file: SpaceTide 1.31 s, FastCopy 1.46 s, Robocopy 1.51 s, Windows 2.21 s, TeraCopy 3.43 s" width="100%" />
+<img src="docs/screenshots/speed-large-file.svg" alt="Copy one 5 GB file: SpaceTide 1.30 s, FastCopy 1.48 s, Robocopy 1.52 s, Windows 2.22 s, TeraCopy 3.57 s" width="100%" />
 
 <img src="docs/screenshots/speed-scan.svg" alt="Map a 3.3 TB drive: SpaceTide 1.41 s, WizTree 6.56 s, WinDirStat 7.29 s, TreeSize Free 23.72 s" width="100%" />
 
 **Any file in about a millisecond.** SpaceTide goes through the names of 3 million files in 1.7 ms, with every letter you type.
 
-**Fastest in 10 of 12 copy tests** against Windows, Robocopy, TeraCopy and FastCopy. It also renames 20,000 files in 0.43 s.
+**Fastest in 10 of 12 copy tests** against Windows, Robocopy, TeraCopy and FastCopy. It also renames 20,000 files in 0.43 s. SpaceTide empties a Recycle Bin with 10,000 small files in 0.14 s. Windows takes 1.30 s.
 
 Median times on one PC: Windows 11, Ryzen 9 9950X3D, Samsung 990 PRO and Crucial T705 SSDs. The scan was timed with
 SpaceTide Free 1.4.0. Copies count until every file is on the drive. Windows is File Explorer's own copy without its
@@ -76,14 +116,17 @@ window, and Robocopy ran with the fastest of four settings. Your drives and file
 
 - **The new game needs 80 GB tonight.** Open **Largest files**, and forgotten recordings and old installers line up,
   biggest first. **Apps & games** shows what each game really takes and lets you remove the ones you finished.
-- **“This drive was half empty last month.”** **Changes** compares two scans and shows which folders grew, and by how much.
+- **“This drive was half empty last month.”** **Disk changes** compares two scans and names every file and folder that
+  grew, and by how much.
+- **The photos are on the card, the PC and the backup drive.** **File manager** opens all three side by side. Look through
+  them as a wall of pictures, see what the backup is missing, and copy it over.
 - **400 GB have to move to the new SSD.** Paste in File Explorer and SpaceTide takes over: full speed, pause and resume,
   and every file read back before an original is removed.
 - **You need one file out of two million.** Type `*.mp4 size:>1gb` and it is there before you finish the line.
 - **4,000 holiday photos called IMG_0001.** **Rename** gives them dates, places and numbers. You see every new name first,
   and you can undo the lot.
 - **Three backups of the same photos.** **Duplicates** compares what is in the files, not only their names, and shows how
-  much space you get back.
+  much space you get back. In Google Drive it does so without downloading anything.
 - **You deleted the wrong folder.** **Recover** looks for it and tells you which files are still whole.
 - **Is this SSD wearing out?** **Drive health** answers in plain words and tests its speed in under half a minute.
 
@@ -95,7 +138,7 @@ window, and Robocopy ran with the fastest of four settings. Your drives and file
 
 The bigger the block, the more space it takes. Zoom into a folder in one chart or four at once. The folder opens in
 the list and the path at the top stays put. Right-click and choose **Show only this folder** to change the location
-for Explore, Largest files, File types and Changes.
+for Disk usage, Largest files, File types and Disk changes.
 
 ![A treemap, a sunburst, bubbles, a flow chart, a 3D pie and an icicle of the same drive, one after the other](docs/screenshots/charts.webp)
 
@@ -108,23 +151,41 @@ size, a date or a kind, then send what you found to Rename, Copy / Move or Delet
 
 ### Clear the junk and watch the space come back
 
-**Cleanup** finds caches, old update files and leftovers, says what each one is, and deletes only what you mark.
+**Cleanup** finds caches, old update files and leftovers, says what each one is, and deletes only what you mark. Turn on
+[winapp2.ini](https://github.com/MoscaDotTo/Winapp2) to look for the leftovers of more than 2,000 other programs.
 
 ![Cleanup removes caches one by one while the free space on the drive grows](docs/screenshots/cleaning.webp)
 
 ### Rename thousands of files at once
 
-Stack rules for dates, numbers, photo details and song tags. Every new name is on screen before anything happens, and you can
-take it all back later.
+Add files, folders or a whole drive, and stack rules for dates, numbers, photo details and song tags. Every new name is on
+screen before anything happens, and you can take it all back later.
 
 ![Camera names turn into dated, numbered names while a rule is typed](docs/screenshots/renaming.webp)
 
 ### Copy and move at full speed
 
-Copy in the app, or turn on **Copy and move in File Explorer** and just press Ctrl+V there. Queue as much as you like,
-pause any of it, and have every copy checked.
+Copy in the app, or turn on **Copy and move in File Explorer** and just press Ctrl+V there. When you install the paid
+version, Setup asks if you want this, and you can change it in **Settings** at any time. Queue as much as you like, pause
+any of it, and have every copy checked.
 
 ![The Copy / Move page: what goes, how much space it takes and what is left on the other drive](docs/screenshots/copying.webp)
+
+### Keep all your folders side by side
+
+**File manager** opens as many folders as you need at once, on any drive, each with its own tabs. Drag files across or press
+a key, and they go at the same full speed. Search a folder, a drive or the whole PC right in a panel, and move the panels
+around until they fit the way you work. Each panel has its own view and filters. **Export all…** saves the visible
+lists in one CSV, with the panel and location beside each item.
+
+Copy, move and paste run on SpaceTide’s own engine. It beat File Explorer in all 12 of our copy tests, and Robocopy in 10. Right-click to send files on to **Rename**, **Duplicates** and the other tools, or delete them on the spot.
+
+See your photos as thumbnails, play a film in the preview, and sort any view by name, size, date or type with a right-click.
+Mark files with colors and notes, filter by color, or right-click to create a Windows shortcut.
+Open ZIP, 7z and RAR files like folders, connect to an SFTP or FTP server, or compare two
+folders and copy over just what is missing. Press Space for a large preview, and save your layout with its folders under a name.
+
+![Copying four selected photos between folders in File manager. The preview shows their relative sizes.](docs/screenshots/files-side-by-side.webp)
 
 ### And the tools for everything else
 
@@ -135,8 +196,8 @@ pause any of it, and have every copy checked.
     <strong>Largest files.</strong> The biggest files on the drive, by kind, age or name. One look and you know what can go.
   </td>
   <td width="50%" valign="top">
-    <img src="docs/screenshots/changes.png" alt="Used space over eight weeks, and the folders that grew" width="100%"><br>
-    <strong>Changes.</strong> See which folders grew and when. Scans on a schedule warn you before the drive is full.
+    <img src="docs/screenshots/changes.png" alt="Used space over eight weeks, and the files and folders that changed" width="100%"><br>
+    <strong>Disk changes.</strong> See your storage over time: what was added and freed each hour, day or week, in the colors of your folders, and every file that is new, grew or is gone. Let scans run by themselves, as often as every hour, to keep the record. It also says around when the drive will be full.
   </td>
 </tr>
 <tr>
@@ -156,7 +217,7 @@ pause any of it, and have every copy checked.
   </td>
   <td width="50%" valign="top">
     <img src="docs/screenshots/drive-health.png" alt="Temperature, wear and speed of three drives, with a verdict for each" width="100%"><br>
-    <strong>Drive health.</strong> Temperature, wear and speed, what they mean, and what to do about it.
+    <strong>Drive health.</strong> Temperature, wear and speed, what they mean, and what to do about it. Every speed test is kept, so you see if a drive gets slower.
   </td>
 </tr>
 </table>
@@ -164,7 +225,7 @@ pause any of it, and have every copy checked.
 ### 28 themes, or make your own
 
 Dark, light, loud or calm. Pick chart colors, fonts, icons and progress bars, arrange the pages, and use it in
-25 languages.
+37 languages.
 
 ![The same window in eleven themes, one after the other](docs/screenshots/themes.webp)
 
@@ -172,15 +233,19 @@ Dark, light, loud or calm. Pick chart colors, fonts, icons and progress bars, ar
 <summary><strong>Everything else in the app</strong></summary>
 
 - **Delete** moves files to the Recycle Bin, deletes them for good or overwrites them first. It will not touch Windows itself.
-- **Pinned folders** open in the list with a click or Ctrl+1 to Ctrl+9.
+- **Drop or paste** files, folders and copied paths on any page, and it does what fits there.
+- **Pinned folders** and drives open with a click or Ctrl+1 to Ctrl+9, in Disk usage and in File manager.
 - **Tasks** shows everything that runs or waits. Pause, stop or change the order.
-- **Action log** keeps every copy, move, rename and deletion, and undoes what can be undone. **Scan history** keeps your scans.
+- **Action log** keeps every copy, move, rename and deletion, and undoes what can be undone, even if you renamed or moved the
+  same files again since. **Error log** says what did not work and why, and **Scan history** keeps your scans.
+- **Disk space alerts** come up by the clock before a drive is full, and one click shows what fills it.
 - **Compress** games and folders to get space back without deleting anything.
 - **Permissions** of a file or a whole folder, exported to CSV, Excel, HTML or text.
 - **Keyboard for everything**: function keys, arrows through the charts, and three sets of shortcuts. F1 lists them all.
-- **Linux (WSL)**, **exFAT** and **FAT** drives, and network folders.
+- **Linux (WSL)** locations for read-only scans, copying files out and finding duplicates.
+- **exFAT** and **FAT** drives, and network folders.
 - **Exports** of scans, search results and charts to CSV and PNG.
-- **Colors for color blindness**, a high-contrast theme, larger text, and Arabic, Persian and Urdu from right to left.
+- **Colors for color blindness**, a high-contrast theme, larger text, and Arabic, Hebrew, Persian and Urdu from right to left.
 - **A command line** for scripts:
 
 ```powershell
@@ -189,7 +254,7 @@ SpaceTide.exe --largest C:\Users --top 20
 SpaceTide.exe --drives
 ```
 
-The [user guide](docs/user-guide.md) shows every page with examples. A translation reads wrong?
+The [user guide](https://www.spacetide.app/guide?lang=en) has step-by-step instructions with screenshots. A translation reads wrong?
 [Tell us](https://github.com/zitahdev/SpaceTide/issues).
 
 </details>
@@ -200,49 +265,50 @@ The [user guide](docs/user-guide.md) shows every page with examples. A translati
 
 | To do this | Many people install | SpaceTide has |
 | --- | --- | --- |
-| See what fills a drive | WinDirStat, WizTree or TreeSize | **Explore**, fifteen charts of one scan |
+| See what fills a drive | WinDirStat, WizTree or TreeSize | **Disk usage**, fifteen charts of one scan |
 | Copy and move at full speed | TeraCopy or FastCopy | **Copy / Move**, also on Ctrl+V in File Explorer |
-| Find any file as you type | Everything | The search box in **Explore** |
+| Work in many folders side by side | OneCommander or Total Commander | **File manager** |
+| Find any file as you type | Everything | The search box in **Disk usage** and **File manager** |
 | Rename thousands of files | Bulk Rename Utility | **Rename**, with a preview and undo |
 | Get deleted files back | Recuva | **Recover** |
 | Check a drive's health | CrystalDiskInfo | **Drive health** |
 
-All of it is one 6.4 MB download.
+All of it is one 7.3 MB download.
 
 <a id="free"></a>
 
-## Start free. Pay once if you want it all.
+## Paid vs Free
 
-| | SpaceTide Free | SpaceTide |
+SpaceTide Free has no time limit or cap on the number of files or gigabytes. Scan, search, copy, move and clean up
+as much as you like inside the app.
+
+| | Paid | Free |
 | --- | :---: | :---: |
 | Scan every drive, all fifteen charts, all 28 themes | ✅ | ✅ |
-| Search, Largest files, Duplicates, Changes, Drive health | ✅ | ✅ |
-| Rename and restore | 100 files at a time | ✅ No limits |
-| Copy and move | 100 files, 10 GB at a time | ✅ No limits |
-| Clean up, compress and remove duplicates | 10 GB at a time | ✅ No limits |
-| Delete, uninstall and undo | ✅ | ✅ |
-| Copy, move and paste in File Explorer | | ✅ |
-| Scans on a schedule, exports, command line | | ✅ |
-| Price | $0 | $10 once, with free updates |
+| Search, Largest files, Duplicates, Disk changes, Drive health | ✅ | ✅ |
+| **File manager**, with as many folders side by side as you like, archives and servers | ✅ | ✅ |
+| Copy and move in SpaceTide | ✅ No limits | ✅ No limits |
+| Clean up and compress | ✅ No limits | ✅ No limits |
+| Delete, uninstall, rename a file or folder, and undo | ✅ | ✅ |
+| [Open files and folders from the right-click menu](https://www.spacetide.app/guide?lang=en#scan-from-file-explorer) | ✅ | ✅ |
+| Empty the Recycle Bin, or put files back from it | ✅ | ✅ |
+| Scheduled scans, as often as every hour, that keep a record of your changes | ✅ | ✅ |
+| Rename files in bulk, save recovered files to another drive, delete marked duplicates or replace them with hard links | ✅ | Preview |
+| Copy, move and paste in File Explorer | ✅ | |
+| [Empty with SpaceTide… on the Windows Recycle Bin](docs/how-it-works.md#emptying-the-recycle-bin) | ✅ | |
+| [Disk space alerts](https://www.spacetide.app/guide?lang=en#disk-space-alerts), for the drives and the limit you choose | ✅ | |
+| Exports, command line | ✅ | |
+| Price | $10 once, with free updates | $0 |
 
 <div align="center">
 
 <a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-free.svg" width="250" alt="Download free" /></a>
-<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Get the full app, $10 once" /></a>
+<a href="https://www.spacetide.app/get"><img src="docs/screenshots/button-full.svg" width="250" alt="Buy SpaceTide, $10 once" /></a>
 
 </div>
 
 Use it on as many of your own PCs as you like. If it is not for you, you have 30 days to get your money back. The
 source is public, so you can also [build the full app yourself](#build) for free.
-
-## Careful with your files
-
-- **Your scans stay on your PC.** No account and no ads. The app asks spacetide.app whether a newer version is out, and you can turn that check off. [What it sends when it does](https://www.spacetide.app/privacy)
-- **You see it before it happens.** Every delete, rename and cleanup shows what it will touch, and deleted files go to the
-  Recycle Bin unless you say otherwise. Cleanup permanently removes the items you approve.
-- **An original goes last.** Moving to another drive reads each new file back before the old one is removed.
-- **Changed your mind?** Renames and moves can be undone from the action log.
-- **Signed downloads.** Zitah LLC signs every release, and each download shows its SHA-256.
 
 ## Coming from another tool?
 
@@ -259,7 +325,7 @@ source is public, so you can also [build the full app yourself](#build) for free
 | [Bulk Rename Utility](https://www.spacetide.app/bulk-rename-utility-alternative) | Rules in the order you want with a preview of each step, files straight from a search of the whole drive, and undo later. |
 | [Recuva](https://www.spacetide.app/recuva-alternative) | Each file checked before it is called complete, and Windows restore points as another place to look. |
 | [CrystalDiskInfo](https://www.spacetide.app/crystaldiskinfo-alternative) | A verdict with its reason, advice on what to do, and a speed test, without administrator rights. |
-| [CCleaner](https://www.spacetide.app/ccleaner-alternative) | Every item explained before it goes, no registry cleaner, no background service, no subscription. |
+| [CCleaner](https://www.spacetide.app/ccleaner-alternative) | Every item explained before it goes, the registry left alone unless you say so, no background service, no subscription. |
 
 What we say about other tools comes from their own websites. The [comparison pages](https://www.spacetide.app/compare) name the
 sources and say where each tool is the better choice. Found a mistake? [Tell us](https://github.com/zitahdev/SpaceTide/issues).
@@ -338,16 +404,16 @@ set `SPACETIDE_DATA` to a separate folder first. The [contributor guide](CONTRIB
 
 ## Learn more
 
-- [User guide](docs/user-guide.md): every page of the app, with examples
+- [Illustrated user guide](https://www.spacetide.app/guide?lang=en) and [command reference](docs/user-guide.md#command-line)
 - [How SpaceTide works](docs/how-it-works.md): Fast scan, the change journal, copy verification, recovery and drive health
 - [Benchmarks](docs/benchmarks.md) and [copy benchmarks](docs/copy-benchmarks.md): results and what was used
-- [Version history](CHANGELOG.md): the major changes and fixes in every release
+- [What’s new in 1.6.0](CHANGELOG.md#160) and [all previous releases](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md): the source map, building, testing and screenshots
 - [Security and privacy reports](SECURITY.md): how to report a problem privately
 
 ## Support SpaceTide
 
-If SpaceTide saves you time, [donate what it’s worth to you with PayPal](https://www.paypal.com/donate/?business=support%40zitah.dev&item_name=SpaceTide&currency_code=USD).
+If SpaceTide saves you time, [leave a tip of what it’s worth to you](https://www.spacetide.app/support).
 You choose the amount. [Feedback and bug reports](https://github.com/zitahdev/SpaceTide/issues) help too.
 
 ## Code signing policy
@@ -357,7 +423,12 @@ who reviews the source, how downloads are built and how to check a signature.
 
 ## License
 
-SpaceTide's source code is public under the [Functional Source License (FSL-1.1-MIT)](LICENSE.md). You may read,
-build, change and use it at home or at work, but not sell it or offer it in a competing commercial product. Each
-release also becomes MIT-licensed two years after it comes out. The icon, xxHash and ChainHash licenses are in the
+SpaceTide is open source under the [GNU General Public License (GPL-3.0)](LICENSE.md). You may use, read, build, change
+and share it. Whoever passes it on, changed or not, has to offer its source code under the same license. Earlier
+versions keep the license they came with. The icon, xxHash and ChainHash licenses are in the
 [third-party notices](THIRD-PARTY-NOTICES.txt).
+
+The cleaning lists that you can turn on in Cleanup, winapp2.ini and winapp3.ini, are the work of the
+[Winapp2 project](https://github.com/MoscaDotTo/Winapp2), shared under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They do not come with SpaceTide. It downloads them from
+the project when you ask for them.

@@ -33,6 +33,13 @@ namespace Spacetide.UI
         public static System.Windows.Media.Brush GetVeil(DependencyObject element) => (System.Windows.Media.Brush)element.GetValue(VeilProperty);
         public static void SetVeil(DependencyObject element, System.Windows.Media.Brush value) => element.SetValue(VeilProperty, value);
 
+        /// <summary>How far inside a choice of a switch its mark stands: clear of the frame round the switch (SegmentHost in Theme.xaml).</summary>
+        public static readonly DependencyProperty MarkInsetProperty = DependencyProperty.RegisterAttached("MarkInset", typeof(Thickness), typeof(Visuals),
+            new FrameworkPropertyMetadata(default(Thickness), FrameworkPropertyMetadataOptions.Inherits));
+
+        public static Thickness GetMarkInset(DependencyObject element) => (Thickness)element.GetValue(MarkInsetProperty);
+        public static void SetMarkInset(DependencyObject element, Thickness value) => element.SetValue(MarkInsetProperty, value);
+
         /// <summary>A text in several wordings, the longest one first and a '|' between them: it says the first one there is room for.</summary>
         public static readonly DependencyProperty WordingsProperty = DependencyProperty.RegisterAttached("Wordings", typeof(string), typeof(Visuals),
             new PropertyMetadata(null, (d, e) =>
@@ -76,7 +83,7 @@ namespace Spacetide.UI
             return PaletteColor(Theme.Branches, index);
         }
 
-        static uint PaletteColor(uint[] colors, int index)
+        internal static uint PaletteColor(uint[] colors, int index)
         {
             int slot = index % colors.Length;
             return colors[slot < 0 ? slot + colors.Length : slot];
@@ -111,6 +118,9 @@ namespace Spacetide.UI
             return 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | (uint)b;
         }
 
+        /// <summary>How much darker a folder is than files of its kind, and than files of its age.</summary>
+        internal const double KindOfFolder = -0.18, AgeOfFolder = -0.15;
+
         /// <summary>Colour of a node for the given mode.  <paramref name="branch"/> is the index of its top-level ancestor;
         /// <paramref name="largest"/> and <paramref name="changed"/> say which file gives a folder its kind and which time its age,
         /// where not all that is in it counts.</summary>
@@ -124,13 +134,13 @@ namespace Spacetide.UI
                     var cat = FileTypes.Of(t, leaf);
                     if (cat == FileCategory.Folder) cat = FileCategory.Other;
                     uint c = ChartAppearance.CategoryColour(palette, cat);
-                    return t.IsDir(id) ? Shade(c, -0.18) : c;
+                    return t.IsDir(id) ? Shade(c, KindOfFolder) : c;
                 }
                 case ColorMode.Age:
                 {
                     int age = FileTypes.AgeBucket(changed != 0 ? changed : t.Modified[id], now);
                     uint c = palette == null ? Theme.Look.Ages[age] : palette[age];
-                    return t.IsDir(id) ? Shade(c, -0.15) : c;
+                    return t.IsDir(id) ? Shade(c, AgeOfFolder) : c;
                 }
                 default:
                 {

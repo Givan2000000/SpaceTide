@@ -9,13 +9,7 @@
                 <StackPanel Style="{StaticResource SegmentRow}" x:Name="Tabs" Orientation="Horizontal" />
             </Border>
         </DockPanel>
-        <ListView x:Name="List" SelectionMode="Extended">
-            <ListView.ItemContainerStyle>
-                <!-- (its icons stand under the words of the question) -->
-                <Style TargetType="ListViewItem" BasedOn="{StaticResource ReasonRow}">
-                    <Setter Property="Padding" Value="34,-4,20,6" />
-                </Style>
-            </ListView.ItemContainerStyle>
+        <ListView x:Name="List" SelectionMode="Extended" ItemContainerStyle="{StaticResource ReasonRow}">
             <ListView.View>
                 <GridView AllowsColumnReorder="False">
                     <GridViewColumn x:Name="NameColumn" Width="254">

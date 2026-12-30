@@ -29,7 +29,7 @@ namespace Spacetide.UI.Controls
     public sealed class MemoryReadout : StackPanel
     {
         readonly DispatcherTimer _timer;
-        readonly TextBlock _value;
+        readonly TextBlock _value, _caption;
         readonly MemoryHistory _history = new MemoryHistory();
         Window _window;
         string _shown;
@@ -44,11 +44,11 @@ namespace Spacetide.UI.Controls
             Background = Brushes.Transparent;   // the space between the two words takes the mouse too
             Cursor = Cursors.Hand;
             Orientation = Orientation.Horizontal;
-            var caption = new TextBlock { Text = Words.Get("Memory") };
-            caption.SetResourceReference(StyleProperty, "Caption");
-            _value = new TextBlock { TextAlignment = TextAlignment.Right, Margin = new Thickness(5, 0, 0, 0) };
+            _caption = new TextBlock { Text = Words.Get("Memory"), Margin = new Thickness(0, 0, 5, 0), Visibility = Visibility.Collapsed };
+            _caption.SetResourceReference(StyleProperty, "Caption");
+            _value = new TextBlock { TextAlignment = TextAlignment.Right };
             _value.SetResourceReference(StyleProperty, "Caption");
-            Children.Add(caption);
+            Children.Add(_caption);
             Children.Add(_value);
 
             // below input and drawing, so a reading never holds up either
@@ -130,7 +130,16 @@ namespace Spacetide.UI.Controls
         }
 
         /// <summary>Shown as its share of the PC's memory, "0.17%" (Settings, Memory use).</summary>
-        internal bool AsShare { get; set; }
+        internal bool AsShare
+        {
+            get => _asShare;
+            set
+            {
+                _asShare = value;
+                _caption.Visibility = value ? Visibility.Visible : Visibility.Collapsed;   // ("0.17%" alone says nothing)
+            }
+        }
+        bool _asShare;
 
         /// <summary>The value as it shows, "84.3 MB"; empty before the first reading.</summary>
         public string Value => _value.Text;

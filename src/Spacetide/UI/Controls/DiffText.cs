@@ -73,13 +73,14 @@ namespace Spacetide.UI.Controls
             var line = e.NewValue as NameLine;
             if (line != null && line.KeepInView && tb.GetValue(CutProperty) == null)
                 tb.SizeChanged += (s, a) => Fit((TextBlock)s);   // a column made narrower or wider
+            if (line?.Ink == null && (e.OldValue as NameLine)?.Ink != null) tb.ClearValue(TextBlock.ForegroundProperty);   // (a row drawn again for another file)
             Show(tb, line, (0, 0));
             if (line != null && line.KeepInView && tb.ActualWidth > 0) Fit(tb);
         }
 
         static void Show(TextBlock tb, NameLine line, (int From, int To)? cut)
         {
-            tb.SetValue(CutProperty, cut);
+            if (line?.KeepInView == true) tb.SetValue(CutProperty, cut);
             if (line?.Ink != null) tb.SetResourceReference(TextBlock.ForegroundProperty, line.Ink);
             // most names have nothing to mark: one text is laid out in half the time of one with parts
             if (cut == (0, 0) && !Reading.FromRight && line?.Parts?.Length == 1 && string.IsNullOrEmpty(line.Note) && line.Parts[0] is { Mark: 0, Changed: false } plain)

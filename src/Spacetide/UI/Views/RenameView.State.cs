@@ -95,7 +95,7 @@ namespace Spacetide.UI.Views
             MakeHeads();
             bool keys = List.IsKeyboardFocusWithin;
             int count = _view?.Length ?? _list.Count;
-            if (count == 0 && _heads != null && _view == null) _rows = new LazyRows<Row>(1, place => new Row(this, -1, place), row => row.Position);
+            if (count == 0 && _heads != null && (_view == null || _headBare != null)) _rows = new LazyRows<Row>(1, place => new Row(this, -1, place), row => row.Position);
             else _rows = new LazyRows<Row>(count, place => new Row(this, _view?[place] ?? place, place), row => row.Position);
             List.ItemsSource = _rows;
             int at = lead.Name == null ? -1 : PlaceOf(lead);
@@ -122,7 +122,9 @@ namespace Spacetide.UI.Views
         void FitWords()
         {
             var p = Current ? _shown : null;
-            int words = p == null ? 0 : (p.Taken > 0 ? 1 : 0) | (p.Invalid > 0 ? 2 : 0) | (p.Protected > 0 ? 4 : 0) | (p.Gone > 0 ? 8 : 0) | (_done?.Failed > 0 ? 16 : 0);
+            int words = p == null ? 0 : (p.Taken > 0 ? 1 : 0) | (p.Invalid > 0 ? 2 : 0) | (p.Protected > 0 ? 4 : 0) | (p.Gone > 0 ? 8 : 0);
+            // Column choices can measure these words again after Undo has let go of the result.
+            if (p != null && _done?.Failed > 0) words |= _done.Rights ? 32 : 16;
             if (_words == words && _fitted == _list.Count) return;
             _words = words;
             _fitted = _list.Count;
@@ -138,7 +140,8 @@ namespace Spacetide.UI.Views
             if ((_words & 4) != 0)
                 foreach (string kept in new[] { "Main folder", "App folder", "System" }) yield return Words.Get(kept);
             if ((_words & 8) != 0) yield return Words.Get("Gone");
-            if ((_words & 16) != 0) yield return Words.Get(_done.Rights ? "Needs administrator" : Elevation.IsAdministrator ? "No access" : "Failed");
+            if ((_words & 16) != 0) yield return Words.Get(Elevation.IsAdministrator ? "No access" : "Failed");
+            if ((_words & 32) != 0) yield return Words.Get("Needs administrator");
         }
 
         // ------------------------------------------------------------------ what the page says
@@ -149,27 +152,26 @@ namespace Spacetide.UI.Views
             bool empty = _list.Count == 0 && _list.Added.Length == 0, none = !empty && _rows?.Count == 0, building = _build != null;
             List.Visibility = empty ? Visibility.Hidden : Visibility.Visible;   // (not collapsed: its columns are to know their room before the first row comes)
             EmptyPreview.Visibility = empty && !building ? Visibility.Visible : Visibility.Collapsed;
-            if (none && _list.Count == 0) NoneListed.Say(Words.Get("No files found"));   // (what was added holds nothing to rename: no filter is to blame)
+            if (none && _list.Count == 0 && _view == null) NoneListed.Say(Words.Get("No files found"));   // (what was added holds nothing to rename: no filter is to blame)
             else if (none && _filtering && _filterProblem == null) NoneListed.Say(Words.Get("Filtering items…"));
             else NoneListed.Show(none, _filterProblem);
             AddBtn.Style = V.StyleOf(empty ? "AddItems" : "AddMore");
-            // the result of a run has what Copy / Move and Delete have in this place: the way back
-            BackBtn.Visibility = _done != null ? Visibility.Visible : Visibility.Collapsed;
             ClearBtn.Visibility = FiltersBtn.Visibility = ColumnsBtn.Visibility = empty || _done != null ? Visibility.Collapsed : Visibility.Visible;
             // More can be added while something is added already: it joins the same list. What works on the list waits for it.
             AddBtn.IsEnabled = !Working;
             string wait = building ? Words.Get("Wait until the items are added, or stop.") : null;
-            foreach (FrameworkElement tool in new FrameworkElement[] { NameFilter, BackBtn, ClearBtn, FiltersBtn, ColumnsBtn, FoldersBtn, ClashPicker }) V.Hold(tool, Working, wait);
+            foreach (FrameworkElement tool in new FrameworkElement[] { NameFilter, BackBtn, StartOver, ClearBtn, FiltersBtn, ColumnsBtn, FoldersBtn, ClashPicker }) V.Hold(tool, Working, wait);
             FoldersBtn.Visibility = _list.Added.Length == 0 || _done != null ? Visibility.Collapsed : Visibility.Visible;
             // where the names are from: the one folder by its name, several by their number
             FoldersBtn.Content = _list.Added.Length == 0 ? null : string.Format(Words.Get("From {0}"), _list.Added.Length > 1 ? ToolList.Items(_list.Added.Length, _list.Added.Length)
                 : ScanSet.IsDriveRoot(_list.Added[0].Path) ? LocationButton.DriveName(_list.Added[0].Path) : ScanSet.ShortName(_list.Added[0].Path));
-            if (!building) FoldersBtn.ToolTip = (_list.Added.Length == 1 ? _list.Added[0].Path + "\n" : "") + Words.Get("The folders that were added and what of each gets new names");
+            if (!building) FoldersBtn.ToolTip = (_list.Added.Length == 1 ? _list.Added[0].Path + "\n" : "") + Words.Get("The folders you added, and what gets renamed in each");
             ShowHead(empty);
             ShowFilters(empty);
             ShowFigures();
             ShowStrip();
             bool used = _done != null;
+            Panes.SideUseful = !used;
             RulesUsed.Visibility = used && Rules.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             RuleActions.Visibility = used ? Visibility.Collapsed : Visibility.Visible;
             RuleList.IsEnabled = ExamplePanel.IsEnabled = StartHint.IsEnabled = Presets.IsEnabled = !used && !Working;
@@ -253,7 +255,7 @@ namespace Spacetide.UI.Views
         {
             var p = Current ? _shown : null;
             int visible = MatchCount;
-            string all = Items(_list.Count, _list.Directories);
+            string all = ToolList.Items(_list.Count, _list.Directories, of: visible != _list.Count);
             string shown = visible == _list.Count ? all : string.Format(Words.Get("{0} of {1}"), visible.ToString("N0"), all);
             if (p == null || visible == 0) return shown;
             if (p.Problem != null)
@@ -284,7 +286,7 @@ namespace Spacetide.UI.Views
         {
             Count(notes, p.Taken, "1 name is taken", "{0} names are taken", Only.Taken, "Warning");
             Count(notes, p.Invalid, "1 name is not allowed", "{0} names are not allowed", Only.Invalid, "DangerText");
-            Count(notes, p.Gone, "1 no longer there", "{0} no longer there", Only.Gone, "Warning");
+            Count(notes, p.Gone, "1 item no longer exists", "{0} items no longer exist", Only.Gone, "Warning");
         }
 
         static string WhyNoneChange(RenamePlan p)
@@ -338,21 +340,36 @@ namespace Spacetide.UI.Views
             };
         }
 
-        /// <summary>The three figures under the rules, where the window is high enough for them and the rules.</summary>
+        /// <summary>A click on one of the figures lists just those names, and another one all of them again.</summary>
+        IEnumerable<(Figure Figure, Only Only)> Listed => new[] { (_newNames, Only.New), (_sameNames, Only.Same), (_attention, Only.Attention) };
+
+        /// <summary>
+        /// The three figures over the rules, where the window is high enough for them and the rules.  They stand still while a rule is
+        /// written: the last ones stay until the names are worked out, and a rule that cannot be used has none.
+        /// </summary>
         void ShowFigures()
         {
-            bool show = _done == null && Current && _shown.Problem == null && _shown.Pending == 0 && Rules.Count > 0 && MatchCount > 0 && RulesPane.ActualHeight >= 460;
+            bool show = _done == null && MatchCount > 0 && RulesPane.ActualHeight >= 460;
             Figures.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             if (!show) return;
             var p = _shown;
+            bool known = Current && p.Problem == null && p.Pending == 0;
+            if (!known && (_newNames.Value.Length == 0 || Current && p.Problem != null))
+                foreach (var (figure, _) in Listed)
+                {
+                    figure.ShowNone();
+                    figure.Lead(null, false);
+                }
+            if (!known) return;
             int same = Counted(Only.Same), look = Counted(Only.Attention);
             _sameNames.Visibility = RulesPane.ActualWidth >= 3 * FigureBand.Least ? Visibility.Visible : Visibility.Collapsed;   // (with room for two, it is these)
-            _newNames.Show(p.Ready.ToString("N0"), string.Format(Words.Get("of {0}"), Items(MatchCount, p.DirectoriesShown)));
-            _newNames.Picture.Meter((double)p.Ready / MatchCount, V.Res("SuccessFill"));
+            _newNames.Show(p.Ready.ToString("N0"), string.Format(Words.Get("of {0}"), ToolList.Items(MatchCount, p.DirectoriesShown, of: true)));
+            _newNames.Picture.Meter((double)p.Ready / MatchCount, Theme.Live("NewNames"));
             _sameNames.Show(same.ToString("N0"), same == 0 ? Words.Get("every name changes") : p.Protected == same ? Words.Get("they are protected") : Words.Get("no rule changes them"));
             // (the reason most of them have)
             _attention.Show(look.ToString("N0"), look > 0 ? p.Taken >= Math.Max(p.Invalid, p.Gone) ? Words.Get("the new name is taken")
-                : p.Invalid >= p.Gone ? Words.Get("Windows does not allow the name") : Words.Get("no longer there") : p.Numbered > 0 ? Words.Get("taken names get a number") : Words.Get("no name is taken twice"), look > 0 ? "Warning" : "Text");
+                : p.Invalid >= p.Gone ? Words.Get("Windows does not allow the name") : Words.Get("they no longer exist") : p.Numbered > 0 ? Words.Get("taken names get a number") : Words.Get("no name is taken twice"), look > 0 ? "Warning" : "Text");
+            foreach (var (figure, only) in Listed) figure.Lead(Words.Get(_only == only ? "Show all" : "List only these"), _only == only || Counted(only) > 0, _only == only);
         }
 
         // ------------------------------------------------------------------ the strip under the page
@@ -364,19 +381,20 @@ namespace Spacetide.UI.Views
         void ShowStrip()
         {
             var p = Current ? _shown : null;
-            bool pending = p?.Pending > 0 && p.Problem == null && _done == null, reads = _reading != null, working = Working, busy = working || _changing > 0 || _planning || _filtering || _unfinished, done = _done != null && !working;
+            bool pending = p != null && (p.Pending > 0 || _previewAgain && p.CanApply) && p.Problem == null && _done == null, reads = _reading != null, working = Working, busy = working || _changing > 0 || _planning || _filtering || _unfinished, done = _done != null && !working;
             StopBtn.Visibility = working || _readingAll ? Visibility.Visible : Visibility.Collapsed;
             StopBtn.Content = working ? Words.Get("Stop") : Words.Get("Stop preview");
             StopBtn.ToolTip = working ? Words.Get("Stop after the current item.") : Words.Get("Keep the details already read. No files will be renamed.");
             PauseBtn.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
             Progress.Visibility = working || reads ? Visibility.Visible : Visibility.Collapsed;
+            BackBtn.Visibility = StartOver.Visibility = done ? Visibility.Visible : Visibility.Collapsed;
             UndoBtn.Visibility = done && _logs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             UndoBtn.IsEnabled = _changing == 0;
             AdminBtn.Visibility = done && _done.Rights ? Visibility.Visible : Visibility.Collapsed;
             PreviewBtn.Visibility = pending && !_readingAll && !working ? Visibility.Visible : Visibility.Collapsed;
             PreviewBtn.IsEnabled = !busy;
-            RenameBtn.SetResourceReference(StyleProperty, PreviewBtn.Visibility == Visibility.Visible || done ? typeof(Button) : "Primary");   // (one main button)
-            RenameBtn.Visibility = done && _done.Left == 0 ? Visibility.Collapsed : Visibility.Visible;
+            RenameBtn.SetResourceReference(StyleProperty, PreviewBtn.Visibility == Visibility.Visible || UndoBtn.Visibility == Visibility.Visible ? typeof(Button) : "Primary");   // (one main button)
+            RenameBtn.Visibility = working || done && _done.Left == 0 ? Visibility.Collapsed : Visibility.Visible;
             RenameBtn.Content = done ? SayRest() : p?.Ready > 0 && !pending && _done == null ? string.Format(Words.Get("Rename {0}"), Items(p.Ready, p.DirectoriesReady)) + "…" : Words.Get("Rename");
             V.Hold(RenameBtn, false, _build != null ? Words.Get("Wait until the items are added, or stop.") : done ? Words.Get("Review what is left once more and try it again.") : null);
             RenameBtn.IsEnabled = !busy && (done || p != null && _done == null && !pending && p.CanApply && _filterProblem == null);
@@ -427,8 +445,12 @@ namespace Spacetide.UI.Views
             else if (_addingStopped) text = Words.Get("Stopped. No items were added.");
             else if (pending)
             {
-                text = ExplainReads(p.Rules, whole: false) + " " + Words.Get("Preview all names before you rename.");
-                tip = ExplainReads(p.Rules);
+                text = Words.Get("Preview all names before you rename.");
+                if (p.Pending > 0)
+                {
+                    text = ExplainReads(p.Rules, whole: false) + " " + text;
+                    tip = ExplainReads(p.Rules);
+                }
             }
             else if (p != null && p.Numbers && p.Ready > 0) text = Words.Get("The numbers follow the order of the list. Click a column name to sort it.");
             else if (p != null && p.Protected > 0) text = p.Protected == 1 ? Words.Get("1 protected item keeps its name") : string.Format(Words.Get("{0} protected items keep their names"), p.Protected.ToString("N0"));

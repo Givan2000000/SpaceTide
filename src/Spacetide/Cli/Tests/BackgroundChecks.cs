@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -13,16 +14,16 @@ using Spacetide.UI;
 namespace Spacetide.Cli
 {
     /// <summary>
-    /// The background checks without clicking anything: the scheduling and notification rules (part of --fixtures),
+    /// The background checks without clicking anything: the scheduling and alert rules (part of --fixtures),
     /// a real check of a saved scan with nothing on screen (--test-background), and the notification-area icon
     /// being added and removed again (--test-tray).
     /// </summary>
     static class BackgroundChecks
     {
-        /// <summary>The rules: when a check is due, and what is worth a notification.</summary>
+        /// <summary>The rules: when a check is due, and what is worth an alert.</summary>
         public static void Rules(StringBuilder sb, Action<bool, string> check)
         {
-            sb.AppendLine("-- background checks: schedule and notifications --");
+            sb.AppendLine("-- background checks: schedule and alerts --");
             var now = new DateTime(2026, 11, 23, 12, 0, 0);
             ScanSchedule Every(int hours) => new ScanSchedule { Kind = hours > 0 ? ScheduleKind.Every : ScheduleKind.Off, Hours = hours };
             check(Every(0).NextDue(now.AddHours(-1), now) == null, "checks off: never due");
@@ -62,21 +63,33 @@ namespace Spacetide.Cli
                 "a schedule says itself in words, with the region's clock and week: " + weekly.Describe() + "; " + monthly.Describe());
             long gb = 1L << 30, total = 500 * gb;
             var day = TimeSpan.FromHours(24);
-            check(BackgroundSchedule.Alert("C:\\", 400 * gb, 406 * gb, total, 5 * gb, day) != null, "grew 6 GB with a 5 GB limit: notified");
-            check(BackgroundSchedule.Alert("C:\\", 400 * gb, 404 * gb, total, 5 * gb, day) == null, "grew 4 GB with a 5 GB limit: quiet");
-            check(BackgroundSchedule.Alert("C:\\", 400 * gb, 300 * gb, total, 5 * gb, day) == null, "shrank: never a notification");
-            check(BackgroundSchedule.Alert("C:\\", 300 * gb, 360 * gb, total, 0, day) == null, "notifications off: quiet even after 60 GB (while the drive is not nearly full)");
-            check(BackgroundSchedule.Alert("C:\\", 448 * gb, 452 * gb, total, 0, day)?.Contains("almost full") == true, "crossing into the last tenth: 'almost full' even with notifications off");
-            check(BackgroundSchedule.Alert("C:\\", 452 * gb, 455 * gb, total, 0, day) == null, "already in the last tenth: not said again at every check");
-            check(BackgroundSchedule.Alert("C:\\", 0, 455 * gb, total, 5 * gb, day) == null, "no earlier figure (a folder scan): quiet");
-            check(BackgroundSchedule.Alert("C:", 399 * gb, 400 * gb, total, 0, day, 20) == null &&
-                  BackgroundSchedule.Alert("C:", 400 * gb, 401 * gb, total, 0, day, 20)?.Contains("almost full") == true &&
-                  BackgroundSchedule.Alert("C:", 401 * gb, 402 * gb, total, 0, day, 20) == null &&
-                  BackgroundSchedule.Alert("C:", 400 * gb, 401 * gb, total, 0, day, 5) == null,
-                "a custom free space threshold warns once on crossing, never at equality or while already low");
-            string text = BackgroundSchedule.Alert("D:\\", 100 * gb, 112 * gb, total, 5 * gb, TimeSpan.FromHours(6)) ?? "";
-            check(text.StartsWith("D:\\ grew by 12.0 GB in 6 hours"), "the notification says the drive, the growth and the time: " + text);
+            check(BackgroundSchedule.Grew("C:", 400 * gb, 406 * gb, 5 * gb, day) != null, "grew 6 GB with a 5 GB limit: told");
+            check(BackgroundSchedule.Grew("C:", 400 * gb, 404 * gb, 5 * gb, day) == null, "grew 4 GB with a 5 GB limit: quiet");
+            check(BackgroundSchedule.Grew("C:", 400 * gb, 300 * gb, 5 * gb, day) == null, "shrank: never an alert");
+            check(BackgroundSchedule.Grew("C:", 300 * gb, 360 * gb, 0, day) == null, "growth off: quiet even after 60 GB");
+            check(BackgroundSchedule.Grew("C:", 0, 455 * gb, 5 * gb, day) == null, "no earlier figure (a folder scan): quiet");
+            string text = BackgroundSchedule.Grew("D:", 100 * gb, 112 * gb, 5 * gb, TimeSpan.FromHours(6)) ?? "";
+            check(text == "D: grew by 12.0 GB in 6 hours.", "the alert says the drive, the growth and the time: " + text);
+
+            // free space, as it is looked at again and again
+            var alerts = new Settings();
+            string Looks(params double[] free) => string.Concat(free.Select(left => alerts.TellsOf("drive", (long)(left * gb), total) ? "!" : "."));
+            check(Looks(200, 51, 50, 49.9, 49, 48, 30) == "...!...", "crossing into the last tenth: told once, at once, never at equality and not again at every look");
+            check(Looks(55, 49, 59, 40) == "...." && Looks(60, 49) == ".!", "a drive right at the limit is not told of again and again: only after it had a fifth more room than that");
+            check(Looks(13, 12.4, 12, 5, 0) == ".!...", "once more when less than a quarter of the limit is left");
+            check(Looks(14, 12, 16, 12) == "...!", "... and again only after it had room for that");
+            check(Looks(400, 3, 2) == ".!.", "from much room to nearly nothing: one alert, not two");
+            check(alerts.TellsOf("another", 49 * gb, total) && !alerts.TellsOf("another", 48 * gb, total), "each drive has its own");
+            alerts = new Settings { LowSpacePercent = 20 };
+            check(Looks(100, 99, 98) == ".!.", "a custom free space threshold warns once on crossing, never at equality or while already low");
+            alerts = new Settings { LowSpacePercent = 5 };
+            check(Looks(99, 26, 25, 24.9) == "...!", "... a smaller one later");
+            alerts = new Settings { LowSpaceGB = 10 };
+            check(Looks(49, 10, 9.9) == "..!" && alerts.LowSpaceOf(8000 * gb) == 10 * gb && alerts.LowSpaceOf(20 * gb) == 4 * gb, "a size in place of a share, which is a fifth of a small drive at the most");
+            check(SpaceWatch.Limit(long.MaxValue, 20, 0) > long.MaxValue / 6 && SpaceWatch.Limit(1000, 15, 0) == 150 && SpaceWatch.Limit(0, 10, 0) == 0, "the limit of a drive of any size");
+            Look(check);
             check(TimerGoesOnUnderTip(), "a tooltip left open does not stop the program's timers");
+            LowersWithoutLosingMemory(check);
 
             string name = @"Local\Spacetide.Fixture." + Guid.NewGuid();
             using (var first = SingleInstance.TryClaim(name))
@@ -109,6 +122,42 @@ namespace Spacetide.Cli
         }
 
         /// <summary>A timer is late, as in any busy moment, when a tooltip opens and starts the timer that closes it.</summary>
+        static void LowersWithoutLosingMemory(Action<bool, string> check)
+        {
+            var before = BackgroundTasks.PriorityForTest();
+            var memory = new byte[256 << 20];
+            long held;
+            bool lowered = BackgroundTasks.SetBackgroundMode(true), again = BackgroundTasks.SetBackgroundMode(true);
+            var during = BackgroundTasks.PriorityForTest();
+            try
+            {
+                for (int i = 0; i < memory.Length; i += 4096) memory[i] = 1;
+                using var process = Process.GetCurrentProcess();
+                held = process.WorkingSet64;
+            }
+            finally { BackgroundTasks.SetBackgroundMode(false); }
+            BackgroundTasks.SetBackgroundMode(false);
+            GC.KeepAlive(memory);
+            check(lowered && !again && during == (0x40u, 0, 1), $"a check with the window closed gives way: processor, disk and memory priority {during}");
+            check(held >= memory.Length, $"it keeps the memory it works with ({held >> 20} MB held of {memory.Length >> 20} MB in use)");
+            check(BackgroundTasks.PriorityForTest() == before, $"afterwards the priorities are as before, {before}");
+        }
+
+        /// <summary>A look at the free space of this PC's drives.</summary>
+        static void Look(Action<bool, string> check)
+        {
+            string system = Path.GetPathRoot(Environment.SystemDirectory);
+            var asked = new List<string>();
+            var all = SpaceWatch.Look((id, disk) => { asked.Add(id); return true; });
+            var its = all.Find(drive => drive.Root == system);
+            var windows = new DriveInfo(system);
+            check(its != null && its.Disk && its.Total == windows.TotalSize && Math.Abs(its.Free - windows.TotalFreeSpace) < 5L << 30 && all.All(drive => drive.Id.StartsWith(@"\\?\Volume{") && drive.Free <= drive.Total) &&
+                  asked.SequenceEqual(all.Select(drive => drive.Id)) && all.Select(drive => drive.Letter).SequenceEqual(VolumeInfo.LocalLetters().Where(letter => VolumeInfo.VolumeName(letter) != null)),
+                "the free space of each drive as Windows has it: " + string.Join(", ", all.Select(drive => drive.Root + " " + Format.Bytes(drive.Free) + " of " + Format.Bytes(drive.Total))));
+            var none = SpaceWatch.Look((id, disk) => false);
+            check(none.Count == all.Count && none.All(drive => drive.Total == 0), "a drive that is not watched is not asked");
+        }
+
         static bool TimerGoesOnUnderTip()
         {
             bool went = false;
@@ -137,9 +186,21 @@ namespace Spacetide.Cli
         /// <summary>
         /// A saved scan of <paramref name="folder"/> is made in the scratch data folder, then brought up to date twice
         /// the way the app does it with its window closed.  Reports time and memory, and checks the history and the
-        /// saved scan moved on.
+        /// saved scan moved on.  With <paramref name="standard"/> the saved scan is a standard one, as one made without
+        /// administrator rights is: with them, the check of a whole drive goes over to Fast scan and stays there.
         /// </summary>
-        public static bool Check(StringBuilder sb, string folder)
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern bool GetProcessIoCounters(IntPtr process, [System.Runtime.InteropServices.Out] long[] counters);
+
+        /// <summary>What this process has read and written so far.</summary>
+        static (long Read, long Written) Moved(Process process)
+        {
+            var counters = new long[6];   // reads, writes and others, then the bytes of each
+            GetProcessIoCounters(process.Handle, counters);
+            return (counters[3], counters[4]);
+        }
+
+        public static bool Check(StringBuilder sb, string folder, bool standard = false, int rounds = 2, bool often = false)
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA")))
             {
@@ -154,32 +215,51 @@ namespace Spacetide.Cli
             }
             Settings.Disabled = false;
             Snapshots.Enabled = true;
-            var first = ScanReport.Scan(folder, ScanMethod.Auto);
+            var first = ScanReport.Scan(folder, standard ? ScanMethod.Enumerate : ScanMethod.Auto);
             ScanCache.TrySave(first);
             Snapshots.TrySave(first);
-            string root = first.RootPath;
+            // (as with a schedule of several times a day)
+            Core.Scanning.NtfsMftScanner.SaveEveryIndex = often;
+            string root = first.RootPath, made = Path.Combine(ScanSet.IsDriveRoot(folder) ? Path.GetTempPath() : folder, "spacetide-check-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp");
+            bool goesOver = ScanEngine.FastScanDue(first, Settings.Current.ScanWith);
+            if (standard) sb.AppendLine($"saved as {Format.ScanName(first.ScanMethod)}; administrator: {Elevation.IsAdministrator}; Fast scan is due: {goesOver}");
             first = null;
             GC.Collect();
             var proc = Process.GetCurrentProcess();
-            for (int round = 1; round <= 2; round++)
+            var usual = BackgroundTasks.PriorityForTest();
+            for (int round = 1; round <= rounds; round++)
             {
                 Thread.Sleep(1100);   // a different second: the history keeps one scan per second
-                if (round == 2) File.WriteAllBytes(Path.Combine(folder, "spacetide-check-" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".tmp"), new byte[3 << 20]);
+                // (what the program holds while it waits by the clock for the next check)
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                proc.Refresh();
+                sb.AppendLine($"    waiting: {GC.GetTotalMemory(true) / 1048576.0:N1} MB managed, {proc.PrivateMemorySize64 / 1048576.0:N0} MB private, {proc.WorkingSet64 / 1048576.0:N0} MB working set, {proc.HandleCount} handles, {proc.Threads.Count} threads");
+                if (round == 2) File.WriteAllBytes(made, new byte[3 << 20]);
                 var before = ScanCache.List().First(i => string.Equals(i.RootPath, root, StringComparison.OrdinalIgnoreCase));
                 int snapsBefore = Snapshots.List(root).Count;
+                proc.Refresh();
+                var used = proc.TotalProcessorTime;
+                var moved = Moved(proc);
+                BackgroundTasks.Steps.Clear();
                 var sw = Stopwatch.StartNew();
-                var r = BackgroundTasks.CheckWithoutWindow();
+                var r = often ? BackgroundTasks.CheckWithoutWindow(BackgroundTasks.LastSaved(), CancellationToken.None, lowPriority: true, scheduled: true, mayWait: true)
+                    : BackgroundTasks.CheckWithoutWindow();
                 sw.Stop();
+                var movedAfter = Moved(proc);
                 proc.Refresh();
                 var after = ScanCache.List().First(i => string.Equals(i.RootPath, root, StringComparison.OrdinalIgnoreCase));
                 int snapsAfter = Snapshots.List(root).Count;
-                sb.AppendLine($"round {round}: {r?.How ?? "no result"} in {sw.ElapsedMilliseconds:N0} ms; managed memory after {GC.GetTotalMemory(false) / 1048576.0:N1} MB, " +
+                sb.AppendLine($"round {round}: {r?.How ?? "no result"} in {sw.ElapsedMilliseconds:N0} ms, {(proc.TotalProcessorTime - used).TotalSeconds:N1} s of processor time; managed memory after {GC.GetTotalMemory(false) / 1048576.0:N1} MB, " +
                               $"working set {proc.WorkingSet64 / 1048576.0:N0} MB; history {snapsBefore} -> {snapsAfter} scans");
+                sb.AppendLine($"    read {(movedAfter.Read - moved.Read) / 1048576.0:N1} MB, wrote {(movedAfter.Written - moved.Written) / 1048576.0:N2} MB; {string.Join(", ", BackgroundTasks.Steps)}");
                 Check(r != null && string.Equals(r.Root, root, StringComparison.OrdinalIgnoreCase), $"round {round}: the saved scan of {root} was checked");
-                Check(after.ScannedAt > before.ScannedAt, $"round {round}: the saved scan is newer afterwards (the next check is due later)");
+                Check(after.CheckedAt > before.CheckedAt, $"round {round}: the saved scan is newer afterwards (the next check is due later)");
                 Check(snapsAfter == snapsBefore + 1, $"round {round}: one more scan in the growth history");
+                Check(BackgroundTasks.PriorityForTest() == usual, $"round {round}: the usual priority is back");
+                if (standard) Check(Format.ScanName(after.Method) == (goesOver ? "Fast scan" : "Standard scan"),
+                    $"round {round}: saved as {Format.ScanName(after.Method)} ({r?.How})");
             }
-            foreach (var f in Directory.GetFiles(folder, "spacetide-check-*.tmp")) File.Delete(f);
+            File.Delete(made);
             return ok;
         }
 

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Spacetide.UI.Controls;
 using Spacetide.UI.Views;
 
 namespace Spacetide.UI
@@ -44,7 +45,8 @@ namespace Spacetide.UI
         internal void KeysToRow(ListBox list) => Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (list.IsKeyboardFocusWithin && list.SelectedItem != null &&
-                list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) is ListBoxItem { IsKeyboardFocusWithin: false } row) row.Focus();
+                list.ItemContainerGenerator.ContainerFromItem(list.SelectedItem) is ListBoxItem { IsKeyboardFocusWithin: false } row &&
+                (list is not RangeList || V.InSight(row))) row.Focus();   // (that one finds its row with the next key: it does not jump there by itself)
         }));
 
         /// <summary>Gives the page the keyboard back, if nothing else has it once what happens now is over.</summary>
@@ -63,7 +65,7 @@ namespace Spacetide.UI
                 if (list != null ? !Takes(list) : at == null || !Takes(at))
                 {
                     at = null;
-                    list = V.FirstList(HostInUse);
+                    list = PageList;
                 }
                 if (list != null) KeysTo(list);
                 else if (at != null) at.Focus();

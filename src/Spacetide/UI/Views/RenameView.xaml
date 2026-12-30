@@ -16,7 +16,7 @@
                     </DockPanel>
                     <TextBlock c:OneLine.Drop="1" Text="{Binding Names}" ui:Visuals.Ink="{Binding NamesInk}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" />
                     <Button x:Name="Use" Style="{StaticResource HeadMenu}" Content="{Binding Use}" FontWeight="SemiBold" HorizontalAlignment="Right"
-                            Padding="6,1,4,1" Margin="0" Click="FolderUse_Click" ToolTip="{ui:Tr 'Choose what of this folder gets new names'}"
+                            Padding="6,1,4,1" Margin="0" Click="FolderUse_Click" ToolTip="{ui:Tr 'Choose what gets renamed in this folder'}"
                             AutomationProperties.Name="{Binding UseName}" />
                     <TextBlock x:Name="Before" c:OneLine.Drop="2" Text="{ui:Tr 'Rename'}" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14,0,0,0" />
                 </c:OneLine>
@@ -35,7 +35,7 @@
         <!-- a sentence under a name -->
         <DataTemplate x:Key="Reason">
             <c:SeenWide>
-                <DockPanel Margin="30,0,26,3">
+                <DockPanel Margin="30,2,26,5">
                     <Button x:Name="Inside" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
                             Style="{StaticResource RowChip}" Content="{ui:Tr 'Add the files inside'}" Click="AddInside_Click" />
                     <TextBlock Text="{Binding Why}" FontSize="12" ui:Visuals.Ink="{Binding WhyInk}" TextWrapping="Wrap" VerticalAlignment="Center" />
@@ -93,6 +93,9 @@
         <!-- what is chosen or said about all names, and the button that renames them -->
         <Border DockPanel.Dock="Bottom" Style="{StaticResource PageStrip}">
             <DockPanel>
+                <Button x:Name="BackBtn" Style="{StaticResource ResultBack}" DockPanel.Dock="Right" Click="Back_Click" Visibility="Collapsed" />
+                <Button x:Name="StartOver" Style="{StaticResource Quiet}" DockPanel.Dock="Right" Content="{ui:Tr 'Start over'}" Click="StartOver_Click"
+                        VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0" ToolTip="{ui:Tr 'Take every item off the list, including those a filter hides. Nothing on the disk changes.'}" />
                 <Button x:Name="UndoBtn" Style="{StaticResource Primary}" DockPanel.Dock="Right" Content="{ui:Tr 'Undo'}" Click="Undo_Click" VerticalAlignment="Center" Visibility="Collapsed" Margin="8,0,0,0"
                         ToolTip="{ui:Tr 'Restore the original names. You can also undo later in the action log.'}" />
                 <Button x:Name="RenameBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Rename'}" Click="Rename_Click" VerticalAlignment="Center"
@@ -100,13 +103,13 @@
                         ToolTip="{ui:Tr 'Review and apply the names shown in the preview (Enter or Ctrl+Enter).'}" />
                 <Button x:Name="PreviewBtn" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="{ui:Tr 'Preview all names'}" Click="Rename_Click" VerticalAlignment="Center"
                         Margin="14,0,10,0" Visibility="Collapsed" ToolTip="{ui:Tr 'Read the remaining file details and check all names. You can review them before renaming.'}" />
-                <Button x:Name="StopBtn" DockPanel.Dock="Right" Click="Stop_Click" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed" />
-                <Button x:Name="PauseBtn" DockPanel.Dock="Right" Click="Pause_Click" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="StopBtn" DockPanel.Dock="Right" Style="{StaticResource TaskStopWord}" Click="Stop_Click" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="PauseBtn" DockPanel.Dock="Right" Style="{StaticResource TaskPauseAction}" Click="Pause_Click" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Collapsed" />
                 <Button x:Name="AdminBtn" DockPanel.Dock="Right" Content="{ui:Tr 'Restart as administrator'}" Click="Admin_Click" VerticalAlignment="Center" Margin="14,0,0,0"
-                        Visibility="Collapsed" ToolTip="{ui:Tr 'Windows let only an administrator change some of these names. SpaceTide opens again without this list: add the files again there.'}" />
+                        Visibility="Collapsed" ToolTip="{ui:Tr 'Only an administrator can change some of these names. SpaceTide opens again without this list, so add the files again there.'}" />
                 <c:Picker x:Name="ClashPicker" Caption="{ui:Tr 'If a name is taken'}" Margin="0,0,14,0" Visibility="Collapsed" />
                 <ProgressBar x:Name="Progress" DockPanel.Dock="Right" Width="180" Maximum="1" VerticalAlignment="Center" Margin="14,0,0,0" Visibility="Collapsed" />
-                <Button x:Name="Offer" DockPanel.Dock="Right" Style="{StaticResource StripButton}" Click="Offer_Click" Margin="14,0,0,0" Visibility="Collapsed" />
+                <Button x:Name="Offer" DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource Quiet}" Click="Offer_Click" Margin="14,0,0,0" Visibility="Collapsed" />
                 <c:ChosenCard x:Name="Detail" AutomationProperties.LiveSetting="Polite" />
             </DockPanel>
         </Border>
@@ -145,7 +148,7 @@
                 </StackPanel>
             </ContentControl>
         </Grid>
-        <c:TwoPanes x:Name="Panes" Key="rename" Labels="File list|Rename rules" Usual="0.5" LeastList="400" LeastSide="500">
+        <c:TwoPanes x:Name="Panes" Key="rename" Labels="File list|Rename rules" Usual="0.5" LeastList="380" LeastSide="420">
             <c:TwoPanes.List>
                 <DockPanel>
                     <c:ListTop x:Name="Top" DockPanel.Dock="Top">
@@ -153,13 +156,12 @@
                             <c:SearchBox x:Name="NameFilter" Style="{StaticResource ListedNames}" />
                         </c:ListTop.Box>
                         <c:OneLine x:Name="ListHead">
-                            <Button x:Name="BackBtn" Style="{StaticResource BackToList}" Click="Back_Click" Visibility="Collapsed" />
                             <TextBlock Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Results'}" c:OneLine.Drop="1" Visibility="{Binding Visibility, ElementName=DoneTitle}" />
                             <TextBlock x:Name="DoneTitle" Style="{StaticResource ListFact}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Visibility="Collapsed"
                                        AutomationProperties.LiveSetting="Polite" />
                             <Button x:Name="FoldersBtn" c:OneLine.Drop="1" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcFolder}" MaxWidth="260" />
                             <c:FilterMenu x:Name="FiltersBtn" c:OneLine.Drop="4"
-                                    ToolTip="{ui:Tr 'List only the names that change, that stay or that need a look'}" />
+                                    ToolTip="{ui:Tr 'List only the names that change, stay the same or need attention'}" />
                             <Button x:Name="ColumnsBtn" c:OneLine.Drop="5" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcColumns}" Content="{ui:Tr 'Columns'}"
                                     ToolTip="{ui:Tr 'Choose the columns of the list (or right-click a column header)'}" />
                             <Button x:Name="FixRule" Style="{StaticResource Chip}" Foreground="{DynamicResource DangerText}" Click="FixRule_Click" HorizontalAlignment="Right"
@@ -172,7 +174,7 @@
                                        AutomationProperties.LiveSetting="Polite" />
                             <!-- (what else is to be said of these names comes in here: RenameView.State) -->
                             <TextBlock x:Name="CheckNote" c:OneLine.Drop="3" Style="{StaticResource ListFact}" Visibility="Collapsed"
-                                       ToolTip="{ui:Tr 'The list is from the scan. SpaceTide looks in the background whether its folders are still the same. You can go on: what you rename is always looked at first.'}" />
+                                       ToolTip="{ui:Tr 'The list is from the scan. SpaceTide checks in the background whether its folders are still the same. You can go on: what you rename is always checked first.'}" />
                             <c:Took x:Name="Spent" c:OneLine.Drop="4" VerticalAlignment="Center" />
                             <Button x:Name="ClearBtn" Style="{StaticResource ClearList}" Click="Clear_Click" HorizontalAlignment="Right" />
                         </c:OneLine>
@@ -246,7 +248,7 @@
                                 <TextBlock Text="{ui:Tr 'Add items to rename'}" Style="{StaticResource EmptyTitle}" />
                                 <TextBlock x:Name="EmptyWords" Text="{ui:Tr 'Add files or folders, then choose what should change in their names.'}" Style="{StaticResource EmptyText}" />
                                 <TextBlock Style="{StaticResource DropHint}" Foreground="{DynamicResource Text}" Margin="0,26,0,0" />
-                                <TextBlock Text="{ui:Tr 'You can also select files in Explore or any other list, right-click them and choose Add to Rename…'}" Style="{StaticResource EmptyText}" />
+                                <TextBlock Text="{ui:Tr 'You can also select files in File manager or any other list, right-click them and choose Add to Rename…'}" Style="{StaticResource EmptyText}" />
                             </c:EmptyState>
                         </Grid>
                         <!-- names on their way into the list: how far, with Pause and Stop -->
@@ -256,6 +258,7 @@
             </c:TwoPanes.List>
             <c:TwoPanes.Side>
                 <DockPanel x:Name="RulesPane" PreviewKeyDown="Rules_KeyDown">
+                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" Visibility="Collapsed" />
                     <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
                         <c:OneLine>
                             <TextBlock Text="{ui:Tr 'Rename rules'}" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
@@ -267,7 +270,6 @@
                                     HorizontalAlignment="Right" Margin="14,0,6,0" />
                         </c:OneLine>
                     </Border>
-                    <c:FigureBand x:Name="Figures" DockPanel.Dock="Bottom" Below="True" Visibility="Collapsed" />
                     <Grid>
                         <ScrollViewer x:Name="StartHint" VerticalScrollBarVisibility="Auto" Focusable="False">
                             <StackPanel Margin="14,8,12,12">

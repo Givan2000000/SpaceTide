@@ -166,7 +166,7 @@ namespace Spacetide.Core
                     {
                         Starts = tree.NameStart.Ptr, Lengths = tree.NameLen.Lo, Flags = tree.Flags.Lo,
                         Names = tree.Names.Ptr, Bytes = tree.Names.Length, Reachable = visible, Root = tree.Root,
-                        Mask = (int)(NodeFlags.Virtual | NodeFlags.LinkDuplicate | (kind == Kind.All ? 0 : NodeFlags.Directory)),
+                        Mask = (int)(NodeFlags.Virtual | (kind == Kind.All ? 0 : NodeFlags.Directory)),
                         Required = kind == Kind.Folders ? (int)NodeFlags.Directory : 0,
                         Pattern = pattern, Length = _pattern.Length, Whole = q.Whole.Length, Mode = _mode,
                         RankShift = ranked && !_check ? RankShift : 0

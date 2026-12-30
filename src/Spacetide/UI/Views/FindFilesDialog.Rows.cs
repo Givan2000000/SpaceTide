@@ -58,6 +58,7 @@ namespace Spacetide.UI.Views
                 {
                     var line = NameLine.Of(Name, _owner._marks);
                     if (Safety.IsSystem(Path)) (line.Note, line.NoteInk) = (Words.Get("System"), "Text2");
+                    else if (!Scanned && _disk.Drive && _disk.Size < 0) (line.Note, line.NoteInk) = (Words.Get("Reading the drive…"), "Text2");
                     return line;
                 }
             }
@@ -65,7 +66,8 @@ namespace Spacetide.UI.Views
             public bool IsFolder => Scanned ? Item.Tree.IsDir(Item.Node) : _disk.Folder;
             internal bool IsDrive => Scanned ? ScanSet.IsDriveRoot(Item.Path) : _disk.Drive;
             long Bytes => Scanned ? Item.Tree.MetricOf(Item.Node) : _disk.Drive ? 0 : _disk.Size;
-            public string Size => Scanned || !_disk.Drive ? Bytes < 0 ? "" : Format.Bytes(Bytes) : string.Format(Words.Get("{0} free"), Format.Bytes(_disk.Size));
+            public string SizeTip => Scanned ? V.SharedNote(Item.Tree, Item.Node) : null;
+            public string Size => Scanned ? V.SizeOf(Item.Tree, Item.Node) : _disk.Size < 0 ? "" : _disk.Drive ? string.Format(Words.Get("{0} free"), Format.Bytes(_disk.Size)) : Format.Bytes(Bytes);
             long Modified => Scanned ? Item.Tree.Modified[Item.Node] : _disk.Modified;
             public string Changed
             {
@@ -83,12 +85,12 @@ namespace Spacetide.UI.Views
 
             /// <summary>Delete: the item cannot be taken. The line under it says why; for a drive, and in a long list, the status alone does.</summary>
             public bool Barred { get; }
-            public string Why => Barred && !IsDrive && !_owner._oneHeight ? CopyStatus.Reason(Restriction).Split('\n')[0] : null;
+            public string Why => Barred && !IsDrive && !_owner._oneHeight ? CopyStatus.Sentence(Restriction).Split('\n')[0] : null;
             public string Ink => "Text2";
 
             // (a drive is added with what is in it: nothing about that needs a reason)
             public string ProtectionReason => Restriction == null || _owner._rename && IsDrive ? null :
-                (!_owner._rename ? Words.Get("SpaceTide can't delete this item.") : Words.Get("SpaceTide can't rename this folder.")) + "\n" + CopyStatus.Reason(Restriction);
+                (!_owner._rename ? Words.Get("SpaceTide can't delete this item.") : Words.Get("SpaceTide can't rename this folder.")) + "\n" + CopyStatus.Sentence(Restriction);
             public bool CanMark { get; private set; }
             public string Note { get; private set; }
             public string NoteTip => ProtectionReason ?? Note;
@@ -103,15 +105,7 @@ namespace Spacetide.UI.Views
             /// <summary>The folder a match is in. Below the open folder the part of the path they all share is left out.</summary>
             public string Where
             {
-                get
-                {
-                    if (!_withLocation) return "";
-                    string parent = Location, at = _owner._at;
-                    if (at == null || parent == null) return parent;
-                    if (PlaceFinder.SamePath(parent, at)) return Words.Get("This folder");
-                    string prefix = at.TrimEnd('\\') + "\\";
-                    return parent.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? parent.Substring(prefix.Length) : parent;
-                }
+                get => _withLocation ? PlaceFinder.Where(Path, _owner._at) : "";
             }
 
             public bool Marked => _marked;

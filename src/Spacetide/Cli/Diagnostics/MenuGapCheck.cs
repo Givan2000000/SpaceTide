@@ -27,7 +27,7 @@ namespace Spacetide.UI
         /// back afterwards.  Writes <c>&lt;output&gt;.menus.txt</c>, which ends with MENU GAPS PASSED, and a picture of
         /// each (<c>&lt;output&gt;.menu-&lt;name&gt;.png</c>).
         /// </summary>
-        async Task CheckMenuGaps(string output)
+        async Task<bool> CheckMenuGaps(string output)
         {
             var report = new List<string>();
             bool passed = true;
@@ -448,8 +448,7 @@ namespace Spacetide.UI
             {
                 await PlaceWindow(homeLeft, homeTop);
             }
-            report.Add(passed ? "MENU GAPS PASSED" : "MENU GAPS FAILED");
-            File.WriteAllLines(output + ".menus.txt", report);
+            return FinishCheck(output + ".menus.txt", report, "MENU GAPS", passed);
         }
     }
 }

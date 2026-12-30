@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using Spacetide.Core.Duplicates;
@@ -77,7 +77,7 @@ namespace Spacetide.Core.Copy
             else if (_o.Items != null) LargeJobs(w, Process);
             else
             {
-                foreach (var job in _large.GetConsumingEnumerable())
+                while (_large.TryTake(out var job, Timeout.Infinite))
                     if (!_ct.IsCancellationRequested) Process(job.Folder, job.Part, job.Index);
             }
             w.Folder = -1;
@@ -102,7 +102,7 @@ namespace Spacetide.Core.Copy
             bool done = false;
             try
             {
-                if (!EnsureFolder(d)) { why = "Its folder could not be made: " + _plan.Problem[d]; return; }
+                if (!EnsureFolder(d)) { why = "The destination folder could not be created: " + _plan.Problem[d]; return; }
                 // A folder that compresses or encrypts gets Windows' own copy for a large file too,
                 // also when only large files were picked and none came by way of CopyOne.
                 if (_ownWay[d])
@@ -126,8 +126,8 @@ namespace Spacetide.Core.Copy
                 bool retain, directRead;
                 fixed (char* p = name) status = OpenSource(from, p, name.Length, !(sourceCached || probeCache), planned, out source, out retain, out directRead, probeCache);
                 Native.NtClose(from);
-                if (status != 0) { why = "It could not be opened: " + Message(status); return; }
-                if (!Query(source, out OpenInfo info)) { why = "It could not be read."; return; }
+                if (status != 0) { why = "This file could not be opened: " + Message(status); return; }
+                if (!Query(source, out OpenInfo info)) { why = "This file could not be read."; return; }
                 if (NeedsApproval(part, i) && !SourceMatches(d, i, source, info)) { why = SourceChanged; return; }
                 if ((info.Attributes & OwnWay) != 0)
                 {
@@ -138,7 +138,7 @@ namespace Spacetide.Core.Copy
                     return;
                 }
                 long size = info.Size;
-                if (_fat32 && size >= 4L << 30) { why = "It is too large for a FAT32 drive, which holds files of up to 4 GB."; return; }
+                if (_fat32 && size >= 4L << 30) { why = "This file is too large. FAT32 drives only support files of up to 4 GB."; return; }
                 if ((status = OpenCheckedFolder(_plan.To[d], _targetFolderIds[d], out folder)) != 0) { why = "Its folder could not be opened: " + Message(status); return; }
                 if (_volume != IntPtr.Zero) CheckFlushVolume(folder);
 
@@ -155,7 +155,6 @@ namespace Spacetide.Core.Copy
                 const uint options = FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY;
                 uint attributes = info.Attributes & Unfinished;
                 bool spread = false;
-#if NATIVE_PASTE
                 if (_spread && direct && size >= SpreadFrom)
                 {
                     why = Spread(w, source, ReadThrough(size, info.Modified), folder, unfinished, attributes, size, out target);
@@ -176,7 +175,6 @@ namespace Spacetide.Core.Copy
                         unfinished = TempName();
                     }
                 }
-#endif
                 if (!spread && probeCache && size >= LargeFrom)
                 {
                     bool resident = IsResidentInCache(source, size, _fromDisk);
@@ -207,7 +205,7 @@ namespace Spacetide.Core.Copy
                     direct = false;
                     status = Create(folder, unfinished, TargetAccess, Native.FILE_SHARE_READ, FILE_CREATE, options, attributes, size, out target);
                 }
-                if (status != 0) { why = "The copy could not be made: " + Message(status); return; }
+                if (status != 0) { why = "The copy could not be created: " + Message(status); return; }
                 if (_canWiden && directRead && direct && size >= (1L << 30))
                 {
                     _largeChunk = 32 << 20;
@@ -247,7 +245,7 @@ namespace Spacetide.Core.Copy
                     (size & (Sector - 1)) == 0)
                 {
                     status = SetLength(target, _o.Move ? size - Sector : size);
-                    if (status != 0) { why = "It could not be given its length: " + Message(status); return; }
+                    if (status != 0) { why = "Space for the copy could not be allocated: " + Message(status); return; }
                 }
 #endif
                 if (!spread) block = AllocateLarge(w, block, slots);
@@ -255,9 +253,10 @@ namespace Spacetide.Core.Copy
                     (status = Create(target, "", FILE_READ_DATA | SYNCHRONIZE, Native.FILE_SHARE_ALL, FILE_OPEN, options, 0, 0, out reread)) != 0)
                 { why = "The copy could not be opened to check it: " + Message(status); return; }
 
-#if NATIVE_PASTE
                 if (spread) { }     // (its data is there already)
-                else if (parallelReads)
+                else
+#if NATIVE_PASTE
+                if (parallelReads)
                 {
 #if TESTS
                     if (PipeLog != null)
@@ -287,7 +286,8 @@ namespace Spacetide.Core.Copy
                 // Set timestamps before flushing so they are persisted with the file flush.
                 bool dateLeft = SetBasic(target, info.Created, info.Modified, 0) != 0;
                 // Move and copy opt-ins are independent. Never publish a replacement early.
-                bool atOnce = (_finishEarly || _skipMoveFlush) && (clash == CopyClash.Skip || clash == CopyClash.KeepBoth);
+                // (the check that follows an early finish opens the copy for writing, which Windows refuses for a read-only one)
+                bool atOnce = (_finishEarly && (info.Attributes & Native.FILE_ATTRIBUTE_READONLY) == 0 || _skipMoveFlush) && (clash == CopyClash.Skip || clash == CopyClash.KeepBoth);
                 // A verified NVMe move of large files alone has no pending small
                 // files, but the same full drive barrier still precedes removal.
                 bool shareFlush = _pendingMoves != null ||
@@ -301,7 +301,7 @@ namespace Spacetide.Core.Copy
                 Stage(41);   // Required flushes done
                 status = Publish(d, target, folder, final, info.Modified, clash, out bool skip, i);
                 if (skip) { part.Result[i] = CopyPlan.Skipped; w.Skipped++; return; }
-                if (status != 0) { why = "The finished copy could not be given its name: " + Message(status); return; }
+                if (status != 0) { why = "The finished copy could not be renamed to its final name: " + Message(status); return; }
                 if ((info.Attributes & Native.FILE_ATTRIBUTE_READONLY) != 0) SetBasic(target, 0, 0, info.Attributes & Settable);
                 part.Size[i] = size;
                 part.Modified[i] = info.Modified;
@@ -312,8 +312,9 @@ namespace Spacetide.Core.Copy
                 w.Written += size;
                 w.Buffered |= buffered;
                 // (a copy named without its flush, through Windows' memory or past it, is sent to the drive after)
-                if (buffered || atOnce && direct && !_o.Move && size >= LargeFrom)
-                    Unconfirmed(w, target, Interlocked.Increment(ref _leftToWindows));
+                // (one that was flushed under its unfinished name still needs its final one stored)
+                if (_waits || buffered || atOnce && direct && !_o.Move && size >= LargeFrom)
+                    Unconfirmed(target, _writeOrder.Reserve());
                 done = true;
                 Stage(42);   // Dates set and final name published
             }
@@ -328,7 +329,7 @@ namespace Spacetide.Core.Copy
                 {
                     if (target != IntPtr.Zero) Unlink(target, 0);
                     if (off) Drop(w, part, i);
-                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "It was not copied.");
+                    else if (why != Stopped && part.Result[i] != CopyPlan.Skipped) Fail(w, d, part, i, why ?? "This item was not copied.");
                 }
                 // (a file the stop ended counts what it had reached, so the window says how far the copy got; one that
                 // failed counts whole, and the bar goes on past it)
@@ -339,6 +340,71 @@ namespace Spacetide.Core.Copy
                 Close(ref source);
                 Stage(43);   // Large file handles released
             }
+        }
+
+        // File jobs have several producers. Pieces of a file have one producer
+        // and up to two consumers. In both cases the last producer signals the
+        // end, and consumers finish the queue before they return.
+        sealed class CopyQueue<T>
+        {
+            readonly Queue<T> _items;
+            int _waiting;
+            bool _finished;
+
+            // Only a hint for short handoffs. Always check the queue under the lock.
+            volatile bool _needsItem = true;
+
+            internal CopyQueue(int capacity = 0) { _items = new Queue<T>(capacity); }
+            internal bool IsAddingCompleted { get { lock (_items) return _finished; } }
+            internal bool IsCompleted { get { lock (_items) return _finished && _items.Count == 0; } }
+
+            internal void Add(T item)
+            {
+                lock (_items)
+                {
+                    if (_finished) throw new InvalidOperationException();
+                    _items.Enqueue(item);
+                    _needsItem = false;
+                    if (_waiting != 0) Monitor.Pulse(_items);
+                }
+            }
+
+            internal void CompleteAdding()
+            {
+                lock (_items)
+                {
+                    _finished = true;
+                    _needsItem = false;
+                    Monitor.PulseAll(_items);
+                }
+            }
+
+            internal bool TryTake(out T item, int wait = 0)
+            {
+                if (wait != 0 && _needsItem)
+                {
+                    var spin = new SpinWait();
+                    while (_needsItem && !spin.NextSpinWillYield) spin.SpinOnce();
+                }
+                lock (_items)
+                {
+                    while (_items.Count == 0)
+                    {
+                        if (_finished || wait == 0) { item = default; return false; }
+                        _waiting++;
+                        try { Monitor.Wait(_items, wait); }
+                        finally { _waiting--; }
+                        // A timed wait lets LargeJobs revisit paused files. If a
+                        // different worker took the job, do not wait a second time.
+                        if (wait > 0) wait = 0;
+                    }
+                    item = _items.Dequeue();
+                    _needsItem = !_finished && _items.Count == 0;
+                    return true;
+                }
+            }
+
+            internal T Take() => TryTake(out var item, Timeout.Infinite) ? item : throw new InvalidOperationException();
         }
 
         struct Piece
@@ -364,9 +430,11 @@ namespace Spacetide.Core.Copy
             int pieces = (int)((size + chunk - 1) / chunk);
             bool behind = _verify && direct && !_spinning;
             var sums = _verify && !behind ? new ulong[pieces] : null;
-            using var free = new BlockingCollection<IntPtr>();
-            using var filled = new BlockingCollection<Piece>(slots);
-            using var written = new BlockingCollection<Piece>(slots);
+            // A piece always owns one of these buffers until its last consumer
+            // returns it. The same slots bound all three queues together.
+            var free = new CopyQueue<IntPtr>(slots);
+            var filled = new CopyQueue<Piece>(slots);
+            var written = behind ? new CopyQueue<Piece>(slots) : null;
             for (int k = 0; k < slots; k++) free.Add(w.Pool[k]);
             string readError = null, checkError = null, writeError = null;
             int stop = 0;
@@ -409,7 +477,7 @@ namespace Spacetide.Core.Copy
                             if (depth > 1 && size - at >= chunk) { depth = 1; adaptive = false; }
                             int status = ReadPart(source, sourceCached, (byte*)buffer, chunk, at, size, out var io);
                             n = status == 0 ? (int)(long)io.Information : 0;
-                            if (status != 0 && status != STATUS_END_OF_FILE) readError = "It could not be read: " + Message(status);
+                            if (status != 0 && status != STATUS_END_OF_FILE) readError = "This file could not be read: " + Message(status);
                         }
                         if (adaptive && n == chunk)
                         {
@@ -443,7 +511,7 @@ namespace Spacetide.Core.Copy
                                 reads = 0;
                             }
                         }
-                        if (n > 0 && (k >= pieces || at + n > size)) { n = 0; readError = "It changed while it was copied."; }
+                        if (n > 0 && (k >= pieces || at + n > size)) { n = 0; readError = "This file changed while it was being copied."; }
                         if (n == 0) { free.Add(buffer); break; }
                         if (sums != null) sums[k] = ContentHash.Hash((byte*)buffer, n, _hashChoice);
                         filled.Add(new Piece { Buffer = buffer, Bytes = n, Index = k });
@@ -460,7 +528,7 @@ namespace Spacetide.Core.Copy
             Thread Checker(IntPtr file, IntPtr check) => new Thread(() =>
             {
                 using var working = _calls.Enter();
-                foreach (var piece in written.GetConsumingEnumerable())
+                while (written.TryTake(out var piece, Timeout.Infinite))
                 {
                     try
                     {
@@ -504,7 +572,7 @@ namespace Spacetide.Core.Copy
                         secondCheck.Start();
                     }
                 }
-                foreach (var piece in filled.GetConsumingEnumerable())
+                while (filled.TryTake(out var piece, Timeout.Infinite))
                 {
                     if (Volatile.Read(ref stop) == 0)
                     {
@@ -522,8 +590,8 @@ namespace Spacetide.Core.Copy
                             Interlocked.Add(ref writeTicks, Stopwatch.GetTimestamp() - start);
                             Volatile.Write(ref writtenPieces, writtenPieces + 1);
                         }
-                        if (status != 0) { writeError = "It could not be written: " + Message(status); Volatile.Write(ref stop, 1); }
-                        else if ((long)io.Information != length) { writeError = "It could not be written in full."; Volatile.Write(ref stop, 1); }
+                        if (status != 0) { writeError = "The copy could not be written: " + Message(status); Volatile.Write(ref stop, 1); }
+                        else if ((long)io.Information != length) { writeError = "The copy could not be written in full."; Volatile.Write(ref stop, 1); }
                         else
                         {
 #if TESTS
@@ -552,9 +620,9 @@ namespace Spacetide.Core.Copy
                     Volatile.Write(ref stop, 1);
                     // Nothing in this queue has been written. Return its buffers
                     // directly, even if a checker could not start.
-                    foreach (var piece in filled.GetConsumingEnumerable()) free.Add(piece.Buffer);
+                    while (filled.TryTake(out var piece, Timeout.Infinite)) free.Add(piece.Buffer);
                 }
-                written.CompleteAdding();
+                written?.CompleteAdding();
                 if (reading) reader.Join();
                 if (firstCheck?.IsAlive == true) firstCheck.Join();
                 if (secondCheck?.IsAlive == true) secondCheck.Join();
@@ -563,7 +631,7 @@ namespace Spacetide.Core.Copy
             if (_ct.IsCancellationRequested) return Stopped;
             string why = readError ?? writeError ?? checkError;
             if (why != null) return why;
-            if (offset != size) return "It changed while it was copied.";
+            if (offset != size) return "This file changed while it was being copied.";
             if (behind && Interlocked.Read(ref compared) != size) return NotTheSame;
             if (sums != null)
             {
@@ -577,7 +645,7 @@ namespace Spacetide.Core.Copy
             }
             int cut;
             if (direct && (size & (Sector - 1)) != 0 && (cut = SetLength(target, size)) != 0)
-                return "It could not be given its length: " + Message(cut);
+                return "Space for the copy could not be allocated: " + Message(cut);
             return _verify && !HasLength(target, size) ? NotTheSame : null;
         }
 

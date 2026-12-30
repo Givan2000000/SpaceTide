@@ -113,7 +113,7 @@ namespace Spacetide.Cli
                 var whole = ScanEngine.Scan(Of(target), new ScanProgress(), CancellationToken.None);
                 ScanCache.SaveFile(part, file);
                 var reopened = ScanCache.Load(file, 30);
-                bool first = reopened.MissingParts.SequenceEqual(new[] { three }) && reopened.Files[reopened.Root] == 40;
+                bool first = reopened.MissingParts.SequenceEqual(new[] { three }) && reopened.Files[reopened.Root] == 40 && reopened.Parts.All(place => reopened.FactsByDrive.ContainsKey(place + "\\"));
                 ScanCache.SaveFile(whole, file);
                 ScanCache.SaveFile(part, file);
                 check(first && ScanCache.Load(file, 30).MissingParts.Length == 0, "a stopped scan can be opened again, and never takes the place of a complete one");
@@ -199,6 +199,16 @@ namespace Spacetide.Cli
                 var finished = ScanEngine.Scan(retry, new ScanProgress(), CancellationToken.None);
                 check(Has(finished, Payload(two, "edited")) && finished.StoppedParts == null && Sound(finished),
                     "The next targeted refresh also reads a previously interrupted folder");
+                foreach (bool figures in new[] { true, false })
+                {
+                    if (!figures) foreach (var drive in interrupted.FactsByDrive.Values) drive.Folders = null;   // (as of a network share)
+                    var beside = Of(target, interrupted, refresh: true);
+                    beside.LeaveOut = new[] { two };
+                    var left = ScanEngine.Scan(beside, new ScanProgress(), CancellationToken.None);
+                    check(left.MissingParts.Length == 0 && left.StoppedParts == null && Has(left, Payload(one, "edited")) && !Has(left, Payload(two, "edited")) && Has(left, Payload(two, "file 3")) &&
+                        Sound(left) && left.HistoryTime(two) == interrupted.HistoryTime(two) && left.HistoryTime(one) > left.HistoryTime(two),
+                        "a folder that a stop left as it was, and that another scan reads now, stays as it was" + (figures ? "" : ", also without the figures of each folder"));
+                }
             }
             finally { ScanEngine.DriveForTests = null; ScanEngine.SilentForTests = 0; }
             WhileChanging(check);

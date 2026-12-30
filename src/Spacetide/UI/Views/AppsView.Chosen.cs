@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -35,6 +36,23 @@ namespace Spacetide.UI.Views
             V.ToTop(List, List.SelectedIndex, stay: true);
         }
 
+        /// <summary>From elsewhere: the one app these belong to, told by a shortcut to it too, else the apps in these locations.</summary>
+        internal async Task ShowAppsAt(string[] items, string locations)
+        {
+            if (AppState.I.AppsLoading is { IsCompleted: false } reading) await reading;
+            if (_apps != AppState.I.Apps) Rebuild();
+            var paths = await Task.Run(() => Array.ConvertAll(items, item => Shortcut.Is(item) ? Shortcut.TargetOf(item) ?? item : item));
+            // (of an app inside the folder of another, the inner one)
+            AppRow Of(string path) => _all.SelectMany(row => new[] { (row, folder: row.Folder), (row, folder: row.App.DiskFolder) })
+                .Where(at => !string.IsNullOrEmpty(at.folder) && ScanSet.Contains(at.folder, path)).OrderByDescending(at => at.folder.Length).FirstOrDefault().row;
+            var app = Of(paths[0]);
+            if (app != null && paths.Any(path => Of(path) != app)) app = null;
+            Search.Text = "";
+            KindAll.IsChecked = true;
+            Locations.SetTarget(app == null ? locations : null);
+            Choose(app);
+        }
+
         /// <summary>The app a file or folder of the map belongs to.</summary>
         AppRow RowAt(int node) => _inventory?.Containing(node) is InstalledApp app ? _all.FirstOrDefault(row => row.App == app) : null;
 
@@ -63,7 +81,7 @@ namespace Spacetide.UI.Views
                 ChosenSize.ToolTip = _chosen.SizeTip;
                 ChosenShare.Text = _chosen.SizeNote.Length > 0 ? _chosen.SizeNote : ShareOfDrive(_chosen);
                 ChosenShare.ToolTip = _chosen.SizeNote.Length > 0 ? _chosen.SizeTip : null;
-                ChosenKind.Text = _chosen.App.IsGame ? string.Format(Words.Get("game from {0}"), _chosen.App.Store) : _chosen.App.IsStore ? Words.Get("app from the Microsoft Store") : Words.Get(_chosen.App.Source);
+                ChosenKind.Text = Words.Alone(_chosen.App.IsGame ? string.Format(Words.Get("game from {0}"), _chosen.App.Store) : _chosen.App.IsStore ? Words.Get("app from the Microsoft Store") : Words.Get(_chosen.App.Source));
                 ShowFacts();
             }
             ShowStrip();
@@ -104,7 +122,7 @@ namespace Spacetide.UI.Views
             _facts = new[]
             {
                 (Words.Get("Publisher"), row.App.Publisher, false), (Words.Get("Version"), row.Version, false), (Words.Get("Installed"), row.Installed, false),
-                (Words.Get("Last change"), row.Modified > 0 ? Format.Moment(Format.FromFileTime(row.Modified)) : "", false), (Words.Get("Location"), row.Folder, true),
+                (Words.Get("Last change"), Format.Date(row.Modified), false), (Words.Get("Location"), row.Folder, true),
             };
             for (int i = 0; i < _facts.Length; i++)
                 if (string.IsNullOrEmpty(_facts[i].Value)) _facts[i].Value = Words.Get(i == 4 ? "Windows has no install location for this app." : "unknown");
@@ -184,9 +202,9 @@ namespace Spacetide.UI.Views
         }
 
         static string HowShortly(InstalledApp app) =>
-            !app.CanUninstall ? app.NoRemove ? Words.Get("Windows does not allow removing it") : Words.Get("It has no uninstaller") :
+            !app.CanUninstall ? app.NoRemove ? Words.Get("Windows does not allow removing it") : Words.Get("This app has no uninstaller") :
             app.IsStore ? Words.Get("This removes it with the data it keeps") :
-            app.UninstallInLauncher ? string.Format(Words.Get("This opens {0}, where it is uninstalled"), app.Launcher) :
+            app.UninstallInLauncher ? string.Format(Words.Get("Opens {0}, where you can uninstall it"), app.Launcher) :
             app.UninstalledBy.Length > 0 ? string.Format(Words.Get("This starts {0}'s uninstaller"), app.UninstalledBy) :
             Words.Get("This starts the app's own uninstaller");
 
@@ -234,10 +252,10 @@ namespace Spacetide.UI.Views
         {
             var menu = new ContextMenu();
             var items = new PageMenu(menu.Items);
-            items.Add(Words.Get("Uninstall…"), () => Uninstall(row), keys: "Del", tip: row.UninstallTip, enabled: row.CanUninstall).FontWeight = FontWeights.SemiBold;
+            items.Add(Words.Get("Uninstall…"), () => Uninstall(row), "IcApps", keys: "Del", tip: row.UninstallTip, enabled: row.CanUninstall).FontWeight = FontWeights.SemiBold;
             if (!row.HasFolder) return menu;
             items.Line();
-            if (row.InScan) items.Add(Words.Get("Show in Explore"), () => ShowFolder(row), "IcTreemap");
+            if (row.InScan) items.Add(Words.Get("Show in Disk usage"), () => ShowFolder(row), "IcTreemap");
             ItemMenu.AddOpening(items, _main, row.Folder, true);
             items.Line();
             PathCopy.Add(menu, this, () => new[] { row.Folder });
@@ -285,8 +303,9 @@ namespace Spacetide.UI.Views
         async void AddLeftToDelete()
         {
             string[] paths = Left.Marked;
+            var list = _main.DeletionForSelection();
             _main.ShowView("delete");
-            await _main.GetView<DeleteFilesView>("delete").AddPaths(paths);
+            await list.AddPaths(paths);
         }
     }
 }

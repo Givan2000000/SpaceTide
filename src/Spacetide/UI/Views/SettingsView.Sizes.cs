@@ -51,6 +51,13 @@ namespace Spacetide.UI.Views
                         S.FileDates = v;
                         FormatChanged();
                     }, (Words.Get("Age"), FileDateStyle.Relative), (Words.Get("Date"), FileDateStyle.Date), (Words.Get("Date and time"), FileDateStyle.Time), (Words.Get("With seconds"), FileDateStyle.Seconds)))));
+            page.Children.Add(Section("Paths",
+                Row("Paths on hover", "Shown when the pointer rests on a file or folder.",
+                    Choice("hover-paths", S.PathsOnHover, v =>
+                    {
+                        S.PathsOnHover = v;
+                        S.Save();
+                    }, (Words.Get("Full path"), PathsOnHover.Full), (Words.Get("From the open folder"), PathsOnHover.FromFolder)))));
         }
     }
 }

@@ -98,7 +98,7 @@ namespace Spacetide.Core.Copy
 #endif
                     int n = (int)Math.Min(size - at, block);
                     if (done != n || (at + n == size && (!Query(source, out var actual) || actual.Size != size)))
-                    { why = "It changed while it was copied."; return true; }
+                    { why = "This file changed while it was being copied."; return true; }
                     if (_ct.IsCancellationRequested) { why = Stopped; return true; }
                     byte* data = current->Data;
                     int length = (n + Sector - 1) & -Sector;
@@ -108,8 +108,8 @@ namespace Spacetide.Core.Copy
                     if (_o.TimeSteps) start = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
                     int status = NtWriteFile(target, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var io, data, (uint)length, &offset, IntPtr.Zero);
-                    if (status != 0) { why = "It could not be written: " + Message(status); return true; }
-                    if ((long)io.Information != length) { why = "It could not be written in full."; return true; }
+                    if (status != 0) { why = "The copy could not be written: " + Message(status); return true; }
+                    if ((long)io.Information != length) { why = "The copy could not be written in full."; return true; }
 #if TESTS
                     if (_o.TimeSteps)
                     {
@@ -127,13 +127,20 @@ namespace Spacetide.Core.Copy
                 else if ((size & (Sector - 1)) != 0)
                 {
                     int status = SetLength(target, size);
-                    if (status != 0) why = "It could not be given its length: " + Message(status);
+                    if (status != 0) why = "Space for the copy could not be allocated: " + Message(status);
                 }
                 return true;
             }
             finally
             {
-                // Never let a pending read outlive either the stack record or its buffer.
+                // Never let a pending read outlive either the stack record or its buffer. Those still
+                // waiting after a stop or an error are not needed.
+                for (int i = 0; i < count; i++)
+                    if (slots[i].Pending)
+                    {
+                        CancelIoEx(reader, null);
+                        break;
+                    }
                 for (int i = 0; i < count; i++)
                 {
                     if (slots[i].Pending) _calls.Read(reader, &slots[i].Read, out _);

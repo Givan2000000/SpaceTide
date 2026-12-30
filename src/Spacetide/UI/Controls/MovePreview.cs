@@ -21,11 +21,67 @@ namespace Spacetide.UI.Controls
         }
     }
 
+    /// <summary>Which side a drag means, the same for everything that is moved: the outer part of a place is its side, and so is all
+    /// beyond it, however far. It has to have gone that way, though: where a thing was taken hold of, no side was chosen yet.</summary>
+    internal sealed class DragWay
+    {
+        /// <summary>How much of a place each of its sides has; only what is beyond it; not even that.</summary>
+        internal const double Outer = 1 / 3.0, Beyond = 0, Never = double.NegativeInfinity;
+        const double Least = 48, Near = 24;   // (less is a hand that is not quite steady)
+        internal static readonly Dock[] Sides = { Dock.Left, Dock.Top, Dock.Right, Dock.Bottom };
+        Rect _been;
+
+        internal DragWay(Point start) => _been = new Rect(start, start);
+
+        internal void To(Point at) => _been.Union(at);
+
+        /// <summary>It is where it was taken hold of, still or again: there it stays as it was.</summary>
+        internal static bool Back(Vector moved) => moved.Length < Near;
+
+        /// <summary>It came nearer to this side, from the farthest it was from there.</summary>
+        internal bool Towards(Dock side, Point at) => side switch
+        {
+            Dock.Left => _been.Right - at.X, Dock.Right => at.X - _been.Left, Dock.Top => _been.Bottom - at.Y, _ => at.Y - _been.Top
+        } >= Least;
+
+        /// <summary>It went up or down (for those two sides), or to the left or right, at all.</summary>
+        internal bool Along(Dock side) => (side is Dock.Left or Dock.Right ? _been.Width : _been.Height) >= Least;
+
+        /// <summary>The side the pointer is at; null for none.</summary>
+        /// <param name="part">How much of the place each side has.</param>
+        internal static Dock? Side(Rect place, Point at, Func<Dock, double> part)
+        {
+            Dock? found = null;
+            double nearest = double.MaxValue;
+            foreach (var side in Sides)
+            {
+                // measured by the size of the place: in pixels, a wide one would be mostly left and right
+                double off = side switch
+                {
+                    Dock.Left => (at.X - place.Left) / place.Width, Dock.Right => (place.Right - at.X) / place.Width,
+                    Dock.Top => (at.Y - place.Top) / place.Height, _ => (place.Bottom - at.Y) / place.Height
+                };
+                if (off >= part(side)) continue;
+                // in a corner, up and down go before left and right: those have all the height between them
+                if (off > 0 && side is Dock.Top or Dock.Bottom) off /= 2;
+                if (off < nearest) (found, nearest) = (side, off);
+            }
+            return found;
+        }
+
+        /// <summary>The nearest point of a place.</summary>
+        internal static Point Into(Rect place, Point at) => place.IsEmpty ? at :
+            new Point(Math.Max(place.Left, Math.Min(at.X, place.Right)), Math.Max(place.Top, Math.Min(at.Y, place.Bottom)));
+
+        /// <summary>How far a place is from a point; less than 0 in it.</summary>
+        internal static double Off(Rect place, Point at) => Math.Max(Math.Max(place.Left - at.X, at.X - place.Right), Math.Max(place.Top - at.Y, at.Y - place.Bottom));
+    }
+
     /// <summary>One drag. The overlays ignore input, so the live sections never move under a captured pointer.
     /// A VisualBrush can show both destinations without copying a large list or reopening a chart.</summary>
     internal sealed class MovePreview
     {
-        readonly Grid _host;
+        readonly FrameworkElement _host;
         readonly MainWindow _window;
         readonly Canvas _targets, _guides;
         readonly Border[] _choices = new Border[4];
@@ -33,10 +89,10 @@ namespace Spacetide.UI.Controls
         readonly FrameworkElement _source;
         readonly string _name;
         Border _ghost;
-        const double EdgeReach = 24;
-        readonly Rect _area, _dropArea;
+        readonly Rect _area;
         readonly bool _temporary;
         readonly string _moving;
+        readonly Func<FrameworkElement, FrameworkElement> _picture;
         readonly bool _animate = Settings.Current.Animations;
         // At most one set of visuals per section reached in this drag. No page keeps them after release.
         sealed class Preview
@@ -48,43 +104,43 @@ namespace Spacetide.UI.Controls
         readonly Border[] _covers = new Border[2];
         AnimationClock _scale, _fade;
         int _covered;
-        Rect _compass;
+        Rect _compass = Rect.Empty;
         int _target = -1;
         static readonly string[] Arrows = { "→", "↓", "←", "↑" };
         static string Arrow(ChartPosition side) => Arrows[(int)Reading.Side(side)];
 
-        internal MovePreview(Grid host, FrameworkElement source, string name, bool[] allowed, Canvas targets = null, Canvas guides = null)
+        /// <param name="host">A grid, or anything else that brings its own two layers.</param>
+        /// <param name="source">What a small picture follows the pointer of, where nothing is meant; null for none.</param>
+        /// <param name="allowed">The directions of the guide in the middle; null for no guide.</param>
+        /// <param name="picture">What is drawn for each (null: nothing), in its own size as it will be there; without this each itself, made to fit.</param>
+        internal MovePreview(FrameworkElement host, FrameworkElement source, string name, bool[] allowed, Canvas targets = null, Canvas guides = null,
+            Func<FrameworkElement, FrameworkElement> picture = null)
         {
+            _picture = picture;
             _host = host;
             _source = source;
             _name = name;
             _window = Window.GetWindow(host) as MainWindow;
             _area = new Rect(host.RenderSize);
-            // Include the page padding in hit testing, but keep the preview inside the panes.
-            _dropArea = _area;
-            _dropArea.Inflate(EdgeReach, EdgeReach);
             if (_window != null && _window.ViewHost.IsAncestorOf(host))
-            {
-                var page = _window.ViewHost.TransformToDescendant(host).TransformBounds(new Rect(_window.ViewHost.RenderSize));
-                _area.Intersect(page);
-                _dropArea.Intersect(page);
-            }
+                _area.Intersect(_window.ViewHost.TransformToDescendant(host).TransformBounds(new Rect(_window.ViewHost.RenderSize)));
             _temporary = targets == null;
             _targets = targets ?? Layer();
             _guides = guides ?? Layer();
             _moving = string.Format(Words.Get("Moving {0} (Esc cancels the drag)"), name);
             if (_window != null) _window.ArrangeHint.Text = _moving;
-            Compass(allowed);
+            if (allowed != null) Compass(allowed);
             _guides.Visibility = Visibility.Visible;
         }
 
         Canvas Layer()
         {
             var layer = new Canvas { IsHitTestVisible = false, ClipToBounds = true, Visibility = Visibility.Collapsed };
-            Grid.SetRowSpan(layer, Math.Max(1, _host.RowDefinitions.Count));
-            Grid.SetColumnSpan(layer, Math.Max(1, _host.ColumnDefinitions.Count));
+            var host = (Grid)_host;
+            Grid.SetRowSpan(layer, Math.Max(1, host.RowDefinitions.Count));
+            Grid.SetColumnSpan(layer, Math.Max(1, host.ColumnDefinitions.Count));
             Panel.SetZIndex(layer, 10);
-            _host.Children.Add(layer);
+            host.Children.Add(layer);
             return layer;
         }
 
@@ -141,31 +197,20 @@ namespace Spacetide.UI.Controls
             return null;
         }
 
-        internal static bool Moved(DragDeltaEventArgs e) => Math.Abs(e.HorizontalChange) >= SystemParameters.MinimumHorizontalDragDistance ||
-            Math.Abs(e.VerticalChange) >= SystemParameters.MinimumVerticalDragDistance;
+        internal static bool Moved(DragDeltaEventArgs e) => !DragWay.Back(new Vector(e.HorizontalChange, e.VerticalChange));
 
-        internal bool TrySnapToPane(ref Point point)
-        {
-            if (_area.Contains(point)) return true;
-            if (_area.IsEmpty || !_dropArea.Contains(point)) return false;
-            // Only extend straight edges. Beyond a corner there is no unambiguous destination.
-            if (point.Y >= _area.Top && point.Y <= _area.Bottom)
-                point.X = point.X < _area.Left ? _area.Left : _area.Right;
-            else if (point.X >= _area.Left && point.X <= _area.Right)
-                point.Y = point.Y < _area.Top ? _area.Top : _area.Bottom;
-            else return false;
-            return true;
-        }
+        /// <summary>The nearest point that is in sight here: outside, the pointer means what it is next to.</summary>
+        internal Point Inside(Point point) => DragWay.Into(_area, point);
 
         // Only the small outline follows the pointer. A drag straight to a destination never needs it.
         internal bool Select(int target, Point pointer, ChartPosition? direction = null, string hint = null)
         {
             bool show = target >= 0;
-            if (!show)
+            if (!show && _source != null)
             {
                 if (_ghost == null)
                 {
-                    _ghost = Frame(_source, true, out _);
+                    _ghost = Frame(_source, true, Stretch.Uniform, out _);
                     ((Grid)_ghost.Child).Children.Add(Caption(_name, true));
                     _ghost.Width = Math.Min(174, _area.Width);
                     _ghost.Height = Math.Min(76, _area.Height);
@@ -203,14 +248,23 @@ namespace Spacetide.UI.Controls
             return show;
         }
 
-        static Border Frame(FrameworkElement source, bool primary, out Border backing)
+        /// <summary>Nothing of it is on show until the next place: what happens here is shown another way.</summary>
+        internal void Rest()
+        {
+            _target = -2;
+            _targets.Visibility = Visibility.Collapsed;
+            if (_ghost != null) _ghost.Visibility = Visibility.Collapsed;
+        }
+
+        static Border Frame(FrameworkElement picture, bool primary, Stretch stretch, out Border backing)
         {
             var content = new Grid { ClipToBounds = true };
             backing = new LayoutBorder(7) { Background = Theme.Live("Panel") };
             content.Children.Add(backing);
-            content.Children.Add(new LayoutBorder(7)
+            if (picture != null) content.Children.Add(new LayoutBorder(7)
             {
-                Background = new VisualBrush(source) { AutoLayoutContent = false, Stretch = Stretch.Uniform, Opacity = .62 }
+                Background = new VisualBrush(picture) { AutoLayoutContent = false, Stretch = stretch, Opacity = .62,
+                    AlignmentX = stretch == Stretch.None ? AlignmentX.Left : AlignmentX.Center, AlignmentY = stretch == Stretch.None ? AlignmentY.Top : AlignmentY.Center }
             });
             if (primary) content.Children.Add(new LayoutBorder(7) { Background = Theme.Live("AccentSoft"), Opacity = .8 });
             return new LayoutBorder(9)
@@ -253,12 +307,13 @@ namespace Spacetide.UI.Controls
             Canvas.SetTop(backing, area.Y);
         }
 
-        internal void Place(FrameworkElement source, string name, Rect box, bool primary, ChartPosition? direction = null)
+        /// <param name="begin">Where it comes from, for one that is not in the window yet.</param>
+        internal void Place(FrameworkElement source, string name, Rect box, bool primary, ChartPosition? direction = null, Rect? begin = null)
         {
             if (!_panels.TryGetValue(source, out var panel))
             {
                 panel = new Preview { Start = Rect.Empty, Label = Caption(name, primary) };
-                panel.Frame = Frame(source, primary, out panel.Backing);
+                panel.Frame = Frame(_picture == null ? source : _picture(source), primary, _picture == null ? Stretch.Uniform : Stretch.None, out panel.Backing);
                 ((Grid)panel.Frame.Child).Children.Add(panel.Label);
                 if (primary) Panel.SetZIndex(panel.Frame, 1);
                 _targets.Children.Add(panel.Frame);
@@ -272,7 +327,7 @@ namespace Spacetide.UI.Controls
             frame.Height = box.Height;
             PlaceCaption(panel.Label, box, direction.HasValue ? Arrow(direction.Value) + "   " + name : name);
             if (!_animate) return;
-            var start = panel.Start.IsEmpty ? new Rect(source.TranslatePoint(new Point(), _host), source.RenderSize) : panel.Start;
+            var start = panel.Start.IsEmpty ? begin ?? new Rect(source.TranslatePoint(new Point(), _host), source.RenderSize) : panel.Start;
             if (frame.HasAnimatedProperties)
             {
                 frame.BeginAnimation(FrameworkElement.WidthProperty, null);
@@ -363,8 +418,8 @@ namespace Spacetide.UI.Controls
             _guides.Children.Clear();
             _targets.Children.Clear();
             if (!_temporary) return;
-            _host.Children.Remove(_targets);
-            _host.Children.Remove(_guides);
+            ((Grid)_host).Children.Remove(_targets);
+            ((Grid)_host).Children.Remove(_guides);
         }
     }
 }

@@ -67,6 +67,13 @@ namespace Spacetide.UI
         public void LoadAppsAsync()
         {
             int read = ++_appsRead;
+#if TESTS
+            if (_appsMadeUp)
+            {
+                AppsLoading ??= Task.CompletedTask;
+                return;
+            }
+#endif
             AppsLoading = Task.Run(() =>
             {
                 EnsureAppListWatcher();
@@ -94,10 +101,15 @@ namespace Spacetide.UI
         /// <summary>Apps described by hand in place of the installed ones, matched to the scan on screen.</summary>
         internal void SetAppsForTest(InstalledApps apps)
         {
+            // (they stay: when an app of this PC changed meanwhile, the real list came in, every made-up app counted as
+            // uninstalled, and its folder left the scan in the middle of a check)
+            _appsMadeUp = true;
+            _appsRead++;
             Apps = apps;
             if (Tree != null) Apps.Attach(Tree);
             AppsChanged?.Invoke();
         }
+        bool _appsMadeUp;
 #endif
 
         /// <summary>Diagnostics: where the time of the last <see cref="SetTree"/> went.</summary>

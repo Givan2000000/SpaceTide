@@ -28,6 +28,7 @@
                     <Button c:OneLine.Drop="1" Style="{StaticResource Chip}" HorizontalAlignment="Right" Content="{ui:Tr 'Open both'}" ToolTip="{ui:Tr 'Open both in File Explorer'}" Click="Open_Click" />
                 </c:OneLine>
             </c:ListTop>
+            <c:NoteBar x:Name="Note" DockPanel.Dock="Top" Passing="True" />
             <c:ListFoot>
                 <c:OneLine>
                     <TextBlock x:Name="AlikeText" Style="{StaticResource ListFact}"
@@ -43,7 +44,7 @@
                     <TextBlock x:Name="LeftAbout" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="12,0,0,0" />
                     <c:PathText x:Name="LeftPath" NameWeight="SemiBold" />
                 </DockPanel>
-                <Button Grid.Column="1" Style="{StaticResource Chip}" HorizontalAlignment="Left" Content="{ui:Tr 'Swap'}" ToolTip="{ui:Tr 'Show the left folder at the right and the right one at the left'}" Click="Swap_Click" />
+                <Button x:Name="SwapBtn" Grid.Column="1" Style="{StaticResource Chip}" HorizontalAlignment="Left" Content="{ui:Tr 'Swap'}" ToolTip="{ui:Tr 'Show the left folder at the right and the right one at the left'}" Click="Swap_Click" />
                 <DockPanel Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,12,0">
                     <c:ItemIcon x:Name="RightIcon" Margin="0,0,8,0" />
                     <TextBlock x:Name="RightAbout" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Margin="12,0,0,0" />
@@ -63,7 +64,7 @@
                             <GridViewColumn x:Name="LeftName" Header="{ui:Tr 'Name'}" Width="300">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
-                                        <DockPanel><c:ItemIcon Symbol="{Binding LeftIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Left, Mode=OneWay}" /></DockPanel>
+                                        <DockPanel><c:ItemIcon Symbol="{Binding LeftIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Left, Mode=OneWay}" Full="{Binding LeftFull, Mode=OneWay}" /></DockPanel>
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
@@ -86,7 +87,7 @@
                             <GridViewColumn x:Name="RightName" Header="{ui:Tr 'Name'}" Width="300">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
-                                        <DockPanel><c:ItemIcon Symbol="{Binding RightIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Right, Mode=OneWay}" /></DockPanel>
+                                        <DockPanel><c:ItemIcon Symbol="{Binding RightIcon, Mode=OneWay}" Margin="0,0,8,0" /><c:PathText Path="{Binding Right, Mode=OneWay}" Full="{Binding RightFull, Mode=OneWay}" /></DockPanel>
                                     </DataTemplate>
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>

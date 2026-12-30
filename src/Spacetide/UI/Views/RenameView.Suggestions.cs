@@ -161,7 +161,7 @@ namespace Spacetide.UI.Views
                 }
                 bool any = _list.Items.Count > 0;
                 _hint.Text = any ? Words.Get("↑ ↓  Select      Tab or Enter  Insert      Esc  Close") :
-                    colon < 0 ? Words.Get("No matching variable. Try name, number or date.") : Words.Get("No matching preset. You can finish your own format with }.");
+                    colon < 0 ? Words.Get("No matching variable. Try {name}, {number} or {date}.") : Words.Get("No matching preset. You can finish your own format with }.");
                 _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
                 if (any) _list.SelectedIndex = 0;
                 if (_owner == null && Window.GetWindow(_box) is Window owner)

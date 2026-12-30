@@ -207,7 +207,7 @@ namespace Spacetide.Core
                 // the place of its folder, and as much of its name as there is room for beside it
                 var folders = new FolderPlaces(tree, ct);
                 int letters = 7;
-                while (letters > 1 && folders.Count >> (8 * (8 - letters)) != 0) letters--;
+                while (letters > 1 && (long)folders.Count >> (8 * (8 - letters)) != 0) letters--;
                 return KeySort.Sort(ids, (node, level) => level >= BySize ? Last(node, level)
                         : turn ^ (level == 0 ? (ulong)(uint)folders.Of(tree.Parent[node]) << (8 * letters) | NameKey(tree, node, Name, letters, out _)
                                              : NameKey(tree, node, level, 8, out _)),
@@ -233,16 +233,36 @@ namespace Spacetide.Core
         /// <summary>The next bytes of a name, written so that they compare as <see cref="CompareNames(FileTree, int, int)"/> does:
         /// letters in upper case, a number by how many digits it has and then by them.</summary>
         /// <param name="level">How much of the name was compared before; entries alike so far have come equally far.</param>
-        internal static ulong NameKey(FileTree t, int node, int level, int room, out int next)
+        internal static unsafe ulong NameKey(FileTree t, int node, int level, int room, out int next)
         {
-            int start = t.NameStart[node], length = t.NameLen[node];
-            return start >= 0 ? NameKey(new ByteLetters(t.Names), start, length, level - Name, room, out next)
-                              : NameKey(new CharLetters(t.WideNames), ~start, length, level - Name, room, out next);
+            int start = t.NameStart[node], length = t.NameLen[node], done = level - Name;
+            if (start < 0) return NameKey(new CharLetters(t.WideNames), ~start, length, done, 0, room, out next);
+            ulong key = 0;
+            int at = start + (done >> PlaceShift), take = Math.Min(room, start + length - at);
+            if ((done & ((1 << PlaceShift) - 1)) == 0 && at + 8 <= t.Names.Length)
+            {
+                // Eight letters at a time, up to the first that has rules of its own: a digit, the sign between folders, or one beyond ASCII.
+                const ulong each = 0x0101010101010101, high = 0x80 * each;
+                ulong eight = *(ulong*)(t.Names.Ptr + at);
+                ulong special = (eight | (eight + 0x50 * each) & ~(eight + 0x46 * each) | ~((eight ^ '\\' * each) + 0x7F * each)) & high;
+                int plain = special == 0 ? take : Math.Min(take, (int)((((special & (0 - special)) - 1 & each) * each) >> 56) - 1);
+                if (plain > 0)
+                {
+                    eight -= ((eight + 0x1F * each) & ~(eight + 0x05 * each) & high) >> 2;   // in upper case
+                    eight = eight >> 32 | eight << 32;
+                    eight = (eight & 0xFFFF0000FFFF0000) >> 16 | (eight & 0x0000FFFF0000FFFF) << 16;
+                    eight = (eight & 0xFF00FF00FF00FF00) >> 8 | (eight & 0x00FF00FF00FF00FF) << 8;
+                    key = eight >> (64 - 8 * plain);
+                    done += plain << PlaceShift;
+                    room -= plain;
+                    if (room == 0) { next = Name + done; return key; }
+                }
+            }
+            return NameKey(new ByteLetters(t.Names), start, length, done, key, room, out next);
         }
 
-        static ulong NameKey<T>(T name, int start, int length, int done, int room, out int next) where T : struct, ILetters
+        static ulong NameKey<T>(T name, int start, int length, int done, ulong key, int room, out int next) where T : struct, ILetters
         {
-            ulong key = 0;
             int at = start + (done >> PlaceShift), end = start + length, skip = done & ((1 << PlaceShift) - 1);
             while (at < end)
             {

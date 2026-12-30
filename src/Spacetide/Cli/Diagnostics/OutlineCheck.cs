@@ -21,7 +21,7 @@ namespace Spacetide.UI
         /// own, beside other charts, and in the maps of the other pages.  Writes <c>&lt;output&gt;.outlines.txt</c>, which
         /// ends with OUTLINES PASSED.
         /// </summary>
-        async Task CheckOutlines(string output)
+        async Task<bool> CheckOutlines(string output)
         {
             var report = new List<string>();
             bool passed = true;
@@ -33,11 +33,41 @@ namespace Spacetide.UI
             }
             Task Idle() => Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task;
 
-            void Try(string where, FrameworkElement chart, FileTree tree, Func<Point, int> at, params (string How, Action<int> Do)[] ways)
+            var foot = new ListFoot { Child = new System.Windows.Controls.TextBlock { Text = "1 file" } };
+            bool DrawsLine()
+            {
+                foot.Measure(new Size(300, 60));
+                foot.Arrange(new Rect(0, 0, 300, foot.DesiredSize.Height));
+                return !VisualTreeHelper.GetContentBounds(foot).IsEmpty;
+            }
+            bool filled = DrawsLine() && foot.ActualHeight == ListFoot.Line;
+            foot.Child = null;
+            bool empty = !DrawsLine() && foot.ActualHeight == 0;
+            passed &= filled && empty;
+            report.Add((filled && empty ? "PASS" : "FAIL") + $" List footer paints only when full (full {filled}, empty {empty})");
+
+            // A long source still leaves room for Choose a drive, and a long drive name for the free space.
+            const string longName = "Production files and archives (E:)";
+            foreach (int width in new[] { 220, 260, 493 })
+                foreach (string to in new[] { "", longName })
+                {
+                    var route = new RoutePicture
+                    {
+                        From = longName, To = to,
+                        Right = new[] { new RoutePicture.Box { Name = longName, Note = "464 GB free", Used = 0.44 } }
+                    };
+                    route.Measure(new Size(width, 430));
+                    route.Arrange(new Rect(0, 0, width, 430));
+                    Rect ink = VisualTreeHelper.GetContentBounds(route);
+                    bool fits = !ink.IsEmpty && ink.Left >= -0.6 && ink.Right <= width + 0.6;
+                    passed &= fits;
+                    report.Add((fits ? "PASS" : "FAIL") + $" Copy map at {width}, destination {(to.Length == 0 ? "open" : "chosen")}: drawn from {ink.Left:0.#} to {ink.Right:0.#}");
+                }
+
+            void Try(string where, FrameworkElement chart, FileTree tree, int root, Func<Point, int> at, params (string How, Action<int> Do)[] ways)
             {
                 var cut = new List<string>();
                 var nodes = new HashSet<int>();
-                int root = AppState.I.Folder;
                 const int Across = 28;   // from edge to edge, both ways
                 for (int row = 0; row <= Across; row++)
                     for (int column = 0; column <= Across; column++)
@@ -58,7 +88,7 @@ namespace Spacetide.UI
                 Say(where, nodes.Count * ways.Length, cut);
             }
             void TryChart(string where, IFolderChart chart) =>
-                Try(where, (FrameworkElement)chart, AppState.I.Tree, chart.NodeAt, ("chosen", chart.SetHighlight), ("pointed at", node => chart.ShowHover(node)));
+                Try(where, (FrameworkElement)chart, (chart as TreemapChart)?.TreeForTest ?? AppState.I.Tree, (chart as TreemapChart)?.RootForTest ?? AppState.I.Folder, chart.NodeAt, ("chosen", chart.SetHighlight), ("pointed at", node => chart.ShowHover(node)));
 
             ShowView("explore");
             var explore = GetView<ExploreView>("explore");
@@ -82,11 +112,15 @@ namespace Spacetide.UI
                 ShowView(key);
                 await Task.Delay(400);
                 await Idle();
+                if (key == "changes" && Descendants<TideChart>((DependencyObject)GetView(key)).FirstOrDefault() is { From: > 3 } times)
+                {
+                    times.StepEndpoint(-3);   // (between the last two scans nothing may have changed)
+                    await Task.Delay(800);
+                    await Idle();
+                }
                 foreach (var map in Descendants<TreemapChart>((DependencyObject)GetView(key)).Where(m => m.IsVisible)) TryChart(key, map);
-                foreach (var map in Descendants<ChangeMap>((DependencyObject)GetView(key)).Where(m => m.IsVisible))
-                    Try(key, map, AppState.I.Tree, map.NodeAtForTest, ("chosen", map.Choose), ("pointed at", map.PointAtForTest));
             }
-            foreach (string key in new[] { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "clean", "recover", "changes", "drives", "about", "settings", "log", "scans" })
+            foreach (string key in new[] { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "commander", "clean", "recover", "changes", "drives", "about", "settings", "log", "scans", "errors", "notifications" })
             {
                 ShowView(key);
                 await Task.Delay(300);
@@ -99,8 +133,7 @@ namespace Spacetide.UI
                     report.Add((cut.Count == 0 ? "PASS " : "FAIL ") + key + " " + section + ": frames, buttons and signs drawn whole" + string.Concat(cut.Select(c => "\r\n     " + c)));
                 }
             }
-            report.Add(passed ? "OUTLINES PASSED" : "OUTLINES FAILED");
-            File.WriteAllLines(output + ".outlines.txt", report);
+            return FinishCheck(output + ".outlines.txt", report, "OUTLINES", passed);
         }
 
         /// <summary>The parts that lose a few pixels of what they draw to the edge of a part around them: a line that goes missing,

@@ -27,6 +27,7 @@ namespace Spacetide.UI
         internal string Windows = "", Commander = "", Vim = "";
         internal Action Do;
         internal Func<bool> Can;   // null: always
+        internal Func<string> Why; // what is missing while it cannot be done, for a key that is not to do something else then
         internal bool ByList;      // the list answers Windows' key for it by itself
         internal bool Repeats;     // again and again while the key is held
         internal bool Always;      // also while a progress card lies over the page
@@ -143,7 +144,8 @@ namespace Spacetide.UI
         /// <summary>"Ctrl+Shift+E" as the texts of the program have it: "Strg+Umschalt+E".</summary>
         internal static string Say(string keys) => keys == null ? null : string.Join(keys.IndexOf(' ') >= 0 ? " " : "+", Caps(keys));
 
-        /// <summary>Keys as they look on the keyboard, each on a plate of its own.</summary>
+        /// <summary>Keys as they look on the keyboard, each on a plate of its own.  Like an icon beside words, a plate stands one unit under the
+        /// middle of the line, where its letters are level with them.</summary>
         internal static StackPanel Plates(string keys)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
@@ -151,7 +153,7 @@ namespace Spacetide.UI
             {
                 var plate = new Border
                 {
-                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), MinWidth = 20, Height = 20, Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(row.Children.Count == 0 ? 0 : 3, 0, 0, 0),
+                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), MinWidth = 20, Height = 20, Padding = new Thickness(5, 1, 5, 0), Margin = new Thickness(row.Children.Count == 0 ? 0 : 3, 1, 0, -1),
                     Child = new TextBlock { Text = cap, FontSize = 11, Foreground = V.Res("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 };
                 plate.SetResourceReference(Border.BackgroundProperty, "Elevated");
@@ -169,8 +171,11 @@ namespace Spacetide.UI
         {
             public object Convert(object value, Type type, object parameter, CultureInfo culture)
             {
-                if (value is not string { Length: > 0 } keys || Application.Current?.MainWindow is not MainWindow { KeyTable: { } table }) return value;
-                var command = table.Commands.FirstOrDefault(c => Array.IndexOf(KeyTable.Split(c.Windows), keys) >= 0);
+                if (value is not string { Length: > 0 } keys || Application.Current?.MainWindow is not MainWindow { KeyTable: { } table } main) return value;
+                Command In(KeyTable keysOf) => keysOf?.Commands.FirstOrDefault(c => Array.IndexOf(KeyTable.Split(c.Windows), keys) >= 0);
+                var command = In(main.PageKeys);
+                if (command != null) table = main.PageKeys;
+                else command = In(table);
                 return command == null ? value : Say(table.Set == KeySet.Windows ? keys : table.Of(command).FirstOrDefault() ?? keys);
             }
 

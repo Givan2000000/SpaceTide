@@ -31,7 +31,6 @@ internal sealed unsafe partial class CopyRun
     // Windows notes what this program reads and writes through Windows' memory, and would read it all again before the next
     // copy starts: these leave no note.  (Not over a network, where a server is asked and no drive of this PC.)
     bool _quiet;
-    int _missing;       // what was read last had to come from a drive (as Ahead in CopyData.cpp keeps it)
 
     [DllImport("PasteWindow", ExactSpelling = true)]
     internal static extern int QuietRead(IntPtr source, byte* data, int capacity, long at, long size, out Native.IO_STATUS_BLOCK io, ref int missing);
@@ -51,12 +50,6 @@ internal sealed unsafe partial class CopyRun
     static extern void PasteEnd(IntPtr pipe);
 
     // ---- one new file written by several threads at once (Spread in CopyData.cpp) ----
-    internal const long SpreadFrom = 2 << 20;
-    bool _spread, _spreadShort;    // for the large files, and for the others too as they are few
-    bool _pairedSpread;
-    int _spreadThreads;
-    long _throughMemory, _throughShare;    // how much more this job may bring into Windows' memory, and its share at first
-
     [DllImport("PasteWindow", ExactSpelling = true)]
     static extern IntPtr SpreadBegin(IntPtr source, IntPtr* buffers, int count, int first, int block, long size, int through, int missing);
     [DllImport("PasteWindow", ExactSpelling = true)]
@@ -72,8 +65,6 @@ internal sealed unsafe partial class CopyRun
 #if TESTS
     [DllImport("PasteWindow", ExactSpelling = true)]
     static extern int SpreadWritten(IntPtr spread, out long at, out int length);
-    internal static int SpreadFiles, SpreadThrough, SpreadUndone;    // begun, of them read through Windows' memory, and given up
-    internal static bool OnlyTimed;     // the hook only takes the time, which the C++ part does itself without holding a thread
 
     // Reads two blocks of a source that does not answer, until the stop. Returns the error it ends with.
     internal static int StallForTests(IntPtr source, bool spread, CancellationToken stop, out bool noAnswer)
@@ -99,127 +90,6 @@ internal sealed unsafe partial class CopyRun
     }
 #endif
 
-    /// <summary>
-    /// Whether a file is read through Windows' memory: what is there already needs no drive, and the rest is read as fast.
-    /// Once a job has brought its share in, a small part of the free memory, the rest goes past it: what other programs keep
-    /// there stays.  A file changed a short while ago is taken to be there still, up to half of the free memory.  (Nothing
-    /// is read to find out, as one read through memory slows all that go past it.)
-    /// </summary>
-    bool ReadThrough(long size, long changed)
-    {
-        long left = Interlocked.Add(ref _throughMemory, -size);
-        if (_cachedSource || left >= 0 || left >= -6 * _throughShare &&
-            DateTime.UtcNow.ToFileTimeUtc() - changed < TimeSpan.TicksPerHour) return true;
-        Interlocked.Add(ref _throughMemory, size);
-        return false;
-    }
-
-    /// <summary>A file's data, written by several threads at once into a new file under <paramref name="unfinished"/>.
-    /// Returns null, or why there is no copy.</summary>
-    string Spread(Worker w, IntPtr source, bool through, IntPtr folder, string unfinished, uint attributes, long size, out IntPtr target)
-    {
-        target = IntPtr.Zero;
-        // (NTFS joins the blocks: shorter ones do not leave the file in more pieces.  And with much more than 16 MiB on
-        // their way, all files together, some drives stall.)
-        int block = size < LargeFrom ? 1 << 20 : 2 << 20;
-        int threads = (int)Math.Max(2, Math.Min(_spreadThreads, (size + block - 1) / block));
-        // Two files on the same NVMe volume already overlap. Give the first write
-        // a head start and keep two blocks per stream for mid-sized files.
-        bool paired = _pairedSpread && size >= (64L << 20) && size <= (128L << 20);
-        if (paired) threads = 2;
-        int first = paired ? 512 << 10 : block;
-#if TESTS
-        if (_o.LargeChunk > 0) block = _o.LargeChunk;
-        if (_o.LargeBuffers > 0) threads = _o.LargeBuffers;
-        if (_o.FirstChunk > 0) first = Math.Min(block, _o.FirstChunk);
-        if (_o.ForceColdSource) through = false;
-        Interlocked.Increment(ref SpreadFiles);
-        if (through) Interlocked.Increment(ref SpreadThrough);
-#endif
-        // The original handle goes on keeping writers out.
-        int status = Create(source, "", FILE_READ_DATA | FILE_READ_ATTRIBUTES, Native.FILE_SHARE_READ, FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE | (through ? FILE_SEQUENTIAL_ONLY : FILE_NO_INTERMEDIATE_BUFFERING), 0, 0, out IntPtr reader);
-        if (status != 0) return Message(status);
-        IntPtr spread = IntPtr.Zero;
-        try
-        {
-            block = AllocateLarge(w, block, threads);
-            first = Math.Min(first, block);
-            // The first blocks are read while the target is made.
-            fixed (IntPtr* buffers = w.Pool) spread = SpreadBegin(reader, buffers, threads, first, block, size, through ? 1 : 0, _missing);
-            if (spread == IntPtr.Zero) return CopyError(8);     // ERROR_NOT_ENOUGH_MEMORY
-            // (every thread uses this one handle, and it goes on refusing other writers)
-            status = Create(folder, unfinished, TargetAccess, Native.FILE_SHARE_READ, FILE_CREATE,
-                FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY | FILE_NO_INTERMEDIATE_BUFFERING, attributes, 0, out target);
-#if TESTS
-            if (_o.RefuseSpread && status == 0) status = STATUS_INVALID_PARAMETER;
-#endif
-            if (status != 0) return Message(status);
-            int error = SpreadReady(spread, target);
-            return error != 0 ? CopyError(error) : SpreadOut(w, ref spread, target, size, through);
-        }
-        finally
-        {
-            // No thread may still use the buffers or the handles.
-            if (spread != IntPtr.Zero) SpreadEnd(spread, 1, out _);
-            Close(ref reader);
-        }
-    }
-
-    /// <summary>This thread copies blocks too, and passes on Pause and Stop. Returns null, or why the copy does not count.</summary>
-    string SpreadOut(Worker w, ref IntPtr spread, IntPtr target, long size, bool through)
-    {
-        const int NothingLeft = 38;   // ERROR_HANDLE_EOF
-        long before = w.Bytes;
-        string why = null;
-        try
-        {
-            for (int error = 0; error == 0;)
-            {
-                // (the other threads wait at their next block as well)
-                bool held = _o.Pause != null && _o.Pause.Paused || _o.Items != null && _o.Items.Any;
-                if (held) SpreadHold(spread, 1);
-                _o.Pause?.Wait(_ct);
-                if (TakenOff(w) || _ct.IsCancellationRequested) { why = Stopped; break; }
-                if (held) SpreadHold(spread, 0);
-                error = SpreadNext(spread, out long done);
-                w.Bytes = before + done;
-                if (error != 0 && error != NothingLeft) why = CopyError(error);
-#if TESTS
-                if (AfterWriteForTests != null && !OnlyTimed)
-                {
-                    // The hook sees every block, those of the other threads too, on this one, while they wait.
-                    SpreadHold(spread, 1);
-                    while (SpreadWritten(spread, out long at, out int length) != 0) AfterWriteForTests?.Invoke(target, at, length);
-                    SpreadHold(spread, 0);
-                    if (error == NothingLeft && done < size) { Thread.Sleep(1); error = 0; }
-                }
-#endif
-            }
-        }
-        catch (OperationCanceledException) { why = Stopped; }
-        int end = SpreadEnd(spread, why != null ? 1 : 0, out long fetched);
-        spread = IntPtr.Zero;
-        if (through)
-        {
-            Interlocked.Add(ref _throughMemory, size - fetched);
-            _missing = fetched > 0 ? 1 : 0;
-        }
-        if (why != null) return why;
-        if (end != 0) return CopyError(end);
-        w.Bytes = before + size;
-        if (_ct.IsCancellationRequested) return Stopped;
-        if ((size & (Sector - 1)) != 0)
-        {
-            int status = SetLength(target, size);
-            if (status != 0) return "It could not be given its length: " + Message(status);
-        }
-        return (end = SpreadWhole(target, size)) == 0 ? null : CopyError(end);
-    }
-
-    static string CopyError(int error) => error == 1006 /* ERROR_FILE_INVALID */
-        ? "It changed while it was copied." : new Win32Exception(error).Message;
-
     string NativeBlock(Worker w, IntPtr source, IntPtr target, int block, int size, bool direct)
     {
         int length = direct ? (size + Sector - 1) & -Sector : size;
@@ -232,7 +102,7 @@ internal sealed unsafe partial class CopyRun
         w.Bytes += size;
         if (length == size) return null;
         int status = SetLength(target, size);
-        return status == 0 ? null : "It could not be given its length: " + Message(status);
+        return status == 0 ? null : "Space for the copy could not be allocated: " + Message(status);
     }
 
     string NativePipe(Worker w, IntPtr source, IntPtr target, long size, bool sourceCached, int chunk)
@@ -292,6 +162,6 @@ internal sealed unsafe partial class CopyRun
         if (_ct.IsCancellationRequested) return Stopped;
         if ((size & (Sector - 1)) == 0) return null;
         int status = SetLength(target, size);
-        return status == 0 ? null : "It could not be given its length: " + Message(status);
+        return status == 0 ? null : "Space for the copy could not be allocated: " + Message(status);
     }
 }

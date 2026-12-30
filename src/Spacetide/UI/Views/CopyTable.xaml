@@ -31,7 +31,7 @@
                         <DataTemplate><TextBlock Text="{Binding Result, Mode=OneWay}" ui:Visuals.Ink="{Binding ResultInk, Mode=OneWay}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Result, Mode=OneWay}" /></DataTemplate>
                     </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn x:Name="StaysColumn" Header="{ui:Tr 'Copy that stays'}" Width="300">
+                <GridViewColumn x:Name="StaysColumn" Header="{ui:Tr 'Copy to keep'}" Width="300">
                     <GridViewColumn.CellTemplate>
                         <DataTemplate><c:PathText Path="{Binding Stays, Mode=OneWay}" /></DataTemplate>
                     </GridViewColumn.CellTemplate>

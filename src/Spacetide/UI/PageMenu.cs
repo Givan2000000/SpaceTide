@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Spacetide.Core;
+using Spacetide.UI.Controls;
 using Spacetide.UI.Views;
 
 namespace Spacetide.UI
@@ -39,6 +42,23 @@ namespace Spacetide.UI
 
         internal void Heading(string text) => _items.Add(new MenuItem { Header = text, Style = V.StyleOf("MenuHeading") });
 
+        /// <summary>The full scans under the arrow beside Refresh, the first one on Ctrl+F5.  Over them stands what sets them apart from Refresh.</summary>
+        internal void AddFullScans(IEnumerable<(string Place, Action Read)> scans)
+        {
+            bool first = true;
+            foreach (var (place, read) in scans)
+            {
+                if (first) _items.Add(new MenuItem { Style = V.StyleOf("MenuHead"), Header = new TextBlock
+                {
+                    Style = V.StyleOf("Caption"), Text = Words.Get("Reads everything again, not only what changed. Takes longer."), TextWrapping = TextWrapping.Wrap, MaxWidth = 260
+                } });
+                string name = ScanSet.IsSet(place) ? LocationButton.Label(place) : Pins.NameOf(place);
+                Add(string.Format(Words.Get("Full scan of {0}"), NameText.Shorter(name, 40)).Replace("_", "__"), read,
+                    ScanSet.IsSet(place) ? "IcFiles" : ScanSet.IsDriveRoot(place) ? "IcDrive" : "IcFolder", keys: first ? "Ctrl+F5" : null);
+                first = false;
+            }
+        }
+
         /// <summary>An entry with more behind it.</summary>
         internal PageMenu Sub(string text, string icon = null)
         {
@@ -56,10 +76,6 @@ namespace Spacetide.UI
 
         /// <summary>One of several, of which one is chosen.</summary>
         internal void Choice(string text, bool chosen, Action choose) => Add(text, choose, on: chosen);
-
-        /// <summary>The first command of every page about the scan.</summary>
-        internal void AddRescan(MainWindow main) =>
-            Add(Words.Get("Run a full scan"), () => main.Rescan(full: true), "IcRefresh", keys: "Ctrl+F5", enabled: AppState.I.Tree != null);
 
         internal void AddSchedule(MainWindow main) => Add(Words.Get("Scheduled scans…"), () => main.OpenSettings("schedule"), "IcClock");
 

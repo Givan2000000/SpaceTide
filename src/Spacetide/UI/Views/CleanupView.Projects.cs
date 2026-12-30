@@ -89,6 +89,16 @@ namespace Spacetide.UI.Views
             return menu;
         }
 
+        /// <summary>Project build folders of a folder given to the page: the list goes to them once they are found.</summary>
+        internal async Task FindProjectsIn(string path)
+        {
+            _goToBuilds = true;
+            await SetProjectSource(path);
+            if (_source != path) _goToBuilds = false;   // (it could not be read)
+        }
+
+        bool _goToBuilds;
+
         internal async Task SetProjectSource(string path)
         {
             _readingSource?.Cancel();
@@ -106,7 +116,7 @@ namespace Spacetide.UI.Views
                 FindBuilds(force: true);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { if (!read.IsCancellationRequested) _main.Toast(ScanException.Said(ex.Message, Words.Get), kind: NoteKind.Problem); }
+            catch (Exception ex) { if (!read.IsCancellationRequested) _main.Toast(ScanException.Said(ex.Message, Words.Get), kind: NoteKind.Failure); }
             finally { if (_readingSource == read) { _readingSource = null; _sourceMenu.IsEnabled = true; } }
         }
 
@@ -160,7 +170,7 @@ namespace Spacetide.UI.Views
                 Report();
                 Say(Words.Get("Looking through the scan…"));
                 found = await Task.Run(() => WorkPause.Run(pause, () =>
-                    DevFolders.Find(t, t.Root, DevFolders.DefaultExclusions(), apps.IsInstallFolder, 1L << 20, stop.Token)));
+                    DevFolders.Find(t, t.Root, DevFolders.DefaultExclusions(), apps.IsInstallFolder, CleanRow.MinimumBuildBytes, stop.Token)));
                 await history.FinishAsync("Completed", $"{found.Count:N0} folders");
             }
             catch (OperationCanceledException)
@@ -201,6 +211,11 @@ namespace Spacetide.UI.Views
             Say(said);
             Refilter(still: _measuring);
             _devReady = true;
+            if (_goToBuilds)
+            {
+                _goToBuilds = false;
+                GoTo(_headings[CleanRow.Builds]);
+            }
             if (chosen == null) return;
             // its row is another one now
             if (_builds.Find(row => row.Path == chosen) is CleanRow again) Choose(again);

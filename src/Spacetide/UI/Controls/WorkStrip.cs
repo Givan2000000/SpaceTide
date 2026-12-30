@@ -25,6 +25,8 @@ namespace Spacetide.UI.Controls
         readonly Took _time = new Took { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
         readonly ToggleButton _pauseButton = new ToggleButton();
         readonly Button _stopButton = new Button { Margin = new Thickness(6, 0, 0, 0) };
+        readonly OneLine _details;
+        readonly DockPanel _row;
         readonly DispatcherTimer _tick;
         readonly ProgressEstimate _estimate = new ProgressEstimate();
         readonly Stopwatch _clock = new Stopwatch();
@@ -58,12 +60,14 @@ namespace Spacetide.UI.Controls
             var end = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(left: 16), Children = { _left, _pauseButton, _stopButton } };
             var sign = new Grid { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Margin = V.Space(right: 10), Children = { _turning, _still } };
             DockPanel.SetDock(end, Dock.Right);
+            _details = new OneLine { MinHeight = 18, Children = { _facts, _time, _note } };
             var lines = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
-                Children = { new OneLine { MinHeight = 21, Children = { _title, _share, _paused, _what } }, new OneLine { MinHeight = 18, Children = { _facts, _time, _note } } },
+                Children = { new OneLine { MinHeight = 21, Children = { _title, _share, _paused, _what } }, _details },
             };
-            Child = new StackPanel { Children = { _meter, new DockPanel { Margin = V.Space(12, 7, 8, 7), Children = { end, sign, lines } } } };
+            _row = new DockPanel { Margin = V.Space(12, 7, 8, 7), Children = { end, sign, lines } };
+            Child = new StackPanel { Children = { _meter, _row } };
             _pauseButton.Click += (s, e) => _pause?.Set(_pauseButton.IsChecked == true);
             _stopButton.Click += (s, e) =>
             {
@@ -77,6 +81,31 @@ namespace Spacetide.UI.Controls
         }
 
         internal bool Running { get; private set; }
+
+        bool _words;
+
+        /// <summary>Page-wide controls have room for words. Compact file panels use icons.</summary>
+        internal void UseWords()
+        {
+            _words = true;
+            SetResourceReference(HeightProperty, "StripHeight");
+            _row.Margin = V.Space(21, 0, 9, 0);
+            _pauseButton.SetResourceReference(StyleProperty, "TaskPauseWord");
+            _stopButton.SetResourceReference(StyleProperty, "TaskStopWord");
+            _stopButton.Content = Words.Get("Stop");
+        }
+
+        // In a small file panel keep the name and both controls. The sign shows Pause even without its badge.
+        internal void Fit(Size room)
+        {
+            _title.ToolTip = _title.Text;
+            _left.Visibility = room.Width < 440 ? Visibility.Collapsed : Visibility.Visible;
+            OneLine.SetDrop(_paused, room.Width < 350 ? 3 : 0);
+            OneLine.SetDrop(_share, room.Width < 290 ? 2 : 0);
+            bool low = room.Height < 110;
+            _details.Visibility = low ? Visibility.Collapsed : Visibility.Visible;
+            _row.Margin = low ? V.Space(6, 2, 6, 2) : V.Space(12, 7, 8, 7);
+        }
 
         /// <param name="title">What runs, in two or three words.</param>
         /// <param name="noPause">Why it cannot pause, where it cannot.</param>
@@ -127,6 +156,21 @@ namespace Spacetide.UI.Controls
             Loading.SetHeld(_meter, true);
         }
 
+        /// <summary>All of it is done: it says so for as long as it stays.</summary>
+        internal void Finished()
+        {
+            Running = false;
+            Watch(null);
+            _tick.Stop();
+            _clock.Stop();
+            _pauseButton.Visibility = _stopButton.Visibility = Visibility.Hidden;   // (nothing beside them moves)
+            _turning.Visibility = _paused.Visibility = Visibility.Collapsed;
+            (_still.Data, _still.Stretch, _still.Visibility) = (Visuals.Icon("IcCheck"), System.Windows.Media.Stretch.Uniform, Visibility.Visible);
+            _still.SetResourceReference(Shape.FillProperty, "Success");
+            Loading.SetHeld(_meter, true);
+            Report(Words.Get("Done"), 1, _facts.Text);
+        }
+
         internal void End()
         {
             Running = false;
@@ -154,10 +198,12 @@ namespace Spacetide.UI.Controls
 
         void ShowPaused()
         {
+            if (!Running) return;
             bool paused = _pause?.Paused == true;
             _pauseButton.IsChecked = paused;
-            _pauseButton.Content = string.Format(Words.Get(paused ? "Resume {0}" : "Pause {0}"), _title.Text);
-            AutomationProperties.SetName(_pauseButton, (string)_pauseButton.Content);
+            string label = string.Format(Words.Get(paused ? "Resume {0}" : "Pause {0}"), _title.Text);
+            _pauseButton.Content = _words ? Words.Get(paused ? "Resume" : "Pause") : label;
+            AutomationProperties.SetName(_pauseButton, label);
             _turning.Visibility = paused ? Visibility.Hidden : Visibility.Visible;
             _still.Visibility = _paused.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
             Loading.SetHeld(_meter, paused || _stopping);

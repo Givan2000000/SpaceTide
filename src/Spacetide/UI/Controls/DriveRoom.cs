@@ -21,7 +21,7 @@ namespace Spacetide.UI.Controls
         internal DriveRoom() => DriveLabel.Follow(this, (root, label) =>
         {
             if (_known.TryGetValue(root, out var drive) && drive != null) drive.Label = label;
-            foreach (var one in _all ?? Array.Empty<VolumeInfo>())
+            foreach (var one in _others.Concat(_drives?.Ready ?? new List<VolumeInfo>()))
                 if (one.Root == root) one.Label = label;
             Known?.Invoke();
         });
@@ -38,6 +38,7 @@ namespace Spacetide.UI.Controls
         /// <summary>The drive a path is on; null while it is not known.</summary>
         internal VolumeInfo Of(string path)
         {
+            if (Wsl.ReadOnly(path)) return null;
             string root;
             try { root = path?.Length > 2 && path[1] == ':' ? path.Substring(0, 1).ToUpperInvariant() + @":\" : Path.GetPathRoot(path); }
             catch (ArgumentException) { return null; }
@@ -51,35 +52,32 @@ namespace Spacetide.UI.Controls
             return null;
         }
 
-        /// <summary>Every drive that is ready, for one to be chosen; none while they have not answered.</summary>
+        /// <summary>Every drive, for one to be chosen: this PC's own, and each share or disc as it answers.</summary>
         internal IReadOnlyList<VolumeInfo> All
         {
             get
             {
-#if TESTS
-                if (Views.HomeView.FakeDrives != null) return Views.HomeView.FakeDrives;
-#endif
-                if (_all == null)
+                if (_drives == null)
                 {
-                    _all = Array.Empty<VolumeInfo>();
-                    // this PC's own first; then each share or disc as it answers
-                    Ask(() => VolumeInfo.GetAll(localOnly: true).FindAll(drive => drive.TotalBytes > 0), answer =>
+                    _drives = new DriveWatch();
+                    _drives.Changed += () => Known?.Invoke();
+#if TESTS
+                    if (Views.HomeView.FakeDrives == null)
+#endif
+                    Ask(VolumeInfo.OtherRoots, roots =>
                     {
-                        _all = answer;
-                        Ask(VolumeInfo.OtherRoots, roots =>
-                        {
-                            foreach (string root in roots)
-                                Ask(() => VolumeInfo.Query(root), drive =>
-                                {
-                                    if (drive.IsReady && drive.TotalBytes > 0) _all = _all.Append(drive).OrderBy(known => known.Letter).ToArray();
-                                });
-                        });
+                        foreach (string root in roots)
+                            Ask(() => VolumeInfo.Query(root), drive =>
+                            {
+                                if (drive.IsReady) _others.Add(drive);
+                            });
                     });
                 }
-                return _all;
+                return _drives.All.Concat(_others).Where(drive => drive.TotalBytes > 0 || drive.Waits).OrderBy(drive => drive.Letter).ToList();
             }
         }
-        IReadOnlyList<VolumeInfo> _all;
+        DriveWatch _drives;
+        readonly List<VolumeInfo> _others = new List<VolumeInfo>();
 
         void Ask<T>(Func<T> read, Action<T> keep)
         {
@@ -101,7 +99,9 @@ namespace Spacetide.UI.Controls
         {
             _asked++;
             _known.Clear();
-            _all = null;
+            _drives?.Close();
+            _drives = null;
+            _others.Clear();
         }
 
         /// <summary>"C:" for a drive with a letter, else what it is called.</summary>

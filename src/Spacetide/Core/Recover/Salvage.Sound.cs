@@ -131,8 +131,8 @@ namespace Spacetide.Core.Recover
             {
                 Kept = frames,
                 Share = Percent(sound, sound + gone),
-                What = gone == 0 ? $"{kindName} sound: all {frames:N0} frames of it are there; only what was written around them is gone"
-                                 : $"{kindName} sound: {frames:N0} frames are whole, about {Percent(sound, sound + gone)}% of it; it plays with a skip where the rest was",
+                What = gone == 0 ? $"{kindName} audio: all {frames:N0} frames are intact; only the data around them is missing"
+                                 : $"{kindName} audio: {frames:N0} frames are intact, about {Percent(sound, sound + gone)}% of the file; playback skips the missing parts",
             };
         }
 
@@ -296,7 +296,7 @@ namespace Spacetide.Core.Recover
             {
                 Kept = frameAt.Count,
                 Share = Percent(kept, kept + gone),
-                What = $"FLAC sound: {frameAt.Count:N0} frames are whole, each proven by its check sum - about {Percent(kept, kept + gone)}% of it" + (head ? "" : "; its beginning was made anew from what the frames say"),
+                What = $"FLAC audio: {frameAt.Count:N0} frames are intact and have the correct checksum, about {Percent(kept, kept + gone)}% of the file" + (head ? "" : "; the header was rebuilt from the frames"),
             };
         }
 
@@ -357,7 +357,7 @@ namespace Spacetide.Core.Recover
             {
                 Kept = pages,
                 Share = Percent(kept, kept + gone),
-                What = $"Ogg sound or film: {pages:N0} pages are whole, each proven by its check sum - about {Percent(kept, kept + gone)}% of it",
+                What = $"Ogg audio or video: {pages:N0} pages are intact and have the correct checksum, about {Percent(kept, kept + gone)}% of the file",
             };
         }
     }

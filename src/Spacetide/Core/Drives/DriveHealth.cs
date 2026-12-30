@@ -23,6 +23,8 @@ namespace Spacetide.Core.Drives
         public DateTime? Optimized;
         /// <summary>How fragmented its last optimization found it, in percent; null: not known.</summary>
         public int? FragmentedPercent;
+        /// <summary>Windows' latest checks of it (chkdsk), the newest first; null: not read, or only an administrator can.</summary>
+        internal System.Collections.Generic.List<VolumeCheck> Checks;
 
         internal string ChangeTracking => ChangeTrackingText(null);
 
@@ -41,6 +43,18 @@ namespace Spacetide.Core.Drives
     {
         public byte Id, Current, Worst;
         public long Raw;
+        /// <summary>The maker's limit: at or under it the drive says that it is failing.  0: it has none, or it is not known.</summary>
+        public byte Limit;
+
+        /// <summary>The number itself, without what drives pack above it: the lowest and highest temperature over the one now, the
+        /// usual time over the last one.</summary>
+        internal long Number => Id switch
+        {
+            190 or 194 => DriveParse.Celsius(Raw) ?? Raw,
+            3 or 196 => Raw & 0xFFFF,
+            5 or 9 or 12 or 174 or 187 or 197 or 198 or 199 or 240 => Raw & 0xFFFFFFFF,
+            _ => Raw,
+        };
     }
 
     /// <summary>
@@ -63,6 +77,8 @@ namespace Spacetide.Core.Drives
         public List<DriveVolume> Volumes { get; private set; } = new List<DriveVolume>();
         /// <summary>The drive was resting (spun down) and was not woken to be read: only what Windows already knew is filled in.</summary>
         public bool Asleep;
+        /// <summary>It says nothing of its health this way, and only an administrator can ask it through the chip it is behind.</summary>
+        internal bool NeedsAdministrator;
         /// <summary>The drive did not answer in time: only what was known of it by then is filled in.</summary>
         public bool Silent;
 
@@ -193,28 +209,28 @@ namespace Spacetide.Core.Drives
             void Bad(string why) { verdict = HealthVerdict.Bad; reasons.Add(why); }
             void Watch(string why) { if (verdict != HealthVerdict.Bad) verdict = HealthVerdict.Watch; reasons.Add(why); }
 
-            if (Silent) Watch(Say("It did not answer when its health was read"));
+            if (Silent) Watch(Say("The drive did not respond when its health was checked"));
             if (CriticalWarning > 0)
             {
-                if ((CriticalWarning & 0x01) != 0) Bad(Say("Its spare room for worn-out cells is nearly used up"));
-                if ((CriticalWarning & 0x04) != 0) Bad(Say("It reports that it is no longer reliable"));
-                if ((CriticalWarning & 0x08) != 0) Bad(Say("It has made itself read-only to protect your data"));
-                if ((CriticalWarning & 0x10) != 0) Bad(Say("The memory that protects its data during a power cut has failed"));
-                if ((CriticalWarning & 0x02) != 0) Watch(Say("It says it is too hot or too cold"));
+                if ((CriticalWarning & 0x01) != 0) Bad(Say("The drive's spare capacity for worn-out cells is nearly used up"));
+                if ((CriticalWarning & 0x04) != 0) Bad(Say("The drive reports that it is no longer reliable"));
+                if ((CriticalWarning & 0x08) != 0) Bad(Say("The drive switched to read-only to protect your data"));
+                if ((CriticalWarning & 0x10) != 0) Bad(Say("The drive's power-loss protection has failed"));
+                if ((CriticalWarning & 0x02) != 0) Watch(Say("The drive reports that it is too hot or too cold"));
             }
             if (SparePercent is int spare && SpareThresholdPercent is int thr && thr > 0 && spare < thr && (CriticalWarning & 0x01) == 0)
-                Bad(string.Format(Say("Its spare room is down to {0}% (its limit is {1}%)"), spare, thr));
-            if (FailurePredicted == true) Bad(Say("The drive itself expects to fail soon"));
+                Bad(string.Format(Say("The drive's spare capacity is down to {0}% (limit: {1}%)"), spare, thr));
+            if (FailurePredicted == true) Bad(Say("The drive reports that it may fail soon"));
             if (LifeUsedPercent is int used)
             {
-                if (used >= 100) Watch(string.Format(Say("It has used {0}% of the writing it was made for"), used));
-                else if (used >= 90) Watch(string.Format(Say("It has used {0}% of its rated life"), used));
+                if (used >= 100) Watch(string.Format(Say("The drive has exceeded its rated write life ({0}%)"), used));
+                else if (used >= 90) Watch(string.Format(Say("The drive has used {0}% of its rated write life"), used));
             }
-            if (MediaErrors > 0) Watch(MediaErrors == 1 ? Say("It could not read or write data 1 time") : string.Format(Say("It could not read or write data {0} times"), N(MediaErrors)));
-            if (Reallocated > 0) Watch(Reallocated == 1 ? Say("1 worn-out sector was replaced by spares") : string.Format(Say("{0} worn-out sectors were replaced by spares"), N(Reallocated)));
+            if (MediaErrors > 0) Watch(MediaErrors == 1 ? Say("The drive reported 1 read or write error") : string.Format(Say("The drive reported {0} read or write errors"), N(MediaErrors)));
+            if (Reallocated > 0) Watch(Reallocated == 1 ? Say("1 worn-out sector was replaced by a spare") : string.Format(Say("{0} worn-out sectors were replaced by spares"), N(Reallocated)));
             if (Pending > 0) Watch(Pending == 1 ? Say("1 sector is waiting to be replaced (hard to read)") : string.Format(Say("{0} sectors are waiting to be replaced (hard to read)"), N(Pending)));
             if (Uncorrectable > 0) Watch(Uncorrectable == 1 ? Say("1 sector could not be read at all") : string.Format(Say("{0} sectors could not be read at all"), N(Uncorrectable)));
-            else if (ReportedUncorrectable > 0) Watch(ReportedUncorrectable == 1 ? Say("It could not read data 1 time") : string.Format(Say("It could not read data {0} times"), N(ReportedUncorrectable)));
+            else if (ReportedUncorrectable > 0) Watch(ReportedUncorrectable == 1 ? Say("The drive reported 1 uncorrectable read error") : string.Format(Say("The drive reported {0} uncorrectable read errors"), N(ReportedUncorrectable)));
             return verdict;
         }
 

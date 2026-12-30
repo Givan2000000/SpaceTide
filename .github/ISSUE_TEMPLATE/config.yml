@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security or privacy problem
+    url: https://github.com/zitahdev/SpaceTide/security/advisories/new
+    about: Privately, so that nobody is put at risk.
+  - name: Purchases and license keys
+    url: https://www.spacetide.app
+    about: Please write to support@spacetide.app. Never post a license key here.
+  - name: User guide
+    url: https://github.com/zitahdev/SpaceTide/blob/main/docs/user-guide.md
+    about: Every page of the app, with examples.

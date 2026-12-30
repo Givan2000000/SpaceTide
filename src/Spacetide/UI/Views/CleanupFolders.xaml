@@ -6,7 +6,7 @@
         <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
             <c:OneLine>
                 <TextBlock x:Name="Heading" Style="{StaticResource PaneTitle}" Text="{ui:Tr 'Choose folders'}" TextTrimming="CharacterEllipsis" />
-                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close. The marks stay.'}" Click="Close_Click" />
+                <Button HorizontalAlignment="Right" Style="{StaticResource CloseButton}" c:Pane.Closes="True" ToolTip="{ui:Tr 'Close and keep the marks.'}" Click="Close_Click" />
             </c:OneLine>
         </Border>
         <c:ListFoot>
@@ -18,9 +18,9 @@
             </c:OneLine>
         </c:ListFoot>
         <Grid>
-            <ListView x:Name="Files" SelectionMode="Extended" ItemContainerStyle="{StaticResource BarRow}"
+            <c:RowList x:Name="Files" SelectionMode="Extended" ItemContainerStyle="{StaticResource BarRow}"
                       PreviewKeyDown="Files_KeyDown">
-                <ListView.View>
+                <c:RowList.View>
                     <GridView>
                         <GridViewColumn x:Name="MarkColumn">
                             <GridViewColumn.CellTemplate>
@@ -43,12 +43,12 @@
                                             <Path Style="{x:Static ui:Reading.Shapes}" Data="{Binding Sign}" Width="9" Height="9" Stretch="Uniform" Fill="{DynamicResource Text2}" HorizontalAlignment="Left" Margin="2,0,0,0" />
                                         </Border>
                                         <c:ItemIcon DockPanel.Dock="Left" Margin="0,0,6,0" Symbol="{Binding Icon}" />
-                                        <c:NameText NameOfItem="{Binding Name}" ToolTip="{Binding Path}" />
+                                        <c:NameText NameOfItem="{Binding Name}" ToolTip="{Binding Path}" Ink="{Binding Ink}" />
                                     </DockPanel>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="84">
+                        <GridViewColumn x:Name="SizeColumn" Header="{ui:Tr 'Size'}" ui:GridColumns.Right="True" Width="84">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Size}" FontWeight="SemiBold" TextAlignment="Right" />
@@ -63,8 +63,8 @@
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
                     </GridView>
-                </ListView.View>
-            </ListView>
+                </c:RowList.View>
+            </c:RowList>
             <TextBlock x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16" Style="{StaticResource Sub}" TextWrapping="Wrap" TextAlignment="Center" IsHitTestVisible="False" />
         </Grid>
     </DockPanel>

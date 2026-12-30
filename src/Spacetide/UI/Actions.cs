@@ -21,6 +21,13 @@ namespace Spacetide.UI
             Application.Current?.Dispatcher.BeginInvoke(new Action(() => Dialogs.Info(Application.Current.MainWindow,
                 Words.Get("File changes missing from log"), Words.Get("SpaceTide could not record some file changes.") + "\n\n" + error))));
 
+        /// <summary>Notes a folder or a file that was made on the Files page.</summary>
+        internal static void NoteMade(string path, long size = -1)
+        {
+            using var history = History("commander");
+            history.Record(FileHistory.Created, path, size);
+        }
+
         public static void ShowInExplore(int node)
         {
             var t = S.Tree;
@@ -83,6 +90,9 @@ namespace Spacetide.UI
         /// <summary>The drive or share a path is on answers.</summary>
         static bool DriveThere(string path) => DriveOf(path) is not string root || Directory.Exists(root);
 
+        /// <summary>Why a path that was to go on a list is not found.</summary>
+        internal static string NotFound(string path) => DriveThere(path) ? Words.Get("This file or folder does not exist.") : Words.Get("The drive is not connected.");
+
         internal static string DriveOf(string path)
         {
             // (cut from the text, as in ErasedNote below)
@@ -92,8 +102,19 @@ namespace Spacetide.UI
 
         public static void CopyPath(string path, Window owner = null) => CopyText(path, owner, "Could not copy path");
 
+#if TESTS
+        /// <summary>For the checks: takes the text that is copied, and the clipboard of this PC keeps what it has.</summary>
+        internal static Action<string> TextCopied;
+#endif
+
         internal static bool CopyText(string text, Window owner, string failure = "Could not copy text") =>
-            !string.IsNullOrEmpty(text) && OnClipboard(() => Clipboard.SetText(text), owner, failure);
+            !string.IsNullOrEmpty(text) && OnClipboard(() =>
+            {
+#if TESTS
+                if (TextCopied != null) { TextCopied(text); return; }
+#endif
+                Clipboard.SetText(text);
+            }, owner, failure);
 
         /// <summary>The files and folders themselves, to be pasted in File Explorer or in another program; where text is written, their
         /// paths.  With <paramref name="cut"/> they are moved there, and leave the lists here.</summary>
@@ -101,6 +122,11 @@ namespace Spacetide.UI
         {
             var list = paths.Where(path => !string.IsNullOrEmpty(path)).ToArray();
             if (list.Length == 0) return;
+            if (cut && Array.Exists(list, Wsl.ReadOnly))
+            {
+                (owner as MainWindow)?.Toast(Words.Get(Wsl.ReadOnlyNote));
+                return;
+            }
             var window = owner ?? Application.Current?.MainWindow;
             if (OnClipboard(() => FilesOut.OnClipboard(window == null ? IntPtr.Zero : new WindowInteropHelper(window).Handle, list, cut), window, "Could not copy files") &&
                 cut && Application.Current?.MainWindow is MainWindow main) MovedAway.Expect(main, list);
@@ -129,9 +155,17 @@ namespace Spacetide.UI
             }
         }
 
+        internal static void AddDeleteMenu(ItemsControl parent, int count, Action recycle, Action delete, bool enabled, string why)
+        {
+            var deletion = new MenuItem { Header = Words.Get("Delete"), Icon = Views.V.Icon("IcTrash", 14, Views.V.Res("Text2")), IsEnabled = enabled, ToolTip = why };
+            ToolTipService.SetShowOnDisabled(deletion, true);
+            AddDeleteItems(deletion, count, recycle, delete, enabled, why: why);
+            parent.Items.Add(deletion);
+        }
+
         /// <summary>The two ways to remove something, as menu entries: the same words, and the same keys beside
         /// them, wherever files are listed.</summary>
-        public static void AddDeleteItems(ContextMenu m, int count, Action recycle, Action delete, bool enabled = true, Action review = null, string why = null)
+        public static void AddDeleteItems(ItemsControl m, int count, Action recycle, Action delete, bool enabled = true, Action review = null, string why = null)
         {
             void Item(string header, string icon, string keys, Action a)
             {
@@ -163,8 +197,8 @@ namespace Spacetide.UI
             string err = Core.Programs.InstalledApps.Uninstall(app, Words.Get);
             if (err != null) { Dialogs.Error(main, Words.Get("Could not uninstall"), err); return; }
             main.Toast(app.UninstallInLauncher ? app.HowUninstalledIn(Words.Get)
-                : string.Format(Words.Get("Started the uninstaller for {0}. SpaceTide updates when it finishes."), app.Name));
-            UninstallWatcher.Watch(app);
+                : string.Format(Words.Get("Started the uninstaller for {0}. SpaceTide updates its lists and charts when it finishes."), app.Name));
+            UninstallWatcher.Watch(app, ours: true);
         }
 
         internal static bool AskToUninstall(Window owner, Core.Programs.InstalledApp app, long bytes) =>

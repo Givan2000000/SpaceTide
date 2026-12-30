@@ -115,6 +115,7 @@ namespace Spacetide.UI
         {
             foreach (var column in shown)
                 if (_columns.TryGetValue(column, out var c)) menu.Choice(Title(column), c.Key == Key, () => Choose(c.Key, c.DescendingFirst));
+            if (Key == null) return;   // (the page's own order has one way)
             menu.Line();
             menu.Choice(Words.Get("Largest, newest or Z first"), Descending, () => Choose(Key, true));
             menu.Choice(Words.Get("Smallest, oldest or A first"), !Descending, () => Choose(Key, false));

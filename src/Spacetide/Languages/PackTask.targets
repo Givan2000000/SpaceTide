@@ -1,0 +1,25 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- The step that packs the translations, for the program and for the paste window. It uses the program's own Core\TranslationPack.cs:
+       a step is made of one file, so the two are put into one first. -->
+  <PropertyGroup>
+    <PackTaskSources>$(MSBuildThisFileDirectory)Pack.cs;$(MSBuildThisFileDirectory)..\Core\TranslationPack.cs</PackTaskSources>
+    <PackTaskCode>$(IntermediateOutputPath)PackTask.cs</PackTaskCode>
+    <!-- (the paste window's project asks for this before it knows its folder) -->
+    <PackTaskCode Condition="'$(IntermediateOutputPath)' == ''">obj\$(Configuration)\PackTask.cs</PackTaskCode>
+  </PropertyGroup>
+  <UsingTask TaskName="PackSpaceTideLanguages" TaskFactory="CodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
+      <Text ParameterType="System.String" />
+      <Destination ParameterType="System.String" Required="true" />
+      <KeyFile ParameterType="System.String" />
+    </ParameterGroup>
+    <Task Evaluate="true">
+      <Code Type="Class" Language="cs" Source="$(PackTaskCode)" />
+    </Task>
+  </UsingTask>
+  <Target Name="JoinPackTask" Inputs="$(PackTaskSources)" Outputs="$(PackTaskCode)">
+    <WriteLinesToFile File="$(PackTaskCode)" Overwrite="true" Encoding="UTF-8"
+      Lines="$([MSBuild]::Escape($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)Pack.cs'))));$([MSBuild]::Escape($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\Core\TranslationPack.cs'))))" />
+  </Target>
+</Project>

@@ -46,6 +46,14 @@ namespace Spacetide.Core
             return q.Problem == null && (q.Extra == null || Passes(q.Extra, ref entry, s, start, len)) && NameHolds(s, start, len, q);
         }
 
+        /// <summary>Plain words and wildcards against the file name at the end of a path, without making a string for it.</summary>
+        internal static bool FileNameHolds(string path, Query q)
+        {
+            int at = path.Length;
+            while (at > 0 && path[at - 1] is not ('\\' or '/' or ':')) at--;
+            return NameHolds(new StringLetters(path), at, path.Length - at, q);
+        }
+
         /// <summary>All plain words must occur somewhere in the name, and each wildcard must match the whole name.</summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         static bool NameHolds<T>(T s, int start, int len, Query q) where T : struct, ILetters
@@ -82,13 +90,13 @@ namespace Spacetide.Core
                 return start >= 0 ? NameMatches(t, n, q, new ByteLetters(t.Names), start, len, null)
                     : NameMatches(t, n, q, new CharLetters(t.WideNames), ~start, len, null);
             }
-            return (q.Extra == null || Passes(t, n, q, t.MetricArray, null)) && MatchRank(t, n, text.Text, q, false, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
+            return (q.Extra == null || Passes(t, n, q, t.MetricArray, null)) && MatchRank(t, n, text.Nodes == null ? text.Text : null, q, false, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
         }
 
         /// <summary>Hot-loop overload with pre-fetched pools and path memo (used by LargestFilesView.Collect).</summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal static bool MatchesFast(FileTree t, int n, Query q, ByteLetters names, CharLetters wide, CompactLongs metric, PathMemo memo,
-            NameText text, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex)
+            NameText text, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex, int index)
         {
             if (text == null)
             {
@@ -114,7 +122,7 @@ namespace Spacetide.Core
                     return NameHolds(wide, wStart, len, q);
                 }
             }
-            return (q.Extra == null || Passes(t, n, q, metric, memo)) && MatchRank(t, n, text.Text, q, compile, ref regex, ranks, previousNames, repeated, fastRegex) >= 0;
+            return (q.Extra == null || Passes(t, n, q, metric, memo)) && MatchRank(t, n, text.Text, q, compile, ref regex, ranks, previousNames, repeated, fastRegex, text.Offsets?[index] ?? -1) >= 0;
         }
 
         /// <summary>The filters before an expression.</summary>
@@ -139,7 +147,8 @@ namespace Spacetide.Core
         // avoids paying to hash every name on a unique-name workload. It only selects a fast path.
         internal static int[] PreviousRegexNames(FileTree tree, NameText text, byte[] ranks, bool compile)
         {
-            if (!compile || ranks == null) return null;
+            // Sampling arbitrary nodes needs the whole scan's offsets.
+            if (!compile || ranks == null || text.Nodes != null) return null;
             try
             {
                 var sample = new int[2048];
@@ -178,13 +187,13 @@ namespace Spacetide.Core
         // Zero in the optional per-node array is unchecked, one is a miss and two through five are
         // the four match ranks. Concurrent workers may compute the same byte. A timeout leaves it unchecked.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        static int MatchRank(FileTree tree, int node, string text, Query query, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex)
+        static int MatchRank(FileTree tree, int node, string text, Query query, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex, int offset = -1)
         {
             int value = ranks == null ? 0 : ranks[node];
-            return value != 0 ? value - 2 : MatchRankUncached(tree, node, text, query, compile, ref regex, ranks, previousNames, repeated, fastRegex);
+            return value != 0 ? value - 2 : MatchRankUncached(tree, node, text, query, compile, ref regex, ranks, previousNames, repeated, fastRegex, offset);
         }
 
-        static int MatchRankUncached(FileTree tree, int node, string text, Query query, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex)
+        static int MatchRankUncached(FileTree tree, int node, string text, Query query, bool compile, ref Regex regex, byte[] ranks, int[] previousNames, RepeatedCapture repeated, FastRegex fastRegex, int offset)
         {
             int start = tree.NameStart[node], length = tree.NameLen[node];
             int rank;
@@ -212,7 +221,7 @@ namespace Spacetide.Core
                 // a name beyond Latin-1: after the one-byte names in the shared string, or a string of its own
                 var r = regex ?? (regex = OwnRegex(query, compile));
                 var wide = new CharLetters(tree.WideNames);
-                int from = ~start, at = tree.Names.Length + from;
+                int from = ~start, at = offset >= 0 ? offset : tree.Names.Length + from;
                 var match = text == null ? r.Match(wide.Text(from, length)) : r.Match(text, at, length);
                 rank = match.Success ? RegexRank(wide, from, length, from + match.Index - (text == null ? 0 : at), match.Length) : -1;
             }
@@ -226,8 +235,9 @@ namespace Spacetide.Core
                 else
                 {
                     var r = regex ?? (regex = OwnRegex(query, compile));
-                    var match = text == null ? r.Match(names.Text(start, length)) : r.Match(text, start, length);
-                    rank = match.Success ? RegexRank(names, start, length, text == null ? start + match.Index : match.Index, match.Length) : -1;
+                    int at = offset >= 0 ? offset : start;
+                    var match = text == null ? r.Match(names.Text(start, length)) : r.Match(text, at, length);
+                    rank = match.Success ? RegexRank(names, start, length, start + match.Index - (text == null ? 0 : at), match.Length) : -1;
                 }
             }
             if (ranks != null) ranks[node] = (byte)(rank + 2);

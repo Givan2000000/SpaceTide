@@ -25,7 +25,15 @@ namespace Spacetide.Core.Scanning
         /// keep their parts of <see cref="PreviousSet"/> as they are, and only the others are read again. Null: all are.</summary>
         internal string[] ChangedPaths;
         internal DirectoryScanner.FolderListings Listings; // one operation can affect several overlapping scans
+        /// <summary>The one folder of <see cref="ChangedPaths"/> that is read again from the start, with everything in it and
+        /// whatever Windows recorded of its changes. The rest of <see cref="PreviousSet"/> is brought up to date or stays.</summary>
+        internal string Rescan;
+        /// <summary>Places of a scan of several that another scan reads right now: they are not read a second time, and stay as they are in
+        /// <see cref="PreviousSet"/> or <see cref="EarlierSet"/>.</summary>
+        internal string[] LeaveOut;
         internal bool UseSavedDriveIndex; // a requested update may use a saved baseline; a forced full scan always reads the drive
+        /// <summary>The saved scan that was opened to be brought up to date: it need not be opened again to compare with it.</summary>
+        internal FileTree Opened;
         internal string HistoryName;
         internal System.Collections.Generic.Dictionary<string, FileTree> PreviousDrives;
         internal bool RequireCompleteListing; // private Delete review cannot proceed with a partial directory listing
@@ -53,8 +61,8 @@ namespace Spacetide.Core.Scanning
 
         /// <summary>The steps with a number or a name in them.</summary>
         public const string DrivesAtOnce = "Scanning {0} drives at once",
-            AskingDistro = "Asking {0} for its list of files (this starts it if it is not running)", NoAnswer = "Waiting for {0} to answer";
-        static readonly string[] PhaseTemplates = { DrivesAtOnce, AskingDistro, NoAnswer };
+            NoAnswer = "Waiting for {0} to answer";
+        static readonly string[] PhaseTemplates = { DrivesAtOnce, NoAnswer };
 
         /// <summary>A step (<see cref="Phase"/>, which stays in English: it is compared and logged) in the reader's
         /// language: <paramref name="say"/> is the UI's word list.  A step with a number or a name in it is found by
@@ -126,8 +134,8 @@ namespace Spacetide.Core.Scanning
         /// knows them), and which part is itself a reason (-1: none).</summary>
         internal const string NotThere = "SpaceTide could not read the original location at {0}. Check that its drive is connected.",
             NotOpened = "Could not open {0} (access denied or not found).",
-            NeitherThere = "Neither {0} nor {1} is there (a drive that is not connected?).",
-            NoneThere = "None of the {0} folders of this scan is there (drives that are not connected?).",
+            NeitherThere = "Neither {0} nor {1} could be found. Check that the drive is connected.",
+            NoneThere = "None of the {0} folders of this scan could be found. Check that their drives are connected.",
             NoneRead = "None of the folders of this scan could be read. {0}",
             PartFailed = "{0} could not be scanned: {1}",
             Failed = "The scan failed: {0}",
@@ -135,7 +143,7 @@ namespace Spacetide.Core.Scanning
             NoWsl = "WSL could not be started ({0}). Is the Windows Subsystem for Linux installed?";
         static readonly (string Template, int Reason)[] Templates =
         {
-            (NotThere, -1), (NotOpened, -1), (NeitherThere, -1), (NoneThere, -1), (NoneRead, 0), (Failed, 0), (NotFastFileSystem, -1), (NoWsl, -1),
+            (NotThere, -1), (NotOpened, -1), (NeitherThere, -1), (NoneThere, -1), (NoneRead, 0), (Failed, 0), (NotFastFileSystem, -1), (NoWsl, -1), (WslSessions.StartFirst, -1), (WslSessions.CannotOpen, -1),
             (PartFailed, 1),   // last: its start is a path, which the others begin with words
         };
         static System.Text.RegularExpressions.Regex[] _templates;

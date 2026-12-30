@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,6 +37,15 @@ namespace Spacetide.UI.Views
             ["Start page"] = "first home default launch opens tab section",
             ["Fast scan reminder"] = "admin notice message prompt warning administrator restart",
             ["Copy and move in File Explorer"] = "quick transfer copy move paste cut clipboard verify shell ctrl+v chooser keyboard shortcut handler teracopy default ask immediate restore previous",
+            ["New panels open"] = "commander pane start folder location drives view sort order ascending descending columns layout thumbnails tiles photos dual two panes onecommander q-dir total commander file manager",
+            ["Open folders with"] = "commander one click single click double click navigate navigation mouse",
+            ["Details"] = "commander preview pane picture text information",
+            ["Folder columns"] = "commander miller columns tree parent folders",
+            ["Show hidden items"] = "commander hidden files system dot files",
+            ["Color by file type"] = "commander names ink highlight categories extensions",
+            ["Count folder sizes"] = "commander folder size calculate directories",
+            ["Filter while typing"] = "commander quick filter jump type ahead find name",
+            ["Use this window in SpaceTide too"] = "paste drop drag copy move inside app explore commander panels transfer window tasks",
             ["Review before pasting"] = "confirm ask first explorer paste options destination replace skip file managers transfers",
             ["Progress bar in File Explorer"] = "copy move paste window load loading motion animation still segmented pacman pac man indicator transfer",
             ["Keep the copy window open"] = "transfer summary results window automatic close paste report successful problems",
@@ -45,10 +55,13 @@ namespace Spacetide.UI.Views
             ["Copy, Move and Paste commands from older versions of SpaceTide"] = "remove legacy old preview right click shortcut context menu file explorer paste and replace",
             ["Remove remaining scan commands"] = "file explorer context menu right click shortcut open folder drive background",
             ["Tasks at once"] = "run several number queue parallel jobs concurrent one at a time background",
-            ["Keep running in the system tray"] = "notification area background minimize close icon clock low space warning threshold startup sign in disk alerts tasks after closing",
-            ["Low space warning"] = "disk space alerts threshold percentage free nearly full warn",
+            ["Show tray icon"] = "notification area system tray systray clock corner hide remove always",
+            ["Keep running in the system tray"] = "notification area background minimize close icon clock startup sign in tasks after closing",
+            ["Low space warning"] = "disk space alerts threshold percentage gigabytes free nearly full warn",
             ["Start in the tray at sign-in"] = "startup boot login logon autostart autorun with windows scheduled scans permissions",
-            ["Disk space alerts"] = "notification warning low free space full drive used grows",
+            ["Show alerts"] = "disk space alerts notification warning popup message card low free space full drive used off disable",
+            ["When a drive fills up quickly"] = "disk space alerts notification warning used grows growth",
+            ["Drives to watch"] = "disk space alerts notification warning monitor ignore exclude usb stick",
             ["Restore default settings"] = "reset defaults factory original",
             ["Light or dark"] = "theme dark mode night mode light mode colors color scheme appearance windows same follow",
             ["Dark theme"] = "palette colors look skin accent high contrast retro terminal blueprint winamp",
@@ -59,7 +72,7 @@ namespace Spacetide.UI.Views
             ["Corners"] = "round square radius edges",
             ["Row height"] = "density compact spacing padding lists",
             ["Symbols before names"] = "icons files folders tiles dots none",
-            ["Folder colors"] = "icons yellow contents kind same fill",
+            ["Folder colors"] = "icons yellow contents kind same fill file count size",
             ["Size bars"] = "size proportion bars behind rows stripes line column background",
             ["Moving charts"] = "motion animation ripple flow copy move",
             ["Icon theme"] = "icons symbols style pack shapes outline line pixel retro navigation toolbar files folders",
@@ -92,9 +105,10 @@ namespace Spacetide.UI.Views
             ["Units"] = "kib mib gib 1024 1000 binary decimal",
             ["Size unit"] = "bytes kb mb gb tb pb format",
             ["Decimal places"] = "digits precision rounding decimals format",
+            ["Paths on hover"] = "relative path absolute path full tooltip tip point pointer mouse location",
             ["Last change"] = "file date time format timestamp modified seconds age absolute relative",
-            ["Default sorting for Explore"] = "sort order column name size files date ascending descending",
-            ["Maintain sorting in Explore"] = "sort order column keep remember reset",
+            ["Default sorting for Disk usage"] = "sort order column name size files date ascending descending",
+            ["Maintain sorting in Disk usage"] = "sort order column keep remember reset",
             ["Compare bars with"] = "percentage percent relative absolute parent folder total location windirstat share",
             ["Bold large folders"] = "highlight threshold emphasis treesize percentage emphasize share",
             ["Bar color"] = "size proportion bars color tree gradient levels windirstat kind type age folder level",
@@ -124,7 +138,6 @@ namespace Spacetide.UI.Views
             ["Skip write confirmation for moves"] = "data loss risk flush ntfs",
             ["Wait until each copy is on the drive"] = "write confirmation cache flush usb network",
             ["Notes above lists"] = "hints tips messages",
-            ["Classic treemap"] = "file extension shaded windirstat",
             ["Chart shortcuts"] = "toolbar menu order four",
             ["Shared color presets"] = "save apply",
             ["Folder map free space"] = "capacity unaccounted drive",
@@ -138,10 +151,10 @@ namespace Spacetide.UI.Views
             ["Speed test results"] = "drive health benchmark",
             ["Hide files by size"] = "leave out filter",
             ["Hide files by age"] = "leave out changed days filter",
-            ["Time between checks"] = "interval last scan",
+            ["Time between scans"] = "interval last scan",
             ["Scan time"] = "local clock",
             ["Days and time"] = "weekly local clock",
-            ["Locations to check"] = "saved groups drives",
+            ["Locations to scan"] = "saved groups drives",
             ["Scheduled scans so far"] = "when took found",
             ["Check automatically"] = "update updates newest version website spacetide.app reminders",
             ["Check for updates"] = "check now new versions website update manually",
@@ -231,9 +244,10 @@ namespace Spacetide.UI.Views
                 SyncNav();
                 return;
             }
-            string[] words = SettingsSearch.Words(_search.Text);
+            string[] words = SettingsSearch.Words(_search.Text, _categories.Select(c => c.Name).Concat(Charts.All.Select(chart => chart.Name)));
             bool near = false;
             int total = FindMatches(words, false);
+            if (total == 0) total = FindMatches(words = SettingsSearch.Words(_search.Text), false);
             if (total == 0)
             {
                 total = FindMatches(words, true);
@@ -360,17 +374,19 @@ namespace Spacetide.UI.Views
             int total = 0;
             foreach (var card in _cards)
             {
+                int name = SettingsSearch.Fold(card.Section.Name, null).Length;
                 foreach (var (row, _) in card.Rows)
                 {
                     if (row.Folded == null)
                     {
                         var text = new StringBuilder(card.Section.Name).Append(' ').Append(card.Heading).Append(' ')
-                            .Append(row.Keys).Append(' ').Append(row.TitleText).Append(' ').Append(row.AboutText).Append(' ');
+                            .Append(row.Keys).Append(' ').Append(row.TitleText).Append(' ');
+                        if (row.AboutText != App.DataDir) text.Append(row.AboutText).Append(' ');   // (the folders of a path are no words of a setting)
                         Says(row.Control, text);
                         row.Folded = SettingsSearch.Fold(text.ToString(), null);
                     }
                     if (near && row.FoldedWords == null) row.FoldedWords = SettingsSearch.Split(row.Folded);
-                    row.Match = SettingsSearch.Matches(row.Folded, row.FoldedWords, words, near);
+                    row.Match = SettingsSearch.Matches(row.Folded, row.FoldedWords, words, near, name);
                     if (row.Match) { card.Section.Found++; total++; }
                 }
             }

@@ -37,6 +37,14 @@ namespace Spacetide.UI.Controls
             }
         }
 
+        Spotlight _spot;
+
+        /// <summary>Only the tiles of this color stay as they are; none given, all of them do.</summary>
+        public void Spot(uint? color)
+        {
+            if (_spot.Set(color) && !_dirty) Repaint();
+        }
+
         void Repaint()
         {
             _stale = true;
@@ -152,14 +160,22 @@ namespace Spacetide.UI.Controls
             return sorted;
         }
 
-        int PaleAt(int tile) => _tints == null ? 0 : (int)(_tints[tile] >> 24);
+        int LitAt(int tile) => _tints == null ? 0 : (int)(_tints[tile] >> 24);
+
+        int PaleAt(int tile)
+        {
+            if (!_spot.On) return LitAt(tile);
+            Tinted(tile, out int pale);
+            return pale;
+        }
 
         /// <summary>A tile with the color it has now.</summary>
         Rc Tinted(int tile, out int pale)
         {
             var rc = _rects[tile];
-            pale = PaleAt(tile);
+            pale = LitAt(tile);
             if (_tints != null) rc.Color = 0xFF000000 | _tints[tile];
+            if (_spot.On && rc is { Leaf: true, Node: >= -1 } && !_spot.Keeps(rc.Color)) pale = 8;
             return rc;
         }
 
@@ -172,7 +188,7 @@ namespace Spacetide.UI.Controls
             get
             {
                 for (int i = 0; i < _rects.Count; i++)
-                    if (PaleAt(i) < 8 && _rects[i] is { Leaf: true, Node: >= -1 } tile && tile.W * tile.H >= 4) return true;
+                    if (LitAt(i) < 8 && _rects[i] is { Leaf: true, Node: >= -1 } tile && tile.W * tile.H >= 4) return true;
                 return false;
             }
         }
@@ -180,7 +196,7 @@ namespace Spacetide.UI.Controls
         /// <summary>True for a folder in which nothing is lit.</summary>
         bool IsDark(int folder)
         {
-            if (_tints == null) return false;
+            if (_tints == null && !_spot.On) return false;
             for (int i = folder + 1, end = _rects[folder].After; i < end; i++)
                 if (_rects[i].Leaf && PaleAt(i) < 8) return false;
             return true;
@@ -194,13 +210,14 @@ namespace Spacetide.UI.Controls
             readonly long _now;
             readonly Dictionary<ulong, int> _slots;   // of the extensions, where these have the colors
             readonly int _colors;
+            readonly byte[] _own;
 
-            internal Grouping(FileTree tree, ColorMode mode, long now, Dictionary<ulong, int> slots, int colors) =>
-                (_tree, _mode, _now, _slots, _colors) = (tree, mode, now, slots == null ? null : new Dictionary<ulong, int>(slots), colors);
+            internal Grouping(FileTree tree, ColorMode mode, long now, Dictionary<ulong, int> slots, int colors, byte[] own) =>
+                (_tree, _mode, _now, _slots, _colors, _own) = (tree, mode, now, slots == null ? null : new Dictionary<ulong, int>(slots), colors, own);
 
-            internal bool ByBranch => _slots == null && _mode == ColorMode.Folder;
+            internal bool ByBranch => _own == null && _slots == null && _mode == ColorMode.Folder;
 
-            internal int Of(int node) => _slots != null ? _tree.IsDir(node) ? _colors : SlotForKey(_slots, ExtensionKey(_tree, node, out _, out _), _colors) :
+            internal int Of(int node) => _own != null ? _own[_tree.IsDir(node) ? _tree.LargestLeaf(node) : node] : _slots != null ? _tree.IsDir(node) ? _colors : SlotForKey(_slots, ExtensionKey(_tree, node, out _, out _), _colors) :
                 _mode == ColorMode.Type ? (int)KindOf(_tree, node) : _mode == ColorMode.Age ? FileTypes.AgeBucket(_tree.Modified[node], _now) : 0;
         }
 

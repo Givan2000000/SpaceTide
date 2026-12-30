@@ -55,6 +55,13 @@ namespace Spacetide.UI.Views
         }
         internal IEnumerable<string> FactsForTest => Facts.Children.OfType<TextBlock>().Select(text => text.Text);
 
+        internal bool HasItemMenuForTest(int place)
+        {
+            Items.Pick(place, place);
+            Items_ContextMenuOpening(Items, null);
+            return Items.ContextMenu.Items.Count != 0;
+        }
+
         internal async Task<string> ItemMenuForTest()
         {
             await Settled();

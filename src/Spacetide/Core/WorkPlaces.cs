@@ -28,6 +28,7 @@ namespace Spacetide.Core
         readonly HashSet<string> _drives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> _folders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly bool _frees;
+        internal IEnumerable<string> Drives => _drives;
         string _fills;
 
         /// <param name="frees">What it takes away leaves room on the drive.</param>

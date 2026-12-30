@@ -281,6 +281,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Winapp2.ini and Winapp3.ini
+https://github.com/MoscaDotTo/Winapp2
+
+The cleaning lists that can be turned on in Cleanup are made by the Winapp2
+project and its contributors. They are shared under the Creative Commons
+Attribution-ShareAlike 4.0 International license (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The lists are not part of SpaceTide. When you turn one on, SpaceTide downloads
+it from the project and keeps it unchanged on your PC.
+
 .NET Runtime (Native AOT, Explorer transfers)
 https://github.com/dotnet/runtime
 

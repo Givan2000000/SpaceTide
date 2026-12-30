@@ -27,8 +27,9 @@ namespace Spacetide.Core.Copy
             if (files == null || files.Count == 0) return failed;
             if (diskSenders > 0)
             {
-                foreach (string reason in OnDisk(files, diskSenders))
-                    if (reason != null) failed.Add(reason);
+                var refused = OnDisk(files, diskSenders);
+                for (int i = 0; i < refused.Length; i++)
+                    if (refused[i] != null) failed.Add(Shown(files[i]) + "\n" + refused[i]);
                 return failed;
             }
             // Let the disk take a run of writes before asking it to confirm each file.
@@ -36,7 +37,6 @@ namespace Spacetide.Core.Copy
             int batch = Math.Min(files.Count, 128);
             var handles = new IntPtr[batch];
             var why = new string[batch];
-            var options = new ParallelOptions { MaxDegreeOfParallelism = AtOnce };
             for (int first = 0; first < files.Count;)
             {
                 int count = Math.Min(batch, files.Count - first);
@@ -46,7 +46,8 @@ namespace Spacetide.Core.Copy
                     void Check(int i)
                     {
                         string path = files[first + i];
-                        why[i] = Open(path, out handles[i]);
+                        why[i] = Open(path, false, out handles[i]);
+                        if (why[i] != null) why[i] = Shown(path) + "\n" + why[i];
                         if (handles[i] == IntPtr.Zero) return;
                         int status = sendAhead ? Send(handles[i]) : Flush(handles[i]);
                         if (status != 0) why[i] = Shown(path) + "\n" + Message(status);
@@ -60,9 +61,9 @@ namespace Spacetide.Core.Copy
                         try { Check(0); }
                         finally { other.GetAwaiter().GetResult(); }
                     }
-                    else Parallel.For(0, count, options, Check);
+                    else CopyRun.ForEach(count, AtOnce, Check);
                     if (sendAhead)
-                        Parallel.For(0, count, options, i =>
+                        CopyRun.ForEach(count, AtOnce, i =>
                         {
                             if (handles[i] == IntPtr.Zero) return;
                             int status = Flush(handles[i]);
@@ -80,97 +81,132 @@ namespace Spacetide.Core.Copy
             return failed;
         }
 
+        /// <summary>The same before a copy says it is done, for one that waits for its drive.  Its files are still its own
+        /// here: one that is not there any more was lost with the drive, and one marked read-only is sent too.
+        /// <paramref name="ntfs"/>: the drive can be sent a file's data and its entry apart.</summary>
+        internal static List<(string Path, string Why)> Wait(IReadOnlyList<string> files, int senders, bool ntfs, CancellationToken ct)
+        {
+            var refused = OnDisk(files, senders, own: true, apart: ntfs, ct);
+            var failed = new List<(string, string)>();
+            for (int i = 0; i < refused.Length; i++)
+                if (refused[i] != null) failed.Add((Shown(files[i]), refused[i]));
+            return failed;
+        }
+
         /// <summary>
         /// The files of a copy to a hard drive.  A file's data and its entry in the drive's index lie far apart, and sent
         /// file by file the head goes to and fro between them.  So the data goes first, a few files at a time in the order
         /// they were made, as they lie on the disk; then the entries, which lie side by side; and then the drive is asked
         /// once to store what it still holds in its own memory, which is all that came before.  Where it refuses, or
         /// Windows cannot send a file without that last step, each file asks for itself, to say which are not safe.
+        /// Returns why each file was refused, or null.
         /// </summary>
-        static string[] OnDisk(IReadOnlyList<string> files, int senders)
+        static string[] OnDisk(IReadOnlyList<string> files, int senders, bool own = false, bool apart = true, CancellationToken ct = default)
         {
             var why = new string[files.Count];
             // One open file of each drive written to: a folder can be the place another drive is mounted.
-            var drives = new Dictionary<ulong, IntPtr>();
-            bool each = false;
+            var drives = new HashSet<long>();
+            var held = new List<IntPtr>();
+            bool each = !apart;
+            var calls = StuckCalls.Mine;    // (a stop takes these threads back from a drive that does not answer)
             int Sent(int status)
             {
                 if (!Unsupported(status)) return status;
                 Volatile.Write(ref each, true);
                 return 0;
             }
+            int Entry(ref IntPtr file)
+            {
+#if TESTS
+                if (FailForTests != null && FailForTests(file)) return IoDeviceError;
+#endif
+                int status = Sent(CopyRun.FlushEx(file, dataOnly: false));
+                if (status != 0) return status;
+                var id = CopyRun.WindowsCopyId(file);
+                if (id == null) { Volatile.Write(ref each, true); return 0; }
+                lock (held)
+                {
+                    if (drives.Add(unchecked((long)id.Value.Item1)))
+                    {
+                        held.Add(file);
+                        file = IntPtr.Zero; // kept open for the last step
+                    }
+                }
+                return 0;
+            }
+            void Ask(int i, DiskPass pass)
+            {
+                if (why[i] != null || ct.IsCancellationRequested) return;
+                using var working = calls?.Enter();
+                why[i] = Open(files[i], own, out IntPtr file);
+                if (file == IntPtr.Zero) return;
+                try
+                {
+                    int status = pass switch
+                    {
+                        DiskPass.Data => Sent(CopyRun.FlushEx(file, dataOnly: true)),
+                        DiskPass.Entry => Entry(ref file),
+                        _ => Flush(file)
+                    };
+                    if (status != 0) why[i] = Message(status);
+                }
+                finally { Close(ref file); }
+            }
+
             try
             {
-                InOrder(files.Count, senders, i => why[i] = Ask(files[i], (ref IntPtr file) => Sent(CopyRun.FlushEx(file, dataOnly: true))));
-                InOrder(files.Count, AtOnce, i => why[i] ??= Ask(files[i], (ref IntPtr file) =>
+                if (apart)
                 {
-#if TESTS
-                    if (FailForTests != null && FailForTests(file)) return IoDeviceError;
-#endif
-                    int status = Sent(CopyRun.FlushEx(file, dataOnly: false));
-                    if (status != 0) return status;
-                    var id = CopyRun.WindowsCopyId(file);
-                    if (id == null) Volatile.Write(ref each, true);
-                    else
-                        lock (drives)
-                            if (!drives.ContainsKey(id.Value.Item1))
-                            {
-                                drives.Add(id.Value.Item1, file);
-                                file = IntPtr.Zero;      // kept open for the last step
-                            }
-                    return 0;
-                }));
-                foreach (IntPtr file in drives.Values) each |= Store(file) != 0;
+                    CopyRun.ForEach(files.Count, senders, i => Ask(i, DiskPass.Data));
+                    CopyRun.ForEach(files.Count, AtOnce, i => Ask(i, DiskPass.Entry));
+                }
+                foreach (IntPtr file in held) each |= Store(file) != 0;
             }
             finally
             {
-                foreach (IntPtr file in drives.Values) Native.NtClose(file);
+                foreach (IntPtr file in held) Native.NtClose(file);
             }
-            if (each) InOrder(files.Count, AtOnce, i => why[i] ??= Ask(files[i], (ref IntPtr file) => Flush(file)));
+            if (each) CopyRun.ForEach(files.Count, AtOnce, i => Ask(i, DiskPass.Flush));
             return why;
         }
 
-        delegate int Question(ref IntPtr file);
+        enum DiskPass { Data, Entry, Flush }
 
-        /// <summary>Null, or a file's path and why it failed what was asked of it.</summary>
-        static string Ask(string path, Question ask)
-        {
-            string why = Open(path, out IntPtr file);
-            if (file == IntPtr.Zero) return why;
-            try
-            {
-                int status = ask(ref file);
-                return status == 0 ? null : Shown(path) + "\n" + Message(status);
-            }
-            finally { Close(ref file); }
-        }
-
-        /// <summary>A few threads take the next file each. (Parallel.For starts each at a place of its own.)</summary>
-        static void InOrder(int count, int threads, Action<int> each)
-        {
-            int next = 0;
-            void Work() { for (int i; (i = Interlocked.Increment(ref next) - 1) < count;) each(i); }
-            var others = new Task[Math.Min(threads, count) - 1];
-            for (int i = 0; i < others.Length; i++) others[i] = Task.Run(Work);
-            Work();
-            Task.WaitAll(others);
-        }
-
-        static string Open(string file, out IntPtr handle)
+        // Why a file cannot be opened, or null: open, or left alone (no handle).
+        static string Open(string file, bool own, out IntPtr handle)
         {
             const int ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3, ERROR_ACCESS_DENIED = 5, ERROR_SHARING_VIOLATION = 32,
                 ERROR_LOCK_VIOLATION = 33;
-            handle = Native.CreateFileRaw(file, FILE_WRITE_DATA | SYNCHRONIZE, Native.FILE_SHARE_ALL, IntPtr.Zero,
+            handle = ToSend(file, out int error);
+            if (own && error == ERROR_ACCESS_DENIED) handle = ReadOnly(file);
+            if (handle != IntPtr.Zero || error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION ||
+                !own && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return null;
+            return new System.ComponentModel.Win32Exception(error).Message;
+        }
+
+        static IntPtr ToSend(string file, out int error)
+        {
+            IntPtr handle = Native.CreateFileRaw(file, FILE_WRITE_DATA | SYNCHRONIZE, Native.FILE_SHARE_ALL, IntPtr.Zero,
                 Native.OPEN_EXISTING, 0, IntPtr.Zero);
-            if (handle == new IntPtr(-1))
+            error = handle == new IntPtr(-1) ? System.Runtime.InteropServices.Marshal.GetLastWin32Error() : 0;
+            return error == 0 ? handle : IntPtr.Zero;
+        }
+
+        // A copy marked read-only can only be opened to be sent while the mark is off, so it is off for that moment.
+        static IntPtr ReadOnly(string file)
+        {
+            IntPtr mark = Native.CreateFileRaw(file, Native.FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, Native.FILE_SHARE_ALL,
+                IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
+            if (mark == new IntPtr(-1)) return IntPtr.Zero;
+            try
             {
-                int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
-                handle = IntPtr.Zero;
-                return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND && error != ERROR_ACCESS_DENIED &&
-                    error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION
-                    ? Shown(file) + "\n" + new System.ComponentModel.Win32Exception(error).Message : null;
+                if (!Query(mark, out var info) || (info.Attributes & Native.FILE_ATTRIBUTE_READONLY) == 0) return IntPtr.Zero;
+                uint rest = info.Attributes & Settable & ~Native.FILE_ATTRIBUTE_READONLY;
+                if (SetBasic(mark, 0, 0, rest != 0 ? rest : Native.FILE_ATTRIBUTE_NORMAL) != 0) return IntPtr.Zero;
+                try { return ToSend(file, out _); }
+                finally { SetBasic(mark, 0, 0, info.Attributes & Settable); }
             }
-            return null;
+            finally { Native.NtClose(mark); }
         }
 
         // Send data and metadata without waiting for the hardware cache. Every open file

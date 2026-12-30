@@ -12,11 +12,11 @@
                     <ControlTemplate TargetType="Button">
                         <Grid Background="Transparent">
                             <Border x:Name="Veil" Padding="{DynamicResource RowPadding}">
-                                <DockPanel Margin="2,0,8,0" Opacity="{Binding Strength}">
+                                <DockPanel Margin="2,0,8,0">
                                     <Path DockPanel.Dock="Left" Data="{StaticResource IcPin}" Style="{StaticResource Icon}" Width="12" Height="12" Margin="5,3" />
-                                    <c:ItemIcon DockPanel.Dock="Left" Symbol="{Binding Icon}" Margin="2,0,4,0" />
+                                    <c:ItemIcon x:Name="Sign" DockPanel.Dock="Left" Symbol="{Binding Icon}" Margin="2,0,4,0" />
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Row.SizeText}" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" />
-                                    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Center" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis">
+                                    <TextBlock x:Name="Said" HorizontalAlignment="Left" VerticalAlignment="Center" FlowDirection="LeftToRight" TextTrimming="CharacterEllipsis">
                                         <Run Text="{Binding Name, Mode=OneTime}" /><Run Text="{Binding Place, Mode=OneTime}" Foreground="{DynamicResource Muted}" />
                                     </TextBlock>
                                 </DockPanel>
@@ -24,6 +24,10 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Veil" Property="Background" Value="{DynamicResource HoverOverlay}" /></Trigger>
+                            <DataTrigger Binding="{Binding Away}" Value="True">
+                                <Setter TargetName="Sign" Property="Opacity" Value="0.5" />
+                                <Setter TargetName="Said" Property="Foreground" Value="{DynamicResource Muted}" />
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Button.Template>

@@ -74,7 +74,7 @@ namespace Spacetide.UI.Views
         }
 
         readonly MainWindow _main;
-        readonly Dictionary<string, Item> _queue = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, Item> _queue = new Dictionary<string, Item>(StringComparer.OrdinalIgnoreCase);
         CancellationTokenSource _stop;
         bool _adding;
         readonly CopyReadAhead _readAhead = new CopyReadAhead();
@@ -93,14 +93,15 @@ namespace Spacetide.UI.Views
             Verify.IsChecked = Settings.Current.PasteVerify;
             _main = main;
             // the list is the one Delete has: what is picked is kept here, what is seen and done in it is there
-            Picked.Init(this, "copy", _queue, () => !_adding && _stop == null);
+            Picked.ResultActions(After);
+            Picked.Init(this, "copy", _queue, queue => _queue = queue, () => !_adding && _stop == null);
             Picked.Filters.Sizes.ToolTip = Words.Get("Folders whose size is not known yet are left out. Choose Any size to see them.");
             Picked.CheckWith(Look, busy => { _adding = busy; UpdateBar(); }, this, known: FromScan, readFiles: ReadFiles, from: (item, tree, node) => Counted(tree, node, item.Path));
             Picked.AddRequested += () => Add_Click(null, null);
             Picked.PathsGiven += paths => { _ = AddPaths(paths); };
             Picked.OfferCleared(_main);
             Picked.Missing.InsideWanted += folder => { SearchLocation = folder; Add_Click(null, null); };
-            Picked.OfferAction(Go);
+            Picked.OfferAction(Go, "IcCopy");
             Picked.Changed += UpdateBar;
             SizeChanged += (s, e) => FitStrip();
             SortOptions.FillMenu = entries => Entries(SortOptions, entries);
@@ -144,6 +145,16 @@ namespace Spacetide.UI.Views
             MoveMode.Checked += (s, e) => UpdateBar();
             To.TextChanged += (s, e) => UpdateBar();
             To.LostKeyboardFocus += (s, e) => ShowEnd();
+            FolderBox.TakesPaths(To);
+            // (a folder over the pane "Destination" too; anything else goes on the list, as everywhere on the page)
+            Panes.Side.AllowDrop = true;
+            Panes.Side.DragOver += (s, e) => { if (TakesAsDestination(e)) FolderBox.Say(e); };
+            Panes.Side.Drop += (s, e) =>
+            {
+                if (!TakesAsDestination(e)) return;
+                e.Handled = true;
+                FolderBox.Fill(To, DropPointer.Paths(e.Data)[0]);
+            };
             Figures.Children.Add(_amount);
             Figures.Children.Add(_free);
             Figures.Children.Add(_time);
@@ -223,7 +234,7 @@ namespace Spacetide.UI.Views
         }
 
 #if TESTS
-        internal bool Running => _stop != null || _adding;
+        internal bool Running => ListBusy;
         // (the checks look at the list through the page)
         internal RangeList Files => Picked.Files;
         internal IEnumerable<Item> Listed => Files.Items.Cast<QueueRow>().Select(row => (Item)row.Item);
@@ -284,7 +295,7 @@ namespace Spacetide.UI.Views
             }
             if (action == "many") _main.ManyTransfers(this);
             if (action == "left-out")
-                Picked.ShowLeftOut(new List<(string, bool, string)> { (@"D:\Old\Letters.docx", false, CopyStatus.Reason("It is not there.")) }, 1, false, _main);
+                Picked.ShowLeftOut(new List<(string, bool, string)> { (@"D:\Old\Letters.docx", false, CopyStatus.Sentence("This file or folder does not exist.")) }, 1, false, _main);
             Picked.DrawMenu(this);
             if (action is not ("done" or "stopped")) return;
             var batch = _queue.Values.OrderByDescending(item => item.Bytes).ToArray();
@@ -294,7 +305,7 @@ namespace Spacetide.UI.Views
             if (action == "stopped")
             {   // (a move whose drive did not answer any more)
                 result = new CopyResult { Move = true, Stopped = true, NoAnswer = true, Files = 1204, Removed = 1192, Bytes = 9L << 30, Kept = 12, KeptByStop = 12, ErrorCount = 12 };
-                for (int i = 1; i <= 12; i++) result.Errors.Add(batch[0].Path + $"\\IMG_{i:0000}.jpg\nIt was copied, and the original was kept: the move was stopped before it could be compared again.");
+                for (int i = 1; i <= 12; i++) result.Errors.Add(batch[0].Path + $"\\IMG_{i:0000}.jpg\nThis file was copied, but the original was kept: the move was stopped before it could be compared again.");
             }
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -354,7 +365,7 @@ namespace Spacetide.UI.Views
             {
                 bool verifyMove = review || Settings.Current.VerifyMoves;
                 bool earlyMove = !verifyMove && Settings.Current.SkipMoveFlush;
-                RequiredVerify.Content = Words.Get(verifyMove ? "Every move is verified" : earlyMove ? "Verification and flush off" : "Move verification off");
+                RequiredVerify.Content = Words.Get(verifyMove ? "Every move is verified" : earlyMove ? "Moves finish without any check" : "Moves are not verified");
                 RequiredVerify.ToolTip = Words.Get(review ? "Moves with a sorting preview keep their own safety checks." :
                     verifyMove ? "Change move verification in Settings under Copy / Move." :
                     earlyMove ? Settings.MoveFlushWarning : Settings.MoveVerificationWarning);
@@ -362,7 +373,10 @@ namespace Spacetide.UI.Views
             InPlace.Visibility = SortBy == "none" ? Visibility.Collapsed : Visibility.Visible;   // (it says where the sorted files go)
             To.IsEnabled = ToLabel.IsEnabled = Browse.IsEnabled = KeepFolders.IsEnabled = !Here;
             (review ? ClashPicker : MoveClash).Visibility = Visibility.Collapsed;
-            _missing = !Here && string.IsNullOrWhiteSpace(To.Text) ? Words.Get("Choose a destination.") :
+            string destination = Here ? "" : To.Text.Trim().Trim('"');
+            _missing = Wsl.ReadOnly(destination) ? Words.Get(Wsl.ReadOnlyNote) :
+                ServerFolder.IsAddress(destination) ? Words.Get(ServerFolder.FileManagerOnly) :
+                !Here && destination.Length == 0 ? Words.Get("Choose a destination.") :
                 move && SortBy == "custom" && string.IsNullOrWhiteSpace(Pattern.Text) ? Words.Get("Enter a subfolder pattern.") : null;
             Go.Content = review ? Words.Get("Review move…") : count == 0 ? Words.Get(move ? "Move" : "Copy") :
                 string.Format(Words.Get(move ? "Move {0}" : "Copy {0}"), Picked.BatchLabel);
@@ -386,7 +400,7 @@ namespace Spacetide.UI.Views
         void Ready()
         {
             if (_stop != null) return;   // (the button is Stop meanwhile)
-            Go.IsEnabled = Picked.BatchCount > 0 && _missing == null && _cannot == null && !_adding;
+            Go.IsEnabled = Picked.BatchCount > 0 && _missing == null && _cannot == null && !_adding && !_permitting;
             Go.ToolTip = _adding ? Words.Get("Adding items…") : _missing ?? _cannot ?? Words.Get("Start (Enter).");
         }
 
@@ -406,23 +420,35 @@ namespace Spacetide.UI.Views
                 part.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 return part.DesiredSize.Width;
             }
-            const double menu = 110, least = 130, most = 520;
-            To.Width = least;
+            const double least = 130, most = 520;
+            // Measure the translated hint and the options button. A long path still scrolls within its box.
+            To.Width = To.Text.Length == 0 ? double.NaN : least;
             double room = ActualWidth - Strip.Padding.Left - Strip.Padding.Right - Wide(Go) - Wide(Where) - Wide(Pattern, move && SortBy == "custom") - (Space.Text.Length > 0 ? Math.Min(420, Wide(Space)) : 0);
+            double want = Math.Max(least, Math.Ceiling(To.DesiredSize.Width)), see = Wide(SeeDrive, _full != null);
+            room -= see;
+            room += To.DesiredSize.Width - want - 14;   // same gap before the action as between the other groups
             double sort = Wide(SortInto, move), clash = Wide(ClashNow), folders = Wide(SortOptions, move), checks = Options.Whole;
-            int behind = sort + clash + folders + checks <= room ? 0 : sort + clash + folders + menu <= room ? 1 : sort + clash + menu <= room ? 2 : sort + menu <= room ? 3 : 4;
-            if (behind >= 2) folders = Wide(SortOptions, false);
-            if (behind >= 3) clash = Wide(ClashNow, false);
-            if (behind >= 4) sort = Wide(SortInto, false);
-            Options.Folded = behind > 0;
-            To.Width = Math.Max(least, Math.Min(most, Math.Floor(least + room - sort - clash - folders - (behind > 0 ? menu : checks))));
+            Options.Folded = sort + clash + folders + checks > room;
+            if (Options.Folded)
+            {
+                checks = Wide(Options);
+                if (sort + clash + folders + checks > room) folders = Wide(SortOptions, false);
+                if (sort + clash + checks > room) clash = Wide(ClashNow, false);
+                if (sort + checks > room) sort = Wide(SortInto, false);
+                if (checks > room && see > 0)
+                {
+                    Wide(SeeDrive, false);
+                    room += see;
+                }
+            }
+            To.Width = Math.Max(least, Math.Min(most, Math.Floor(want + room - sort - clash - folders - checks)));
             ShowEnd();
         }
 
         /// <summary>A path longer than its box shows where it ends, unless it is being typed; all of it is in the tip.</summary>
         void ShowEnd()
         {
-            string tip = Words.Get("The folder the items go into. It is made if it is not there.");
+            string tip = Words.Get("The folder the items go into. SpaceTide creates it if it does not exist.");
             To.ToolTip = To.Text.Length > 14 ? To.Text.Trim() + "\n" + tip : tip;
             Dispatcher.BeginInvoke(new Action(() => { if (!To.IsKeyboardFocusWithin) To.ScrollToHorizontalOffset(double.MaxValue); }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
@@ -450,13 +476,21 @@ namespace Spacetide.UI.Views
                 else if (choice is Button button) menu.Add((string)button.Content, () => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), tip: button.ToolTip as string);
                 else if (choice is CheckBox box)
                 {
+                    // A choice can hide Fast copy, disable Keep folder structure or change the conflict choices.
+                    // Close the menu on selection so the next choice always sees the current options.
                     MenuItem entry = null;
-                    entry = menu.Add((string)box.Content, () => { box.IsChecked = box.IsChecked != true; entry.IsChecked = box.IsChecked == true; },
+                    entry = menu.Add((string)box.Content, () =>
+                    {
+                        if (ItemsControl.ItemsControlFromItemContainer(entry) is ContextMenu owner) owner.IsOpen = false;
+                        box.IsChecked = box.IsChecked != true;
+                    },
                         on: box.IsChecked == true, tip: box.ToolTip as string, enabled: box.IsEnabled);
-                    entry.StaysOpenOnClick = true;
                 }
             }
         }
+
+        /// <summary>One folder that is not dragged from the list itself.</summary>
+        bool TakesAsDestination(DragEventArgs e) => To.IsEnabled && _stop == null && !_adding && FileDrag.From?.IsDescendantOf(Picked) != true && FolderBox.IsFolder(e.Data);
 
         void Browse_Click(object sender, RoutedEventArgs e)
         {
@@ -480,7 +514,7 @@ namespace Spacetide.UI.Views
         async void Add_Click(object sender, RoutedEventArgs e)
         {
             if (_adding || _stop != null) return;
-            var choice = ScanSetDialog.AddItems(_main, SearchLocation, _queue.Keys, deleting: false, copying: true);
+            var choice = ScanSetDialog.AddItems(_main, SearchLocation, _queue.Keys, deleting: false, copying: true, moving: Moving);
             if (!choice.Show()) return;
             var added = choice.Search.Result;
             if (choice.Search.Source.Length > 0) SearchLocation = choice.Search.Source;
@@ -602,9 +636,10 @@ namespace Spacetide.UI.Views
                         found.Items.Add(new Item(path, false, details[i].Size, modified: details[i].Modified));
                         continue;
                     }
+                    if (!WslSessions.CanRead(path)) throw new FileNotFoundException(Actions.NotFound(path));
                     var info = new FileInfo(Organizer.Long(path));
                     // (a link to a folder goes as the one item it is, as from Windows' own copy)
-                    if ((int)info.Attributes == -1) throw new FileNotFoundException(Words.Get("It is not there."));
+                    if ((int)info.Attributes == -1) throw new FileNotFoundException(Actions.NotFound(path));
                     bool directory = (info.Attributes & FileAttributes.Directory) != 0;
                     found.Items.Add(new Item(path, directory && (info.Attributes & FileAttributes.ReparsePoint) == 0, directory ? -1 : info.Length, modified: info.LastWriteTimeUtc.ToFileTimeUtc()));
                 }
@@ -612,7 +647,7 @@ namespace Spacetide.UI.Views
                 {
                     found.Left++;
                     found.Denied |= Elevation.Lacks(ex);
-                    if (found.Missing.Count < 100) found.Missing.Add((given, false, CopyStatus.Reason(ex.Message)));
+                    if (found.Missing.Count < 100) found.Missing.Add((given, false, CopyStatus.Sentence(ex.Message)));
                 }
             }
             return found;
@@ -647,6 +682,7 @@ namespace Spacetide.UI.Views
         // A listed item as the disk has it now: a file's size and date, a folder with everything in it.
         static IPickedItem Look(IPickedItem item, ScanProgress progress, CancellationToken stop)
         {
+            if (!WslSessions.CanRead(item.Path, existingOnly: true)) throw new FileNotFoundException();
             var info = new FileInfo(Organizer.Long(item.Path));
             if ((int)info.Attributes == -1) throw new FileNotFoundException();
             bool directory = (info.Attributes & FileAttributes.Directory) != 0, folder = directory && (info.Attributes & FileAttributes.ReparsePoint) == 0;

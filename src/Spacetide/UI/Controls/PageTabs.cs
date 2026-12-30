@@ -9,6 +9,9 @@ using Spacetide.UI.Views;
 
 namespace Spacetide.UI.Controls
 {
+    /// <summary>What the pages are for: they look at the scans, work in the folders themselves, or do one thing with files or drives.</summary>
+    public enum PageGroup { Scans, Files, Tools }
+
     /// <summary>
     /// The names of the pages in the title row.  Those there is no room for wait in the menu "More tools"; which ones depends on the
     /// width alone, so that no name moves, comes or goes when another page opens.  The place before the menu belongs to the tool that
@@ -22,11 +25,11 @@ namespace Spacetide.UI.Controls
         public static int GetFold(DependencyObject o) => (int)o.GetValue(FoldProperty);
         public static void SetFold(DependencyObject o, int value) => o.SetValue(FoldProperty, value);
 
-        /// <summary>A page that does something with files or drives; the others look at the scans.  Lists of the pages tell the two apart.</summary>
-        public static readonly DependencyProperty IsToolProperty = DependencyProperty.RegisterAttached(
-            "IsTool", typeof(bool), typeof(PageTabs), new PropertyMetadata(false));
-        public static bool GetIsTool(DependencyObject o) => (bool)o.GetValue(IsToolProperty);
-        public static void SetIsTool(DependencyObject o, bool value) => o.SetValue(IsToolProperty, value);
+        /// <summary>Lists of the pages keep these apart with a heading; in the title row all names stand side by side.</summary>
+        public static readonly DependencyProperty GroupProperty = DependencyProperty.RegisterAttached(
+            "Group", typeof(PageGroup), typeof(PageTabs), new PropertyMetadata(PageGroup.Scans));
+        public static PageGroup GetGroup(DependencyObject o) => (PageGroup)o.GetValue(GroupProperty);
+        public static void SetGroup(DependencyObject o, PageGroup value) => o.SetValue(GroupProperty, value);
 
         /// <summary>A tab in a smaller window shows its icon alone.</summary>
         public static readonly DependencyProperty IconOnlyProperty = DependencyProperty.RegisterAttached(
@@ -36,6 +39,9 @@ namespace Spacetide.UI.Controls
 
         /// <summary>What stays empty after the names, to move the window by.</summary>
         internal const double Grip = 64;
+
+        /// <summary>The names stand in an order of the user's own: the last ones leave first then.</summary>
+        internal bool Ordered;
 
         internal readonly Button More = new Button();
         /// <summary>What the menu says under the names (the switch between the short list of tools and all of them).</summary>
@@ -62,6 +68,12 @@ namespace Spacetide.UI.Controls
         }
 
         IEnumerable<FrameworkElement> Names => InternalChildren.Cast<FrameworkElement>().Where(c => c != More);
+
+        int Leaves(FrameworkElement name)
+        {
+            int fold = Ordered && name is RadioButton ? InternalChildren.IndexOf(name) > 4 ? 1 : 0 : GetFold(name);
+            return fold > 0 ? fold : int.MaxValue;
+        }
 
         bool Stays(FrameworkElement name) => name.Visibility != Visibility.Collapsed && !_left.Contains(name);
 
@@ -91,8 +103,7 @@ namespace Spacetide.UI.Controls
             }
             _left.Clear();
             double most = available.Width - Grip, width = Fill(SmallMore);
-            foreach (var name in Names.Reverse().Where(n => n.Visibility != Visibility.Collapsed)
-                .OrderBy(n => GetFold(n) is int fold && fold > 0 ? fold : int.MaxValue).ToArray())
+            foreach (var name in Names.Reverse().Where(n => n.Visibility != Visibility.Collapsed).OrderBy(Leaves).ToArray())
             {
                 if (width <= most) break;
                 _left.Add(name);
@@ -139,18 +150,17 @@ namespace Spacetide.UI.Controls
         ContextMenu Menu()
         {
             var menu = new ContextMenu();
-            bool tools = false, browse = false;
-            foreach (var name in Names)
+            PageGroup? last = null;
+            foreach (var name in Names.OrderBy(GetGroup))
             {
                 if (!Waits(name) || name == Tool) continue;
                 var page = (RadioButton)name;
-                bool tool = GetIsTool(page);
-                if (tool ? !tools : !browse)
+                var group = GetGroup(page);
+                if (group != last)
                 {
-                    if (tool && browse) menu.Items.Add(new Separator());
-                    menu.Items.Add(new MenuItem { Header = Words.Get(tool ? "Tools" : "Browse scans"), Style = V.StyleOf("MenuHeading") });
-                    if (tool) tools = true;
-                    else browse = true;
+                    if (last != null) menu.Items.Add(new Separator());
+                    menu.Items.Add(new MenuItem { Header = Words.Get(group switch { PageGroup.Tools => "Tools", PageGroup.Files => "Files and folders", _ => "Browse scans" }), Style = V.StyleOf("MenuHeading") });
+                    last = group;
                 }
                 var item = new MenuItem { Header = page.Content, HeaderTemplate = (DataTemplate)FindResource("ExplainedEntry"), ToolTip = page.ToolTip, InputGestureText = AutomationProperties.GetItemStatus(page) is { Length: > 0 } status ? status : KeyOf?.Invoke(page), Icon = new System.Windows.Shapes.Path { Data = page.Tag as Geometry, Width = 15, Height = 15, Stretch = Stretch.Uniform, Fill = V.Res("Text2") } };
                 ToolTipService.SetIsEnabled(item, false);   // (it stands under the name)

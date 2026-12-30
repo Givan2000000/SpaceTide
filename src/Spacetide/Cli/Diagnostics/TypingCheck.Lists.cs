@@ -50,7 +50,7 @@ namespace Spacetide.UI
 
         async Task<(SearchBox Box, Func<string, bool> Shown, System.Windows.Controls.ItemsControl List)?> MakeLongList(string page)
         {
-            var (tree, files) = MadeUpFiles(page == "rename" ? 2000000 : page == "log" || page == "changes" ? 200000 : 1000000, page == "delete" ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Made up") : @"X:\Made up");   // (Delete takes only what a drive of this PC could have)
+            var (tree, files) = MadeUpFiles(page == "rename" ? 2000000 : page == "log" || page == "changes" || page == "commander" ? 200000 : 1000000, page == "delete" ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Made up") : @"X:\Made up");   // (Delete takes only what a drive of this PC could have)
             AppState.I.SetTree(tree);
             Func<string, bool> Rows(Func<int> rows, Func<string, bool> has = null)
             {
@@ -76,6 +76,13 @@ namespace Spacetide.UI
                     var delete = GetView<DeleteFilesView>("delete");
                     await delete.AddSelection(tree, files);
                     return (delete.Picked.Filters.Names, Rows(() => delete.Picked.Files.Items.Count), delete.Picked.Files);
+                case "commander":
+                    ShowView("commander");
+                    var commander = GetView<CommanderView>("commander");
+                    await commander.Settled();
+                    var panel = commander.PanelsForTest[0];
+                    var folder = panel.LongForTest(Array.ConvertAll(files, tree.GetName), Array.ConvertAll(files, file => tree.Size[file]));
+                    return (panel.FilterBox, Rows(() => folder.Items.Count), folder);
                 case "rename":
                     ShowView("rename");
                     var rename = GetView<RenameView>("rename");
@@ -110,8 +117,8 @@ namespace Spacetide.UI
                 case "clean":
                     ShowView("clean");
                     var clean = GetView<CleanupView>("clean");
-                    clean.LongForTest(tree, files.Take(3000).Select(file => tree.GetPath(file)));
-                    return (clean.FilterForTyping, words => true, clean.Items);
+                    var matches = await clean.LongForTest(tree, files.Take(3000).Select(file => tree.GetPath(file)));
+                    return (clean.FilterForTyping, matches, clean.Items);
                 case "settings":
                     ShowView("settings");
                     return (GetView<SettingsView>("settings").SearchField, words => true, null);
@@ -122,8 +129,11 @@ namespace Spacetide.UI
                     var (_, search, lines) = Descendants<Picker>(GetView<SettingsView>("settings").Scroller).Single(picker => picker.IsLong).OpenForTest();
                     return (search, words => true, lines);
                 case "health":
+                    if (Arg("--fake-drives") != null) PrepareSampleDrives();
                     ShowView("drives");
-                    return (GetView<DrivesView>("drives").Search, words => true, GetView<DrivesView>("drives").Smart);
+                    var drives = GetView<DrivesView>("drives");
+                    // The filter searches whole drives. The first one need not have SMART attributes.
+                    return (drives.Search, words => drives.IsReady, drives.List);
             }
             return null;
         }
@@ -159,7 +169,7 @@ namespace Spacetide.UI.Views
         internal void LongForTest(FileTree tree, int[] files)
         {
             SetLocations(tree.RootPath);
-            _searched = (_target, SizePickerDefault, true);
+            _searched = (_target, SizePickerDefault, true, false);
             _groups = new List<DuplicateGroup>();
             for (int i = 0; i + 2 < files.Length; i += 3)
             {
@@ -212,9 +222,8 @@ namespace Spacetide.UI.Views
             _tree = tree;
             _scope = tree.Root;
             _target = tree.RootPath;
-            _changes = files.Select(file => new Snapshots.Change { Path = tree.GetPath(file), Node = file, Now = tree.Size[file] + (1 << 20), Then = file % 3 * (2L << 20) }).OrderByDescending(c => Math.Abs(c.Delta)).ToList();
+            _changes = files.Select(file => new Snapshots.Change { Path = tree.GetPath(file), Node = file, Now = tree.Size[file] + (1 << 20), Then = file % 3 * (2L << 20), Exact = true, Before = file % 3 > 0, After = true }).OrderByDescending(c => Math.Abs(c.Delta)).ToList();
             _compared = ("yesterday", null, 1 << 30, "");
-            _least = Smallest;
             _ready = true;
             Chart.SetPoints(new List<TideChart.Pt> { new TideChart.Pt { Time = DateTime.Now.AddDays(-7), Value = 1L << 40 }, new TideChart.Pt { Time = DateTime.Now, Value = 1L << 40, IsNow = true } }, 0, 1);
             ShowKind();
@@ -242,12 +251,26 @@ namespace Spacetide.UI.Views
     {
         internal SearchBox FilterForTyping => _filter;
 
-        internal void LongForTest(FileTree tree, IEnumerable<string> paths)
+        internal async Task<Func<string, bool>> LongForTest(FileTree tree, IEnumerable<string> paths)
         {
             _items ??= new List<CleanupItem>();
+            _unwatch?.Invoke();   // a later update of the installed apps would start another search of the scan
+            _unwatch = null;
+            // The first opening queues a search of the real scan. Let it finish before supplying the timed rows.
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            for (int i = 0; i < 500 && (!DevReady || _measuring); i++) await Task.Delay(20);
+            if (!DevReady || _measuring) throw new TimeoutException("Cleanup did not finish opening.");
             _builds.Clear();
             _builds.AddRange(paths.Select((path, i) => new CleanRow(new DevFolder { Path = path, Kind = "Node.js packages", Reclaimable = (long)i << 20, Files = i, LastChange = DateTime.Now.AddDays(-i).ToFileTime() }, tree)));
             Refilter();
+            if (_builds.Count == 0 || _shown.Count(row => row.Folder != null) != _builds.Count)
+                throw new InvalidOperationException("The build folders are missing from the timed list.");
+            var timed = _builds;
+            return words =>
+            {
+                if (_builds != timed) throw new InvalidOperationException("The timed build folders changed.");
+                return _filter.Text == words;
+            };
         }
     }
 }

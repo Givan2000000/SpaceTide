@@ -40,6 +40,15 @@ namespace Spacetide.Cli
             check(marks.Marked == 0 && marks.MarkedBytes == 0 && marks.Bytes == 120 && marks.Drives.Sum(drive => drive.Bytes) == 120 && marks.Drives.All(drive => drive.Marked == 0),
                 "clearing the marks brings every sum back");
 
+            film.Files[0].Selected = film.Files[1].Selected = true;
+            marks = new CopyMarks(null, new List<DuplicateGroup> { photo, film });
+            marks.LeaveOne(film);
+            marks.LeaveOne(photo);
+            check(Marked(film) == "-x" && Marked(photo) == "---" && marks.Marked == 1 && marks.MarkedBytes == 100, "of a set that was marked as a part of a larger one, one copy stays");
+            marks.Clear(film);
+            film.Files[1].Selected = false;
+            marks = new CopyMarks(null, new List<DuplicateGroup> { photo, film });
+
             film.Files[0].ProgramFile = true;
             marks.Apply(film, KeepRule.Newest);
             check(Marked(film) == "--" && film.Kept == KeepRule.None && marks.Marked == 0, "a rule never marks a program's own file");
@@ -62,6 +71,26 @@ namespace Spacetide.Cli
             var (free, after) = Format.Apart(838 * gigabyte, 838 * gigabyte + 57 * megabyte);
             check(free != after && Format.Apart(5, 5) == ("5 B", "5 B") && Format.Apart(100 * megabyte, 200 * megabyte) == (Format.Bytes(100 * megabyte), Format.Bytes(200 * megabyte)),
                 "what a drive has before and after can be told apart (" + free + ", " + after + "), and is written as usual where it can anyway");
+
+            var saved = (Format.DecimalUnits, Format.DisplayUnit, Format.DecimalPlaces);
+            try
+            {
+                (Format.DecimalUnits, Format.DisplayUnit, Format.DecimalPlaces) = (false, 0, -1);
+                check(Format.Bytes(1002L << 20) == 0.98.ToString("N2") + " GB" && Format.Bytes(999L << 20) == "999 MB" && Format.Bytes(1023L << 30) == 1.0.ToString("N2") + " TB",
+                    "a size has at most three digits before the next unit, as in Windows: " + Format.Bytes(1002L << 20));
+                Format.DisplayUnit = 6;
+                Format.DecimalPlaces = 3;
+                foreach (bool dec in new[] { false, true })
+                {
+                    Format.DecimalUnits = dec;
+                    long pb = dec ? 1_000_000_000_000_000 : 1L << 50;
+                    long near = pb + pb / 100000;
+                    check(Format.Bytes(long.MaxValue) == (long.MaxValue / (double)pb).ToString("N3") + " PB" &&
+                        Format.Apart(pb, near) == (1.0.ToString("N5") + " PB", (near / (double)pb).ToString("N5") + " PB"),
+                        (dec ? "decimal" : "binary") + " PB keep grouping and the two extra places when sizes are close");
+                }
+            }
+            finally { (Format.DecimalUnits, Format.DisplayUnit, Format.DecimalPlaces) = saved; }
         }
     }
 }

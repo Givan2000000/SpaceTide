@@ -18,7 +18,8 @@ namespace Spacetide.UI.Views
 
         void Where_Changed(object sender, RoutedEventArgs e)
         {
-            if (!_ready || _sources.Length == 0) return;
+            if (!_ready) return;
+            if (_sources.Length == 0) { ShowEmpty(); ShowGuide(true); return; }
             DropSaved();
             Rebuild();
         }
@@ -43,14 +44,6 @@ namespace Spacetide.UI.Views
             try { KindFilter.Set(Kinds, KindAll, kinds); }
             finally { _ready = true; }
             Rebuild();
-        }
-
-        /// <summary>The words typed, with the kinds of file the Kind filter keeps on top of them; null while neither is asked for.</summary>
-        Func<NameSearch.Row, bool> WithKinds(NameSearch.Query words)
-        {
-            int kinds = KindFilter.Checked(Kinds);
-            if (kinds == 0) return words.IsEmpty ? null : row => NameSearch.Matches(row, words);
-            return row => (kinds & KindFilter.Bit(FileTypes.OfName(row.Name))) != 0 && NameSearch.Matches(row, words);
         }
 
         void Search_TextChanged(object sender, EventArgs e)

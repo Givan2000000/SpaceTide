@@ -48,11 +48,19 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>A button showing a colour; empty (0) shows the theme's own, <paramref name="fallback"/>.</summary>
-        Button ColourButton(string name, Func<uint> get, string fallback, Action<uint> set)
+        Button ColourButton(string name, Func<uint> get, string fallback, Action<uint> set, bool named = false)
         {
             var chip = new LayoutBorder(3) { Width = 23, Height = 18, BorderThickness = new Thickness(1) };
             chip.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            var button = new Button { Width = 31, Padding = new Thickness(3, 2, 3, 2), Content = chip };
+            var button = new Button { Width = named ? double.NaN : 31, Padding = new Thickness(3, 2, 3, 2) };
+            if (named)
+            {
+                var label = V.Text(name);
+                label.Margin = V.Space(left: 6, right: 4);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                button.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { chip, label } };
+            }
+            else button.Content = chip;
             void Show()
             {
                 uint colour = get();
@@ -84,7 +92,7 @@ namespace Spacetide.UI.Views
         /// </summary>
         Action<TileGradient> AddLightingRows(ChartAppearance appearance, List<FrameworkElement> rows, Action refresh)
         {
-            var light = S.TreemapLight;
+            var light = appearance.Light;
             var pad = new LightPad();
             AutomationProperties.SetAutomationId(pad, "settings-treemap-light");
             AutomationProperties.SetName(pad, Words.Get("Treemap light direction"));
@@ -126,8 +134,8 @@ namespace Spacetide.UI.Views
             rows.Add(Row("Treemap brightness", null,
                 Slide("treemap-brightness", "Treemap brightness", light.Brightness, TreemapLighting.MinBrightness, TreemapLighting.MaxBrightness, 5,
                     v => { light.Brightness = v; refresh(); })));
-            rows.Add(Row("Treemap tile height", "Lower looks flatter.", height));
-            rows.Add(Row("Treemap inner tile height", "Lower makes the folders stand out.", falloff));
+            rows.Add(Row("Treemap tile height", "A lower value looks flatter.", height));
+            rows.Add(Row("Treemap inner tile height", "A lower value makes the folders stand out.", falloff));
             var gridColour = ColourButton(Words.Get("Grid color"), () => light.GridColour, "CardBg", v => { light.GridColour = v; refresh(); });
             gridColour.IsEnabled = light.Grid;
             var gridSwitch = Toggle(light.Grid, v => { light.Grid = v; gridColour.IsEnabled = v; refresh(); });

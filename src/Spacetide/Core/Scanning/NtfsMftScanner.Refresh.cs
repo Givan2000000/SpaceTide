@@ -292,12 +292,16 @@ namespace Spacetide.Core.Scanning
         // ------------------------------------------------------------------ refresh
 
         /// <summary>Why <paramref name="old"/> cannot be brought up to date record by record, or null when it can be tried.</summary>
+        /// <summary>The index of a drive without moving parts is read in full about as quickly as a saved one is opened, and is not
+        /// saved.  With a schedule it would be read in full again and again, gigabytes each time: then it is.</summary>
+        internal static bool SaveEveryIndex;
+
         public static string WhyNotRefreshable(FileTree old)
         {
             if (old == null) return "there is no earlier scan";
             if (old.Mft == null) return "the scan has no baseline for the drive's change journal";
             if (old.RefreshCount >= DirectoryScanner.MaxRefreshesBetweenFullScans || DateTime.Now - old.FullScanAt > DirectoryScanner.MaxAgeOfFullScan)
-                return "a full scan is due";
+                return DirectoryScanner.FullScanDue;
             return null;
         }
 
@@ -307,10 +311,10 @@ namespace Spacetide.Core.Scanning
         /// files, and what the app itself removed.  Each is read again together with its extension records; all other
         /// records are taken from the last scan; then names, hard links and totals are worked out exactly as in a full
         /// scan.  Returns null with a reason on any doubt (the caller scans in full), and <paramref name="old"/> itself
-        /// when nothing differs.
+        /// when nothing differs.  Everything in the folder <paramref name="rescan"/> is read again too, recorded or not.
         /// </summary>
         public static FileTree Refresh(FileTree old, VolumeInfo vol, ScanProgress progress, CancellationToken ct,
-            SizeMetric metric, int recentDays, out string whyNot, Action verifySource = null)
+            SizeMetric metric, int recentDays, out string whyNot, Action verifySource = null, string rescan = null)
         {
             whyNot = WhyNotRefreshable(old);
             if (whyNot != null) return null;
@@ -329,6 +333,11 @@ namespace Spacetide.Core.Scanning
             ids.UnionWith(changes.Parents);
             foreach (var kv in old.OpenFiles) { ids.Add(kv.Key); ids.Add(kv.Value); }
             foreach (var kv in changes.OpenFiles) { ids.Add(kv.Key); ids.Add(kv.Value); }
+            if (rescan != null)
+            {
+                if (!AddKnown(old, rescan, ids)) { whyNot = TooMuch; return null; }
+                DirectoryScanner.AddListed(rescan, vol, ids, progress, ct);
+            }
             var input = new RefreshInput
             {
                 VerifySource = verifySource,
@@ -346,6 +355,29 @@ namespace Spacetide.Core.Scanning
             tree = TryRefresh(old, vol, progress, ct, metric, recentDays, input, sw, false, out _, out whyNot);
             if (tree != null) tree.Notes.Add("Used grouped index reads after an NTFS record query failed: " + queryError + ".");
             return tree;
+        }
+
+        internal const string TooMuch = "so much has changed that a full scan is quicker";
+
+        // Single records are read from all over the index; a full scan reads it in one sweep. Where the two cross
+        // has not been measured, so the limit is kept low: 2% of the index (at least 50,000 records).
+        static int MostRecords(int records) => Math.Max(50_000, records / 50);
+
+        /// <summary>The records of everything the scan has in a folder; false when a full scan reads them quicker.</summary>
+        static bool AddKnown(FileTree old, string folder, HashSet<long> ids)
+        {
+            var st = old.Mft;
+            int top = old.FindByPath(folder);
+            if (top < 0 || !old.IsDir(top) || (long)old.Files[top] + old.Dirs[top] > MostRecords(st.Records)) return false;
+            var known = new HashSet<int>();
+            foreach (int record in old.Descendants(top, includeSelf: true))
+                if (record < st.Records) known.Add(record);
+            foreach (int record in known) ids.Add(record);
+            // (the entry of a further name is not a record: its file is found by the folder the name is in)
+            Link* links = st.Links.Ptr;
+            for (int i = 0, len = st.Links.Length; i < len; i++)
+                if (known.Contains((int)(links[i].ParentRef & RefMask))) ids.Add(links[i].Record);
+            return true;
         }
 
         static FileTree TryRefresh(FileTree old, VolumeInfo vol, ScanProgress progress, CancellationToken ct,
@@ -438,9 +470,7 @@ namespace Spacetide.Core.Scanning
                     // and the part of the index that did not exist yet
                     for (int r = st.Records; r < _records; r++)
                         if (InUse(r)) Want(r, first);
-                    // Single records are read from all over the index; a full scan reads it in one sweep. Where the two cross
-                    // has not been measured, so the limit is kept low: 2% of the index (at least 50,000 records).
-                    if (first.Count > Math.Max(50_000, _records / 50)) { whyNot = "so much has changed that a full scan is quicker"; return null; }
+                    if (first.Count > MostRecords(_records)) { whyNot = TooMuch; return null; }
                     first.Sort();
                     long tCopy = sw.ElapsedMilliseconds - tVolume;      // choosing what to read
 
@@ -931,10 +961,16 @@ namespace Spacetide.Core.Scanning
         }
 
         /// <summary>Tests: a refresh of an index held in memory, told which file ids Windows would have recorded.</summary>
-        internal static FileTree RefreshImage(FileTree old, MftImage img, IEnumerable<long> changed, out string whyNot)
+        internal static FileTree RefreshImage(FileTree old, MftImage img, IEnumerable<long> changed, out string whyNot, string rescan = null)
         {
             whyNot = WhyNotRefreshable(old);
             if (whyNot != null) return null;
+            if (rescan != null)
+            {
+                var ids = new HashSet<long>(changed);
+                if (!AddKnown(old, rescan, ids)) { whyNot = TooMuch; return null; }
+                changed = ids;
+            }
             var s = new NtfsMftScanner("image", new ScanProgress(), CancellationToken.None);
             s.PrepareImage(img);
             try

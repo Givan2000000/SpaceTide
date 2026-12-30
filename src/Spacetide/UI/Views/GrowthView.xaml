@@ -41,7 +41,7 @@
                             <RowDefinition x:Name="PanesRow" MinHeight="190" />
                             <RowDefinition x:Name="TimeRow" Height="272" />
                         </Grid.RowDefinitions>
-                        <c:TwoPanes x:Name="Panes" Key="changes" Labels="Folders|Charts" Usual="0.4" LeastList="515" SidePlain="True">
+                        <c:TwoPanes x:Name="Panes" Key="changes" Labels="What changed|Charts" Usual="0.4" LeastList="515" SidePlain="True">
                             <c:TwoPanes.List>
                                 <DockPanel>
                                     <c:ListTop x:Name="Top" DockPanel.Dock="Top">
@@ -51,19 +51,24 @@
                                         <c:OneLine>
                                             <!-- the list's title, once there are two to choose from -->
                                             <c:Picker x:Name="Shown" Quiet="True" Tag="{DynamicResource IcSwap}"
-                                                      ToolTip="{ui:Tr 'Folders that grew or shrank between two scans, or where files were written recently, even on your first scan.'}">
+                                                      ToolTip="{ui:Tr 'What changed between two scans, or what was written recently, even on your first scan.'}">
                                                 <RadioButton GroupName="growth-shown" Content="{ui:Tr 'What changed'}" IsChecked="True" Checked="Shown_Changed" />
                                                 <RadioButton x:Name="ShowRecent" GroupName="growth-shown" Content="{ui:Tr 'Recently written data'}" Checked="Shown_Changed" />
                                             </c:Picker>
                                             <TextBlock x:Name="Heading" c:OneLine.Drop="1" Style="{StaticResource PaneTitle}" />
-                                            <Border x:Name="Directions" Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
-                                                <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
-                                                    <RadioButton x:Name="AllWays" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'All'}" IsChecked="True" Checked="Filter_Changed" />
-                                                    <RadioButton x:Name="GrewWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Grew'}" Checked="Filter_Changed" />
-                                                    <RadioButton x:Name="ShrankWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Shrank'}" Checked="Filter_Changed" />
-                                                </StackPanel>
-                                            </Border>
+                                            <c:OverflowGroup x:Name="Directions" Plain="True" MenuTip="{ui:Tr 'Choose what the list shows'}">
+                                                <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                                    <StackPanel Style="{StaticResource SegmentRow}" Orientation="Horizontal">
+                                                        <RadioButton x:Name="AllWays" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'All'}" IsChecked="True" Checked="Filter_Changed" />
+                                                        <RadioButton x:Name="NewWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'New'}" Checked="Filter_Changed" />
+                                                        <RadioButton x:Name="GrewWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Grew'}" Checked="Filter_Changed" />
+                                                        <RadioButton x:Name="ShrankWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Shrank'}" Checked="Filter_Changed" />
+                                                        <RadioButton x:Name="GoneWay" Style="{StaticResource Segment}" GroupName="growth-way" Content="{ui:Tr 'Deleted'}" Checked="Filter_Changed" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </c:OverflowGroup>
                                             <c:FilterMenu x:Name="Filters" c:OneLine.Drop="1">
+                                                <c:Picker x:Name="Kinds" Caption="{ui:Tr 'Show'}" />
                                                 <c:Picker x:Name="Least" Caption="{ui:Tr 'Change'}" />
                                             </c:FilterMenu>
                                             <c:Picker x:Name="Periods" Caption="{ui:Tr 'Written in'}" Quiet="True" Tag="{DynamicResource IcCalendar}" Visibility="Collapsed" />
@@ -76,8 +81,6 @@
                                             <TextBlock x:Name="Counted" Style="{StaticResource ListFact}" />
                                             <TextBlock x:Name="Summary" Style="{StaticResource ListFact}" c:OneLine.Drop="2" />
                                             <TextBlock x:Name="ShortSummary" Style="{StaticResource ListFact}" c:OneLine.Instead="2" c:OneLine.Drop="1" />
-                                            <!-- the changes too small for this list, how many there are -->
-                                            <Button x:Name="ShowSmaller" Style="{StaticResource StatusCommand}" HorizontalAlignment="Right" Click="ShowSmaller_Click" />
                                         </c:OneLine>
                                     </c:ListFoot>
                                     <c:NoteBar x:Name="Note" DockPanel.Dock="Top" />
@@ -102,10 +105,17 @@
                                                             </DataTemplate>
                                                         </GridViewColumn.CellTemplate>
                                                     </GridViewColumn>
-                                                    <GridViewColumn x:Name="AfterColumn" Header="{ui:Tr 'On disk'}" ui:GridColumns.Right="True" Width="80">
+                                                    <GridViewColumn x:Name="AfterColumn" Header="{ui:Tr 'Now'}" ui:GridColumns.Right="True" Width="80">
                                                         <GridViewColumn.CellTemplate>
                                                             <DataTemplate>
                                                                 <TextBlock Text="{Binding AfterText}" HorizontalAlignment="Right" />
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="WhenColumn" Header="{ui:Tr 'When'}" Width="96">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding WhenText}" ToolTip="{Binding WhenTip}" Foreground="{DynamicResource Text2}" />
                                                             </DataTemplate>
                                                         </GridViewColumn.CellTemplate>
                                                     </GridViewColumn>
@@ -144,20 +154,7 @@
                             <c:TwoPanes.Side>
                                 <DockPanel>
                                     <c:FigureBand x:Name="Figures" DockPanel.Dock="Top" />
-                                    <c:Pane>
-                                        <DockPanel>
-                                            <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}">
-                                                <DockPanel>
-                                                    <Button DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseMap_Click" />
-                                                    <c:OneLine x:Name="MapHead">
-                                                        <TextBlock x:Name="MapTitle" Style="{StaticResource PaneTitle}" TextTrimming="CharacterEllipsis" />
-                                                    </c:OneLine>
-                                                </DockPanel>
-                                            </Border>
-                                            <c:MapKey x:Name="MapKey" DockPanel.Dock="Bottom" />
-                                            <c:ChangeMap x:Name="Map" />
-                                        </DockPanel>
-                                    </c:Pane>
+                                    <c:Pane><c:MapPane x:Name="Map" Page="changes" RestAtFirst="False" /></c:Pane>
                                 </DockPanel>
                             </c:TwoPanes.Side>
                         </c:TwoPanes>
@@ -169,22 +166,35 @@
                                 <DockPanel>
                                     <DockPanel DockPanel.Dock="Top" Margin="12,0,6,0" Height="34">
                                         <Button DockPanel.Dock="Right" Style="{StaticResource PaneClose}" Click="CloseTime_Click" />
-                                        <c:OverflowGroup x:Name="Ranges" Plain="True" DockPanel.Dock="Right" Margin="12,0,8,0" ReserveWidth="760" MenuTip="{ui:Tr 'How much of the history the chart shows'}">
-                                            <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
-                                                <StackPanel Style="{StaticResource SegmentRow}" x:Name="Spans" Orientation="Horizontal" />
-                                            </Border>
-                                        </c:OverflowGroup>
-                                        <c:Picker x:Name="Shapes" DockPanel.Dock="Right" Tag="{DynamicResource IcShapes}" Caption="{ui:Tr 'Chart'}" Quiet="True" />
-                                        <c:OneLine>
-                                            <TextBlock x:Name="TimeTitle" Style="{StaticResource PaneTitle}" c:OneLine.Drop="1" Text="{ui:Tr 'Size over time'}" />
-                                            <StackPanel x:Name="Ends" Orientation="Horizontal" Margin="8,0,0,0" />
-                                        </c:OneLine>
-                                        <TextBlock x:Name="Context" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="10,0,0,0"
-                                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                        <Button x:Name="ChartOptions" Style="{StaticResource IconButton}" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                ToolTip="{ui:Tr 'Chart settings'}" AutomationProperties.Name="{ui:Tr 'Chart settings'}">
+                                            <Path Data="{StaticResource IcMore}" Style="{StaticResource Icon}" Width="14" Height="14" />
+                                        </Button>
+                                        <DockPanel HorizontalAlignment="Left">
+                                            <c:OverflowGroup x:Name="Ranges" Plain="True" DockPanel.Dock="Right" Margin="12,0,4,0" ReserveWidth="788" MenuTip="{ui:Tr 'How far back the chart and the list go'}">
+                                                <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                                    <StackPanel Style="{StaticResource SegmentRow}" x:Name="Spans" Orientation="Horizontal" />
+                                                </Border>
+                                            </c:OverflowGroup>
+                                            <c:OverflowGroup x:Name="Shapes" Plain="True" DockPanel.Dock="Right" Margin="12,0,0,0" ReserveWidth="560" MenuTip="{ui:Tr 'Chart'}">
+                                                <Border Style="{StaticResource SegmentHost}" VerticalAlignment="Center">
+                                                    <StackPanel Style="{StaticResource SegmentRow}" x:Name="Forms" Orientation="Horizontal" />
+                                                </Border>
+                                            </c:OverflowGroup>
+                                            <c:OneLine>
+                                                <TextBlock x:Name="TimeTitle" Style="{StaticResource PaneTitle}" c:OneLine.Drop="1" Text="{ui:Tr 'Size over time'}" />
+                                                <StackPanel x:Name="Ends" Orientation="Horizontal" Margin="8,0,0,0" />
+                                                <Button x:Name="NextScan" Style="{StaticResource HeadMenu}" Tag="{DynamicResource IcClock}" c:OneLine.Drop="2" />
+                                                <Button x:Name="NextScanSmall" Style="{StaticResource IconButton}" c:OneLine.Instead="2" VerticalAlignment="Center">
+                                                    <Path Data="{StaticResource IcClock}" Style="{StaticResource Icon}" />
+                                                </Button>
+                                                <TextBlock x:Name="Context" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="10,0,0,0" c:OneLine.Drop="3" />
+                                            </c:OneLine>
+                                        </DockPanel>
                                     </DockPanel>
-                                    <Border x:Name="LayerPane" DockPanel.Dock="Right" Width="334" BorderBrush="{DynamicResource SectionLine}" BorderThickness="2,0,0,0" Visibility="Collapsed">
-                                        <ListView x:Name="LayerList" ItemContainerStyle="{StaticResource BarRow}" MouseLeftButtonUp="Layer_Click" KeyDown="Layer_KeyDown" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                                  AutomationProperties.Name="{ui:Tr 'Largest folders over time'}">
+                                    <Border x:Name="LayerPane" DockPanel.Dock="Right" Width="410" BorderBrush="{DynamicResource SectionLine}" BorderThickness="2,0,0,0" Visibility="Collapsed">
+                                        <ListView x:Name="LayerList" ItemContainerStyle="{StaticResource BarRow}" MouseLeftButtonUp="Layer_Click" MouseMove="Layer_Over" MouseLeave="Layer_Over" KeyDown="Layer_KeyDown" SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                  AutomationProperties.Name="{ui:Tr 'Folders over time'}">
                                             <ListView.View>
                                                 <GridView>
                                                     <GridViewColumn x:Name="LayerName" Header="{ui:Tr 'Folder'}" Width="170">
@@ -194,6 +204,13 @@
                                                                     <Border Width="10" Height="10" Background="{Binding Ink}" Margin="0,1,8,0" />
                                                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                                                 </DockPanel>
+                                                            </DataTemplate>
+                                                        </GridViewColumn.CellTemplate>
+                                                    </GridViewColumn>
+                                                    <GridViewColumn x:Name="LayerCourse" Header="{ui:Tr 'Over time'}" Width="76">
+                                                        <GridViewColumn.CellTemplate>
+                                                            <DataTemplate>
+                                                                <c:CourseLine Values="{Binding Course}" Ink="{Binding Ink}" Height="16" />
                                                             </DataTemplate>
                                                         </GridViewColumn.CellTemplate>
                                                     </GridViewColumn>

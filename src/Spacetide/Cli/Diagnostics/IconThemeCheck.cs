@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -17,7 +16,7 @@ namespace Spacetide.UI
     public partial class MainWindow
     {
         // --render out.png --demo --view settings --action icon-check
-        async Task CheckIconThemes(string output)
+        async Task<bool> CheckIconThemes(string output)
         {
             var report = new List<string>();
             void Check(bool ok, string message) => report.Add((ok ? "PASS " : "FAIL ") + message);
@@ -65,7 +64,7 @@ namespace Spacetide.UI
             ShowUpdate(new UpdateCheck.Release { Version = new Version(9, 0, 0), Page = "" });   // (the title row's note of a newer version, too)
             var astray = new SortedSet<string>();
             int beside = 0;
-            foreach (string view in _views.Keys.Concat(new[] { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "clean", "recover", "changes", "drives", "log", "about" }).Distinct().ToArray())
+            foreach (string view in _views.Keys.Concat(new[] { "home", "explore", "search", "rename", "files", "types", "apps", "dupes", "delete", "copy", "commander", "clean", "recover", "changes", "drives", "log", "about" }).Distinct().ToArray())
             {
                 ShowView(view);
                 await Draw();
@@ -91,7 +90,7 @@ namespace Spacetide.UI
             await Draw();
             var faces = Descendants<Control>(page).Where(c => c.IsVisible && c.Template == FindResource("TaskChomper")).ToArray();
             Check(faces.Length == 2 && tiles.All(tile => faces.Count(tile.IsAncestorOf) == 1), "The task and progress choices share the Chomper template");
-            foreach (var face in faces)
+            async Task CheckMotion(Control face, bool sample)
             {
                 var upper = (RotateTransform)face.Template.FindName("UpperJaw", face);
                 var lower = (RotateTransform)face.Template.FindName("LowerJaw", face);
@@ -107,13 +106,20 @@ namespace Spacetide.UI
                     maxX = Math.Max(maxX, bite.X);
                     paired &= Math.Abs(upper.Angle + lower.Angle) < 0.01;
                 }
-                Check(upper.HasAnimatedProperties && lower.HasAnimatedProperties && paired &&
-                    maxAngle - minAngle > 20 && bite.HasAnimatedProperties && maxX - minX > 6,
-                    $"The {face.ActualWidth:0}-unit Chomper moves both jaws and the dot");
+                bool source = PreviewMotion.GetSample(face) == sample &&
+                    upper.HasAnimatedProperties == !sample && lower.HasAnimatedProperties == !sample && bite.HasAnimatedProperties == !sample;
+                string kind = sample ? "preview" : "running task";
+                Check(source && paired && maxAngle - minAngle > 20 && maxX - minX > 6,
+                    $"The {face.ActualWidth:0}-unit Chomper moves both jaws and the dot in the {kind}");
             }
+            foreach (var face in faces) await CheckMotion(face, true);
             await Capture(output + ".chomper.png");
-            report.Add(report.All(line => line.StartsWith("PASS ")) ? "ICON THEMES PASSED" : "ICON THEMES FAILED");
-            File.WriteAllLines(output + ".icons.txt", report);
+            // Exercise the same templates with the storyboards used by a running task as well.
+            foreach (var face in faces) face.SetCurrentValue(PreviewMotion.SampleProperty, false);
+            await Draw();
+            foreach (var face in faces) await CheckMotion(face, false);
+            foreach (var face in faces) face.SetCurrentValue(PreviewMotion.SampleProperty, true);
+            return FinishCheck(output + ".icons.txt", report, "ICON THEMES", report.All(line => line.StartsWith("PASS ")));
         }
 
         /// <summary>From the top of one line of text to the middle between the foot and the head of its capitals.</summary>

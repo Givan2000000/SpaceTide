@@ -32,7 +32,7 @@ namespace Spacetide.UI.Controls
             if (main.IsEnabled) main.Focus();
         }
 
-        // _closeGaps keeps new items at the end. A partial add can include replacements
+        // _makeRoom keeps new items at the end. A partial add can include replacements
         // or exclusions. Match those by reference without expanding rows backed by a scan.
         static int FirstAdded(Listing list, IReadOnlyList<IPickedItem> added, int before)
         {

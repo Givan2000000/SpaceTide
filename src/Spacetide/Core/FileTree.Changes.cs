@@ -35,8 +35,10 @@ namespace Spacetide.Core
         {
             Flags[id] |= NodeFlags.Deleted;
             _hasDeleted = true;
-            // An original folder can also contain branches added since the scan.
-            if (_space.First > 0 && Count > _space.First && (id >= _space.First || IsDir(id) && ChildCount[id] > 0))
+            // An original folder can also contain branches added since the scan, and a file with
+            // more names leaves its size to the next of them.
+            if (_space.First > 0 && Count > _space.First && (id >= _space.First || IsDir(id) && ChildCount[id] > 0) ||
+                HardLinkCount > 0 && (IsDir(id) ? ChildCount[id] > 0 : Has(id, NodeFlags.HardLink | NodeFlags.LinkDuplicate)))
                 (_detached ??= new List<int>()).Add(id);
         }
 
@@ -121,7 +123,8 @@ namespace Spacetide.Core
                 var old = _old;
                 int n = old.Count, dirs = old.DirCount;
                 var space = old._space.First == 0 ? new EditSpace(old) : old._space;
-                var released = new List<int>();
+                const NodeFlags linked = NodeFlags.LinkDuplicate | NodeFlags.HardLink;
+                List<int> released = new List<int>(), unlinked = null;
                 int nextFile = 0, nextFolder = 0;
                 void Release(int gone)
                 {
@@ -146,6 +149,16 @@ namespace Spacetide.Core
                     bool byParent = removed > old.Count - space.First;
                     foreach (int id in old._detached)
                         if (!byParent || id >= space.First) Release(id);
+                    if (byParent && old.HardLinkCount > 0)
+                        foreach (int gone in old._detached)
+                        {
+                            if (gone >= space.First) continue;
+                            foreach (int id in old.Descendants(gone, includeSelf: true))
+                            {
+                                stop.ThrowIfCancellationRequested();
+                                if (id < space.First && old.Has(id, linked)) (unlinked ??= new List<int>()).Add(id);
+                            }
+                        }
                     if (byParent)
                         for (int id = space.First; id < old.Count; id++)
                         {
@@ -255,7 +268,6 @@ namespace Spacetide.Core
                     t.Modified[dir] = pair.Value;
                     changed.Add(dir);
                 }
-                const NodeFlags linked = NodeFlags.LinkDuplicate | NodeFlags.HardLink;
                 var links = new HashSet<long>();
                 void CheckLink(int id)
                 {
@@ -280,6 +292,13 @@ namespace Spacetide.Core
                     changed.Add(t.Parent[file.Id]);
                 }
 
+                if (unlinked != null)
+                    foreach (int id in unlinked)
+                    {
+                        if (old.Has(id, NodeFlags.HardLink)) t.HardLinkCount--;
+                        if (t.FileId != null) links.Add(old.FileId[id]);
+                        t.Flags[id] &= ~linked;
+                    }
                 bool directoryChange = deadParents != null;
                 if (deadParents != null) foreach (int parent in deadParents) t.ChildCount[parent] = 0;
                 foreach (int id in released)

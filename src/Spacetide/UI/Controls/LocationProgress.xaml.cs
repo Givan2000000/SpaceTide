@@ -59,7 +59,7 @@ namespace Spacetide.UI.Controls
         static string MethodLabel(Core.FileTree ready, ScanProgress progress)
         {
             string method = ready?.ScanMethod ?? progress?.Method;
-            return string.IsNullOrEmpty(method) ? "" : Words.Get(method == "Change journal" ? method : Core.Format.ScanName(method));
+            return string.IsNullOrEmpty(method) ? "" : Words.Get(method == "Change journal" ? "Quick refresh" : Core.Format.ScanName(method));
         }
 
         void Toggle_Click(object sender, RoutedEventArgs e)

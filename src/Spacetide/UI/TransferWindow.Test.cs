@@ -834,11 +834,11 @@ namespace Spacetide.UI
                 {
                     var beside = new PasteChoice(picked, picked.Length - 1, @"Q:\Notes", false);
                     var options = beside.Options.Children.OfType<System.Windows.Controls.Button>().ToList();
-                    string said = picked.Length == 1 ? string.Format(Words.Get("Make a copy beside it, named {0}."), "Example (2).txt")
-                        : Words.Get("Make a numbered copy of each, beside it.");
+                    string said = picked.Length == 1 ? string.Format(Words.Get("Create a copy in the same folder, named {0}."), "Example (2).txt")
+                        : Words.Get("Create a numbered copy of each in the same folder.");
                     Check(options.Count == 2 && System.Windows.Automation.AutomationProperties.GetName(options[0]) == Words.Get("Paste with SpaceTide…") &&
                         System.Windows.Automation.AutomationProperties.GetHelpText(options[0]) == said &&
-                        System.Windows.Automation.AutomationProperties.GetName(options[1]) == Words.Get("System paste"),
+                        System.Windows.Automation.AutomationProperties.GetName(options[1]) == Words.Get("Paste with File Explorer"),
                         "A copy into its own folder is said to make " + (picked.Length == 1 ? "a named copy" : "numbered copies") + ", with nothing to replace");
                     beside.Close();
                 }
@@ -934,7 +934,7 @@ namespace Spacetide.UI
                         if (answer == PasteChoice.Action.Cancel) { chooser.Close(); return; }
                         var buttons = chooser.Options.Children.OfType<System.Windows.Controls.Button>().ToArray();
                         Check(buttons.Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).SequenceEqual(
-                            new[] { "Paste with SpaceTide…", "Paste and Replace with SpaceTide…", "System paste" }),
+                            new[] { "Paste with SpaceTide…", "Paste and Replace with SpaceTide…", "Paste with File Explorer" }),
                             "SpaceTide choices come first and System paste is last for " + chooser.Title);
                         var button = buttons[answer == PasteChoice.Action.Paste ? 0 : answer == PasteChoice.Action.Replace ? 1 : 2];
                         button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
@@ -1026,7 +1026,7 @@ namespace Spacetide.UI
                 // and only their words and the buttons change; what there is to read comes where the choices were.
                 preview.Ended("2,400 of 2,400 files done, 24 GB of 24 GB", string.Format(Words.Get("{0} on average"), "398 MB/s"),
                     "1 min 2 s", 1, well: true, trouble: false);
-                preview.Finish(Words.Get("Verified"), string.Format(Words.Get("Read-back verification passed in {0}."), "58 s"));
+                preview.Finish(Words.Get("Verified"), string.Format(Words.Get("Every copy was verified in {0}."), "58 s"));
                 await Picture(preview, "copied");
                 Check(preview.Meter.IsVisible && preview.Summary.IsVisible && !preview.Pause.IsVisible && !preview.VerifyAfter.IsVisible &&
                     preview.Percent.Text == "100%" && preview.Bar.Value == 1 && (string)preview.Cancel.Content == Words.Get("OK") &&
@@ -1069,7 +1069,7 @@ namespace Spacetide.UI
                 notChecked.Show();
                 await notChecked.Transfer();
                 bool offered = notChecked._finished && notChecked.Recheck.IsVisible && notChecked._checkable != null &&
-                    !notChecked.Report.Text.Contains(Words.Get("Read-back verification passed."));
+                    !notChecked.Report.Text.Contains(Words.Get("Every copy was verified."));
                 await Picture(notChecked, "copied-not-checked");
                 // (a copy changed since: its check fails, counts the file once, and Verify is offered again, as TeraCopy
                 // lets one verify again)
@@ -1103,7 +1103,7 @@ namespace Spacetide.UI
                 Check(offered && notChecked._finished && !notChecked.Recheck.IsVisible && notChecked._checkable == null &&
                     (string)notChecked.Cancel.Content == Words.Get("OK") && notChecked.FilePanel.Count == 1 &&
                     notChecked.FilePanel.State(0) == Words.Get("Verified") &&
-                    notChecked.Report.Text.StartsWith(Words.Get("Read-back verification passed in {0}.").Split('{')[0], StringComparison.Ordinal),
+                    notChecked.Report.Text.StartsWith(Words.Get("Every copy was verified in {0}.").Split('{')[0], StringComparison.Ordinal),
                     "Verify on a finished copy waits for its write check, checks it in its window, shows each file checked, " +
                     "and is then no longer offered");
                 notChecked.Close();

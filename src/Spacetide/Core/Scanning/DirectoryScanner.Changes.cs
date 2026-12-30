@@ -75,14 +75,21 @@ namespace Spacetide.Core.Scanning
             tree.ScanMethod = old.ScanMethod;
             tree.ScanThreads = old.ScanThreads;
             tree.FastScanFailed = old.FastScanFailed;
+            tree.WhyStandard = old.WhyStandard;
             tree.FullScanAt = old.FullScanAt;
             tree.RefreshCount = old.RefreshCount + 1;
             tree.FactsByDrive = new Dictionary<string, FileTree.DriveFacts>(old.FactsByDrive, StringComparer.OrdinalIgnoreCase);
             tree.DriveTimes = old.DriveTimes;
             if (old.DriveSpace != null) tree.DriveSpace = new Dictionary<int, (long, long)>(old.DriveSpace);
             if (old.PartUsedBytes != null) tree.PartUsedBytes = new Dictionary<string, long>(old.PartUsedBytes, StringComparer.OrdinalIgnoreCase);
-            if (old.RefreshDrives != null && old.Version == old.RefreshDrivesVersion)
-                tree.RefreshDrives = new Dictionary<string, FileTree>(old.RefreshDrives, StringComparer.OrdinalIgnoreCase);
+            // The next check of a drive starts from its tree as before. Only a folder asked for in full can hold
+            // what Windows recorded nothing about, and that check would not find it.
+            if (!old.IsSet && o.Rescan == null)
+                (tree.RefreshStartFile, tree.RefreshStart) = old.HasPlaceInJournal ? (null, old) : (old.RefreshStartFile, old.RefreshStart);
+            if (old.RefreshDrives != null)
+                foreach (string drive in old.RefreshDrives.Keys)
+                    if (o.Rescan == null || !work.Any(update => string.Equals(update.Drive, drive, StringComparison.OrdinalIgnoreCase)))
+                        tree.KeepDrive(old, drive);
             foreach (var update in work) update.Finish(tree);
             tree.RefreshFolders = work.Sum(w => w.Folders.Count);
             tree.RefreshNote = $"Listed {tree.RefreshFolders:N0} changed folders and included new subfolders.";
@@ -208,7 +215,8 @@ namespace Spacetide.Core.Scanning
                     // handles wide folders, junctions, cancellation and pausing here too.
                     var scanner = new DirectoryScanner(b.Added, progress, stop, 256 * 1024) { _root = 0, _rootPath = Path };
                     foreach (int id in _new) scanner._stack.Push(new Work { Id = id });
-                    RunWorkers(scanner, Math.Min(_new.Count, VolumeInfo.ForPath(Path).RecommendedThreads), progress, null, stop);
+                    int threads = VolumeInfo.ForPath(Path).RecommendedThreads;
+                    RunWorkers(scanner, _recursive.Count != 0 ? threads : Math.Min(_new.Count, threads), progress, null, stop);
                     stop.ThrowIfCancellationRequested();
                     if (scanner._sourceLost) throw ScanUnavailableException.ForPath(Path);
                 }
@@ -263,7 +271,6 @@ namespace Spacetide.Core.Scanning
             {
                 var facts = tree.FactsByDrive[Drive];
                 tree.FactsByDrive[Drive] = facts.AfterChange(Path, _identity);
-                tree.RefreshDrives?.Remove(Drive);
                 if (!Native.GetDiskFreeSpaceExW(Path, out _, out ulong total, out ulong free)) return;
                 if (tree.IsSet)
                 {

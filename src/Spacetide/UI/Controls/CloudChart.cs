@@ -18,6 +18,7 @@ namespace Spacetide.UI.Controls
         {
             public FormattedText Name, Size;
             public Rect Box;
+            public uint Color;
         }
 
         const int MaxWords = 70, FewNames = 24;
@@ -181,8 +182,7 @@ namespace Spacetide.UI.Controls
                 }
                 double font = Smallest + (_big - Smallest) * Math.Sqrt(m / (double)_most);
                 uint color = ColorOf(ch, _entries.Place(k), 0, _now);
-                if (Theme.IsLight) color = Visuals.Shade(color, -0.3);   // a pale hue would be lost on the white card
-                var name = Line(NameOf(ch), font, BrushFor(color), area.Width * 0.9, semibold: true);
+                var name = Line(NameOf(ch), font, InkOf(color), area.Width * 0.9, semibold: true);
                 var bytes = ShowNames && font >= 14 ? Text(Said(m), Math.Max(10, Math.Min(15, font * 0.42)), InkSoft) : null;
                 double bw = Math.Max(name.Width, bytes?.Width ?? 0) + 12, bh = name.Height + (bytes != null ? bytes.Height - 2 : 0) + 4;
                 if (all && name.Width > area.Width * 0.85) return;
@@ -214,7 +214,7 @@ namespace Spacetide.UI.Controls
                 _wordLeft[_placed] = box.Left; _wordTop[_placed] = box.Top; _wordRight[_placed] = box.Right; _wordBottom[_placed] = box.Bottom;
                 _placed++;
                 Cells.Add(new Cell { Node = ch, Parent = Root, Box = box, Flat = true, Bytes = m });
-                _words.Add(new Word { Name = name, Size = bytes, Box = box });
+                _words.Add(new Word { Name = name, Size = bytes, Box = box, Color = color });
             }
             _left = _count - _words.Count;
         }
@@ -238,12 +238,16 @@ namespace Spacetide.UI.Controls
         internal bool Placing => !Stale && _next < _count && _words.Count < MaxWords;
 #endif
 
+        // (a pale hue would be lost on the white card)
+        Brush InkOf(uint color) => !Lit.Keeps(color) ? Theme.ChartFaint : BrushFor(Theme.IsLight ? Visuals.Shade(color, -0.3) : color);
+
         protected override void DrawOver(DrawingContext dc)
         {
             DrawHead(dc, ActualWidth, _left > 0 ? string.Format(Words.Get("The larger the name, the more space ({0} smaller items hidden)"), _left.ToString("N0")) : Words.Get("The larger the name, the more space"));
             foreach (var word in _words)
             {
                 double y = word.Box.Y + 2;
+                word.Name.SetForegroundBrush(InkOf(word.Color));
                 dc.Write(word.Name, new Point(word.Box.X + (word.Box.Width - word.Name.Width) / 2, y));
                 if (word.Size != null) dc.Write(word.Size, new Point(word.Box.X + (word.Box.Width - word.Size.Width) / 2, y + word.Name.Height - 2));
             }

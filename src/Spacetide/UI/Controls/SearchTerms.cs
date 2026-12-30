@@ -63,6 +63,7 @@ namespace Spacetide.UI.Controls
             _filters = _box.Text.IndexOf(':') < 0 ? new List<NameSearch.Written>() : SearchView.Written(_box);
             // (inside "words in quotes" and in an expression a word stands for itself)
             _meant = _box.Text.Length > 200 || _box.Text.Count(letter => letter == '"') % 2 == 1 || _box.ReadQuery().IsRegex ? null : SearchView.Meant(LastWord);
+            if (_box.FilesAlone && _meant?.Of == NameSearch.TermKind.Folders) _meant = null;
             if (_meant is { } known && _filters.Exists(filter => filter.Text.Equals(known.Token, StringComparison.OrdinalIgnoreCase))) _meant = null;
             if (_meant is { } offer)
             {

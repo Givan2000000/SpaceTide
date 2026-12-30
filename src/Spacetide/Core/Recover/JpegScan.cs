@@ -152,7 +152,7 @@ namespace Spacetide.Core.Recover
                 int t = _r.Next(), total = 0;
                 if ((t >> 4) > 1 || (t & 15) > 3) throw new Malformed();
                 for (int l = 1; l <= 16; l++) total += counts[l] = _r.Next();
-                if (total > 256) throw new Malformed();
+                if (total > 256 || total > end - _r.Position) throw new Malformed();
                 var h = new Huff { Val = new byte[total] };
                 _r.Take(h.Val, 0, total);
                 int code = 0, k = 0;

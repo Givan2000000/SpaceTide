@@ -104,7 +104,7 @@ namespace Spacetide.UI.Views
             if (!Searching) return;
             _aside = true;
             ShowPanes();
-            if (AppState.I.Selected != S.Selected) Main.Toast(Words.Get("Search also finds what the filters of Explore leave out."));
+            if (AppState.I.Selected != S.Selected) Main.Toast(Words.Get("Search also finds what the filters of Disk usage leave out."));
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
                 (TreeList.ItemContainerGenerator.ContainerFromItem(TreeList.SelectedItem) as ListViewItem ?? (UIElement)TreeList).Focus()));
         }

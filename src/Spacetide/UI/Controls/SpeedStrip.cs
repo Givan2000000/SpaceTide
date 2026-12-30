@@ -36,7 +36,7 @@ namespace Spacetide.UI.Controls
         {
             double w = ActualWidth, h = ActualHeight;
             var ground = Theme.Live("Bg");
-            var ink = Theme.Live("Accent");
+            var ink = Theme.Live("CopySpeed");
             dc.DrawRectangle(ground, null, new Rect(0, 0, w, h));
             if (_last < 0 || w <= 0 || h <= 0) return;
             double end = Math.Max(1, w * _at), step = w / Points;

@@ -96,7 +96,36 @@ namespace Spacetide.Cli
                     progress.BytesToRead == 0 && tree.Mft == null && tree.RefreshDrives == null && !tree.FastScanFailed &&
                     progress.Live.Parts.All(part => part.Ready?.RootPath == part.Path),
                     "folder results and live progress include only the selected locations, " + count + " files");
+                string record = ScanHistory.Summary(tree);
+                string reason = method == ScanMethod.Mft ? ScanEngine.FolderReason : ScanEngine.SwitchedOff;
+                check(record.StartsWith("Standard scan. ", StringComparison.Ordinal) && record.Split(new[] { reason }, StringSplitOptions.None).Length == 2,
+                    "the record of a scan says once why it was a standard scan: " + record);
             }
+            // drives read in different ways: which one in which way, and why
+            var mixed = Scan(ScanSet.Canonical(new[] { first, second }));
+            mixed.ScanMethod = ScanEngine.MixedMethod;
+            mixed.DriveTimes = new[] { (@"C:\", TimeSpan.FromSeconds(2)), (@"H:\", TimeSpan.FromSeconds(1)) };
+            mixed.FactsByDrive = new Dictionary<string, FileTree.DriveFacts>(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"C:\"] = new FileTree.DriveFacts { Methods = new[] { "NTFS MFT" } },
+                [@"H:\"] = new FileTree.DriveFacts { Methods = new[] { "Directory enumeration" }, WhyStandard = ScanEngine.ProgramReason },
+            };
+            var said = ScanHistory.Summary(mixed).Replace("\r", "").Split('\n');
+            check(said[0].StartsWith("Fast and standard scan. ", StringComparison.Ordinal) && said.Contains(@"C:\  " + Format.Duration(TimeSpan.FromSeconds(2)) + "  Fast scan") &&
+                said.Contains(@"H:\  " + Format.Duration(TimeSpan.FromSeconds(1)) + "  Standard scan. " + ScanEngine.ProgramReason),
+                "a scan that used both ways names both, and which drive was read how and why: " + string.Join(" / ", said));
+            mixed.ScanMethod = "NTFS MFT";
+            mixed.FactsByDrive[@"H:\"] = mixed.FactsByDrive[@"C:\"];
+            said = ScanHistory.Summary(mixed).Replace("\r", "").Split('\n');
+            check(said[0].StartsWith("Fast scan. ", StringComparison.Ordinal) && said.Contains(@"H:\  " + Format.Duration(TimeSpan.FromSeconds(1))),
+                "where every drive was read the same way, that is said once: " + string.Join(" / ", said));
+            // (the notes as ScanEngine writes them)
+            mixed.Notes.Add(@"C:\ checked against the change journal. 3 of 9 records read again");
+            mixed.Notes.Add(@"H:\ read in full: " + DirectoryScanner.FullScanDue + ".");
+            mixed.Notes.Add(@"I:\ read in full: " + NtfsMftScanner.TooMuch + ".");
+            said = ScanHistory.Summary(mixed).Replace("\r", "").Split('\n');
+            check(said.Contains(@"C:\  Only what had changed was read.") && said.Contains(@"H:\  " + ScanEngine.FullWhenDue) && said.Contains(@"I:\  " + ScanEngine.FullForMuch),
+                "which drives were only checked and which were read in full is said in whole sentences: " + string.Join(" / ", said));
             var wider = new FileTree { RootPath = Path.GetDirectoryName(first), RequestedPath = first };
             check(ScanEngine.Refresh(wider, new ScanOptions { Path = first }, new ScanProgress(), default, out var why) == null &&
                 why == "the selected locations changed", "a saved wider scan cannot refresh in place of a selected folder");
@@ -182,6 +211,18 @@ namespace Spacetide.Cli
                 "a location holds what is inside it, not what only begins with its name");
             check(ScanSet.ParsePaths("\"T:\\A;B\"; T:\\C\r\n\"U:\\D E\"").SequenceEqual(new[] { @"T:\A;B", @"T:\C", @"U:\D E" }),
                 "pasting quoted paths keeps semicolons inside a name");
+            bool Reads(string text, params string[] paths) => (ScanSet.PathsIn(text) ?? new string[0]).SequenceEqual(paths);
+            check(Reads("T:", @"T:\") && Reads(@"T:\", @"T:\") && Reads("\"T:\\A B\"", @"T:\A B") && Reads("T:/A/one.txt", @"T:\A\one.txt") &&
+                Reads("file:///T:/A%20B/one.txt", @"T:\A B\one.txt") && Reads(@"\\?\T:\A", @"T:\A") && Reads(@"\\?\UNC\server\share\A", @"\\server\share\A") &&
+                Reads(@"%SystemRoot%\Temp", Environment.ExpandEnvironmentVariables(@"%SystemRoot%\Temp")),
+                "a copied path is read as a drive, with quotes, with other slashes, as the address of a file and with a variable");
+            check(Reads("\"T:\\A\" \"T:\\B\"", @"T:\A", @"T:\B") && Reads(@"T:\A;U:\B;", @"T:\A", @"U:\B") && Reads(@"T:\|U:\", @"T:\", @"U:\") && Reads("T:\\A\r\n\r\nU:\\B\n", @"T:\A", @"U:\B"),
+                "several copied paths are told apart by lines, quotes and semicolons");
+            check(Reads(@"T:\a;b.txt", @"T:\a;b.txt") && Reads(@"T:\a;", @"T:\a;") && Reads("\"T:\\a;T:\\b\"") && Reads("\"T:\\a;b\";U:\\c", @"T:\a;b", @"U:\c"),
+                "a semicolon in a name never makes another path of it");
+            check(Reads("notes") && Reads("") && Reads(null) && Reads("see T:\\A for more") && Reads(@"A\one.txt") && Reads(@"\A") && Reads("T:one.txt") && Reads("https://example.com/a") && Reads(@"T:\*.txt") &&
+                Reads("T:\\A\r\nnotes", @"T:\A") && ScanSet.PathsIn("T:\\A\r\nnotes", whole: true) == null,
+                "other text is no path; the lines around it are left out, or keep it from being one");
             check(ScanSet.Label(@"C:\|D:\") == "C: and D:" && ScanSet.Label(@"C:\|D:\|E:\|F:\") == "4 drives" && ScanSet.Label(@"C:\|D:\Work\src|E:\src") == @"C:, D:\Work\src and E:\src",
                 $"names of sets ({ScanSet.Label(@"C:\|D:\Work\src|E:\src")})");
 
@@ -435,14 +476,16 @@ namespace Spacetide.Cli
                     string savedFile = ScanCache.Find(a).File;
                     var bytes = File.ReadAllBytes(savedFile);
                     if (zeros) Array.Clear(bytes, bytes.Length / 2, bytes.Length - bytes.Length / 2);
-                    else Array.Resize(ref bytes, bytes.Length - bytes.Length / 8);
+                    else Array.Resize(ref bytes, bytes.Length - 20);   // (within its last part, whichever that is)
                     File.WriteAllBytes(savedFile, bytes);
                     bool broken = false;
-                    try { ScanCache.Load(savedFile, 30); } catch (Exception ex) { broken = ScanCache.UnreadableCache(ex); }
+                    string why = "it opened";
+                    try { ScanCache.Load(savedFile, 30); } catch (Exception ex) { (broken, why) = (ScanCache.UnreadableCache(ex), ex.GetType().Name + ": " + ex.Message); }
                     var repaired = BackgroundTasks.CheckWithoutWindow(ScanCache.Find(a), CancellationToken.None, lowPriority: false, scheduled: true);
                     var opened = ScanCache.LoadComplete(a, SizeMetric.OnDisk, 30);
                     check(broken && repaired != null && repaired.UsedNow > 0 && opened != null && opened.FindByPath(Path.Combine(a, @"two\y.bin")) >= 0,
-                        $"a scheduled check of a damaged saved scan ({(zeros ? "its second half zeros" : "its end missing")}) scans again and saves it");
+                        $"a scheduled check of a damaged saved scan ({(zeros ? "its second half zeros" : "its end missing")}) scans again and saves it" +
+                        $" ({bytes.Length:N0} bytes, {why}; scanned {repaired?.How}, used {repaired?.UsedNow}, opened {opened != null})");
                 }
 
                 // ---- folders whose names read the same as a file's name, and one too long to be one

@@ -68,7 +68,7 @@ namespace Spacetide.Cli
                 foreach (int n in found)
                 {
                     var when = Format.FromFileTime(tree.Modified[n]);
-                    sb.AppendLine(Format.Bytes(metric[n]).PadLeft(10) + "  " + (when == DateTime.MinValue ? "" : when.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).PadRight(16) + "  " +
+                    sb.AppendLine((tree.Has(n, NodeFlags.LinkDuplicate) ? "shared" : Format.Bytes(metric[n])).PadLeft(10) + "  " + (when == DateTime.MinValue ? "" : when.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)).PadRight(16) + "  " +
                                   tree.GetPath(n) + (tree.IsDir(n) ? "\\" : ""));
                 }
                 sb.AppendLine();

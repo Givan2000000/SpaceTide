@@ -31,7 +31,8 @@ namespace Spacetide.UI
             readonly MainWindow _window;
             internal readonly string Page, Key;
             internal readonly WorkResource Resource;
-            internal Views.CopyView Transfer;
+            internal FrameworkElement Transfer;
+            internal Core.WorkPause Pause;      // its own, where a page can have several tasks
             internal bool Waiting = true;
             /// <summary>It did not start at once: what went ahead of it may have changed what it works on.</summary>
             internal bool Waited { get; private set; }
@@ -42,6 +43,15 @@ namespace Spacetide.UI
             readonly TaskCompletionSource<bool> _ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             internal Task<bool> Ready => _ready.Task;
             internal CancellationTokenRegistration Cancellation;
+            /// <summary>The drives and folders it reads from end to end, from the moment it is asked for: nothing else reads them until it has.</summary>
+            internal string[] Reads { get; private set; }
+            /// <summary>It ends as soon as somebody asks for a scan.</summary>
+            internal bool GivesWay;
+            /// <summary>Its scan runs already, also while it waits to be shown: it came from the page or the list of tasks and keeps its drives.</summary>
+            internal bool AtWork;
+            /// <summary>The drives and folders it works on, of a task that does not keep others from reading them: only a scheduled scan waits.</summary>
+            internal string WorksOn;
+            internal bool Reading => Reads != null && (!Waiting || AtWork);
 
             readonly Func<WorkPlaces> _look;
             Task<WorkPlaces> _places;
@@ -50,12 +60,36 @@ namespace Spacetide.UI
             internal WorkSlot(MainWindow window, string page, string title, string key, WorkResource resource, Func<WorkPlaces> look)
             { _window = window; Page = page; Title = title; Key = key; Resource = resource; _look = look; }
 
+            internal void SetReads(string target)
+            {
+                if (target == null && Reads == null) return;
+                Reads = target == null ? null : Core.ScanSet.Parts(target);
+                _window.ReadersChanged();
+            }
+
+            internal void HasRead()
+            {
+                SetReads(null);
+                _window.DispatchQueue();
+            }
+
+            /// <summary>The slot after it goes on with what it reads, without a moment in which nobody has it.</summary>
+            internal void HandOver() => Reads = null;
+
             /// <summary>Where it works; null when that is not known.</summary>
             Task<WorkPlaces> Places() => _places ??= _look == null ? Task.FromResult<WorkPlaces>(null) : Task.Run(() =>
             {
                 try { return _look(); }
                 catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { return null; }
             });
+
+            /// <summary>The disks it works on; null when it does not say.</summary>
+            internal async Task<string[]> Disks()
+            {
+                string target = Reads != null ? string.Join(ScanSet.Separator.ToString(), Reads) : WorksOn;
+                if (target != null) return await Task.Run(() => BackgroundTasks.DisksOf(target));
+                return await Places() is { } places ? await Task.Run(() => places.Drives.SelectMany(BackgroundTasks.DisksOf).Distinct().ToArray()) : null;
+            }
 
             /// <summary>Where it meets a task ahead of it; found out once, and the queue is looked through again when it is.</summary>
             internal Task<WorkPlaces.Meeting> Meets(WorkSlot ahead)
@@ -91,6 +125,7 @@ namespace Spacetide.UI
             {
                 if (!Waiting) return;
                 Waiting = false;
+                if (Reads != null) _window.ReadersChanged();
                 Card?.Dispose();
                 _ready.TrySetResult(true);
             }
@@ -116,9 +151,9 @@ namespace Spacetide.UI
             // What its row in the list of waiting tasks says (WaitingTasks.xaml).
             public string Title { get; }
             /// <summary>What the tasks behind it say they wait for.</summary>
-            internal string Name => Transfer?.JobShort ?? Title;
+            internal string Name => (Transfer as Views.CopyView)?.JobShort ?? Title;
             public string Place { get; private set; }
-            public Geometry Icon => (_window._navMap[Page].Tag as Geometry);
+            public Geometry Icon => (_window._navMap[TabOf(Page)].Tag as Geometry);
             /// <summary>What it waits for, other than its turn.</summary>
             public string Reason { get; private set; }
             /// <summary>The file, folder or drive that both work on; null when that is not known.</summary>
@@ -128,7 +163,7 @@ namespace Spacetide.UI
             public string OwnReason { get; private set; }
             public string OwnTip => FullReason;
             public bool Startable { get; private set; }
-            public string StartTip => Startable ? Words.Get("Run this job now") : FullReason;
+            public string StartTip => Startable ? Words.Get("Run this task now") : FullReason;
             public string RemoveName => string.Format(Words.Get("Remove {0} from queue"), Title);
             public override string ToString() => string.Format(Words.Get("Queued #{0}"), Place) + ", " + Title;
             public event PropertyChangedEventHandler PropertyChanged;
@@ -153,24 +188,32 @@ namespace Spacetide.UI
             public void Dispose()
             {
                 if (!_window._slots.Remove(this)) return;
+                // The scan may have handed off its reads while this slot still kept a Linux location busy.
+                if (Reads == null && WorksOn != null && Wsl.Touches(WorksOn)) _window.ReadersChanged();
+                SetReads(null);
                 if (Waiting) _window.NoLongerWaits(this);
                 Waiting = false;
                 Card?.Dispose();
                 Cancellation.Dispose();
                 foreach (var other in _window._slots) other._meetings.Remove(this);
                 _ready.TrySetResult(false);
+                BackgroundTasks.WorkEnded();
                 _window.DispatchQueue();
             }
         }
 
         /// <param name="places">Where a job that changes files works: it waits only for the others it meets there.  Asked in the background, so it may not look at the page.</param>
         /// <param name="shows">While it waits, its page says so in the place of its progress.</param>
-        internal WorkSlot ScheduleWork(string page, string title, CancellationToken token = default, string operation = null, WorkResource resource = WorkResource.Independent, Views.CopyView transfer = null, Func<WorkPlaces> places = null, bool shows = false)
+        /// <param name="reads">The drives and folders it reads from end to end: it waits for whoever reads one of them.</param>
+        /// <param name="from">The place in the queue of the scan that goes on in this one.</param>
+        internal WorkSlot ScheduleWork(string page, string title, CancellationToken token = default, string operation = null, WorkResource resource = WorkResource.Independent, FrameworkElement transfer = null, Func<WorkPlaces> places = null, bool shows = false, Core.WorkPause pause = null, string reads = null, WorkSlot from = null)
         {
-            var slot = new WorkSlot(this, page, title, operation ?? page, resource, places) { Transfer = transfer, Shows = shows };
+            var slot = new WorkSlot(this, page, title, operation ?? page, resource, places) { Transfer = transfer, Shows = shows, Pause = pause, AtWork = from != null };
             _slots.Add(slot);
+            from?.HandOver();
+            slot.SetReads(reads);
             if (transfer != null) UpdateTransferBar();
-            if (token.IsCancellationRequested || IsClosed || _leaving) { slot.Remove(); return slot; }
+            if (token.IsCancellationRequested || IsClosed || _leaving) { slot.Remove(); from?.Dispose(); return slot; }
             // Even a pane's own Stop button must wake a job waiting for its turn.
             if (token.CanBeCanceled)
                 slot.Cancellation = token.Register(() =>
@@ -178,14 +221,15 @@ namespace Spacetide.UI
                     if (Dispatcher.CheckAccess()) slot.Remove();
                     else Dispatcher.BeginInvoke(new Action(slot.Remove));
                 });
+            from?.Dispose();
             DispatchQueue();
             return slot;
         }
 
         /// <summary>A question about files belongs on the page it was asked for on: whoever went on to another meanwhile is
         /// told, and finds it there.  False when it was stopped instead.</summary>
-        /// <param name="transfer">The list of Copy / Move it is about.</param>
-        internal async Task<bool> AnswerOn(string page, Views.CopyView transfer = null, CancellationToken stopped = default)
+        /// <param name="transfer">The Copy / Move or Delete list this job belongs to.</param>
+        internal async Task<bool> AnswerOn(string page, FrameworkElement transfer = null, CancellationToken stopped = default)
         {
             bool There() => _current == page && (transfer == null || InUse == transfer);
             if (There()) return true;
@@ -218,11 +262,7 @@ namespace Spacetide.UI
                     _cards.Remove(card);
                     ShowCurrentCard();
                 }) { Transfer = slot.Transfer };
-                card.Minimize = () =>
-                {
-                    card.Minimized = true;
-                    ShowCurrentCard();
-                };
+                card.Minimize = () => MinimizeJob(card, true);
                 _cards.Add(card);
                 ShowCurrentCard();
             }
@@ -231,7 +271,7 @@ namespace Spacetide.UI
 
         void DispatchQueue()
         {
-            int running = _slots.Count(s => !s.Waiting), ahead = 0;
+            int running = _slots.Count(s => !s.Waiting || s.AtWork), ahead = 0;
             var waiting = new List<WorkSlot>();
             bool added = false, unread = false;   // (one before it may turn out free to start: with a number at once it goes first)
             WorkSlot next = null;
@@ -239,15 +279,15 @@ namespace Spacetide.UI
             {
                 if (!slot.Waiting) continue;
                 var (first, meeting, looking) = Ahead(slot);
-                if (!IsClosed && first == null && !looking && (_atOnce == 0 || running < _atOnce && !unread && (ahead == 0 || !_oneAtATime)))
+                if (!IsClosed && first == null && !looking && (_atOnce == 0 || slot.AtWork || running < _atOnce && !unread && (ahead == 0 || !_oneAtATime)))
                 {
                     if (slot.Place != null)
                     {
                         next = slot;
                         NoLongerWaits(slot);
                     }
+                    if (!slot.AtWork) running++;
                     slot.Admit();
-                    running++;
                 }
                 else
                 {
@@ -314,13 +354,14 @@ namespace Spacetide.UI
             WorkSlot first = null;
             WorkPlaces.Meeting where = null;
             bool looking = false, behind = false, files = slot.Resource == WorkResource.FileChanges;
+            if (slot.Resource != WorkResource.LiveBrowser && Reader(slot) is { } reader) return (reader, null, false);
             if (slot.Resource == WorkResource.Independent) return default;
             foreach (var other in _slots)
             {
                 if (other == slot) behind = true;
                 if (other == slot || other.Resource != slot.Resource || other.Waiting && (behind || !files || !queued)) continue;
                 if (!files) return (other, null, false);
-                if (slot.Transfer?.DirectTransfer == true && other.Transfer?.DirectTransfer == true) continue;
+                if (slot.Transfer is Views.CopyView { DirectTransfer: true } && other.Transfer is Views.CopyView { DirectTransfer: true }) continue;
                 var found = slot.Meets(other);
                 if (!found.IsCompleted) looking = true;
                 else if (found.Status == TaskStatus.RanToCompletion && found.Result == null || first != null && !where.DriveOnly) continue;
@@ -331,10 +372,11 @@ namespace Spacetide.UI
                     (first, where) = (other, at);
                 }
             }
+            if (first == null && !looking && slot.Resource == WorkResource.LiveBrowser) first = Reader(slot);
             return (first, where, looking);
         }
 
-        bool IsPaused(WorkSlot slot) => slot.Transfer != null ? _cards.Any(card => card.Transfer == slot.Transfer && card.Pause?.Paused == true)
+        bool IsPaused(WorkSlot slot) => slot.Pause != null ? slot.Pause.Paused : slot.Transfer != null ? _cards.Any(card => card.Transfer == slot.Transfer && card.Pause?.Paused == true)
             : ToolActivities.Children.OfType<ToolActivity>().Any(row => row.Page == slot.Page && row.Paused);
 
         /// <summary>Why a task waits that nothing else holds back.</summary>

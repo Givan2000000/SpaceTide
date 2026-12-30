@@ -15,7 +15,7 @@ namespace Spacetide.Core
         // Model the length of a run at the front separately from the position
         // of the next letter. A position takes up to 16 bits, a run up to 31.
         const int Kinds = 3, Sizes = 16, Prefixes = 256;
-        const int RunSize = Kinds + Kinds * Sizes, PlaceBits = RunSize + 31, RunBits = PlaceBits + Prefixes;
+        const int Runs = 2 * Kinds, RunSize = Runs + Sizes, PlaceBits = RunSize + 31, RunBits = PlaceBits + Prefixes;
         readonly byte[] _data;
         int _at;
         uint _code, _range = uint.MaxValue;
@@ -85,8 +85,12 @@ namespace Spacetide.Core
             return n;
         }
 
-        internal static string Read(Stream pack)
+        internal static string[] Rows(string name)
         {
+#if NATIVE_PASTE
+            var data = PastePacks.Get(name);
+#else
+            using var pack = typeof(TextPack).Assembly.GetManifestResourceStream(name);
             var data = new byte[pack.Length];
             for (int read = 0; read < data.Length;)
             {
@@ -94,29 +98,32 @@ namespace Spacetide.Core
                 if (more == 0) throw new EndOfStreamException();
                 read += more;
             }
-            return new TextPack(data).Text();
+#endif
+            return new TextPack(data).Rows();
         }
 
-        unsafe string Text()
+        string[] Rows()
         {
             int length = Number(), start = Number(), letters = Number();
             // Use a dense alphabet: a single wide character need not make a table of 65,536 counts.
             var alphabet = new char[letters];
             var latest = new ushort[letters];
+            int newline = -1;
             for (int i = 0, code = 0; i < letters; i++)
             {
                 int step = Number();
                 alphabet[i] = (char)(code += (step >> 1) ^ -(step & 1));
+                if (code == '\n') newline = i;
                 latest[i] = (ushort)i;
             }
             for (int i = 0; i < 4; i++) _code = _code << 8 | _data[_at++];
 
-            var sorted = new ushort[length];
+            var sorted = new int[length];
             var from = new int[letters + 1];   // where the places that begin with a letter start
-            int before = 0;
+            int context = 0;
             for (int i = 0; i < length;)
             {
-                bool run = Bit(before) != 0;
+                bool run = Bit(context) != 0;
                 if (run)
                 {
                     int count = Positive(RunSize, RunBits);
@@ -126,27 +133,53 @@ namespace Spacetide.Core
                     for (int end = i + count; i < end; i++) sorted[i] = first;
                     if (i == length) break;
                 }
-                int place = Positive(Kinds + before * Sizes, PlaceBits);
+                int place = Positive(Runs, PlaceBits);
                 ushort letter = latest[place];
-                int to = place == 1 && before != 0 && !run ? 0 : 1;
-                for (int k = place; k > to; k--) latest[k] = latest[k - 1];
+                int to = place == 1 && context != 0 && !run ? 0 : 1;
+                if (place > 32) Array.Copy(latest, to, latest, to + 1, place - to);
+                else for (int k = place; k > to; k--) latest[k] = latest[k - 1];
                 latest[to] = letter;
                 sorted[i++] = letter;
                 from[letter + 1]++;
-                before = Math.Min(place, Kinds - 1);
+                context = Math.Min(place, Kinds - 1) + (run ? Kinds : 0);
             }
+            // The frequency table already tells us exactly how many lines there are.
+            // Decode one line at a time so neither a whole string nor Split's index of
+            // every possible separator has to live alongside the two sorting arrays.
+            var rows = new string[1 + (newline < 0 ? 0 : from[newline + 1])];
             for (int i = 1; i < from.Length; i++) from[i] += from[i - 1];
-            var next = new int[length];
-            for (int i = 0; i < length; i++) next[i] = from[sorted[i]]++;
-            string text = new string('\0', length);
+            // Keep a letter and the next place in the same word. Only an unusually
+            // large text with a wide alphabet needs a separate array of letters.
+            int bits = 0;
+            while (1L << bits < length) bits++;
+            int mask = (int)((1L << bits) - 1);
+            var wide = (long)letters << bits > 1L << 32 ? new ushort[length] : null;
+            for (int i = 0; i < length; i++)
+            {
+                int letter = sorted[i];
+                if (wide != null) wide[i] = (ushort)letter;
+                sorted[i] = letter << bits | from[letter]++;
+            }
             // The packer sorted the text backwards, so reconstruction starts at the beginning.
-            fixed (char* output = text)
-                for (int i = 0; i < length; i++)
+            // Leave room for long translated instructions without growing the buffer at startup.
+            var line = new char[1024];
+            int row = 0, used = 0;
+            for (int i = 0; i < length; i++)
+            {
+                int entry = sorted[start];
+                int letter = wide == null ? (int)((uint)entry >> bits) : wide[start];
+                start = entry & mask;
+                if (letter == newline)
                 {
-                    output[i] = alphabet[sorted[start]];
-                    start = next[start];
+                    rows[row++] = new string(line, 0, used);
+                    used = 0;
+                    continue;
                 }
-            return text;
+                if (used == line.Length) Array.Resize(ref line, used * 2);
+                line[used++] = alphabet[letter];
+            }
+            rows[row] = new string(line, 0, used);
+            return rows;
         }
     }
 }

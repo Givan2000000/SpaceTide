@@ -52,7 +52,7 @@ namespace Spacetide.UI
                 rows.Children.Add(new DockPanel { Margin = V.Space(0, 3, 12, 3), Children = { plates, name } });
             }
             var dots = V.Text("…", size: 13);
-            dots.Margin = V.Space(left: 4);
+            dots.Margin = V.Space(left: 4, top: 1);
             var pressed = new StackPanel { Orientation = Orientation.Horizontal, Children = { KeyNames.Plates(begun), dots } };
             _next = new Plate
             {
@@ -204,9 +204,10 @@ namespace Spacetide.UI
             for (int n = 1; n <= 12; n++)
             {
                 string key = "F" + n;
-                if (KeyTable.Find(key).Command is not { } command) continue;
-                var name = new TextBlock { Text = command.Short.TrimEnd('…'), Margin = V.Space(left: 6) };
+                if (Meant(key).Command is not { } command) continue;
+                var name = new TextBlock { Text = command.Short.TrimEnd('…'), Margin = V.Space(left: 6, top: 1) };
                 var plates = KeyNames.Plates(key);
+                plates.Margin = V.Space(top: -1, bottom: 1);   // No extra drop beside the smaller words on a function button.
                 var button = new Button
                 {
                     Style = V.StyleOf("StatusCommand"), Focusable = false,

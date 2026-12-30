@@ -64,7 +64,7 @@ function Copy-Text([string] $from, [string] $to) {
 
 # The license as a text file: word for word, with a line under each heading instead of Markdown's marks.
 function Write-LicenseText([string] $from, [string] $to) {
-    $text = [IO.File]::ReadAllText($from) -replace "`r?`n", "`n"
+    $text = [IO.File]::ReadAllText($from) -replace "`r?`n", "`n" -replace '\\`', '`'
     $text = [regex]::Replace($text, '(?m)^(#+) (.*)$', {
         param($m)
         $m.Groups[2].Value + "`n" + $(if ($m.Groups[1].Length -eq 1) { '=' } else { '-' }) * $m.Groups[2].Length
@@ -93,26 +93,23 @@ function Write-LicensePages([string] $from, [string] $summary, [string] $folder)
             $style = @{ 1 = '\sb160\sa80\b\fs24'; 2 = '\sb260\sa60\b\fs21'; 3 = '\sb200\sa40\b\fs19' }[$Matches[1].Length]
             [void]$license.Append("\pard\keepn$style " + (Escape $Matches[2]) + "\b0\par`r`n")
         }
-        elseif ($lines[0] -match '^(\d+)\. (.*)$') {
-            $rest = Escape ((@($Matches[2]) + $lines[1..($lines.Count)] | Where-Object { $_ }) -join ' ')
-            [void]$license.Append("\pard\li360\fi-360\tx360\sa80\fs18 $($Matches[1]).\tab $rest\par`r`n")
-        }
-        else { [void]$license.Append("\pard\sa120\fs18 $(Escape ($lines -join ' '))\par`r`n") }
+        # (an example keeps its lines)
+        elseif ($block -match '^ {4}') { [void]$license.Append("\pard\li360\sa120\fs18 $(@($lines | ForEach-Object { Escape $_ }) -join '\line ')\par`r`n") }
+        else { [void]$license.Append("\pard\sa120\fs18 $(Escape (($lines -join ' ') -replace '\\`', '`'))\par`r`n") }
     }
     # (Segoe UI has no letters for these)
-    $fonts = @{ bn = 'Nirmala UI'; hi = 'Nirmala UI'; ja = 'Yu Gothic UI'; ko = 'Malgun Gothic'; th = 'Leelawadee UI'; zh = 'Microsoft YaHei UI' }
+    $fonts = @{ bn = 'Nirmala UI'; hi = 'Nirmala UI'; ja = 'Yu Gothic UI'; ko = 'Malgun Gothic'; th = 'Leelawadee UI'; zh = 'Microsoft YaHei UI'; zh_Hant = 'Microsoft JhengHei UI' }
     foreach ($line in [IO.File]::ReadAllLines($summary)) {
         $language, $title, $short, $points = $line -split "`t"
         $note = $points[-1]
         $font = if ($fonts[$language]) { $fonts[$language] } else { 'Segoe UI' }
-        $side = if ($language -in 'ar', 'fa', 'ur') { '\rtlpar\qr\ri360' } else { '\li360' }
-        $way = if ($language -in 'ar', 'fa', 'ur') { '\rtlpar\qr' } else { '' }
+        $side = if ($language -in 'ar', 'fa', 'he', 'ur') { '\rtlpar\qr\ri360' } else { '\li360' }
+        $way = if ($language -in 'ar', 'fa', 'he', 'ur') { '\rtlpar\qr' } else { '' }
         $rtf = New-Object Text.StringBuilder
-        [void]$rtf.Append("{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Segoe UI;}{\f1\fswiss $font;}{\f2\fswiss Segoe UI Symbol;}}\viewkind4\uc1`r`n")
+        [void]$rtf.Append("{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Segoe UI;}{\f1\fswiss $font;}}\viewkind4\uc1`r`n")
         [void]$rtf.Append("\pard$way\sa60\f1\b\fs28 $(Escape $title)\par`r`n\pard$way\sa60\fs21 $(Escape $short)\b0\par`r`n")
         for ($i = 0; $i -lt $points.Count - 1; $i++) {
-            $mark = if ($i -lt 2) { '\u10003?' } elseif ($i -eq 2) { '\u10005?' } else { '\u8226?' }   # allowed, not allowed, to know
-            [void]$rtf.Append("\pard$side\fi-360\tx360\sa50\fs19\f2 $mark\f1\tab $(Escape $points[$i])\par`r`n")
+            [void]$rtf.Append("\pard$side\fi-360\tx360\sa50\fs19 \u8226?\tab $(Escape $points[$i])\par`r`n")
         }
         [void]$rtf.Append("\pard$way\sb120\sa200\fs18\i $(Escape $note)\i0\par`r`n\f0`r`n").Append($license).Append('}')
         [IO.File]::WriteAllText((Join-Path $folder "LICENSE.$language.rtf"), $rtf.ToString(), (New-Object Text.ASCIIEncoding))
@@ -257,18 +254,7 @@ if ($Package) {
             $installerArgs += "/DSourceHash=$hashSource"
         }
     }
-    # Use the smallest standard ZIP setting where available, including on builds made with PowerShell 7.
-    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-    $level = if ([Enum]::IsDefined([IO.Compression.CompressionLevel], 'SmallestSize')) {
-        [IO.Compression.CompressionLevel]::SmallestSize
-    } else { [IO.Compression.CompressionLevel]::Optimal }
-    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($file in $files) {
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file, [IO.Path]::GetFileName($file), $level)
-        }
-    }
-    finally { $archive.Dispose() }
+    & "$root\scripts\pack-portable.ps1" -Destination $zip -Files $files
     & $iscc /Q @installerArgs "/DSourceExe=$folder\SpaceTide.exe" "/DAppVersion=$version" "/DOutputDir=$dist" "/DOutputName=$([IO.Path]::GetFileNameWithoutExtension($setup))" (Join-Path $root 'installer\Spacetide.iss')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setup)) { throw "The installer was not made (Inno Setup said $LASTEXITCODE)." }
     $commit = $null

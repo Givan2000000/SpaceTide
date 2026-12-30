@@ -63,6 +63,16 @@ SpaceTide 1.5.0 developer build, without starting the app.
 | List, plan and rename 20,000 files (s) | 0.426 | 0.427 | 0.437 | **0.427** |
 | Copy and verify 10,000 files of 16 KiB (s) | 0.52 | 0.44 | 0.47 | **0.47** |
 
+## Emptying the Recycle Bin
+
+The same 10,000 deleted files each time, SpaceTide and Windows in turn, from the start of emptying until the
+Recycle Bin was empty.
+
+| Program | Seven runs in seconds | Median |
+| --- | --- | ---: |
+| SpaceTide 1.6.0 | 0.17, 0.14, 0.19, 0.14, 0.14, 0.12, 0.13 | **0.14 s** |
+| Windows | 1.51, 1.27, 1.63, 1.30, 1.28, 2.80, 1.27 | **1.30 s** |
+
 ## Browsing a saved scan
 
 Opening Explore, Search and Largest files from a saved scan of 3 million entries peaked at
@@ -79,6 +89,8 @@ SpaceTide 1.2.0.
   scanned as a standard user. All drives are NTFS.
 - Scan and export, 19 December 2026: 50,000 files of 100 bytes in 100 folders on a 4 TB Samsung 990 PRO,
   standard user, SpaceTide 1.5.0 preview.
+- Recycle Bin: 29 December 2026, one deleted folder with 10,000 files of 4 KiB in 400 subfolders, on a 4 TB
+  Samsung 990 PRO. Windows is its own function for emptying the Recycle Bin, without its window.
 - Desktop engine: 19 December 2026, the search 25 December 2026, on the same Samsung 990 PRO. Generated data.
 
 Copies and moves beside File Explorer, Robocopy, FastCopy and TeraCopy have [a page of their own](copy-benchmarks.md).

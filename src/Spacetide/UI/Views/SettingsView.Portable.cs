@@ -13,10 +13,10 @@ namespace Spacetide.UI.Views
     {
         const string Preferences = "Portable preferences";
         const string ImportHistory = "Import scan history";
-        const string TransferDetails = "Take your language, colors, charts and layout to another PC.";
-        const string HistoryDetails = "Adds scans from an older Data folder. What you have stays.";
+        const string TransferDetails = "Copies your language, colors, charts and layout from one PC to another.";
+        const string HistoryDetails = "Adds scans from an older Data folder. The scans you already have are kept.";
         const string PortableWarning = "SpaceTide cannot save portable preferences here. Use Export in Settings to save a copy in a writable folder.";
-        const string PasteOff = "Pasting with SpaceTide in File Explorer is off on this PC. Turn it on separately in Settings → Copy / Move.";
+        const string PasteOff = "Pasting with SpaceTide in File Explorer is off on this PC. Turn it on separately in Settings → File Explorer.";
 
         internal static void CheckPortable(MainWindow main, string first, bool showNotice)
         {
@@ -98,7 +98,7 @@ namespace Spacetide.UI.Views
                 new[] { Words.Get("Paste settings"), Words.Get("Done") }, primaryIndex: 1) == 0)
             {
                 main.ShowView("settings");
-                main.GetView<SettingsView>("settings").ShowCard("transfers", "File Explorer");
+                main.GetView<SettingsView>("settings").ShowCategory("explorer");
             }
         }
 
@@ -119,7 +119,7 @@ namespace Spacetide.UI.Views
                     counts.Snapshots, counts.Runs, counts.Duplicates, counts.Skipped);
             }
             catch (OperationCanceledException) { result = Words.Get("Import stopped. Completed imports are kept."); }
-            catch (Exception ex) { result = CopyStatus.Reason(ex.Message); }
+            catch (Exception ex) { result = CopyStatus.Sentence(ex.Message); }
             if (_main.IsClosed) return;
             UpdateUsage();
             _main.RefreshImportedHistory();

@@ -208,7 +208,7 @@ namespace Spacetide.UI.Controls
             {
                 var c = Cells[_labelled[n]];
                 double r = c.Box.Width / 2, cx = c.Box.X + r, cy = c.Box.Y + r;
-                var ft = Line(NameOf(c.Node), 12, Theme.LettersOn(c.Color), 2 * r - 8, semibold: true);
+                var ft = Line(NameOf(c.Node), 12, Lit.LettersOn(c.Color), 2 * r - 8, semibold: true);
                 var whole = Text(NameOf(c.Node), 12, Ink);
                 bool wide = r >= 14 && (ft.Width >= whole.Width - 0.5 || ft.Width >= 40);
                 if (wide)

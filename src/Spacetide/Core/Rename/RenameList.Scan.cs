@@ -72,7 +72,7 @@ namespace Spacetide.Core.Rename
     // is found out behind the list, and at the latest before anything is renamed (RenameList.Check.cs).
     public sealed partial class RenameList
     {
-        const string NotRead = "its folder is not there, or may not be read";
+        const string NotRead = "its folder no longer exists or cannot be opened";
         const string Twins = "this folder has names that differ only in letter case";
 
         /// <summary>The scan of one drive that knows the ids of its entries, for the entries of a scan of several drives.</summary>
@@ -99,7 +99,7 @@ namespace Spacetide.Core.Rename
                 if (!folders.Exists(node => node == top || node >= first && node < end)) continue;
                 string path = scan.GetPath(top);
                 var drive = drives.Values.FirstOrDefault(d => d.VolumeRoot.Length > 0 && path.StartsWith(d.VolumeRoot, StringComparison.OrdinalIgnoreCase));
-                int own = drive?.FindByPath(path) ?? -1;
+                int own = drive != null && scan.MatchesDrive(drive.VolumeRoot) ? drive.FindByPath(path) : -1;
                 if (own < 0) continue;
                 var order = drive.InCopyOrder(own);
                 if (order.Length - 1 == end - first) found.Add(new Identities { Tree = drive, Order = order, Top = top, First = first });
@@ -408,6 +408,7 @@ namespace Spacetide.Core.Rename
                     if (Enters(child)) all.Add(child);
             }
             var scan = tree.Source.FullIndex;
+            ScanCache.OpenDrives(scan);
             var sources = IdentitiesOf(scan, all);
             int[] known = new int[all.Count], number = new int[all.Count];
             var changed = new List<int>();

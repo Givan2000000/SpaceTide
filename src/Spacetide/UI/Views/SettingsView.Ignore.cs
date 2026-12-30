@@ -274,8 +274,7 @@ namespace Spacetide.UI.Views
             DragOver += (s, e) =>
             {
                 if (!Open()) return;
-                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-                e.Handled = true;
+                DropPointer.Say(e, e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None, Words.Get("Add to ignore list"));
             };
             Drop += (s, e) =>
             {

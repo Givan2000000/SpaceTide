@@ -21,14 +21,22 @@ namespace Spacetide.UI.Views
 
         async void Lost_Click(object sender, RoutedEventArgs e)
         {
-            if (_demo || _freeStop != null || !HasSearch || _switching || !_checkTask.IsCompleted || !_work.IsCompleted) return;
+            if (_demo || !LostBtn.IsEnabled || !CanStartFree || ShowDeleted.IsChecked != true) return;
+            if (!MayRead) { _main.RequestElevation(); return; }
+            if (FreeSources.Any(s => s.Free != null && s.Marked > 0) && !Dialogs.Confirm(Window.GetWindow(this), Words.Get("Search again?"),
+                Words.Get("Search free space"), Words.Get("Search again"))) return;
+            await RunFreeSpace();
+        }
+
+        async Task RunFreeSpace()
+        {
             Locations.IsEnabled = false;
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             try
             {
                 _freeStop = stop;
                 DropSaved();
-                _work = FindFreeSpace(stop);
+                _work = PrepareFreeSpace(stop);
                 UpdateBar();
                 await _work;
             }
@@ -39,8 +47,24 @@ namespace Spacetide.UI.Views
                 {
                     Locations.IsEnabled = true;
                     UpdateBar();
+                    UpdateWriteHold();
                 }
             }
+        }
+
+        // The allocation map is part of the file-record search. A first free-space
+        // search includes that step and must honour Stop during either stage.
+        bool CanStartFree => HasSearch ? FreeSources.Any() : _sources.Any(s => s.WholeDrive && OnResultDrive(s));
+
+        async Task PrepareFreeSpace(CancellationTokenSource stop)
+        {
+            if (!HasSearch)
+            {
+                if (!await FindFiles()) return;
+                await _checkTask;
+                if (!_automaticChecks || _detached || stop.IsCancellationRequested || !FreeSources.Any()) return;
+            }
+            await FindFreeSpace(stop);
         }
 
         IEnumerable<RecoverySource> FreeSources => _sources.Where(s => s.Search != null && s.WholeDrive && OnResultDrive(s) &&
@@ -48,37 +72,48 @@ namespace Spacetide.UI.Views
 
         void UpdateFreeSpaceButton()
         {
-            bool searched = FreeSources.Any(), deleted = ShowDeleted.IsChecked == true, checking = !_checkTask.IsCompleted;
-            LostBtn.Visibility = HasSearch || _runs != null ? Visibility.Visible : Visibility.Collapsed;
-            LostBtn.IsEnabled = searched && deleted && !checking && _work.IsCompleted && _scanStop == null && _freeStop == null;
-            LostBtn.ToolTip = !searched ? Words.Get("Select a whole drive and use Look for deleted files first. Files found in free space have no original folder.")
-                : !deleted ? Words.Get("Choose Permanently deleted to search free space.")
-                : checking ? Words.Get("Wait for the deleted file checks to finish.")
-                : string.Format(Words.Get("Reads free space on {0} for complete files whose records are gone. " +
-                                          "Original names and folders are unavailable. You can stop the search at any time. " +
-                                          "An SSD may have already erased this data."), string.Join(", ", FreeSources.Select(source => source.Volume.Root)));
-            FindBtn.IsEnabled = _sources.Length > 0 && !_switching && _scanStop == null && _freeStop == null && _work.IsCompleted;
-            ClearList.IsEnabled = FindBtn.IsEnabled;
-        }
-
-        /// <summary>One search command. Start in the empty list, then share the footer with Restore.</summary>
-        void PlaceSearchButtons(int marked)
-        {
-            bool first = _sources.Length > 0 && !HasSearch && _runs == null && _scanStop == null;
-            bool empty = first && _shown.Count == 0 && marked == 0;
-            bool bin = first && ShowBin.IsChecked == true && BinRead && !empty;
-            BinHint.Visibility = bin ? Visibility.Visible : Visibility.Collapsed;
-            InitialSearch.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-            BinAction.Visibility = bin && marked == 0 ? Visibility.Visible : Visibility.Collapsed;
-            Panel host = empty ? InitialSearch : bin && marked == 0 ? BinAction : Searches;
-            if (FindBtn.Parent != host) host.Children.Add(PageBar.Free(FindBtn));
+            bool deleted = ShowDeleted.IsChecked == true;
+            bool results = deleted && (HasSearch || _runs != null);
+            bool initial = deleted && !results && AtStart && _sources.Length > 0;
+            bool idle = !_switching && _checkTask.IsCompleted && _work.IsCompleted && _scanStop == null && _freeStop == null;
+            var host = results ? (Panel)ScanActions : InitialSearch;
+            if (FindBtn.Parent != host)
+            {
+                host.Children.Add(PageBar.Free(FindBtn));
+                host.Children.Add(PageBar.Free(LostBtn));
+                string label = Words.Get(results ? "Rescan for deleted files" : "Look for deleted files");
+                ScanLabel.Text = label;
+                System.Windows.Automation.AutomationProperties.SetName(FindBtn, label);
+                FindBtn.Style = V.StyleOf(results ? "ScanAction" : "Primary");
+                LostBtn.Style = V.StyleOf("ScanAction");
+            }
+            InitialSearch.Visibility = initial ? Visibility.Visible : Visibility.Collapsed;
+            ScanActions.Visibility = results ? Visibility.Visible : Visibility.Collapsed;
+            FindBtn.IsEnabled = (initial || results) && idle;
+            bool wholeDrive = (initial || results) && CanStartFree;
+            LostBtn.Visibility = wholeDrive ? Visibility.Visible : Visibility.Collapsed;
+            LostBtn.IsEnabled = wholeDrive && idle;
+            LostBtn.ToolTip = HasSearch
+                ? string.Format(Words.Get("{0} then reads the unused part of the drive for files that have lost their name."), Words.Get("Search free space"))
+                : Words.Get("Checks file records first, then searches unused space on a whole drive for files without names or folders.");
+            ClearList.IsEnabled = results && idle && FoundCount > 0;
+            Locations.IsEnabled = idle;
         }
 
         async Task FindFreeSpace(CancellationTokenSource stop)
         {
             var sources = FreeSources.ToArray();
             using var turn = _main.ScheduleWork("recover", string.Format(Words.Get("Search free space on {0}"), Words.Label(_target)), stop.Token);
-            if (!await turn.Ready || stop.IsCancellationRequested) return;
+            turn.WorksOn = _target;
+            if (turn.Waiting)
+            {
+                Strip.Visibility = Visibility.Collapsed;
+                Work.Begin(Words.Get("Search free space"), stop.Cancel);
+                Work.Report(Words.Get("Waiting for other work to finish"), -1);
+                try { if (!await turn.Ready) return; }
+                finally { Work.End(); }
+            }
+            if (stop.IsCancellationRequested) return;
             var problems = new List<string>();
             foreach (var source in sources)
             {
@@ -101,6 +136,7 @@ namespace Spacetide.UI.Views
             string title = string.Format(Words.Get("Searching the free space of {0}"), volume.Root);
             var pause = new WorkPause();
             var activity = _main.StartActivity("recover", title, stop.Cancel, pause);
+            Strip.Visibility = Visibility.Collapsed;
             Work.Begin(title, stop.Cancel, pause);
             using var stopping = stop.Token.Register(() =>
             {
@@ -141,7 +177,7 @@ namespace Spacetide.UI.Views
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         bar.Mark(at);
-                        latest.Text = pieces > 1 ? string.Format(Words.Get("Just found: a .{0} of {1}, put together from {2} pieces"), type, Format.Bytes(bytes), pieces)
+                        latest.Text = pieces > 1 ? string.Format(Words.Get("Just found: a .{0} file of {1}, reassembled from {2} fragments"), type, Format.Bytes(bytes), pieces)
                                                  : string.Format(Words.Get("Just found: a .{0} of {1}"), type, Format.Bytes(bytes));
                         _space?.Found(at, type, bytes, pieces);
                     }));
@@ -190,7 +226,7 @@ namespace Spacetide.UI.Views
                 var key = new StackPanel
                 {
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = V.Space(right: 14, bottom: 8),
-                    Children = { new System.Windows.Shapes.Rectangle { Width = 10, Height = 10, Fill = V.Res("Text"), Margin = V.Space(top: 1, right: 7) }, V.Text(Words.Get("a file was found"), brush: V.Res("Text2")) },
+                    Children = { new System.Windows.Shapes.Rectangle { Width = 10, Height = 10, Fill = V.Res("Text"), Margin = V.Space(top: 1, right: 7) }, V.Text(Words.Alone(Words.Get("a file was found")), brush: V.Res("Text2")) },
                 };
                 _map.ShowSpace(bytes);
                 _map.Margin = V.Space(14, 0, 14, 0);
@@ -230,7 +266,7 @@ namespace Spacetide.UI.Views
             {
                 _map.Mark(at);
                 _lines.Insert(0, (string.Format(Words.Get("{0} file"), type.ToUpperInvariant()), Format.Bytes(bytes),
-                    pieces > 1 ? string.Format(Words.Get("put together from {0} pieces"), pieces) : Words.Get("in one piece")));
+                    Words.Alone(pieces > 1 ? string.Format(Words.Get("reassembled from {0} fragments"), pieces) : Words.Get("in one piece"))));
                 if (_lines.Count > Latest) _lines.RemoveAt(Latest);
                 _found.Children.Clear();
                 _found.RowDefinitions.Clear();

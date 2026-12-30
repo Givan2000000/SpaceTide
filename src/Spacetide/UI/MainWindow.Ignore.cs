@@ -43,10 +43,12 @@ namespace Spacetide.UI
             {
                 settings.Exclusions = previous;
                 settings.Apply();
-                Toast(Words.Get("Could not save the ignore list. Your previous list is still in use."), kind: NoteKind.Problem);
+                Toast(Words.Get("Could not save the ignore list. Your previous list is still in use."), kind: NoteKind.Failure);
                 return false;
             }
             AppState.I.ApplyExclusions();
+            foreach (var other in _deletions)
+                if (other != GetView<DeleteFilesView>("delete")) other.ExclusionsChanged();
             foreach (var other in _transfers)
                 if (other != GetView<CopyView>("copy")) other.ExclusionsChanged();
             foreach (var page in _views.Values.ToArray())
@@ -58,6 +60,7 @@ namespace Spacetide.UI
                 if (page is GrowthView growth) growth.ExclusionsChanged();
                 if (page is RecoverView recover) recover.ExclusionsChanged();
                 if (page is CleanupView cleanup) cleanup.ExclusionsChanged();
+                if (page is CommanderView commander) commander.Refresh();
             }
             return true;
         }

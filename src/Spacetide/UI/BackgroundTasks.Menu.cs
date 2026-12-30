@@ -40,7 +40,7 @@ namespace Spacetide.UI
             var facts = Facts();
             Fill(menu, facts);
             // What runs is followed while the menu is open; once something else runs, the menu offers what can be done with that.
-            string Which(List<Fact> of) => string.Join("\n", of.Select(fact => fact.Name)) + Progress?.Pause.Paused;
+            string Which(List<Fact> of) => string.Join("\n", of.Select(fact => fact.Name)) + AllPaused;
             var follow = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
             string shown = Which(facts);
             follow.Tick += (s, e) =>
@@ -80,14 +80,15 @@ namespace Spacetide.UI
             entries.Line();
             entries.Add(Words.Get("Open SpaceTide"), () => ShowMain(), "IcLogo").FontWeight = FontWeights.SemiBold;
             entries.Add(Words.Get("Search"), () => ShowMain("search"), "IcSearch");
-            entries.Add(Words.Get("Changes"), () => ShowMain("changes"), "IcHistory");
+            entries.Add(Words.Get("Disk changes"), () => ShowMain("changes"), "IcHistory");
             entries.Add(Words.Get("Cleanup"), () => ShowMain("clean"), "IcBroom");
             entries.Line();
-            if (_checking && Progress is ScanProgress progress)
+            if (Checks().Count > 0)
             {
+                bool paused = AllPaused;
                 // (these signs fill their square, the others of a menu do not)
                 void Sign(MenuItem entry, string icon) => entry.Icon = new Border { Child = V.Icon(icon, 11, V.Res("Text2")), Width = 14 };
-                Sign(entries.Add(Words.Get(progress.Pause.Paused ? "Resume" : "Pause"), () => progress.Pause.Set(!progress.Pause.Paused)), progress.Pause.Paused ? "IcTaskPlay" : "IcTaskPause");
+                Sign(entries.Add(Words.Get(paused ? "Resume" : "Pause"), () => { foreach (var check in Checks()) check.Progress.Pause.Set(!paused); }), paused ? "IcTaskPlay" : "IcTaskPause");
                 Sign(entries.Add(Words.Get("Stop"), StopChecks), "IcTaskStop");
             }
             // (it waits for nothing: while something runs or is scanned it could not begin)
@@ -114,14 +115,16 @@ namespace Spacetide.UI
             return new List<Fact> { new Fact { Icon = "IcDrive", Name = Short(Settings.Current.LastScan), Detail = "" } };
         }
 
+        static bool AllPaused => Checks() is { Count: > 0 } checks && checks.All(check => check.Progress.Pause.Paused);
+
         /// <summary>What runs now: a check, and the tasks a closed window left running.</summary>
         static List<Fact> Running()
         {
             var facts = new List<Fact>();
-            if (_checking && Progress is ScanProgress progress)
+            foreach (var (target, progress) in Checks())
                 facts.Add(new Fact
                 {
-                    Icon = "IcRefresh", Name = string.Format(Words.Get("Checking {0}"), Short(_checkedTarget)), Figure = progress.Pause.Paused ? Words.Get("Paused") : progress.Fraction < 0 ? "" : Format.Percent(progress.Fraction, 0),
+                    Icon = "IcRefresh", Name = string.Format(Words.Get("Checking {0}"), Short(target)), Figure = progress.Pause.Paused ? Words.Get("Paused") : progress.Fraction < 0 ? "" : Format.Percent(progress.Fraction, 0),
                     Share = progress.Fraction, Detail = ScanProgress.Said(progress.Phase, Words.Get), Working = true,
                 });
             foreach (var task in Main?.Tasks ?? Enumerable.Empty<Controls.ToolActivity>())
@@ -134,7 +137,7 @@ namespace Spacetide.UI
         {
             var info = LastSaved();
             if (info == null) return new Fact { Icon = "IcDrive", Name = Words.Get("Nothing scanned yet") };
-            var fact = new Fact { Icon = info.IsSet ? "IcDrive" : "IcFolder", Name = Short(info.Target), Detail = string.Format(Words.Get("Last checked {0}"), Words.Age(info.ScannedAt.ToUniversalTime().ToFileTimeUtc())) };
+            var fact = new Fact { Icon = info.IsSet ? "IcDrive" : "IcFolder", Name = Short(info.Target), Detail = string.Format(Words.Get("Last checked {0}"), Words.Age(info.CheckedAt.ToUniversalTime().ToFileTimeUtc())) };
             var schedule = Settings.Current.Schedule;
             var now = DateTime.Now;
             var next = schedule.IsOff ? null : Watched().Min(watched => NextCheck(watched, now));
@@ -156,7 +159,7 @@ namespace Spacetide.UI
             return fact;
         }
 
-        static string When(DateTime at, DateTime now) =>
+        internal static string When(DateTime at, DateTime now) =>
             at.Date == now.Date ? Format.Clock(at) : at - now < TimeSpan.FromDays(6) ? at.ToString("ddd", CultureInfo.CurrentCulture) + ", " + Format.Clock(at) : Format.Moment(at);
 
         sealed class FactLine : StackPanel
@@ -201,6 +204,7 @@ namespace Spacetide.UI
         }
 
 #if TESTS
+        internal static bool HasIcon => _tray != null;
         internal static IntPtr TrayWindow => _tray.Handle;
         internal static string Tip => _tray.Tip;
         internal static ContextMenu OpenMenu => _menu?.IsOpen == true ? _menu : null;
@@ -212,10 +216,10 @@ namespace Spacetide.UI
             kept += "\n" + (state == "low" ? Words.Get("No scheduled scans") : string.Format(Words.Get("Next check: {0}"), When(new DateTime(2026, 12, 24, 2, 0, 0), new DateTime(2026, 12, 23, 22, 0, 0))));
             if (state == "checking" || state == "paused")
             {
-                _checking = true;
-                _checkedTarget = @"C:\";
-                _windowless = new ScanProgress { Pause = new WorkPause(), Phase = "Reading folders", BytesRead = 42, BytesToRead = 100 };
-                _windowless.Pause.Set(state == "paused");
+                var progress = new ScanProgress { Pause = new WorkPause(), Phase = "Reading folders", BytesRead = 42, BytesToRead = 100 };
+                progress.Pause.Set(state == "paused");
+                _runs.Clear();
+                _runs.Add(new Run { Info = new ScanCache.Info { RootPath = @"C:\" }, Progress = progress });
                 return Running();
             }
             Fact Task(string name, double share, string now) => new Fact { Icon = "IcCog", Name = name, Figure = Format.Done(share), Share = share, Detail = now, Working = true };

@@ -131,11 +131,11 @@ namespace Spacetide.Core.Recover
             at = item.Original;
             string folder = Path.GetDirectoryName(item.Note);
             string data = Path.Combine(folder, "$R" + Path.GetFileName(item.Note).Substring(2));
-            if (!item.Present || !(File.Exists(data) || Directory.Exists(data))) { why = "its contents are no longer in the bin"; return false; }
-            if (!string.Equals(Path.GetPathRoot(item.Original), Path.GetPathRoot(folder), StringComparison.OrdinalIgnoreCase)) { why = "it came from another drive than the bin it is in"; return false; }
+            if (!item.Present || !(File.Exists(data) || Directory.Exists(data))) { why = "its contents are no longer in the Recycle Bin"; return false; }
+            if (!string.Equals(Path.GetPathRoot(item.Original), Path.GetPathRoot(folder), StringComparison.OrdinalIgnoreCase)) { why = "this item came from a different drive than the Recycle Bin it is in"; return false; }
             if (File.Exists(at) || Directory.Exists(at))
             {
-                if (!keepBoth) { why = "there is a file or folder of its name there now"; return false; }
+                if (!keepBoth) { why = "a file or folder with this name already exists"; return false; }
                 string home = Path.GetDirectoryName(at);
                 at = Path.Combine(home, Copy.CopyPlan.CopyName(home, Path.GetFileName(at), Directory.Exists(data)));
             }
@@ -154,17 +154,34 @@ namespace Spacetide.Core.Recover
             }
             // the item is back; a note left behind would only show an item whose contents are gone
             try { File.Delete(item.Note); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { why = "it is back, but its note in the bin could not be removed (" + ex.Message + ")"; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { why = "this item was restored, but its Recycle Bin entry could not be removed (" + ex.Message + ")"; }
             return true;
         }
 
-        static readonly char[] NotInAPath = Path.GetInvalidPathChars();
+        static readonly bool[] Invalid = InvalidPathChars();
+
+        static bool[] InvalidPathChars()
+        {
+            char[] chars = Path.GetInvalidPathChars();
+            int length = 0;
+            foreach (char c in chars) length = Math.Max(length, c + 1);
+            var invalid = new bool[length];
+            foreach (char c in chars) invalid[c] = true;
+            return invalid;
+        }
 
         /// <summary>
         /// One "$I" note.  Two layouts exist: Windows Vista to 8.1 (a 1, the size, the time, then room for 260
         /// characters) and Windows 10 and later (a 2, the size, the time, the number of characters, then the path).
         /// </summary>
-        public static bool Parse(byte[] b, int n, out string original, out long size, out long recycledAt)
+        public static bool Parse(byte[] b, int n, out string original, out long size, out long recycledAt) =>
+            ReadNote(b, n, null, out original, out size, out recycledAt);
+
+        // Emptying checks the same path as recovery, but only needs its drive.
+        internal static bool OnDrive(byte[] b, int n, char drive, out long size, out long recycledAt) =>
+            ReadNote(b, n, drive, out _, out size, out recycledAt);
+
+        static bool ReadNote(byte[] b, int n, char? drive, out string original, out long size, out long recycledAt)
         {
             original = null;
             size = recycledAt = 0;
@@ -183,14 +200,21 @@ namespace Spacetide.Core.Recover
                 chars = Math.Min(260, (n - at) / 2);
             }
             else return false;
+            char At(int i) => (char)(b[at + i * 2] | b[at + i * 2 + 1] << 8);
+            bool valid = true;
             int len = 0;
-            while (len < chars && (b[at + len * 2] != 0 || b[at + len * 2 + 1] != 0)) len++;
+            for (; len < chars; len++)
+            {
+                char c = At(len);
+                if (c == 0) break;
+                if (c < Invalid.Length && Invalid[c]) valid = false;
+            }
             if (len < 3) return false;
-            original = Encoding.Unicode.GetString(b, at, len * 2);
+            if (!drive.HasValue) original = Encoding.Unicode.GetString(b, at, len * 2);
             size = BitConverter.ToInt64(b, 8);
             recycledAt = BitConverter.ToInt64(b, 16);
-            // (a note Windows wrote holds a path Windows takes: anything else is a damaged one)
-            return size >= 0 && original[1] == ':' && original.IndexOfAny(NotInAPath) < 0;
+            return size >= 0 && valid && At(1) == ':' &&
+                (!drive.HasValue || At(2) == '\\' && char.ToUpperInvariant(At(0)) == char.ToUpperInvariant(drive.Value));
         }
     }
 }

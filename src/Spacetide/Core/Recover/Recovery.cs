@@ -115,14 +115,14 @@ namespace Spacetide.Core.Recover
         {
             switch (p)
             {
-                case Proof.InRecord: return "complete - inside the record itself";
+                case Proof.InRecord: return "complete - stored in the file record";
                 case Proof.RestorePoint: return "complete - kept in a restore point";
                 case Proof.EveryByte: return "complete - every byte checked";
-                case Proof.Structure: return "complete - by its structure";
+                case Proof.Structure: return "complete - structure checked";
                 case Proof.NoCheck: return "maybe - cannot be checked";
-                case Proof.Partly: return "in part - not complete";
+                case Proof.Partly: return "partial - not complete";
                 case Proof.Erased: return "erased - only zeros";
-                case Proof.Broken: return "written over - nothing of it left";
+                case Proof.Broken: return "overwritten - nothing left";
                 default: return "not read";
             }
         }
@@ -138,16 +138,16 @@ namespace Spacetide.Core.Recover
         public static string WhyNot(DeletedFiles d, int i, bool inPart = false)
         {
             if (d.Has(i, DeletedFiles.IsFolder)) return "a folder";
-            if (d.Has(i, DeletedFiles.Compressed)) return "compressed by NTFS: this version does not put such files together";
-            if (d.Has(i, DeletedFiles.Encrypted)) return "encrypted (EFS): what the drive holds of it cannot be read without its key";
-            if (d.Has(i, DeletedFiles.Sparse)) return "a file with holes in it: this version does not put such files together";
+            if (d.Has(i, DeletedFiles.Compressed)) return "NTFS-compressed files cannot be recovered";
+            if (d.Has(i, DeletedFiles.Encrypted)) return "encrypted (EFS) files cannot be recovered without their key";
+            if (d.Has(i, DeletedFiles.Sparse)) return "sparse files cannot be recovered";
             switch (d.Class[i])
             {
                 case Verdict.InRecord: case Verdict.AllFree: case Verdict.Empty: return null;
-                case Verdict.Superseded: return inPart && d.TakenLater[i] < d.ClustersHad[i] ? null : "a file deleted later had its space after it";
-                case Verdict.PartlyReused: return inPart ? null : "some of its clusters are another file's now";
-                case Verdict.AllReused: return "its clusters are another file's now";
-                default: return "its record no longer says where its contents were";
+                case Verdict.Superseded: return inPart && d.TakenLater[i] < d.ClustersHad[i] ? null : "its space was used by a file deleted later";
+                case Verdict.PartlyReused: return inPart ? null : "part of its space was overwritten by another file";
+                case Verdict.AllReused: return "its space was overwritten by another file";
+                default: return "the file record no longer says where the contents were";
             }
         }
 
@@ -204,7 +204,7 @@ namespace Spacetide.Core.Recover
         /// <summary>Says, of a file that was put together from pieces (<see cref="OtherReading"/>), that it was.</summary>
         static Outcome Pieces(DeletedFiles d, int i, Outcome o, long[] holes)
         {
-            if (d.Has(i, DeletedFiles.InPieces) && o.What.Length > 0) o.What += "; it lay in pieces around another file's clusters, and is put together the way its own check proves";
+            if (d.Has(i, DeletedFiles.InPieces) && o.What.Length > 0) o.What += "; reassembled from fragments, and the check confirms the order";
             Locate(d, i, o, holes);
             return o;
         }
@@ -371,7 +371,7 @@ namespace Spacetide.Core.Recover
             if (certain)
             {
                 o.Proof = Proof.InRecord;
-                o.What = o.Bytes == 0 ? EmptyFile : "its contents are inside the record itself";
+                o.What = o.Bytes == 0 ? EmptyFile : "the contents are stored in the file record";
                 return o;
             }
             if (o.Blank == clusters)
@@ -383,7 +383,7 @@ namespace Spacetide.Core.Recover
                     return o;
                 }
                 o.Proof = taken >= clusters ? Proof.Broken : Proof.Erased;
-                o.What = taken >= clusters ? "its clusters are another file's now" : taken > 0 ? "part of its space is another file's now, and nothing but zeros in the rest" : "nothing but zeros where it was: the drive erased it";
+                o.What = taken >= clusters ? "its space was overwritten by another file" : taken > 0 ? "part of its space was overwritten by another file, and the rest was erased" : "the drive has erased its contents";
                 return o;
             }
             // (a kind that knows where it is packed tight is told which clusters are blank: zeros there are an erased stretch)
@@ -391,12 +391,12 @@ namespace Spacetide.Core.Recover
             o.Proof = result == FileChecks.Result.EveryByte ? Proof.EveryByte : result == FileChecks.Result.Structure ? Proof.Structure
                     : result == FileChecks.Result.Broken ? Proof.Broken : Proof.NoCheck;
             if (result == FileChecks.Result.NoCheck)
-                o.What = o.Blank > 0 ? $"data, but {o.Blank:N0} of its {clusters:N0} clusters are blank: erased, or zeros of its own"
-                                     : "data in every cluster; a kind of file that has no check of its own";
+                o.What = o.Blank > 0 ? $"{o.Blank:N0} of its {clusters:N0} clusters are blank: either erased or originally blank"
+                                     : "every cluster contains data, but this file type cannot be verified";
             // Whole, as far as that can be known?  A file that lost clusters to another is not - unless its own
             // check sums come out over every byte, which says the zeros standing in for them are what it held.
             if (result != FileChecks.Result.Broken && (unavailable == 0 || result == FileChecks.Result.EveryByte)) return o;
-            if (unavailable > 0) o.What = $"{unavailable:N0} of its {clusters:N0} clusters were unavailable" + (o.Unreadable > 0 ? $" ({o.Unreadable:N0} could not be read)" : " because their space was claimed") + (result == FileChecks.Result.Broken ? "; " + o.What : "");
+            if (unavailable > 0) o.What = $"{unavailable:N0} of its {clusters:N0} clusters are missing" + (o.Unreadable > 0 ? $" ({o.Unreadable:N0} could not be read)" : " because another file overwrote them") + (result == FileChecks.Result.Broken ? "; " + o.What : "");
             // Not whole.  What is left of it?  Written anew from its parts that are whole, where its kind allows -
             // else kept as it is, when it still begins as itself or it is known which of its clusters are gone.
             o.Left = Salvage.Try(name, s, blank, null);
@@ -441,7 +441,7 @@ namespace Spacetide.Core.Recover
         public static Outcome Restore(DeletedFiles d, int i, int clusterSize, ClusterRead read, string folder, bool inPart = false, ClusterBits inUse = null, Action<long> wrote = null,
                                       Outcome known = null)
         {
-            OtherReading(d, i, clusterSize, read, inUse);
+            lock (d.ReadTurn) OtherReading(d, i, clusterSize, read, inUse);
             string why = WhyNot(d, i, inUse != null);
             if (why != null) return Not(why);
             // A file that lost part of its space cannot be whole: unless what is left of it was asked for, it is
@@ -493,7 +493,7 @@ namespace Spacetide.Core.Recover
                     using (var back = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
                         o = Pieces(d, i, Judge(name, back, clusterSize, d.Data[i] != DeletedFiles.Clusters, taken, unreadable), holes);
                 if (o.Hash != hash || o.Bytes != bytes)
-                    return Not("what was written does not read back the same");
+                    return Not("verification failed: the saved file does not match the data on the drive");
                 if (!o.Usable && !(inPart && o.Proof == Proof.Partly))
                     return o;
                 // only what was found complete goes into the folder itself
@@ -564,7 +564,7 @@ namespace Spacetide.Core.Recover
                 : $"The restore point from {Format.Date(c.From.Made)} has an earlier version, last changed {Format.Date(c.Modified)}";
             return new Outcome
             {
-                Proof = Proof.RestorePoint, Copy = c, Bytes = c.Size, What = what + (c.SameFile ? "" : " - found by its place and name"),
+                Proof = Proof.RestorePoint, Copy = c, Bytes = c.Size, What = what + (c.SameFile ? "" : " - found by its location and name"),
                 OnDrive = onDrive == null ? "" : onDrive.Proof == Proof.NotRead ? onDrive.What : Says(onDrive.Proof) + (onDrive.Share >= 0 ? $" ({onDrive.Share}%)" : ""),
             };
         }
@@ -634,7 +634,7 @@ namespace Spacetide.Core.Recover
         public static Outcome ExamineGone(DeletedFiles d, int k, RestorePoints points)
         {
             var c = KeptGone(d, k, points, out _, out _);
-            return c != null ? OfCopy(c, null) : Not("only its name is left: its record on the drive is another file's now, and no restore point has it");
+            return c != null ? OfCopy(c, null) : Not("only its name is left: its file record was reused, and no restore point contains the file");
         }
 
         /// <summary>The same, restored from the restore point that has it (into <see cref="AsOfPointFolder"/>: when it
@@ -642,7 +642,7 @@ namespace Spacetide.Core.Recover
         public static Outcome RestoreGone(DeletedFiles d, int k, RestorePoints points, int clusterSize, string folder, Action<long> wrote = null)
         {
             var c = KeptGone(d, k, points, out string path, out int kind);
-            return c != null ? FromPoint(c, path, kind, d.Root, clusterSize, folder, null, wrote) : Not("only its name is left: its record on the drive is another file's now, and no restore point has it");
+            return c != null ? FromPoint(c, path, kind, d.Root, clusterSize, folder, null, wrote) : Not("only its name is left: its file record was reused, and no restore point contains the file");
         }
 
         /// <summary>Where the file of deletion <paramref name="k"/> was, as far as the records still say.</summary>
@@ -667,7 +667,7 @@ namespace Spacetide.Core.Recover
             try
             {
                 string full = Path.GetFullPath(folder);
-                if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase) || VolumeInfo.IsShareOf(full, root))
                     return Not(SameDrive);
                 // (found by its number, it may have had another name and place then: it goes where it was when it was deleted)
                 string target = Target(path, kind, c.AsDeleted ? full : Path.Combine(full, AsOfPointFolder));
@@ -690,7 +690,7 @@ namespace Spacetide.Core.Recover
                 using (var back = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
                     judged = Judge(path, back, clusterSize, false);
                 if (judged.Hash != x.Digest() || judged.Bytes != bytes || bytes != c.Size)
-                    return Not("what was written does not read back the same as the restore point gave it");
+                    return Not("verification failed: the saved file does not match the restore point");
                 target = Publish(part, target);
                 part = null;
                 SetTimes(target, c.Created, c.Modified);
@@ -723,7 +723,7 @@ namespace Spacetide.Core.Recover
             try
             {
                 string full = Path.GetFullPath(folder);
-                if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(VolumeInfo.GetVolumeRoot(full + "\\").TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase) || VolumeInfo.IsShareOf(full, root))
                     return Not("choose a folder on another drive to avoid overwriting the file being recovered");
                 string target = Target("?\\" + found.FileName(k), DeletedFiles.PathKnown, Path.Combine(full, FoundFolder));
                 var x = new XxHash64();
@@ -744,7 +744,7 @@ namespace Spacetide.Core.Recover
                 Outcome o;
                 using (var back = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
                     o = Judge(found.NameOf(k), back, clusterSize, false);
-                if (o.Hash != x.Digest() || o.Bytes != bytes || bytes != found.Bytes[k]) return Not("what was written does not read back the same");
+                if (o.Hash != x.Digest() || o.Bytes != bytes || bytes != found.Bytes[k]) return Not("verification failed: the saved file does not match the data on the drive");
                 // (the drive is in use: what was there when it was searched may be another file's by now)
                 if (!o.Whole) { o.Left = null; return o; }
                 target = Publish(part, target);
@@ -888,8 +888,8 @@ namespace Spacetide.Core.Recover
             path = Organizer.Long(path);
             try
             {
-                if (modified > 0) File.SetLastWriteTimeUtc(path, DateTime.FromFileTimeUtc(modified));
-                if (created > 0) File.SetCreationTimeUtc(path, DateTime.FromFileTimeUtc(created));
+                if (Organizer.HasFileDate(modified)) File.SetLastWriteTimeUtc(path, DateTime.FromFileTimeUtc(modified));
+                if (Organizer.HasFileDate(created)) File.SetCreationTimeUtc(path, DateTime.FromFileTimeUtc(created));
             }
             catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException) { }
         }

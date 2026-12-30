@@ -67,13 +67,13 @@ namespace Spacetide.UI.Views
                 numbers.Length <= 4 ? string.Format(Words.Get(few), string.Join(", ", numbers), names) : string.Format(Words.Get(many), numbers.Length, names);
             var keys = fields.Select(x => x.Field).Distinct().ToArray();
             if (keys.All(k => k is PartKind.Taken or PartKind.TakenOrModified))
-                return Who("Rule {0} needs the date taken from photo EXIF or video headers.", "Rules {0} need the date taken from photo EXIF or video headers.",
-                        "{0} rules need the date taken from photo EXIF or video headers.") + (!whole ? "" : " " +
-                    (keys.Contains(PartKind.TakenOrModified) ? Words.Get("Date taken or modified uses the Windows date if this is missing.")
+                return Who("Rule {0} needs the date taken, which is stored inside each photo or video.", "Rules {0} need the date taken, which is stored inside each photo or video.",
+                        "{0} rules need the date taken, which is stored inside each photo or video.") + (!whole ? "" : " " +
+                    (keys.Contains(PartKind.TakenOrModified) ? Words.Get("“Date taken or modified” uses the Windows date when there is no date taken.")
                         : Words.Get("Windows date modified is available without opening files.")));
             if (keys.Length == 1 && keys[0] == PartKind.Camera)
-                return Who("Rule {0} needs the camera model stored in the photo’s EXIF data.", "Rules {0} need the camera model stored in the photo’s EXIF data.",
-                    "{0} rules need the camera model stored in the photo’s EXIF data.");
+                return Who("Rule {0} needs the camera model, which is stored inside each photo.", "Rules {0} need the camera model, which is stored inside each photo.",
+                    "{0} rules need the camera model, which is stored inside each photo.");
             string names = string.Join(", ", keys.Select(k => Variable(k).Token));
             return Who("Rule {0} needs tags stored inside files ({1}).", "Rules {0} need tags stored inside files ({1}).",
                 "{0} rules need tags stored inside files ({1}).", names) + (whole ? " " + Words.Get("Windows doesn’t include these in the folder listing.") : "");

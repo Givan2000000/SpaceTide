@@ -72,12 +72,20 @@ namespace Spacetide.UI.Views
             TreeList.Items.Refresh();
         }
 
-        /// <summary>The usual columns: all of them, as far as there is room (<see cref="FirstToGo"/>).  The proportion has a column
-        /// only where the bars do not stand behind the rows.</summary>
-        static IEnumerable<string> UsualColumns() => ColumnKeys.Where(key => key != "bar" || !ShareBars.BehindRows || ScanningLocations);
+        /// <summary>Leave room for names, even on wide screens. Extra details are opt-in.</summary>
+        static IEnumerable<string> UsualColumns()
+        {
+            yield return "name";
+            if (!ShareBars.BehindRows || ScanningLocations) yield return "bar";
+            yield return "size";
+            // Keep a byte size when the measure itself is a count or percentage.
+            if (Settings.Current.ExploreMeasure != TreeMeasure.Bytes) yield return S.Tree?.Metric == SizeMetric.Logical ? "logical" : "disk";
+            yield return "ofFolder";
+            yield return "files";
+            yield return "changed";
+        }
 
-        /// <summary>The usual columns that leave a list too narrow for all, the first one first: what most people look for stays.</summary>
-        static readonly string[] FirstToGo = { "app", "type", "totalPercent", "recent", "folders", "logical", "disk", "files", "changed", "ofFolder" };
+        static readonly string[] FirstToGo = { "logical", "disk", "files", "changed", "ofFolder" };
 
         /// <summary>The user's columns in their order, with the required columns also added to older settings.</summary>
         List<string> ChosenColumns()
@@ -128,10 +136,9 @@ namespace Spacetide.UI.Views
         void ApplyColumns(bool refit = false)
         {
             if (_columnByKey == null) return;
-            bool hasApps = LocationHasApps();
             var want = new List<GridViewColumn>();
             foreach (string key in ChosenColumns())
-                if (!TwinOfMeasure(key) && (key != "app" || hasApps)) want.Add(_columnByKey[Array.IndexOf(ColumnKeys, key)]);
+                if (!TwinOfMeasure(key) && (key != "app" || LocationHasApps())) want.Add(_columnByKey[Array.IndexOf(ColumnKeys, key)]);
             // the usual columns make room for the names in a narrow list; those the user chose stay, and the list scrolls sideways
             var yields = string.IsNullOrEmpty(Settings.Current.ExploreColumns)
                 ? FirstToGo.Where(key => key != Settings.Current.ExploreDefaultSort).Select(key => _columnByKey[Array.IndexOf(ColumnKeys, key)]) : Enumerable.Empty<GridViewColumn>();
@@ -200,7 +207,7 @@ namespace Spacetide.UI.Views
                 else if (key == Settings.Current.ExploreDefaultSort)
                 {
                     item.IsEnabled = false;
-                    item.ToolTip = Words.Get("Always shown, as the default sorting for Explore. You can change it in Settings.");
+                    item.ToolTip = Words.Get("Always shown, as the default sorting for Disk usage. You can change it in Settings.");
                     ToolTipService.SetShowOnDisabled(item, true);
                 }
                 else if (key == "app" && !LocationHasApps())

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using Spacetide.Core;
 using Spacetide.Core.Organize;
 using Spacetide.Core.Rename;
@@ -10,10 +11,18 @@ using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
 {
+    /// <summary>The line under a list that says how a search goes on.</summary>
+    internal interface IFindStatus
+    {
+        string Text { set; }
+        /// <param name="stops">What the button beside it ends.</param>
+        void Say(string text, Action stops);
+    }
+
     /// <summary>
-    /// What a filter finds in places at every depth, for the windows that choose places and files: from the scans at hand at
-    /// once, and in the folders no scan has by going through them, level by level, so that what stands near the top comes first.
-    /// No scan is started for it.
+    /// What a search finds in places at every depth, for the windows that choose places and files: from the scans at hand and the
+    /// saved ones at once, and in the folders no scan has by going through them, level by level, so that what stands near the top
+    /// comes first. No scan is started for it.
     /// </summary>
     internal sealed class PlaceFinder
     {
@@ -26,6 +35,8 @@ namespace Spacetide.UI.Views
             internal int Node = -1;
             internal string Path;
             internal long Size = -1, Modified;
+            internal long Bytes = -1; // what is in it, where Size can be what it takes on the drive
+            internal uint Attributes;
             internal bool Folder;
             internal byte Rank;       // how well its name fits: the best is 0
             internal bool Drive;
@@ -39,16 +50,25 @@ namespace Spacetide.UI.Views
         readonly NameSearch.Query _query;
         readonly NameSearch.Kind _kind;
         readonly long _min, _max;
+        readonly bool _directOnly;
 
         /// <summary>The places no scan has: they are gone through folder by folder.</summary>
         internal List<string> Unscanned { get; } = new List<string>();
         /// <summary>Everything found so far, also what is not listed.</summary>
         internal int Total { get; private set; }
+        internal TimeSpan Elapsed { get; private set; }
 
         /// <summary>On the window's thread: it looks for the scans at hand.</summary>
-        internal PlaceFinder(IEnumerable<string> places, NameSearch.Query query, NameSearch.Kind kind, long min = 0, long max = long.MaxValue)
+        internal PlaceFinder(IEnumerable<string> places, NameSearch.Query query, NameSearch.Kind kind, long min = 0, long max = long.MaxValue, bool directOnly = false)
         {
             (_query, _kind, _min, _max) = (query, kind, min, max);
+            // A scan includes descendants. A single level needs just one directory listing, even at a drive root.
+            if (directOnly)
+            {
+                _directOnly = true;
+                Unscanned.AddRange(places);
+                return;
+            }
             var nodes = new Dictionary<FileTree, List<int>>();
             void Use(string path, FileTree tree, int node)
             {
@@ -86,18 +106,69 @@ namespace Spacetide.UI.Views
             return (null, -1);
         }
 
+        /// <summary>Opens the saved scans that have these places, where none is at hand, so that the disk need not be gone through folder
+        /// by folder. What Windows recorded of the changes since is taken in behind it.</summary>
+        /// <param name="renewed">Called when that is done: the scan can be another one, and is from now.</param>
+        /// <returns>Whether one was opened.</returns>
+        internal static async Task<bool> OpenSaved(IEnumerable<string> places, Action renewed)
+        {
+            bool any = false;
+            if (Application.Current?.MainWindow is not MainWindow main) return any;
+            foreach (string place in places)
+            {
+                bool opened = Held(place).Tree == null && await main.HoldSaved(place);
+                any |= opened;
+                // (also where another panel, or the letter before, had it opened)
+                if (Held(place).Tree is { } tree && (Renewing.ContainsKey(tree) || opened && tree != AppState.I.Tree && main.CanUpdate(tree))) Renew(place, tree);
+            }
+            return any;
+
+            async void Renew(string place, FileTree tree)
+            {
+                var from = tree.ScannedAt;
+                await Renewed(tree, main.UpdateIfQuick);
+                if (!main.IsClosed && (Held(place).Tree != tree || tree.ScannedAt != from)) renewed();
+            }
+        }
+
+        static readonly Dictionary<FileTree, Task> Renewing = new Dictionary<FileTree, Task>();
+
+        /// <summary>Has a scan take in what changed since, once for all that ask for it meanwhile.</summary>
+        internal static async Task Renewed(FileTree tree, Func<FileTree, Task> renew)
+        {
+            if (Renewing.TryGetValue(tree, out var already))
+            {
+                await already;
+                return;
+            }
+            var done = new TaskCompletionSource<bool>();
+            Renewing.Add(tree, done.Task);
+            try { await renew(tree); }
+            finally
+            {
+                Renewing.Remove(tree);
+                done.SetResult(true);
+            }
+        }
+
+        /// <summary>From when the scans are, where one was saved earlier: what is newer than that is not in it. Else empty.</summary>
+        internal string Dated => !_scans.Exists(scan => scan.Tree.FromCache) ? "" :
+            string.Format(Words.Get(_scans.Count == 1 ? "Using scan from {0}" : "Oldest scan from {0}"), Format.Moment(_scans.Min(scan => scan.Tree.ScannedAt)));
+
         /// <summary>Lists what the scans have, then what is found in the folders no scan has, as it comes. The line under the list says
         /// how much it is and where is still looked, and has the button that ends it.</summary>
         /// <param name="show">Takes what was found: the first list, and then what comes after it.</param>
-        internal async Task List(string order, bool descending, PickFoot status, TypingPace pace, Action<List<Found>, bool> show, CancellationTokenSource edit)
+        internal async Task List(string order, bool descending, IFindStatus status, TypingPace pace, Action<List<Found>, bool> show, CancellationTokenSource edit, bool brief = false)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var found = await Task.Run(() => InScans(order, descending, edit.Token), edit.Token);
+            Elapsed = clock.Elapsed;
             pace.Took(clock.ElapsedMilliseconds);
             edit.Token.ThrowIfCancellationRequested();
             show(found, true);
             string Count()
             {
+                if (brief && Total < Most) return string.Format(Words.Get("{0} found"), Total.ToString("N0"));
                 bool cut = Unscanned.Count > 0 && Total >= Most;   // (with enough to list, the folders no scan has are not looked through to the end)
                 return (cut ? string.Format(Words.Get("{0} and more"), Counted(_kind, Total)) : Counted(_kind, Total)) + (cut || Total > Most ? ". " + string.Format(Words.Get("Only the first {0} are listed. Type more to narrow them down."), Most.ToString("N0")) : "");
             }
@@ -110,14 +181,26 @@ namespace Spacetide.UI.Views
                     status.Text = Words.Get("Stopped.") + " " + Count();
                 });
                 Say(0);
-                await Task.Delay(250, edit.Token);   // (not for every letter on the way to a word)
+                if (!_directOnly) await Task.Delay(250, edit.Token);   // (not for every letter on the way to a word)
+                clock.Restart();
                 await Walk((more, folders) =>
                 {
                     if (more.Count > 0) show(more, false);
                     Say(folders);
                 }, edit.Token);
+                Elapsed += clock.Elapsed;
             }
-            status.Text = Count();
+            status.Text = Dated.Length == 0 ? Count() : Words.Unended(Count()) + ". " + Dated;
+        }
+
+        /// <summary>The folder a match is in, for the column beside its name: below the one that was searched the part of the path they all share is left out.</summary>
+        internal static string Where(string path, string searched)
+        {
+            string parent = FileTree.FolderOf(path);
+            if (searched == null || parent == null) return parent;
+            if (SamePath(parent, searched)) return Words.Get("This folder");
+            string prefix = searched.TrimEnd('\\') + "\\";
+            return parent.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? parent.Substring(prefix.Length) : parent;
         }
 
         /// <summary>"12 matching folders".</summary>
@@ -138,7 +221,7 @@ namespace Spacetide.UI.Views
             Total = 0;
             foreach (var (tree, places) in _scans)
             {
-                var within = places.Length == 1 && places[0] == tree.Root ? null : NameSearch.FolderScope.Below(tree, places);
+                var within = NameSearch.FolderScope.ForFolder(tree, places);
                 var nodes = NameSearch.FindIn(tree, ToolFileSource.BySize(tree, within, _min, _max, token), _query, _kind, order == "files" ? int.MaxValue : Most, out int total, token, order switch
                 {
                     "name" => NameSearch.Order.Name, "where" => NameSearch.Order.Folder, "changed" => NameSearch.Order.Changed, "size" => NameSearch.Order.Size, _ => NameSearch.Order.Best
@@ -146,7 +229,8 @@ namespace Spacetide.UI.Views
                 if (order == "files") nodes = ByFiles(tree, nodes, descending).Take(Most).ToList();
                 Total += total;
                 foreach (int node in nodes)
-                    found.Add(Ranked(new Found { Tree = tree, Node = node, Path = tree.GetPath(node), Size = tree.MetricOf(node), Modified = tree.Modified[node], Folder = tree.IsDir(node) }));
+                    found.Add(Ranked(new Found { Tree = tree, Node = node, Path = tree.GetPath(node), Size = tree.MetricOf(node), Bytes = tree.Size[node],
+                        Modified = tree.Modified[node], Folder = tree.IsDir(node), Attributes = Core.Scanning.DirectoryScanner.AttributesOf(tree.Flags[node]) }));
             }
             if (_scans.Count < 2) return found;
             Sort(found, order, descending);
@@ -237,14 +321,15 @@ namespace Spacetide.UI.Views
                         foreach (var entry in entries)
                         {
                             if (entry.IsFolder && entry.IsHiddenSystem) continue;
-                            bool fits = Fits(entry, at.Path), deeper = entry.IsFolder && !entry.IsLink;
+                            bool fits = Fits(entry, at.Path), deeper = !_directOnly && entry.IsFolder && !entry.IsLink;
                             if (!fits && !deeper) continue;
                             string path = FileTree.Join(at.Path, entry.Name);
                             if (IgnoredPaths.Current.Hides(path)) continue;
                             // (what a scan has inside it was found there)
                             if (deeper && !_parts.Exists(part => SamePath(part, path))) level.Add((path, at));
                             if (!fits) continue;
-                            var one = Ranked(new Found { Path = path, Size = entry.IsFolder ? -1 : entry.Size, Modified = entry.Modified, Folder = entry.IsFolder });
+                            var one = Ranked(new Found { Path = path, Size = entry.IsFolder ? -1 : entry.Size, Bytes = entry.IsFolder ? -1 : entry.Size,
+                                Modified = entry.Modified, Folder = entry.IsFolder, Attributes = entry.Attributes });
                             lock (fresh)
                             {
                                 if (Total + fresh.Count >= Most) return;

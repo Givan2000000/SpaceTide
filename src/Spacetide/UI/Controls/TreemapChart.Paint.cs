@@ -62,7 +62,7 @@ namespace Spacetide.UI.Controls
             const int w = 40, h = 32;
             var pixels = new int[w * h];
             double strength = Strength(appearance.Strength);
-            var light = Settings.Current.TreemapLight;
+            var light = appearance.Light;
             fixed (int* buf = pixels)
             {
                 if (appearance.Gradient == TileGradient.Flat) FillRect(buf, w, 0, 0, w, h, (int)Visuals.Shade(colour, light.BrightnessShade));
@@ -125,8 +125,8 @@ namespace Spacetide.UI.Controls
             var dpi = VisualTreeHelper.GetDpi(this);
             double sx = dpi.DpiScaleX, sy = dpi.DpiScaleY;
             int pw = Math.Max(1, (int)Math.Round(ActualWidth * sx)), ph = Math.Max(1, (int)Math.Round(ActualHeight * sy));
-            var appearance = Settings.Current.Treemap;
-            var light = Settings.Current.TreemapLight;
+            var appearance = Look;
+            var light = Look.Light;
             bool gaps = appearance.Gradient is TileGradient.Flat or TileGradient.Fade || light.Grid;
             bool glow = appearance.Gradient == TileGradient.Glow || _fade;
             double strength = Strength(appearance.Strength), brightness = light.BrightnessShade;

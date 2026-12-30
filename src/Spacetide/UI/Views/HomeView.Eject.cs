@@ -23,7 +23,7 @@ namespace Spacetide.UI.Views
                 return;
             }
             bool media = target.DeviceId == null;
-            string effect = media ? "Windows will eject the media from its reader." : "Windows will disconnect the device and its volumes.";
+            string effect = media ? "Windows will eject the media from its reader." : "Windows will disconnect the device and all drives on it.";
             if (!Dialogs.Confirm(_main, string.Format(Words.Get("Eject {0}?"), name),
                 Words.Get("Finish any transfers and close open files.") + " " + Words.Get(effect) + "\n\n" + volumes, Words.Get("Eject"))) return;
 

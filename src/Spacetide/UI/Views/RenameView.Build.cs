@@ -123,7 +123,7 @@ namespace Spacetide.UI.Views
             // (every count is through: what was read is put in its place in the list)
             else if (folders + candidates > 0) lines.Add(BusyCard.Line(Words.Get("Updating the list"), "…"));
             if (selected > 0 && selected != of) lines.Add(BusyCard.Line(Words.Get("Selected items"), selected.ToString("N0")));
-            if (waiting > 0) lines.Add(BusyCard.Line(Words.Get("Added since"), waiting == 1 ? Words.Get("1 more selection") : string.Format(Words.Get("{0} more selections"), waiting.ToString("N0"))));
+            if (waiting > 0) lines.Add(BusyCard.Line(Words.Get("Waiting"), waiting == 1 ? Words.Get("1 more selection") : string.Format(Words.Get("{0} more selections"), waiting.ToString("N0"))));
             card.Update(null, share, string.Join("\n", lines));
         }
     }

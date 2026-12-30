@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -77,14 +78,21 @@ namespace Spacetide.UI.Views
             });
             ShowFilterState();
 
+            page.Children.Add(Section("Chart",
+                Row("Chart", null, Picker.Of("", "settings-explore-chart", S.Chart, value =>
+                {
+                    _main.GetView<ExploreView>("explore").ShowChart(value);
+                    Build();
+                }, S.ChartOrder.Select(kind => (Charts.Of(kind).Name, kind)).ToArray())),
+                ColorsLead(S.Chart)));
             page.Children.Add(Section("Folder list",
-                Row("Default sorting for Explore", "How each drive or folder is sorted when you open it.",
+                Row("Default sorting for Disk usage", "How each drive or folder is sorted when you open it.",
                     Choice("default-sorting", S.ExploreDefaultSort, v =>
                     {
                         S.ExploreDefaultSort = v;
                         _main.GetView<ExploreView>("explore").DefaultSortChanged();
                     }, (Words.Get("Size"), "size"), (Words.Get("Name"), "name"), (Words.Get("Files"), "files"), (Words.Get("Last change"), "changed"))),
-                Row("Maintain sorting in Explore", "Your sorting stays when you open another drive or folder.",
+                Row("Maintain sorting in Disk usage", "Your sorting is kept when you open another drive or folder.",
                     Toggle(S.ExploreKeepSort, v => S.ExploreKeepSort = v)),
                 Row("Compare bars with", "What a full bar stands for.",
                     Choice("bar-comparison", S.CompareBars, v =>
@@ -92,6 +100,13 @@ namespace Spacetide.UI.Views
                         S.CompareBars = v;
                         _main.RedrawRows();
                     }, (Words.Get("Both"), BarComparison.Both), (Words.Get("Location"), BarComparison.Location), (Words.Get("Parent folder"), BarComparison.Parent))),
+                Row("Folder levels", "Shows which folder each item is in while folders are open.",
+                    Choice("folder-levels", S.FolderLevels, v =>
+                    {
+                        S.FolderLevels = v;
+                        _main.LevelsChanged();
+                    }, (Words.Get("Lines"), FolderLevels.Lines), (Words.Get("Colored lines"), FolderLevels.Colors), (Words.Get("Shades"), FolderLevels.Shades),
+                        (Words.Get("Colored names"), FolderLevels.Names), (Words.Get("None"), FolderLevels.None))),
                 Row("Bold large folders", "Makes your biggest folders stand out.",
                     Choice("bold-folders", S.BoldFolderPercent, v =>
                     {
@@ -120,7 +135,7 @@ namespace Spacetide.UI.Views
                         Toggle(f.HideSystem, v => { f.HideSystem = v; FiltersChanged(false, false); })),
                     Row("Pause filters", "Shows everything for now. Your filters are kept.",
                         Toggle(f.Paused, v => { f.Paused = v; FiltersChanged(false, false); }))),
-                Row("Filter results", "Only changes what you see in Explore.",
+                Row("Filter results", "Only changes what you see in Disk usage.",
                     Pair(_filterState, clear))));
         }
 
@@ -130,7 +145,7 @@ namespace Spacetide.UI.Views
             var box = new SearchBox
             {
                 Input = SearchBox.PatternInput.List, Text = text, Tag = hint, Width = 270, ShowSearchTools = false, RegexEnabled = S.ExploreFilter.Regex,
-                RegexToolTip = Words.Get("Use regular expressions in all three Explore pattern fields. Separate patterns with semicolons.")
+                RegexToolTip = Words.Get("Use regular expressions in all three pattern fields of Disk usage. Separate patterns with semicolons.")
             };
             AutomationProperties.SetAutomationId(box, "settings-" + id);
             AutomationProperties.SetName(box, hint);
@@ -186,7 +201,7 @@ namespace Spacetide.UI.Views
             string text;
             if (problem != null) text = problem;
             else if (f.RuleCount == 0) text = Words.Get("No filters are on.");
-            else if (f.Paused) text = Words.Get("Paused. Explore shows everything.");
+            else if (f.Paused) text = Words.Get("Paused. Disk usage shows everything.");
             else if (tree == null) text = Words.Get("Applies to the next scan you open.");
             else if (tree.LiveSession != null) text = Words.Get("Applies when the scan finishes.");
             else

@@ -23,6 +23,9 @@ namespace Spacetide
 
         /// <summary>True for screenshot / benchmark runs: never block on message boxes.</summary>
         public static bool Unattended;
+        /// <summary>One more window, opened from the first at this folder (empty: This PC).  The icon, scheduled scans and what is
+        /// remembered of the window are the first one's.</summary>
+        internal static string OneMore;
 
         /// <summary>The window (or, started with Windows, the icon) is up: an error from then on is one to keep running
         /// after.  One before it has nothing to keep running, and ends the start.</summary>
@@ -64,11 +67,18 @@ namespace Spacetide
 #if TESTS
             int walk = Array.IndexOf(e.Args, "--walk");
             if (walk >= 0) Cli.Walk.Begin(e.Args[walk + 1]);
+            else if (Unattended && !Array.Exists(e.Args, a => a is "--input-test" or "--cover-test")) Cli.Walk.LeaveAlone();
 #endif
 
             // The File Explorer paste listener started without WPF (Program, Hosted) and made this app for its first
             // question: it needs the look and these handlers only.
             if (UI.ExplorerPaste.Listens(e.Args)) return;
+
+            if (e.Args.Length > 0 && e.Args[0] == Core.ShellIntegration.BinArg && !Core.ShellIntegration.ReviewBin(e.Args))
+            {
+                Shutdown(1);
+                return;
+            }
 
             if (e.Args.Length > 0 && e.Args[0] == UI.ExplorerMenu.Switch)
             {
@@ -76,7 +86,7 @@ namespace Spacetide
                 return;
             }
 
-            bool transfer = Core.ShellIntegration.TransferRequest(e.Args, out _, out string source);
+            bool transfer = Core.ShellIntegration.TransferRequest(Core.ShellIntegration.TakeNotes(e.Args), out _, out string source);
             if (transfer && source == null) { Shutdown(1); return; }
 
             if (e.Args.Length > 0 && e.Args[0] == Core.Scanning.UsnJournal.SetupSwitch)
@@ -104,6 +114,7 @@ namespace Spacetide
             if (transfer)
             {
                 if (!CheckRuntime()) return;
+                Core.Scanning.WslSessions.Current = new Core.Scanning.WslSessions();
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 UI.WarmUp.PrepareTransfer();
                 UI.Settings.Disabled = Unattended;
@@ -194,10 +205,12 @@ namespace Spacetide
             bool trayStart = Has("--tray");
             bool diagnostic = false;
 #if TESTS
-            diagnostic = Unattended || Has("--reopen-test") || Has("--scan-test") || Has("--tray-test");
+            diagnostic = Unattended || Has("--reopen-test") || Has("--scan-test") || Has("--tray-test") || Has("--schedule-test");
             UI.BackgroundTasks.SkipStartupRegistration = diagnostic;
 #endif
-            if (!diagnostic)
+            int more = Array.IndexOf(e.Args, "--window");
+            if (more >= 0) OneMore = more + 1 < e.Args.Length && Path.IsPathRooted(e.Args[more + 1]) ? Core.ShellIntegration.TransferPath(e.Args[more + 1], destination: true) ?? e.Args[more + 1] : "";
+            if (!diagnostic && OneMore == null)
             {
                 _instance = new SingleInstance();
                 Core.Elevation.WaitForRestart(e.Args, _instance.Claim);
@@ -208,7 +221,8 @@ namespace Spacetide
                 }
             }
 
-            var windowUp = trayStart ? null : UI.WarmUp.PrepareWindow();
+            bool emptyBin = Core.ShellIntegration.ReviewBin(e.Args);   // a small window only, not the app's
+            var windowUp = trayStart || emptyBin ? null : UI.WarmUp.PrepareWindow();
             // Every start compiles the same methods before the window can show.  The runtime notes which (a small file
             // beside the settings) and, from the second start on, compiles them ahead on the other processors while
             // this one makes the window.  Only for a start that shows the window, so no other kind of run replaces
@@ -217,19 +231,23 @@ namespace Spacetide
             {
                 try
                 {
-                    System.Runtime.ProfileOptimization.SetProfileRoot(DataDir);
-                    System.Runtime.ProfileOptimization.StartProfile("start.jit");
+                    bool withPlace = explorerItem != null || Array.Exists(e.Args, a => !a.StartsWith("--", StringComparison.Ordinal));
 #if TESTS
-                    if (Environment.GetEnvironmentVariable(Cli.OpeningsList.Recording) == null)
+                    withPlace &= !Has("--reopen-test");
+                    if (!Cli.OpeningsList.Records)
 #endif
-                        UI.WarmUp.PrepareStart();
+                    {
+                        System.Runtime.ProfileOptimization.SetProfileRoot(DataDir);
+                        System.Runtime.ProfileOptimization.StartProfile("start.jit");
+                        UI.WarmUp.PrepareStart(withPlace);
+                    }
                 }
                 catch { }
             }
 
             // Test / screenshot modes never touch the user's settings.
             UI.Settings.Disabled = Unattended;
-            Core.Drives.SpeedHistory.Disabled = UI.Settings.Disabled;
+            Core.Drives.SpeedHistory.Disabled = Core.Drives.HealthRecord.Disabled = UI.Settings.Disabled;
             string preferences = !diagnostic && e.Args.Length == 0 &&
                 string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SPACETIDE_DATA"))
                 ? Core.AppData.FirstPreferences(AppDomain.CurrentDomain.BaseDirectory, Core.AppData.Dir) : null;
@@ -244,7 +262,7 @@ namespace Spacetide
             // "Always start as administrator" in Settings (off unless switched on): ask Windows now for the rights Fast scan
             // needs.  Never in test or screenshot runs, and never for a standard account (Windows would ask that user
             // for somebody else's password at every start; they can still ask for it with the switch in the title bar).
-            bool testRun = UI.Settings.Disabled || Has("--no-elevate") || Has("--reopen-test") || Has("--scan-test") || Has("--tray-test");
+            bool testRun = UI.Settings.Disabled || Has("--no-elevate") || Has("--reopen-test") || Has("--scan-test") || Has("--tray-test") || Has("--schedule-test");
             // --tray: started with Windows, into the notification area.  That start never asks for administrator rights
             // (no permission prompt at every sign-in); its checks use Windows' record of changes instead of Fast scan.
             if (trayStart && !UI.Settings.Current.TrayMode)
@@ -254,7 +272,8 @@ namespace Spacetide
                 return;
             }
             // (a start from File Explorer's "SpaceTide..." command too: it is a start like any other)
-            if (UI.Settings.Current.AlwaysAdmin && !testRun && !trayStart && !Core.Elevation.IsAdministrator && Core.Elevation.CanElevateWithConsent)
+            if (UI.Settings.Current.AlwaysAdmin && !testRun && !trayStart && !Core.ShellIntegration.ReviewBin(e.Args) &&
+                !Core.Elevation.IsAdministrator && Core.Elevation.CanElevateWithConsent)
             {
                 string args = string.Join(" ", Array.ConvertAll(e.Args, UI.MainWindow.QuoteArg));
                 UI.Views.SettingsView.KeepPasteNote();
@@ -267,6 +286,7 @@ namespace Spacetide
 
             if (!CheckRuntime()) return;
 
+            if (!diagnostic) Core.Scanning.WslSessions.Current = new Core.Scanning.WslSessions();
             string scan = trayStart ? null : UI.MainWindow.ScanArgument(e.Args);
             bool directScan = !Unattended && !string.IsNullOrEmpty(scan) && !Has("--recover-locations");
             if (directScan) UI.WarmUp.AwaitingInteraction = true;
@@ -292,6 +312,14 @@ namespace Spacetide
                 // only the icon: no window and no scan in memory until the user opens it
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
             }
+            else if (emptyBin)
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Dispatcher.BeginInvoke(new Action(EmptyBin));
+                _instance?.Listen();
+                _started = true;
+                return;
+            }
             else
             {
                 // A static scan needs no additional hardware surfaces. Switch to normal WPF
@@ -305,9 +333,9 @@ namespace Spacetide
                     opening.FirstLayout = window.ShowFinishedScan(opening);
                 window.Show();
                 windowUp.Set();
-                if (!diagnostic && Core.AppData.PortablePreferences != null)
+                if (!diagnostic && OneMore == null && Core.AppData.PortablePreferences != null)
                     UI.Views.SettingsView.CheckPortable(window, preferences, showPortableNotice);
-                if (!diagnostic)
+                if (!diagnostic && OneMore == null)
                     Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
                     {
                         if (window.IsClosed || !window.IsVisible || window.OwnedWindows.Count > 0) return;
@@ -342,7 +370,7 @@ namespace Spacetide
                 }
             }
             UI.BackgroundTasks.Apply();   // the icon, the scheduled checks and the start with Windows, as the settings say
-            UI.UpdateNotice.Start(Dispatcher);   // a newer version? asked once the start is done (signed copies only)
+            if (OneMore == null) UI.UpdateNotice.Start(Dispatcher);   // a newer version? asked once the start is done (signed copies only)
 #if TESTS
             // --offer-update [seconds]: as if the website had named a newer version, now or a while after the start, to see and use the
             // message in the running program
@@ -358,15 +386,34 @@ namespace Spacetide
 #endif
             if (!diagnostic) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() => UI.Settings.Current.RenewPasteLooks()));
             _instance?.Listen();
+            if (OneMore != null) SingleInstance.AnswerWork(() => MainWindow is UI.MainWindow { Works: true });
             _started = true;
+        }
+
+        async void EmptyBin()
+        {
+            try { await UI.BinWindow.Run(null); }
+            finally
+            {
+                // SpaceTide was opened while the small window was there: it goes on as after any other start
+                if (MainWindow is UI.MainWindow { IsClosed: false })
+                {
+                    ShutdownMode = ShutdownMode.OnMainWindowClose;
+                    UI.BackgroundTasks.Apply();
+                }
+                else Shutdown(0);
+            }
         }
 
         protected override void OnExit(ExitEventArgs e)
         {
             try
             {
+                Core.Scanning.WslSessions.Current?.Dispose();
                 base.OnExit(e);
                 UI.Settings.Current.WaitForSave();
+                UI.Labels.WaitForSave();
+                UI.Views.ZipOut.Clear();
             }
             finally { _instance?.Dispose(); }
         }
@@ -463,7 +510,7 @@ namespace Spacetide
             // Windows signing out or shutting down closes the window for good, whatever the settings say: no question
             // about the notification area then (asked on a first close, it stood in the way of saving), no hiding.
             // (This was set only with the notification-area icon on.)
-            SessionEnding += (s, ev) => UI.BackgroundTasks.Exiting = true;
+            SessionEnding += (s, ev) => UI.BackgroundTasks.Exiting = Core.ScanHistory.Closing = true;
             DispatcherUnhandledException += (s, ev) =>
             {
                 WriteCrash("UI thread", ev.Exception);

@@ -1,7 +1,6 @@
 #if TESTS
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,7 +19,7 @@ namespace Spacetide.UI
 {
     public partial class MainWindow
     {
-        async Task CheckTextCarets(string output)
+        async Task<bool> CheckTextCarets(string output)
         {
             var report = new List<string>();
             bool passed = true;
@@ -169,8 +168,7 @@ namespace Spacetide.UI
             passed &= found;
             settings.SearchField.Clear();
             ShowView("rename");
-            report.Add(passed ? "TEXT CARETS PASSED" : "TEXT CARETS FAILED");
-            File.WriteAllLines(output + ".carets.txt", report);
+            return FinishCheck(output + ".carets.txt", report, "TEXT CARETS", passed);
         }
     }
 }

@@ -14,7 +14,7 @@ namespace Spacetide.UI
         // Opens the real Windows menu for a scratch file. Run it on a desktop of its own, not the one in use: the menus
         // and the Properties window it opens show there. It checks that the menu opens at the place asked for, that a
         // second menu takes the place of the first, and that Properties opens, stays open and ends its helper when closed.
-        async Task CheckExplorerMenu(string output)
+        async Task<bool> CheckExplorerMenu(string output)
         {
             var report = new List<string>();
             bool ok = true;
@@ -153,6 +153,7 @@ namespace Spacetide.UI
             }
             report.Add(ok ? "EXPLORER MENU PASSED" : "EXPLORER MENU FAILED");
             File.WriteAllLines(output + ".menu.txt", report);
+            return ok;
         }
 
         // (a class of their own: the window's other parts declare some of the same functions)

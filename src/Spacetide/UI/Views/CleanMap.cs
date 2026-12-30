@@ -20,15 +20,18 @@ namespace Spacetide.UI.Views
         const int MostTiles = 80;
 
         CleanRow[] _rows = Array.Empty<CleanRow>();
+        double[] _sizes = Array.Empty<double>();
         Rect[] _tiles = Array.Empty<Rect>();
         Func<CleanRow, bool> _fits;
-        CleanRow _chosen, _under;
+        CleanRow _chosen, _under, _pointed;   // chosen, under the mouse, and in the row of the list the mouse rests on
 
         internal event Action<CleanRow> Picked;
         /// <summary>The menu of an item is wanted: at the mouse, or for the keyboard at this point.</summary>
         internal event Action<CleanRow, Point?> MenuWanted;
         internal event Action Left;
 #if TESTS
+        internal Rect[] BoxesForTest => _tiles.ToArray();
+        internal CleanRow PointedForTest => _pointed;
         internal IEnumerable<CleanRow> RowsForTest => _rows.Where(_fits);   // (those that are not dimmed)
 #endif
 
@@ -52,12 +55,15 @@ namespace Spacetide.UI.Views
         {
             _fits = fits;
             var before = _rows;
-            _rows = rows.OrderByDescending(row => row.Bytes).Take(MostTiles).ToArray();
+            // (sizes are measured on another thread and are unknown meanwhile: the boxes keep the ones they were drawn with)
+            var sized = rows.Select(row => (Row: row, row.Bytes)).Where(each => each.Bytes > 0).OrderByDescending(each => each.Bytes).Take(MostTiles).ToArray();
+            _rows = sized.Select(each => each.Row).ToArray();
+            _sizes = sized.Select(each => (double)each.Bytes).ToArray();
             // a new item gets the color that the fewest have, and of those the least of the map; it keeps it, whatever is measured later
             foreach (var row in _rows.Where(row => row.Hue < 0))
             {
                 var by = _rows.ToLookup(other => other.Hue, other => other.Bytes);
-                row.Hue = Enumerable.Range(0, Hues.Boxes(Theme.Look).Length).OrderBy(hue => by[hue].Count()).ThenBy(hue => by[hue].Sum()).First();
+                row.Hue = Enumerable.Range(0, Theme.Boxes.Length).OrderBy(hue => by[hue].Count()).ThenBy(hue => by[hue].Sum()).First();
             }
             // the rows of the list go with their boxes
             var shown = new HashSet<CleanRow>(_rows);
@@ -73,9 +79,9 @@ namespace Spacetide.UI.Views
         }
 
         /// <summary>The color of an item, by the place it has among them; gray for what stands for several.</summary>
-        internal static uint ColorOf(int hue) => hue < 0 ? Theme.BucketArgb : Hues.Boxes(Theme.Look)[PlaceOf(hue)];
+        internal static uint ColorOf(int hue) => hue < 0 ? Theme.BucketArgb : Theme.Boxes[PlaceOf(hue)];
         /// <summary>The same place in a look that has fewer colors.</summary>
-        internal static int PlaceOf(int hue) => hue % Hues.Boxes(Theme.Look).Length;
+        internal static int PlaceOf(int hue) => hue % Theme.Boxes.Length;
 
         /// <summary>What stands for the colored boxes in the key: the first three of their colors, side by side.</summary>
         internal static Brush Key()
@@ -93,6 +99,18 @@ namespace Spacetide.UI.Views
             InvalidateVisual();
         }
 
+        /// <summary>The box of a row of the list, for <see cref="Point"/>; -1 without one.</summary>
+        internal int BoxOf(CleanRow row) => Array.IndexOf(_rows, row);
+
+        /// <summary>Outlines what the mouse rests on in the list; -1 for nothing.</summary>
+        internal void Point(int box)
+        {
+            var row = box >= 0 && box < _rows.Length ? _rows[box] : null;
+            if (row == _pointed) return;
+            _pointed = row;
+            InvalidateVisual();
+        }
+
         protected override Size ArrangeOverride(Size size)
         {
             Place(size);
@@ -102,10 +120,10 @@ namespace Spacetide.UI.Views
         void Place(Size size)
         {
             _tiles = new Rect[_rows.Length];
-            double all = _rows.Sum(row => (double)row.Bytes);
+            double all = _sizes.Sum();
             if (all <= 0 || size.Width < 1 || size.Height < 1) return;
             double scale = size.Width * size.Height / all;
-            TreemapChart.Squarify(_rows.Select(row => row.Bytes * scale).ToList(), new Rect(size), _tiles);
+            TreemapChart.Squarify(_sizes.Select(bytes => bytes * scale).ToList(), new Rect(size), _tiles);
         }
 
         protected override void OnRender(DrawingContext dc)
@@ -129,6 +147,7 @@ namespace Spacetide.UI.Views
                     dc.DrawRectangle(null, new Pen(V.Res("PickEdge"), 2), Rect.Inflate(box, -1, -1));
                     dc.DrawRectangle(null, new Pen(V.Res("Bg"), 1), Rect.Inflate(box, -2.5, -2.5));
                 }
+                else if (row == _under || row == _pointed) dc.DrawRectangle(Theme.FlatHover, Theme.HoverPen, Rect.Inflate(box, -0.75, -0.75));
                 Label(dc, row.Name, row.Size, box, lit ? Theme.LettersOn(color) : V.Res("Text2"), dip);
                 dc.Pop();
             }
@@ -166,8 +185,17 @@ namespace Spacetide.UI.Views
             var row = At(e);
             if (row == _under) return;
             _under = row;
+            InvalidateVisual();
             Cursor = row == null ? null : Cursors.Hand;
             ToolTip = row == null ? null : row.Name + "\n" + row.Size + (row.What == null ? "" : ". " + row.What);
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (_under == null) return;
+            _under = null;
+            InvalidateVisual();
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

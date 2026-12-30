@@ -96,12 +96,13 @@ namespace Spacetide.UI.Views
         LazyRows<TypeRow> _rows = new LazyRows<TypeRow>(0, null, null);
         TypeSum _chosen;
         FileTree _tree;
-        IList<int> _matching;   // the files the filter lets through, in no order; null without one
-        long _bytes;            // what the shares are of: all of the location, filtered or not
+        IList<int> _matching;   // the files the search finds, in no order; null without one
+        long _bytes;            // what the shares are of: all of the location, searched or not
         int _files;
         Action _unwatch;
         CancellationTokenSource _lighting, _counting;
         readonly TypingPace _pace;
+        readonly FileSearch _search;
         int _sizeFormat, _version = -1, _scope = -1;
         bool _filling, _unfolded;   // the largest kinds are unfolded once, then the user folds them
 
@@ -114,6 +115,13 @@ namespace Spacetide.UI.Views
             _main = main;
             _pace = new TypingPace(250, () => Refresh(force: true));
             InitializeComponent();
+            ShowItem.Icon = V.Icon("IcFile", 14, V.Res("Text2"));
+            CopyExtensionMenu.Icon = V.Icon("IcText", 14, V.Res("Text2"));
+            CopyRowMenu.Icon = V.Icon("IcCopy", 14, V.Res("Text2"));
+            new FolderLines(List, NameColumn, i => i < _rows.Count && _rows[i].Indent.Left > 4 ? 1 : 0, 38, 11);
+            // the files a row stands for are the only ones in color while the mouse rests on it, as after a click
+            RowOnChart.Follow(List, row => row is TypeRow type && type.Sum.More == 0 && !type.Sum.SameAs(_chosen) ? type.Place : -1, PointAt, hold: true);
+            _search = new FileSearch(main, Search, Filters, ActiveFilters, SearchTime, () => Refresh(force: true));
             Search.LeadsTo(List, () => _pace.IsEnabled || _counting != null);
             foreach (var figure in new[] { _largest, _most, _average }) Figures.Children.Add(figure);
             (ColumnFit.Load(ListChoice).Count > 0 ? ByExtension : ByKind).IsChecked = true;
@@ -143,6 +151,7 @@ namespace Spacetide.UI.Views
             Map.Picked += ChooseTypeOf;
             Map.MenuOf = node => ItemMenu.For(_main, Map.Tree, new[] { node }, keys: false);
             Panes.SideChanged += ShowMap;
+            Chosen.KindsNamed = () => true;   // (by the list)
             _unwatch = AppState.I.Watch(onData: () => { if (IsVisible) Activated(); });
         }
 
@@ -150,6 +159,7 @@ namespace Spacetide.UI.Views
         public void Detach()
         {
             _counting?.Cancel();
+            _search.Detach();
             _unwatch?.Invoke();
             _columns.Detach();
         }
@@ -160,7 +170,6 @@ namespace Spacetide.UI.Views
         {
             Panes.Offer(menu, Words.Get("Large numbers and a map beside the list"));
             menu.Line();
-            menu.AddRescan(_main);
             menu.AddExport(_main, null);
         }
 
@@ -215,6 +224,7 @@ namespace Spacetide.UI.Views
                 Empty.Content = V.NeedScan(_main, "IcShapes", Words.Get("Nothing scanned yet"), Words.Get("Scan a drive to see which kinds of files take the most space."), "types");
                 _tree = null;
                 _matching = null;
+                _search.Elapsed = null;
                 _counting?.Cancel();
                 Locations.SetTarget(null);
                 return;
@@ -237,7 +247,7 @@ namespace Spacetide.UI.Views
             var query = Search.ReadQuery();
             string problem = query.Problem;
             using var loading = Loading.Begin(this, Words.Get("Counting files by type"));
-            // (another folder, a newer scan or another filter meanwhile: the answer to that is the one to show)
+            // (another folder, a newer scan or another search meanwhile: the answer to that is the one to show)
             _counting?.Cancel();
             var stop = (_counting = new CancellationTokenSource()).Token;
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -259,6 +269,7 @@ namespace Spacetide.UI.Views
             if (stop.IsCancellationRequested) return;
             _counting = null;
             _matching = problem == null ? matching : Array.Empty<int>();
+            _search.Elapsed = problem == null && !query.IsEmpty ? clock.Elapsed : null;
             SumUp(t, found);
             bool filtered = search.Length > 0;
             _bytes = filtered ? t.MetricOf(scope) : _kinds.Sum(kind => kind.Bytes);
@@ -267,7 +278,7 @@ namespace Spacetide.UI.Views
             _unfolded = true;
             ShowRows();
             ShowFigures();
-            ShowFilter(search, problem);
+            ShowSearch(query, problem);
             if (Panes.SideShown) Map.Show(t, scope);
             LightMap();
 #if TESTS
@@ -292,14 +303,13 @@ namespace Spacetide.UI.Views
         internal bool ShowsResultsFor(string words) => !_pace.IsEnabled && _countedFor == words.Trim();
 #endif
 
-        /// <summary>The filter over the list as on Largest files, and the words where nothing passes it.</summary>
-        void ShowFilter(string search, string problem)
+        /// <summary>What was asked, over the list as on Largest files, and the words where nothing is found.</summary>
+        void ShowSearch(NameSearch.Query query, string problem)
         {
-            ActiveFilters.Say(_kinds.Sum(kind => kind.Files), _files, Search.PatternNotice, "{0} of {1} files shown");
-            ActiveFilters.Show(() => Search.Text = "", (search.Length == 0 ? null : ActiveFilterBar.Typed(search), () => Search.Text = "", null, null));
+            _search.Show(_kinds.Sum(kind => kind.Files), _files);
             if (_kinds.Count == 0 && problem == null && _tree.LiveSession != null) Hint.Say(Words.Get("No matches yet"), Words.Get("Matches appear as the scan finds them."));
-            else if (_kinds.Count == 0 && search.Length == 0) Hint.Say(Words.Get("No files found"));
-            else Hint.Show(_kinds.Count == 0, problem);
+            else if (_kinds.Count == 0 && query.IsEmpty) Hint.Say(Words.Get("No files found"));
+            else Hint.ShowSearch(_kinds.Count == 0, query, problem);
         }
 
         /// <summary>The extensions and the kinds they add up to, the largest first.</summary>
@@ -361,9 +371,9 @@ namespace Spacetide.UI.Views
             NameColumn.Header = Words.Get(byKind ? "Kind" : "Extension");
             // (what the list is made of first: a narrow list has room for one of the two)
             string kinds = ToolList.Count(_kinds.Count, "kind", "kinds"), extensions = ToolList.Count(_extensions.Count, "extension", "extensions");
-            Summary.Text = byKind ? kinds : extensions;
-            Endings.Text = byKind ? extensions : kinds;
-            Summary.ToolTip = Summary.Text + ", " + Endings.Text;
+            Summary.Text = byKind ? kinds + ", " + extensions : extensions + ", " + kinds;
+            ShortCount.Text = byKind ? kinds : extensions;
+            ShortCount.ToolTip = Summary.Text;
             _sort.UpdateHeaders();
             var lines = Lines();
             long largest = lines.Count == 0 ? 1 : lines.Max(line => line.Bytes);
@@ -396,10 +406,11 @@ namespace Spacetide.UI.Views
             }
             long total = _kinds.Sum(kind => kind.Bytes);
             int files = _kinds.Sum(kind => kind.Files);
+            var inks = _kinds.Select(kind => (Brush)Visuals.CategoryBrush(kind.Kind)).ToArray();
             void Show(Figure figure, string value, TypeSum lit, string note, Func<TypeSum, double> bar)
             {
                 figure.Show(value, note);
-                figure.Picture.Bars(_kinds.Select(bar).ToArray(), _kinds.IndexOf(lit), Visuals.CategoryBrush(lit.Kind));
+                figure.Picture.Bars(_kinds.Select(bar).ToArray(), _kinds.IndexOf(lit), inks: inks);
             }
             var (first, most, highest) = (_kinds[0], _kinds.OrderByDescending(kind => kind.Files).First(), _kinds.OrderByDescending(kind => kind.Average).First());
             Show(_largest, Format.Bytes(first.Bytes), first, Share(first, first.Bytes / (double)Math.Max(1, _bytes)), kind => kind.Bytes);
@@ -437,7 +448,7 @@ namespace Spacetide.UI.Views
             int first = sum?.Whole == true && List.SelectedItem is TypeRow row ? row.Place : -1, last = first;
             while (last >= 0 && last + 1 < _rows.Count && _rows[last + 1].ArrowVisibility != Visibility.Visible) last++;
             Frame.Around(last > first ? first : -1, last);
-            if (sum == null) Chosen.Say(null);
+            if (sum == null) Chosen.ShowPlace(_tree, _scope);
             else
             {
                 double share = sum.Bytes / (double)Math.Max(1, _bytes);
@@ -502,6 +513,17 @@ namespace Spacetide.UI.Views
             try { await Task.Run(() => files = FilesOf(t, scope, matching, chosen, stop), stop); }
             catch (OperationCanceledException) { return; }
             if (!stop.IsCancellationRequested) Map.Light(files);
+        }
+
+        void PointAt(int place)
+        {
+            if (place < 0 || place >= _rows.Count || _tree == null || !Panes.SideShown)
+            {
+                Map.Preview(null);
+                return;
+            }
+            var (t, scope, matching, sum) = (_tree, _scope, _matching, _rows[place].Sum);
+            Map.Preview(stop => FilesOf(t, scope, matching, sum, stop));
         }
 
         /// <param name="matching">Those the filter lets through; null for all of the location.</param>

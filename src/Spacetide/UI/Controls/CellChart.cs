@@ -34,6 +34,8 @@ namespace Spacetide.UI.Controls
         int NodeAt(Point p);
         /// <summary>Tells of every file and folder drawn and where, for the arrow keys.  A sunburst says it as if its rings were unrolled.</summary>
         void Boxes(Action<int, Rect> tell);
+        /// <summary>Everything that does not have this color goes dark, as long as its key is pointed at; null shows all of it again.</summary>
+        void Spot(uint? color);
         /// <summary>The middle of what <see cref="ShowHover"/> outlined last.</summary>
         Point Pointed { get; }
         /// <summary>A click at this point of the chart (a test clicks at a point of its choosing).</summary>
@@ -256,6 +258,13 @@ namespace Spacetide.UI.Controls
 
         // ------------------------------------------------------------------ drawing
 
+        private protected Spotlight Lit;
+
+        public void Spot(uint? color)
+        {
+            if (Lit.Set(color)) DrawAgain();
+        }
+
         protected Brush BrushFor(uint argb)
         {
             if (!_brushes.TryGetValue(argb, out var b))
@@ -337,14 +346,15 @@ namespace Spacetide.UI.Controls
                 foreach (var c in Cells)
                 {
                     if (c.Flat || c.Box.Width <= 0 || c.Box.Height <= 0) continue;
+                    var fill = BrushFor(Lit.Seen(c.Color));
                     if (c.Round)
                     {
-                        dc.DrawEllipse(BrushFor(c.Color), RoundPen, Mid(c.Box), c.Box.Width / 2, c.Box.Height / 2);
+                        dc.DrawEllipse(fill, RoundPen, Mid(c.Box), c.Box.Width / 2, c.Box.Height / 2);
                         continue;
                     }
                     double r = !square && Math.Min(c.Box.Width, c.Box.Height) >= 7 ? 2.5 : 0;
-                    if (r > 0) dc.DrawRoundedRectangle(BrushFor(c.Color), null, c.Box, r, r);
-                    else dc.DrawRectangle(BrushFor(c.Color), null, c.Box);
+                    if (r > 0) dc.DrawRoundedRectangle(fill, null, c.Box, r, r);
+                    else dc.DrawRectangle(fill, null, c.Box);
                 }
                 if (_laidOut) DrawOver(dc);
                 if (!any)

@@ -71,17 +71,69 @@ namespace Spacetide.UI
             Note(arrows.Count > 0 && arrows.GroupBy(b => ((TreeRow)b.DataContext).Depth).All(g => EasyToHit(g.First())),
                 $"folder arrows include indentation and padding but leave the icon selectable ({arrows.Count} visible)");
 
+            // ---- the lines that show which folder a row is in: of the open folder that is chosen, or the one the chosen item is in
+            for (int k = 0; k < scan.ChildCount[largest]; k++)
+            {
+                int deeper = scan.ChildList[scan.ChildStart[largest] + k];
+                if (!scan.IsDir(deeper) || scan.ChildCount[deeper] == 0) continue;
+                AppState.I.Navigate(deeper);   // (a folder in a folder is open)
+                explore.ExpandCurrentFolder();
+                await Idle();
+                break;
+            }
+            var drawn = Controls.FolderLines.Of(explore.TreeList);
+            var tree = explore.TreeList.Items.OfType<TreeRow>().Take(400).ToList();
+            bool Lit(int at)
+            {
+                explore.TreeList.SelectedIndex = at;
+                int level = at + 1 < tree.Count && tree[at + 1].Depth > tree[at].Depth ? tree[at].Depth : tree[at].Depth - 1, folder = at;
+                while (folder >= 0 && tree[folder].Depth > level) folder--;
+                int end = folder + 1;
+                while (end < tree.Count && tree[end].Depth > level) end++;
+                return Enumerable.Range(0, tree.Count).OrderBy(i => (i * 7 + at) % tree.Count).All(i => drawn.LitForTest(i) == (level >= 0 && i > folder && i < end ? level : -1));
+            }
+            var was = explore.TreeList.SelectedItem;
+            var wrong = Enumerable.Range(0, Math.Min(tree.Count, 60)).Where(i => !Lit(i)).ToList();
+            Note(tree.Any(r => r.Depth > 1) && wrong.Count == 0, $"the line of the folder one is in goes past everything in it and nothing else ({tree.Count} rows, wrong with {string.Join(", ", wrong)} chosen)");
+            explore.TreeList.SelectedItem = was;
+            AppState.I.Navigate(root);
+            await Idle();
+
             // ---- the bars, a colour for each level
             settings.Bars = BarColoring.Levels;
             ShareBars.Repaint(explore);
             var chosen = explore.TreeList.SelectedItem;
             explore.TreeList.SelectedItem = null;   // (the chosen row has the color of what is chosen)
             await Idle();
+            // Classic puts the bars in a column. Check that column first and then
+            // exercise the bars behind the rows as well.
+            bool column = !ShareBars.BehindRows;
+            var (layout, theme, style) = (settings.ClassicLayout, settings.Theme, settings.RowBars);
+            if (column)
+            {
+                var shares = Descendants<Controls.FolderShareBar>(explore.TreeList).Where(b => b.IsVisible && b.DataContext is TreeRow).ToList();
+                Note(shares.Any(b => b.Depth == 0) && shares.Any(b => b.Depth > 0) && ShareBars.Fill(0) != ShareBars.Fill(1) &&
+                    shares.All(b => b.CompareFolders && b.Depth == ((TreeRow)b.DataContext).Depth && b.Fill == null && ((TreeRow)b.DataContext).BarInk == null),
+                    $"the size column follows each level and leaves the rows clear ({shares.Count} bars)");
+                settings.ClassicLayout = false;
+                settings.RowBars = RowBars.Behind;
+                if (settings.WindowsTheme) Theme.Apply(settings.Theme = ThemeMode.Dark);
+                ApplyLayout();
+                await Idle();
+            }
             var bars = Descendants<Controls.RowBar>(explore.TreeList).Where(b => b.IsVisible && b.DataContext is TreeRow)
                 .Select(b => (b.Ink, ((TreeRow)b.DataContext).Depth)).ToList();
             Note(ShareBars.Row(0, FileCategory.Folder) != ShareBars.Row(1, FileCategory.Folder) && ShareBars.Key.Length > 0 && bars.Any(b => b.Depth == 0) && bars.Any(b => b.Depth > 0) &&
                 bars.All(b => b.Ink == ShareBars.Row(b.Depth, FileCategory.Folder)),
                 $"the bars take a colour for each level ({bars.Count} on screen, levels {string.Join(", ", bars.Select(b => b.Depth).Distinct().OrderBy(d => d))})");
+            if (column)
+            {
+                settings.ClassicLayout = layout;
+                settings.RowBars = style;
+                if (settings.Theme != theme) Theme.Apply(settings.Theme = theme);
+                ApplyLayout();
+                await Idle();
+            }
             explore.TreeList.SelectedItem = chosen;
             await Capture(Path.Combine(dir, "explore-level-bars.png"));
 
@@ -190,7 +242,7 @@ namespace Spacetide.UI
                 "a size, a time and hidden items: the menu and the line over the list say what is shown (" + seen + ")");
             f.Clear();
             scope.FiltersChanged();
-            string without = await Choose(explore.MenuOf(largest), "Hide in Explore", "The folder ");
+            string without = await Choose(explore.MenuOf(largest), "Hide in Disk usage", "The folder ");
             Note(f.HideFolders == hidden && without.Contains("Without " + hidden) && scope.Tree.FilteredFiles == scan.Files[largest], "the menu of a folder leaves it out of Explore");
             f.HideFolders = "";
             scope.FiltersChanged();
@@ -219,7 +271,8 @@ namespace Spacetide.UI
                  explore.TreeList.Items.OfType<TreeRow>().Any(r => r.Node == largest), "cleared, Explore shows the whole scan");
             var exclusions = settings.Exclusions;
             var menu = explore.TreemapMenu(largest, new Point());
-            var ignore = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Add to ignore list")));
+            var ignore = menu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Hide in Disk usage")))
+                .Items.OfType<MenuItem>().Single(m => Equals(m.Header, Words.Get("Add to ignore list")));
             ignore.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Idle();
             Note(settings.Exclusions.Hides(hidden) && AppState.I.Tree.FindByPath(hidden) < 0 &&

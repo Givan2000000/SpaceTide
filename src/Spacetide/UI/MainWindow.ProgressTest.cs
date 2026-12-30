@@ -52,7 +52,7 @@ namespace Spacetide.UI
                     if (kind == 2) row.Update(Words.Get("Comparing full contents"), Stop, false, 0.61, pause: pause, now: @"E:\Backup\Projects\Archive 2023\Interviews\session-04-final-mix.wav", time: string.Format(Words.Get("about {0} left"), "12 min"),
                         done: string.Format(Words.Get("{0} sampled, {1} of {2} files checked, {3} read"), 18240.ToString("N0"), 1033.ToString("N0"), 4120.ToString("N0"), Bytes(81.7)));
                     else if (kind == 3) row.Update(string.Format(Words.Get("Cleaning {0} ({1} of {2})…"), Words.Get("Temporary files (Windows)"), 3, 11), Stop, true, 0.27, pause: pause, done: Of(Bytes(1.4), Bytes(5.2)));
-                    else if (kind == 4) row.Update(string.Format(Words.Get("Testing {0}:"), "D"), Stop, false, 2 / 7.0, noPause: Words.Get("A speed test cannot pause: the drive would rest in the middle, and the result would not be its own speed."), done: string.Format(Words.Get("{0} ({1} of 7)"), "Sequential write", 3));
+                    else if (kind == 4) row.Update(string.Format(Words.Get("Testing {0}:"), "D"), Stop, false, 2 / 7.0, noPause: Words.Get("A speed test cannot pause: the drive would rest in the middle, and the result would not be its own speed."), done: string.Format(Words.Get("{0} ({1} of {2})"), "Sequential write", 3, 7));
                     else if (kind == 5)
                     {
                         row.Update(string.Format(Words.Get("Searching the free space of {0}"), "F:\\"), Stop, false, 0.18, pause: pause, done: ToolList.Count(1203, "file found", "files found"), time: string.Format(Words.Get("about {0} left"), "48 min"));
@@ -106,8 +106,28 @@ namespace Spacetide.UI
             }
             finally { gate.TrySetResult(true); }
             await _saving;
-            return manual.Saved != null && old.Saved == null && latest.Saved != null && other.Saved != null &&
+            bool order = manual.Saved != null && old.Saved == null && latest.Saved != null && other.Saved != null &&
                 ScanCache.Load(ScanCache.FileFor(a), latest.RecentDays).FindByPath(Path.Combine(a, "added.txt")) >= 0;
+
+            // Changes in a row wait for each other and are written once; what needs the file ends the wait.
+            FileTree one = Scan(b), two = Scan(b), three = Scan(b), four = Scan(b), five = Scan(b);
+            RememberScan(one, trackOpen: false, fileChange: true);
+            RememberScan(two, trackOpen: false, fileChange: true);
+            await Task.Delay(300);
+            bool waits = !_saving.IsCompleted && one.Saved == null && two.Saved == null;
+            var asked = System.Diagnostics.Stopwatch.StartNew();
+            SaveNow();
+            await _saving;
+            bool now = asked.Elapsed < BetweenChanges && one.Saved == null && two.Saved != null;
+            RememberScan(three, trackOpen: false, fileChange: true);
+            RememberScan(four, trackOpen: false);   // (a save that is not of a change waits for nothing)
+            asked.Restart();
+            await _saving;
+            bool next = asked.Elapsed < BetweenChanges && four.Saved != null;
+            RememberScan(five, trackOpen: false, fileChange: true);
+            DropHeldSave();
+            await _saving;
+            return order && waits && now && next && five.Saved == null;
         }
 
         async Task<string> CheckScanActivity(string scratch)
@@ -384,8 +404,11 @@ namespace Spacetide.UI
             scan.For(paths[2]).Checking = true;
             scan.For(paths[3]).Unavailable = true;
             var progress = new ScanProgress { Live = scan, Pause = pause };
-            ShowView("about");
+            // Refresh belongs to the page that started it, including while another page is showing.
+            ShowView("explore");
             BeginCheckFooter(finished, progress, () => { });
+            ShowView("about");
+            bool follows = System.Windows.Automation.AutomationProperties.GetItemStatus(NavExplore) == "1 running";
             var page = GetView<ExploreView>("explore");
             // At minimum height the stacked chart leaves most locations offscreen and WPF virtualizes their badges.
             bool chartVisible = Settings.Current.ExploreChartVisible;
@@ -403,6 +426,7 @@ namespace Spacetide.UI
             var misplaced = new List<string>();
             double? badgeLeft = null;
             var columns = ((GridView)page.TreeList.View).Columns;
+            var shown = columns.ToArray();
             var widths = columns.Select(c => c.Width).ToArray();
             for (int i = 0; i < paths.Length; i++)
             {
@@ -434,9 +458,9 @@ namespace Spacetide.UI
             // the mark of a page at work is the dot on the upper right corner of its icon, clear of the letters and of the tab's edges
             bool BadgePlaced()
             {
-                var dot = new Rect(badgeFrame.TranslatePoint(new Point(), NavExplore), badgeFrame.RenderSize);
-                var icon = new Rect(sign.TranslatePoint(new Point(), NavExplore), sign.RenderSize);
-                double words = label.TranslatePoint(new Point(), NavExplore).X;
+                var dot = Area(badgeFrame, NavExplore);
+                var icon = Area(sign, NavExplore);
+                double words = Area(label, NavExplore).Left;
                 return dot.Width == 6 && dot.Height == 6 && dot.Contains(icon.TopRight) && dot.Right <= words && dot.Top >= 4 && dot.Bottom < NavExplore.ActualHeight / 2;
             }
             bool navPaused = System.Windows.Automation.AutomationProperties.GetItemStatus(NavExplore) == "1 paused" &&
@@ -451,7 +475,11 @@ namespace Spacetide.UI
                 page.TreeList.Items.OfType<TreeRow>().Any(r => r.Name == Named(paths[4]) && r.ScanStatus == "Queued");
             await Capture(image + ".tree-paused.png");
             PauseScan.IsChecked = false;
-            bool navRunning = ((Control)NavExplore.Template.FindName("WorkRing", NavExplore)).IsVisible;
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            bool navRunning = follows && System.Windows.Automation.AutomationProperties.GetItemStatus(NavExplore) == "1 running" &&
+                ActivityTotal.Text == "1 running" && badgeFrame.IsVisible && BadgePlaced() &&
+                ((Control)NavExplore.Template.FindName("WorkRing", NavExplore)).IsVisible &&
+                !((FrameworkElement)NavExplore.Template.FindName("PauseMark", NavExplore)).IsVisible;
             // A location that finishes after the view shown was made waits for the view with its sizes.
             Finish(1);
             page.UpdateScanStates();
@@ -470,12 +498,24 @@ namespace Spacetide.UI
             state.SetTree(final);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             var after = columns.Select(c => c.Width).ToArray();
-            // (the column of the scans' states goes, and its room to the names; the others keep their places)
-            if (!widths.Skip(2).SequenceEqual(after.Skip(1)) || Math.Abs(widths[0] + widths[1] - after[0]) > 1) misplaced.Add("columns from " + string.Join(" ", widths.Select(w => w.ToString("0"))) + " to " + string.Join(" ", after.Select(w => w.ToString("0"))));
-            bool navCleared = !badgeFrame.IsVisible && ActivityTotal.Text == "1 running";
-            string missed = string.Join(", ", new[] { (misplaced.Count == 0, "rows and columns: " + string.Join("; ", misplaced)), (held, "paused"), (early, "early"), (waits, "waits"), (changed, "changed"), (navPaused, "mark paused"),
-                (navRunning, "mark running"), (navCleared, "mark cleared"), (ScanTimes.IsVisible, "scan times") }.Where(part => !part.Item1).Select(part => part.Item2));
+            // The space left by Status returns to the name and to any columns that fit again.
+            // The other figures keep their order and widths, including in the look with a separate bar.
+            bool behind = ShareBars.BehindRows;
+            var kept = shown.Skip(2).ToArray();
+            double regained = behind ? widths[1] : 0;
+            double restored = columns.Except(shown).Sum(c => c.Width);
+            if (shown[0] != page.NameColumn || shown[1] != page.BarColumn || columns[0] != page.NameColumn ||
+                (behind ? columns.Contains(page.BarColumn) : columns[1] != page.BarColumn || after[1] != widths[1]) ||
+                !columns.Where(kept.Contains).SequenceEqual(kept) || kept.Any(c => c.Width != widths[Array.IndexOf(shown, c)]) ||
+                Math.Abs(widths[0] + regained - restored - after[0]) > 1)
+                misplaced.Add("columns from " + string.Join(" ", widths.Select(w => w.ToString("0"))) + " to " + string.Join(" ", after.Select(w => w.ToString("0"))));
+            bool times = ScanTimes.IsVisible;
             EndCheckFooter(progress);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            bool navCleared = !badgeFrame.IsVisible && ActivityTotal.Text.Length == 0 &&
+                System.Windows.Automation.AutomationProperties.GetItemStatus(NavExplore) == "";
+            string missed = string.Join(", ", new[] { (misplaced.Count == 0, "rows and columns: " + string.Join("; ", misplaced)), (held, "paused"), (early, "early"), (waits, "waits"), (changed, "changed"), (navPaused, "mark paused"),
+                (navRunning, "mark running"), (navCleared, "mark cleared"), (times, "scan times") }.Where(part => !part.Item1).Select(part => part.Item2));
             state.SetTree(finished);
             Settings.Current.ExploreChartVisible = chartVisible;
             page.ApplyPaneLayout();
@@ -563,7 +603,7 @@ namespace Spacetide.UI
                 Check(ScanModeBadge.IsVisible && ScanMethodText.Text == "Fast scan on NTFS", "one drive: " + ScanMethodText.Text);
                 journal.Method = "Change journal";
                 UpdateScanProgress();
-                Check(ScanMethodText.Text == "Change journal on NTFS" && !ScanMethodWhy.Text.Contains("failed"), "change journal: " + ScanMethodText.Text);
+                Check(ScanMethodText.Text == "Quick refresh on NTFS" && !ScanMethodWhy.Text.Contains("failed"), "change journal: " + ScanMethodText.Text);
             }
             finally { EndCheckFooter(journal); }
             _tasksOpen = tasksOpen;
@@ -572,7 +612,7 @@ namespace Spacetide.UI
         }
 
         // --render <image> --sample-data --view explore --action progress-layout --size 1040x640
-        async Task CheckProgressLayout(string image)
+        async Task<bool> CheckProgressLayout(string image)
         {
             string badges = await CheckTreeScanBadges(image);
             string refresh = await CheckRefreshFooter(image);
@@ -686,6 +726,7 @@ namespace Spacetide.UI
             bool items = await CheckBusyItems(image + ".items.png");
             ShowView("recover");
             bool recovery = await GetView<RecoverView>("recover").CheckManyDriveLayout(paths, image + ".recover.png");
+            bool passed = refresh.Length == 0 && headerFits && compact && bounded && held && measured && recovery && badges.Length == 0 && steady && delayed && items && themed;
             File.WriteAllText(image + ".progress.txt",
                 $"Twenty locations: compact summary and activity follows the page {compact}, scroll to final location with room to browse {bounded}, measured and unknown progress {measured}, recovery layout and final drive filter {recovery}." +
                 Environment.NewLine + $"Scan footer actions stay compact and the mode badge fits its content: {headerFits}." +
@@ -695,7 +736,8 @@ namespace Spacetide.UI
                 Environment.NewLine + $"Location progress stays hidden for quick reads, appears for longer reads and clears when done: {delayed}." +
                 Environment.NewLine + $"A list behind the card of a task stays in the look's colours: {themed}." +
                 Environment.NewLine + $"A transfer's items each show how far they got, with a Pause and a Remove of their own while there is something left to do: {items}." +
-                Environment.NewLine + (refresh.Length == 0 && headerFits && compact && bounded && held && measured && recovery && badges.Length == 0 && steady && delayed && items && themed ? "PROGRESS LAYOUT PASSED" : "PROGRESS LAYOUT FAILED"));
+                Environment.NewLine + (passed ? "PROGRESS LAYOUT PASSED" : "PROGRESS LAYOUT FAILED"));
+            return passed;
         }
 
         /// <summary>The progress card of a transfer of several items: each item's line, its own Pause (Play while it

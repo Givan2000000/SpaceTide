@@ -58,12 +58,29 @@ namespace Spacetide.UI
         /// </summary>
         async Task CheckSettings(string dir)
         {
+            // Searching and clearing must restore every label, including the space left on each drive.
+            // Compare the same reading twice. The alert checks below explicitly switch back to live drives.
+            var drives = HomeView.FakeDrives;
+            try
+            {
+                HomeView.FakeDrives ??= await Task.Run(ScanSet.LocalDrives);
+                await CheckSettingsPage(dir);
+            }
+            finally { HomeView.FakeDrives = drives; }
+        }
+
+        async Task CheckSettingsPage(string dir)
+        {
             ShowView("settings");
             var settings = (SettingsView)GetView("settings");
-            if (Settings.Current.Theme != ThemeMode.Dark)   // (the page names its themes after the side that is on)
+            // Start the tour with all theme choices available. Both Classic layouts are checked below.
+            if (Settings.Current.Theme != ThemeMode.Dark || Settings.Current.ClassicLayout)
             {
+                bool compact = Settings.Current.UseClassicLayout;
+                Settings.Current.ClassicLayout = false;
                 Settings.Current.Theme = ThemeMode.Dark;
                 Theme.Apply(ThemeMode.Dark);
+                if (compact) ApplyLayout(redraw: false);
                 Recolor();
                 settings.Refresh();
             }
@@ -115,7 +132,9 @@ namespace Spacetide.UI
                         await Open(key);
                         page.UpdateLayout();
                         bool beside = settings.Room.ColumnDefinitions[1].ActualWidth > 0;
-                        if (beside != (double.IsNaN(width) && ActualWidth > 1100)) Wrong("the picture is not where this width has it");
+                        // The preview shares the space left after navigation and zoom, in the page's units.
+                        if (beside != (double.IsNaN(width) && settings.Room.ActualWidth >= SettingsView.PreviewBeside))
+                            Wrong("the picture is not where this width has it");
                         var cards = Descendants<Border>(page).Where(b => b.IsVisible && ReferenceEquals(b.Style, V.StyleOf("Card"))).Select(Place).ToList();
                         if (cards.Any(c => Math.Abs(c.Left - cards[0].Left) > 0.5 || Math.Abs(c.Width - cards[0].Width) > 0.5)) Wrong("cards beside each other");
                         if (key == "transfers" && !Settings.Current.UseClassicLayout &&
@@ -168,7 +187,7 @@ namespace Spacetide.UI
                     clip.RadiusX != Math.Max(0, frame.CornerRadius.TopLeft - frame.BorderThickness.Left))
                     wrong.Add("general: the tray can cover the frame corners");
                 await Answers("sizes", "Logical", () => Pictured().Contains("Logical size"));
-                await Answers("layout", "At the side", () => Descendants<TextBlock>(settings.ShownPreview).First(t => t.Text == "Explore").TranslatePoint(new Point(), settings.ShownPreview).Y >
+                await Answers("layout", "At the side", () => Descendants<TextBlock>(settings.ShownPreview).First(t => t.Text == "Disk usage").TranslatePoint(new Point(), settings.ShownPreview).Y >
                     Descendants<TextBlock>(settings.ShownPreview).First(t => t.Text == "Overview").TranslatePoint(new Point(), settings.ShownPreview).Y + 5);
                 await Answers("schedule", "Daily", () => !Pictured().Contains("Off"));
                 await Open("motion");
@@ -188,6 +207,22 @@ namespace Spacetide.UI
                     if (settings.Room.ColumnDefinitions[1].ActualWidth > 0 && (route.ActualHeight < 140 || route.ActualWidth + 30 < preview.ActualWidth))
                         wrong.Add($"motion at {height}: the moving chart only fills {route.RenderSize} of {preview.RenderSize}");
                 }
+                // In a short window the section named by a result may be beyond the end of the list.
+                await Open("data");
+                settings.Height = 420;
+                await Idle();
+                if (!V.InSight(Nav("data"))) wrong.Add("the selected section was lost on resize");
+                await Open("general");
+                if (!V.InSight(Nav("general"))) wrong.Add("the first section did not come back into view");
+                await Typed("scheduled scans");
+                if (Found("changes") < 1 || Found("schedule") < 1 || !V.InSight(Nav("changes")) || !V.InSight(Nav("schedule")))
+                    wrong.Add("a matching section is out of view");
+                await Open("data");
+                if (!V.InSight(Nav("data"))) wrong.Add("the section opened from search is out of view");
+                var list = V.Above<ScrollViewer>(Nav("data"));
+                list.ScrollToTop();
+                await Idle();
+                if (!V.InSight(Nav("general"))) wrong.Add("the list cannot scroll away from the selected section");
                 settings.Height = heightBefore;
                 await Idle();
                 ShowView("home");
@@ -309,8 +344,12 @@ namespace Spacetide.UI
             RadioButton Moves(string name) => Descendants<RadioButton>(page).Single(b => b.GroupName == "settings-movement" && b.Content as string == name);
             // a choice in a row of words, or one shown as what it looks like
             RadioButton Mode(string name) => Descendants<RadioButton>(page).Single(b => b.IsVisible && (b.Content as string == name || b.Tag as string == name));
-            CheckBox Toggle(string name) => Descendants<CheckBox>(page).Single(c =>
-                (AutomationProperties.GetLabeledBy(c) as TextBlock)?.Text == name);
+            // (one that two sections have, such as the tray for the schedule: the one that shows)
+            CheckBox Toggle(string name)
+            {
+                var boxes = Descendants<CheckBox>(page).Where(c => (AutomationProperties.GetLabeledBy(c) as TextBlock)?.Text == name).ToList();
+                return boxes.Count == 1 ? boxes[0] : boxes.Single(c => c.IsVisible);
+            }
             Button Named(string name) => Descendants<Button>(page).Single(b => b.IsVisible && AutomationProperties.GetName(b) == name);
             const string reset = "Restore defaults";
 
@@ -328,13 +367,17 @@ namespace Spacetide.UI
                 return kept && settings.SectionsReady >= 8;
             }
 
-            // every section in turn, picked in the list: its own cards and no other's, and the list says which is on show
+            // Count the treemap's cards even when the preceding page left a different chart on screen.
+            // The preview checks below switch through every chart.
             await Typed("");
+            settings.EditChart(ChartKind.Treemap);
+            await Idle();
+            // every section in turn, picked in the list: its own cards and no other's, and the list says which is on show
             var seen = new Dictionary<string, HashSet<string>>();
             var seenRows = new Dictionary<string, int>();
             var tour = new List<string>();
             int allCards = 0;
-            bool sectionsOk = keys.Length == 13;
+            bool sectionsOk = keys.Length == 17;
             foreach (var key in keys)
             {
                 Nav(key).IsChecked = true;
@@ -354,37 +397,41 @@ namespace Spacetide.UI
                 foreach (string text in texts) wrong.Add($"{key} {what} “{text}”");
                 return !wrong.Any(w => w.StartsWith(key + " " + what, StringComparison.Ordinal));
             }
-            sectionsOk &= allCards == 35 &&
-                Has("general", "Keyboard", "Function keys at the bottom", "All keys and commands") &&
-                Has("general", "File Explorer", "SpaceTide… in the right-click menu", "Paste with SpaceTide") &&
-                Lacks("general", "Auto verify", "Copy and move in File Explorer") &&
-                Has("transfers", "Copy / Move", "Performance",
-                    "Checking copies", "Verify moves between drives", "File Explorer", "Copy and move in File Explorer", "Auto verify",
-                    "Review before pasting", "Keep the copy window open") &&
+            sectionsOk &= allCards == 48 &&
+                Has("changes", "Size over time", "Chart", "Scheduled scans", "Scan automatically", "Scan history") &&
+                Has("commander", "File manager", "Panels", "New panels", "New panels open", "Folders", "This PC", "Layout", "Columns", "Dragging between panels", "Preview", "Folder columns", "Files and folders", "Show hidden items", "Color by file type", "Size bars", "Count folder sizes", "Filter while typing", "Keys") &&
+                Lacks("commander", "Auto verify") &&
+                Has("keyboard", "Keyboard", "Keys", "Function keys at the bottom", "All keys and commands") && Lacks("general", "Function keys at the bottom", "Auto verify", "Copy and move in File Explorer") &&
+                Has("explorer", "File Explorer", "Copy / Move", "Copy and move in File Explorer", "Review before pasting", "Copies at once in File Explorer",
+                    "Copy window", "Copy window in File Explorer", "Progress bar in File Explorer", "Keep the copy window open", "Use this window in SpaceTide too",
+                    "Right-click menu", "SpaceTide… in the right-click menu") && Lacks("explorer", "Auto verify") &&
+                Has("transfers", "Copy / Move", "Performance", "Files copied at once", "Checking copies", "Verify moves between drives", "Auto verify") &&
+                Lacks("transfers", "Copy and move in File Explorer", "Review before pasting") &&
                 Has("ignore", "Ignore list", "Files and folders", "Ignored paths", "Add path", "No ignored paths") &&
-                Has("general", "General", "Language and region", "Display language", "Regional format", "Startup", "Background work", "Reset", "Save and reopen scans", "Tasks at once", reset) &&
+                Has("general", "General", "Language and region", "Display language", "Regional format", "Startup", "Background work", "Disk space alerts", "Reset", "Save and reopen scans", "Tasks at once",
+                    "Show tray icon", "Keep running in the system tray", "Show alerts", "Low space warning", "When a drive fills up quickly", "Drives to watch", "Example", reset) &&
                 Lacks("general", "Light or dark", "Chart", "Units", "Chart to customize") &&
-                Has("theme", "Choose a theme", "Light or dark", "Dark theme", "Change this theme", "Accent color", "Selected items", "Buttons", "Corners", "Icons", "Icon theme",
+                Has("theme", "Choose a theme", "Where your theme’s colors are used", "Light or dark", "Dark theme", "Change this theme", "Accent color", "Selected items", "Buttons", "Corners", "Icons", "Icon theme",
                     "Symbols before names", "Folder colors", "Page icon colors", "Rows of a list", "Size bars", "Bar color", "Row height") && Lacks("theme", "Zoom", "Animations") &&
                 Has("text", "Interface size", "Zoom", "Font", "Sharpness", "Text in the window", "Text on charts") &&
                 Has("layout", "Classic layout", "Page names", "Simple view", "Divider size", "Memory use", "Notes above lists") &&
                     Lacks("layout", "Width of the page list", "Light or dark", "Save and reopen scans", "Units") &&
                 Has("motion", "Movement", "Animations", "Moving charts", "Task animation", "Progress bars") && Lacks("motion", "Zoom") &&
-                Has("explore", "Folder list", "Default sorting for Explore", "Maintain sorting in Explore", "Filters", "Hide empty folders", "Hidden folders", "Compare bars with", "Bold large folders",
-                    "Drive details", "Show free space", "Show unaccounted space", "Show hard links") && Lacks("explore", "Chart") &&
-                Has("charts", "Explore charts", "Customize a chart", "Chart shortcuts", "Chart to customize") &&
+                Has("explore", "Chart", "Folder list", "Default sorting for Disk usage", "Maintain sorting in Disk usage", "Filters", "Hide empty folders", "Hidden folders", "Compare bars with", "Bold large folders",
+                    "Drive details", "Show free space", "Show unaccounted space", "Show hard links") && Lacks("explore", "Chart to customize") &&
+                Has("charts", "Charts in Disk usage", "Customize a chart", "Page", "Chart shortcuts", "Chart to customize", "Colors", "Single colors", "Treemap brightness") &&
                 Lacks("charts", "Chart", "Chart position", "Chart labels", "Chart colors", "Hidden folders") &&
                 Has("scanning", "Speed", "How drives are scanned", "Scan priority", "Refreshing results", "Advanced scan options") && Lacks("scanning", "Frequency") &&
-                Has("schedule", "Frequency", "System tray and alerts", "Tray settings") && Lacks("schedule", "How drives are scanned") &&
-                Has("sizes", "File sizes", "Sizes", "Units", "Size unit", "Decimal places", "File dates", "Last change") && Lacks("sizes", "Entries per page") &&
+                Has("schedule", "Frequency", "Disk space alerts", "Settings") && Lacks("schedule", "How drives are scanned") &&
+                Has("sizes", "File sizes", "Sizes", "Units", "Size unit", "Decimal places", "File dates", "Last change", "Paths", "Paths on hover") && Lacks("sizes", "Entries per page") &&
                 Has("data", "Scan history", "Stored on this PC", "Record every scan", "Remember recent searches", "Recent searches", "Action log and Undo", "Copies", "Moves", "Keep Undo history for moves", "Transfer history", "Undo history");
 
-            await Open("transfers");
+            await Open("explorer");
             // File Explorer paste: one switch, and while it is on, how a paste goes
             bool pasting = ExplorerPaste.Enabled(ExplorerPaste.Status);
             var pasteChoices = Descendants<RadioButton>(page).Where(b => b.IsVisible && b.GroupName == "settings-explorer-paste").ToList();
-            sectionsOk &= Has("transfers", "Copy and move in File Explorer") && !Descendants<Controls.Picker>(page).Any(p => p.IsVisible &&
-                p.Choices.Any(c => Equals(c.Content, Words.Get("System paste")))) &&
+            sectionsOk &= Has("explorer", "Copy and move in File Explorer") && !Descendants<Controls.Picker>(page).Any(p => p.IsVisible &&
+                p.Choices.Any(c => Equals(c.Content, Words.Get("Paste with File Explorer")))) &&
                 (pasting ? pasteChoices.Select(c => c.Content).SequenceEqual(new[] { Words.Get("Ask each time"), Words.Get("Always use SpaceTide") }) &&
                     pasteChoices.Count(c => c.IsChecked == true) == 1
                 : pasteChoices.Count == 0);
@@ -413,19 +460,20 @@ namespace Spacetide.UI
             int treemapRows = Rows();
             bool byChoice = choice.Contains("Charts") && choice.Contains("Customize a chart") &&
                             choice.Contains("Chart to customize") && !choice.Contains("Interface size") && !choice.Contains("Scanning") &&
-                            choice.Contains("Treemap color mode") && choice.Contains("Treemap theme") && choice.Contains("Treemap colors") && choice.Contains("Shared color presets") && choice.Contains("Treemap gradient") &&
+                            choice.Contains("Color by") && choice.Contains("Colors") && choice.Contains("Single colors") && choice.Contains("Shading and light") && choice.Contains("What it shows") && choice.Contains("Shared color presets") && choice.Contains("Treemap gradient") &&
                             choice.Contains("Treemap gradient strength") && choice.Contains("Treemap free space") && choice.Contains("Treemap unaccounted space") &&
                             choice.Contains("Treemap legend") &&
                             choice.Contains("Treemap light direction") && choice.Contains("Treemap brightness") && choice.Contains("Treemap tile height") &&
                             choice.Contains("Treemap inner tile height") && choice.Contains("Treemap grid") && choice.Contains("Treemap selection outline") &&
-                            choice.Contains("Treemap lighting defaults") && choice.Contains("Classic treemap") && choice.Contains("Explore charts") &&
-                            !choice.Contains(reset) && choice.Contains("Treemap folder names") && treemapRows == 19 && Cards() == 2 && Lines() == treemapRows - 2 &&
-                            Found("charts") == treemapRows && keys.All(k => Nav(k).IsEnabled == (k == "charts") && Nav(k).IsChecked != true);
+                            choice.Contains("Treemap lighting defaults") && !choice.Contains("Classic treemap") && !choice.Contains("Use classic treemap") &&
+                            !choice.Contains(reset) && choice.Contains("Treemap folder names") && treemapRows == 19 && Cards() == 4 && Lines() == treemapRows - 4 &&
+                            choice.Contains("Chart") && Found("explore") == 1 && Found("charts") == 18 &&
+                            keys.All(k => Nav(k).IsEnabled == (k == "charts" || k == "explore") && Nav(k).IsChecked != true);
             // the cards were built again for the search: the box is the one typed in, and typing goes on in it
             bool sameBox = box.IsVisible && ReferenceEquals(PageBox, box) && ReferenceEquals(System.Windows.Input.FocusManager.GetFocusedElement(this), box);
             var presetResult = await Typed("Icicle presets");
             bool sharedPresetSearch = presetResult.Contains("Shared color presets") &&
-                presetResult.Any(t => t.Contains("any other chart") && t.Contains("Icicle")) &&
+                presetResult.Any(t => t.Contains("for any chart")) &&
                 presetResult.Contains("1 setting matches.") && presetResult.Contains("1 setting") && Found("charts") == 1;
             var folded = await Typed("scan priority");
             bool underFold = folded.Contains("Scan priority") && !folded.Contains("How drives are scanned") && !folded.Contains("Advanced scan options") &&
@@ -460,11 +508,12 @@ namespace Spacetide.UI
             other = await Typed("restore teracopy");
             synonyms &= other.Contains("Copy and move in File Explorer") && Rows() == 1;
             other = await Typed("colour");   // the British spelling
-            synonyms &= Charts.All.Any(c => other.Contains(c.Name + " colors"));
+            synonyms &= other.Contains("Colors") && other.Contains("Single colors") &&
+                other.Contains("Page") && other.Contains("Chart to customize");
             var typo = await Typed("Animatoins");   // two letters the wrong way round
             bool nearly = typo.Contains("Animations") && typo.Any(t => t.StartsWith("Nothing matches “Animatoins” exactly.", StringComparison.Ordinal)) &&
-                          typo.Contains("Progress bar in File Explorer") && Found("transfers") == 1 &&
-                          Found("motion") + Found("transfers") == Rows();
+                          typo.Contains("Progress bar in File Explorer") && Found("explorer") == 1 &&
+                          Found("motion") + Found("explorer") == Rows();
             typo = await Typed("shedule");   // a letter left out
             nearly &= typo.Contains("Frequency") && typo.Contains("Scheduled scans");
             var button = await Typed("restore default");   // the row with the button
@@ -495,8 +544,8 @@ namespace Spacetide.UI
                 MarkedIn(accentAbout).Length == 0 && accentAbout.Text == progressAndButtons;
             settings.Refresh();   // as a setting changed on another page builds this one again
             await Idle();
-            bool held = box.Text == "theme" && theme.Contains("Light or dark") && theme.Contains(Charts.Of(Settings.Current.Chart).Name + " theme") &&
-                theme.Contains("Copy window in File Explorer") && theme.Contains("Copy / Move") && theme.Contains("Choose a theme") &&
+            bool held = box.Text == "theme" && theme.Contains("Light or dark") && theme.Contains("Colors") &&
+                theme.Contains("Copy window in File Explorer") && theme.Contains("File Explorer") && theme.Contains("Choose a theme") &&
                 theme.Contains("Charts") && theme.Contains("Portable preferences") && theme.SetEquals(Says()) &&
                 Rows() == themes && Cards() == themeCards && Lines() == themes - themeCards;
             ShowView("home");   // another page and back: the search is still in the box, as on the other pages
@@ -506,7 +555,7 @@ namespace Spacetide.UI
                 theme.SetEquals(Says()) && Rows() == themes && Cards() == themeCards && Lines() == themes - themeCards;
             // The profile path itself is searchable in the Data folder row.
             bool pathMatch = App.DataDir.IndexOf("theme", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool listed = Found("transfers") == 1 && Found("theme") >= 1 && Found("charts") >= 1 && Found("data") == (pathMatch ? 2 : 1) && theme.Contains("Data folder") == pathMatch &&
+            bool listed = Found("explorer") == 1 && Found("theme") >= 1 && Found("charts") >= 1 && Found("data") == (pathMatch ? 2 : 1) && theme.Contains("Data folder") == pathMatch &&
                 keys.Sum(k => Math.Max(0, Found(k))) == themes &&
                 keys.All(k => Nav(k).IsEnabled == Found(k) > 0);
             Nav("charts").IsChecked = true;   // that section's part of the results comes up; the search stays
@@ -627,20 +676,61 @@ namespace Spacetide.UI
             conditional &= Settings.Current.UpdateAtStart == StartUpdate.Visible;
 
             await Typed("disk space alerts");
-            bool tray = Says().Contains("Keep running in the system tray") && !Says().Contains("Disk space alerts");
-            Toggle("Keep running in the system tray").IsChecked = true;
+            // the alerts: all of it is found by that name, whether SpaceTide keeps running or not, and each choice counts at once
+            string[] alertRows = { "Low space warning", "When a drive fills up quickly", "Drives to watch", "Example" };
+            Controls.Picker Limit(string has) => Descendants<Controls.Picker>(page).Single(p => p.IsVisible && p.Choices.Any(c => Equals(c.Content, has)) && p.Choices.Any(c => Equals(c.Content, "100 GB")));
+            bool tray = Says().Contains("Disk space alerts") && Says().Contains("Show alerts") && alertRows.All(Says().Contains) && !Settings.Current.TrayMode && Settings.Current.SpaceAlerts;
+            var (lowSpace, growth) = (Limit(Format.Percent(0.15, 0)), Limit(Words.Get("Off")));
+            tray &= lowSpace != growth && lowSpace.Chosen == Format.Percent(0.1, 0) && growth.Chosen == "5 GB" && Math.Abs(lowSpace.ActualWidth - growth.ActualWidth) < 0.5;
+            lowSpace.PickForTest(Format.Percent(0.15, 0), out bool share);
+            tray &= share && Settings.Current.LowSpacePercent == 15 && Settings.Current.LowSpaceGB == 0;
+            lowSpace.PickForTest("50 GB", out bool size);
+            tray &= size && Settings.Current.LowSpaceGB == 50 && Settings.Current.LowSpaceOf(1L << 40) == 50L << 30;
+            growth.PickForTest("100 GB", out bool grown);
+            tray &= grown && Settings.Current.AlertGB == 100;
+            // each drive of this PC that answers, not of the sample, with its box: a disk is watched, until it is taken off
+            var sample = HomeView.FakeDrives;
+            HomeView.FakeDrives = null;
+            settings.ShowAlerts();
+            var here = (await Task.Run(() => SpaceWatch.Look((id, disk) => true))).FindAll(drive => drive.Total > 0);
+            var own = here.Find(drive => drive.Disk);
+            CheckBox BoxOf(char letter) => Descendants<CheckBox>(page).SingleOrDefault(b => b.IsVisible && b.Content is DockPanel && System.Windows.Automation.AutomationProperties.GetName(b).Contains(letter + ":"));
+            for (int i = 0; i < 100 && here.Exists(drive => !settings.Watchable.Contains(drive.Id)); i++) await Task.Delay(50);
+            int Boxes() => here.Count(drive => BoxOf(drive.Letter)?.IsChecked == Settings.Current.WatchedSpace()(drive.Id, drive.Disk));
+            var watched = new List<string>();
+            void Watched(string what, bool right) => watched.Add((right ? "" : "NOT ") + what);
+            void Tick(CheckBox box)
+            {
+                box.IsChecked = !box.IsChecked;
+                box.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }
+            Watched($"each with its box ({Boxes()} of {here.Count})", here.Count > 0 && Boxes() == here.Count);
+            Watched("a disk is watched", BoxOf(own.Letter)?.IsChecked == true);
+            Tick(BoxOf(own.Letter));
+            Watched("until it is taken off", !Settings.Current.WatchedSpace()(own.Id, own.Disk) && BoxOf(own.Letter)?.IsChecked == false);
+            Toggle("Show alerts").IsChecked = false;
             await Idle();
-            tray &= Says().Contains("Disk space alerts") && Says().Contains("Low space only");
-            Mode(Format.Percent(0.15, 0)).IsChecked = true;
-            tray &= Settings.Current.LowSpacePercent == 15;
-            Toggle("Keep running in the system tray").IsChecked = false;
+            tray &= !Settings.Current.SpaceAlerts && Says().Contains("Show alerts") && !alertRows.Any(Says().Contains);
+            Toggle("Show alerts").IsChecked = true;
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);   // (built anew, before anything is drawn: the drives are there)
+            Watched($"there at once on a page built anew ({Boxes()})", Boxes() == here.Count && BoxOf(own.Letter)?.IsChecked == false);
             await Idle();
-            tray &= !Says().Contains("Low space warning");
+            tray &= Settings.Current.SpaceAlerts && alertRows.All(Says().Contains) && Limit(Format.Percent(0.15, 0)).Chosen == "50 GB";
+            Tick(BoxOf(own.Letter));
+            Watched("and put back", Settings.Current.WatchedSpace()(own.Id, own.Disk) && Settings.Current.AlertDrives.Count == 0);
+            tray &= !watched.Exists(part => part.StartsWith("NOT "));
+            HomeView.FakeDrives = sample;
+            settings.ShowAlerts();
+            await Typed("systray");
+            tray &= Toggle("Show tray icon").IsChecked == true;
+            Toggle("Show tray icon").IsChecked = false;
+            tray &= !Settings.Current.ShowTrayIcon;
             await Typed("scheduled scans");
             Mode("Weekly").IsChecked = true;
             await Idle();
-            var weekdays = Descendants<CheckBox>(page).Where(c => c.IsVisible).Select(c => c.Content as string);
-            bool schedule = Says().Contains("Days and time") && Says().Contains("Locations to check") && !Says().Contains("Day and time") &&
+            // (a check box at the end of its row has no words of its own)
+            var weekdays = Descendants<CheckBox>(page).Where(c => c.IsVisible && c.Content != null).Select(c => c.Content as string);
+            bool schedule = Says().Contains("Days and time") && Says().Contains("Locations to scan") && !Says().Contains("Day and time") &&
                 weekdays.SequenceEqual(ScanSchedule.Week.Select(day => ScanSchedule.DayNames[day]));
             Mode("Monthly").IsChecked = true;
             await Idle();
@@ -654,14 +744,60 @@ namespace Spacetide.UI
             Mode("6 hours").IsChecked = true;
             await Idle();
             schedule &= Settings.Current.Schedule.Hours == 6 && Pictured().Contains("Next three scheduled times");
-            Mode("Selected drives").IsChecked = true;
+            Mode("Selected locations").IsChecked = true;
             await Idle();
             schedule &= Settings.Current.ScheduleSelected && !Settings.Current.ScheduleAllDrives;
-            Mode("Saved locations").IsChecked = true;
+            Mode("Automatic").IsChecked = true;
             await Idle();
-            Descendants<Button>(page).Single(b => b.IsVisible && Equals(b.Content, Words.Get("Tray settings"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            // what the schedule is for, and what it needs for that: a record, and a program that is there at the time
+            schedule &= Says().Contains("Keep a record of all your changes") && Pictured().Contains("Disk changes") && !Says().Contains("Record every scan");
+            Settings.Current.KeepHistory = false;
+            settings.Refresh();
             await Idle();
-            schedule &= Nav("general").IsChecked == true && Says().Contains("Keep running in the system tray");
+            Toggle("Record every scan").IsChecked = true;
+            await Idle();
+            schedule &= Settings.Current.KeepHistory && !Says().Contains("Record every scan") && !Says().Contains("Start in the tray at sign-in");
+            Toggle("Keep running in the system tray").IsChecked = true;
+            await Idle();
+            schedule &= Settings.Current.TrayMode && Says().Contains("After a restart, the scans wait until you open SpaceTide.");
+            Toggle("Start in the tray at sign-in").IsChecked = true;
+            await Idle();
+            schedule &= Settings.Current.StartInTray && !Says().Contains("After a restart, the scans wait until you open SpaceTide.") && Says().Contains("Starts with Windows, without opening the window.");
+            await Open("general");
+            schedule &= Toggle("Start in the tray at sign-in").IsChecked == true;
+            await Open("schedule");
+            Toggle("Keep running in the system tray").IsChecked = false;
+            await Idle();
+            schedule &= !Settings.Current.StartInTray && !Settings.Current.TrayMode;
+            // a schedule that has nothing to scan says so instead of when it would
+            Mode("Selected locations").IsChecked = true;
+            await Idle();
+            schedule &= Says().Contains("Choose at least one location.") && Pictured().Contains("Choose at least one location.");
+            // (the drives are read beside the page, so that a sleeping one does not hold it up: they come a moment later)
+            CheckBox ofC = null;
+            for (int i = 0; i < 200 && ofC == null; i++)
+            {
+                ofC = Descendants<CheckBox>(page).FirstOrDefault(c => c.IsVisible && AutomationProperties.GetName(c).Contains("(C:)"));
+                if (ofC == null) await Task.Delay(50);
+            }
+            schedule &= ofC != null && ofC.IsEnabled;
+            if (ofC != null)
+            {
+                ofC.IsChecked = true;
+                ofC.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Idle();
+                schedule &= Settings.Current.ScheduleVolumes.ContainsKey('C') && !Pictured().Contains("Choose at least one location.");
+                ofC.IsChecked = false;
+                ofC.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Idle();
+                schedule &= Settings.Current.SchedulesNothing && Pictured().Contains("Choose at least one location.");
+            }
+            Mode("Automatic").IsChecked = true;
+            await Idle();
+            schedule &= !Pictured().Contains("Choose at least one location.");
+            Descendants<Button>(page).Single(b => b.IsVisible && Equals(b.Content, Words.Get("Settings"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle();
+            schedule &= Nav("general").IsChecked == true && Says().Contains("Show alerts") && Says().Contains("Keep running in the system tray");
             Toggle("Keep running in the system tray").IsChecked = true;
             await Idle();
             Toggle("Start in the tray at sign-in").IsChecked = true;
@@ -672,8 +808,10 @@ namespace Spacetide.UI
             schedule &= !Settings.Current.StartInTray && !Settings.Current.TrayMode;
             var folderMapOptions = await Typed("folder map");
             bool folderMap = folderMapOptions.Contains("Customize a chart") && folderMapOptions.Contains("Folder map levels") &&
-                folderMapOptions.Contains("Folder map free space") && !folderMapOptions.Contains("Treemap theme") &&
-                folderMapOptions.Contains("Folder map colors") && !folderMapOptions.Contains("Folder map color mode") && Rows() == 6 && Cards() == 1;
+                folderMapOptions.Contains("Folder map free space") && !folderMapOptions.Contains("Treemap gradient") &&
+                folderMapOptions.Contains("Colors") && !folderMapOptions.Contains("Color by") &&
+                folderMapOptions.Contains("Chart") && Found("explore") == 1 && Found("charts") == 6 && Rows() == 7 && Cards() == 3;
+            string folderMapSaid = folderMap ? "" : $" ({Rows()} rows on {Cards()} cards: {string.Join(" | ", folderMapOptions)})";
             var charts = GetView<ExploreView>("explore");
             charts.ShowChart(ChartKind.FolderMap);
             Mode("2").IsChecked = true;
@@ -685,15 +823,19 @@ namespace Spacetide.UI
             bool sharedCharts = Settings.Current.ChartNames && charts.ChartForTest.ShowNames;
             charts.ShowChart(ChartKind.FolderMap);
             sharedCharts &= !charts.ChartForTest.ShowNames;
+            await Typed("");
+            await Open("schedule");
+            Descendants<Button>(page).Single(b => b.IsVisible && Descendants<TextBlock>(b).Any(t => t.Text == Words.Get("Disk changes"))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Idle();
+            schedule &= _current == "changes";
             // Chart position is offered only while the folder list is on screen.
             ShowView("explore");
             await Idle();
             void MoveChart(string label) => Pick(charts.ChartOptionsForTest, "Chart position", label);
-            charts.UseClassicTreemap();
-            sharedCharts &= charts.ChartForTest == charts.Treemap && charts.Treemap.ByExtension &&
-                Settings.Current.Treemap.Theme == ChartTheme.Classic && Settings.Current.Treemap.Gradient == TileGradient.Cushion &&
-                !charts.Treemap.ShowNames && Grid.GetRow(charts.ChartCard) == 2;
+            charts.ShowChart(ChartKind.Treemap);
+            sharedCharts &= !charts.TreemapOptionsMenu().Items.OfType<MenuItem>().Any(i => Equals(i.Header, "Use classic treemap"));
             MoveChart("Right of the folders");
+            sharedCharts &= Settings.Current.ExploreChartPosition == Reading.Side(ChartPosition.Right);
             MoveChart("Below the folders");
             sharedCharts &= Grid.GetRow(charts.ChartCard) == 2 && Settings.Current.ExploreChartPosition == ChartPosition.Bottom;
             charts.ShowChart(ChartKind.Treemap);
@@ -743,7 +885,7 @@ namespace Spacetide.UI
                 Descendants<TextBox>(dialog).Single().Text = presetName;
                 Descendants<Button>(dialog).Single(b => b.Content as string == Words.Get("Save preset")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }), DispatcherPriority.ApplicationIdle);
-            Descendants<Button>(page).Single(b => b.Content as string == Words.Get("Save preset…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Descendants<Button>(page).Single(b => b.IsVisible && AutomationProperties.GetAutomationId(b) == "TreemapSavePreset" && b.Content as string == Words.Get("Save preset…")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             namedPalette &= map.SelectedPreset == presetName && Mode("Custom").IsChecked != true && treemapDeletePreset.IsEnabled;
             Mode("Ember").IsChecked = true;
             Mode("Custom").IsChecked = true;
@@ -760,8 +902,9 @@ namespace Spacetide.UI
             await Typed("");
             // the chart editor is the Charts section's own, with a preview of the chart it edits
             var chartsPage = await Open("charts");
-            bool chartSection = chartsPage.Contains("Chart to customize") && chartsPage.Contains("Customize a chart") && chartsPage.Contains("Explore charts") &&
-                !chartsPage.Contains("Save and reopen scans") && Cards() == 2;
+            bool chartSection = chartsPage.Contains("Chart to customize") && chartsPage.Contains("Customize a chart") && chartsPage.Contains("Charts in Disk usage") &&
+                !chartsPage.Contains("Save and reopen scans") && !chartsPage.Contains("Classic treemap") &&
+                !chartsPage.Contains("Use classic treemap") && Cards() == 4;
             var activeChart = charts.ChartForTest;
             bool previews = true;
             var previewChecks = new List<string>();
@@ -780,8 +923,12 @@ namespace Spacetide.UI
             foreach (var info in Charts.All)
             {
                 var picker = Descendants<Controls.Picker>(page).Single(p => p.IsVisible && p.Choices.Count == Charts.All.Length);
-                picker.Choices.Single(r => Equals(r.Content, info.Name)).IsChecked = true;
+                var choiceForChart = picker.Choices.Single(r => Equals(r.Content, info.Name));
+                bool changed = choiceForChart.IsChecked != true;
+                choiceForChart.IsChecked = true;
                 await Idle();
+                bool focused = !changed || Descendants<Controls.Picker>(page).Any(p => p.IsVisible && p.Chosen == info.Name &&
+                    Descendants<Button>(p).Any(b => b.IsFocused));
                 var preview = Descendants<Controls.ChartPreview>(settings).Single(p => p.IsVisible);
                 Mode("Ember").IsChecked = true;
                 await Idle();
@@ -812,7 +959,7 @@ namespace Spacetide.UI
                 // how a chart comes is the first of each row that is about its colors, and Explore offers them in the same order
                 var untouched = new Settings();
                 var palettes = Descendants<RadioButton>(page).Where(r => r.GroupName == "settings-treemap-theme").ToArray();
-                bool defaultsFirst = AutomationProperties.GetName(palettes[0]) == "Default" && (modes.Length == 0 ||
+                bool defaultsFirst = AutomationProperties.GetName(palettes[0]) == (info.Kind == ChartKind.FolderMap ? "Default" : "Same as theme") && (modes.Length == 0 ||
                     Settings.ColoringsOf(info.Kind).First().Value == untouched.ChartColoringFor(info.Kind));
                 if (info.Kind == ChartKind.Treemap)
                     defaultsFirst &= charts.ColourPicker.Choices.Where(c => c.Visibility == Visibility.Visible).Select(c => c.Content as string).SequenceEqual(expectedModes) &&
@@ -835,8 +982,8 @@ namespace Spacetide.UI
                 detail.Last().IsChecked = true;
                 await Idle();
                 bool layout = !low.SequenceEqual(Picture(preview));
-                previews &= visible && independent && classic && applied && redrawn && allModes && defaultsFirst && layout;
-                previewChecks.Add($"{info.Name}: defaults first {defaultsFirst}, preview {visible}, Explore selection held {independent}, Classic preview changed {classic}, preset selected {applied}, picture changed {redrawn}, preset works in all color modes {allModes}, layout changed {layout}");
+                previews &= focused && visible && independent && classic && applied && redrawn && allModes && defaultsFirst && layout;
+                previewChecks.Add($"{info.Name}: picker focus {focused}, defaults first {defaultsFirst}, preview {visible}, Explore selection held {independent}, Classic preview changed {classic}, preset selected {applied}, picture changed {redrawn}, preset works in all color modes {allModes}, layout changed {layout}");
             }
             File.WriteAllLines(Path.Combine(dir, "chart-previews.txt"), previewChecks.Concat(new[] { previews ? "CHART PREVIEWS PASSED" : "CHART PREVIEWS FAILED" }));
             const string keptPreset = "Keep these colors";
@@ -877,7 +1024,7 @@ namespace Spacetide.UI
             bool deleted = madePreset && otherChart.SelectedPreset == keptPreset && map.PresetNames.SequenceEqual(new[] { keptPreset }) &&
                 Charts.All.Where(c => c.Kind != ChartKind.Sunburst).All(c => Settings.Current.Appearance(c.Kind).Theme ==
                     (c.Kind == ChartKind.Treemap ? ChartTheme.Tide : ChartTheme.Original));
-            bool editorReset = Mode("Default").IsChecked == true && !beforeDelete.SequenceEqual(Picture(editedPreview)) &&
+            bool editorReset = Mode("Same as theme").IsChecked == true && !beforeDelete.SequenceEqual(Picture(editedPreview)) &&
                 AutomationProperties.GetName(presetPicker) == "Choose preset";
             bool presetDeletion = deleteAvailable && warning && deletionSelection && cancelKeptPreset && deleted && editorReset && madeUnused && buttonStillAvailable;
             chartSection &= !seen["general"].Contains("Chart to customize") && !seen["theme"].Contains("Chart to customize");
@@ -922,9 +1069,15 @@ namespace Spacetide.UI
             Toggle("Classic layout").IsChecked = true;
             await VisitExplore();
             classicLayout &= Settings.Current.ClassicLayout && Tight();
+            var compactChoices = await Open("theme");
+            // The theme summary links to Size bars even in Classic. Only the choice of bar styles goes away.
+            int BarStyles() => Descendants<RadioButton>(page).Count(b => b.IsVisible && b.GroupName == "settings-rowbars");
+            classicLayout &= compactChoices.Contains("Bar color") && !compactChoices.Contains("Corners") && compactChoices.Contains("Size bars") && BarStyles() == 0;
+            await Open("layout");
             Toggle("Classic layout").IsChecked = false;
             await Idle();
-            await Open("theme");
+            var usualChoices = await Open("theme");
+            classicLayout &= usualChoices.Contains("Bar color") && usualChoices.Contains("Corners") && usualChoices.Contains("Size bars") && BarStyles() == 5;
             Mode("Pixel").IsChecked = true;
             Mode("Multicolor").IsChecked = true;
             bool iconsChanged = Settings.Current.Icons == IconTheme.Pixel && Settings.Current.SidebarIcons == SidebarColors.Multicolor;
@@ -936,6 +1089,28 @@ namespace Spacetide.UI
             TextBlock Folder() => PicturedText("Users");
             bool PicturedInk() => new[] { Folder(), PicturedText("Video") }.All(t => ((SolidColorBrush)t.Foreground).Color == ((SolidColorBrush)FindResource("Text")).Color);
             bool pictured = PicturedInk();
+            foreach (var lookSample in new[] { Look(), new Controls.LookPreview(true), new Controls.LookPreview(false) })
+            {
+                lookSample.ClickForTest(0);
+                pictured &= Descendants<Controls.WaterGauge>(lookSample).Count() == 3 &&
+                    Descendants<TextBlock>(lookSample).Select(t => t.Text).Intersect(new[] { 0.31, 0.68, 0.93 }.Select(n => Format.Percent(n, 0))).Count() == 3;
+                lookSample.ClickForTest(-1);
+                lookSample.ClickForTest(1);
+                pictured &= !Descendants<Controls.WaterGauge>(lookSample).Any() && Descendants<Controls.ItemIcon>(lookSample).Any();
+            }
+            await Idle();
+            pictured &= PicturedInk();
+            RadioButton FolderMode(string title) => Descendants<RadioButton>(page).Single(b => b.GroupName == "settings-folders" && b.IsVisible && Equals(b.Content, title));
+            int SwatchesShown() => Descendants<Button>(page).Count(b => b.IsVisible && AutomationProperties.GetAutomationId(b).StartsWith("FolderInk-", StringComparison.Ordinal));
+            pictured &= FolderMode("Size").IsChecked == true && SwatchesShown() == FileTypes.All.Length + 1;
+            FolderMode("File count").IsChecked = true;
+            await Idle();
+            pictured &= Settings.Current.FolderColors == FolderColoring.Count && SwatchesShown() == FileTypes.All.Length + 1;
+            FolderMode("One color").IsChecked = true;
+            await Idle();
+            pictured &= Settings.Current.FolderColors == FolderColoring.One && SwatchesShown() == 1;
+            FolderMode("Size").IsChecked = true;
+            await Idle();
             foreach (string look in new[] { "Light", "Classic", "Dark" })
             {
                 Mode(look).IsChecked = true;
@@ -1079,13 +1254,13 @@ namespace Spacetide.UI
             double[] Bars() => Descendants<Controls.RowBar>(settings.ShownPreview).Where(b => b.IsVisible).Select(b => b.Share)
                 .Concat(Descendants<Controls.FolderShareBar>(settings.ShownPreview).Where(b => b.IsVisible).Select(b => b.SolidFraction)).Select(share => Math.Round(share, 2)).OrderByDescending(share => share).ToArray();
             await Open("explore");
-            bool narrow = settings.Room.ColumnDefinitions[1].ActualWidth == 0;   // (its picture has a row less)
-            bool Shares(params double[] shares) => Bars().SequenceEqual(narrow ? shares.Take(3).Append(0).OrderByDescending(share => share) : shares.Append(0).OrderByDescending(share => share));
-            bool rowLook = Shares(1, 0.42, 0.21, 0.07) && Descendants<Controls.RowBar>(settings.ShownPreview).Count(b => b.IsVisible) == (narrow ? 4 : 5);
+            // The picture has one row less when compact. Moving navigation to the side below can change which picture fits.
+            bool Shares(params double[] shares) => Bars().SequenceEqual(settings.SmallPreview ? shares.Take(3).Append(0).OrderByDescending(share => share) : shares.Append(0).OrderByDescending(share => share));
+            bool rowLook = Shares(1, 0.42, 0.21, 0.07) && Descendants<Controls.RowBar>(settings.ShownPreview).Count(b => b.IsVisible) == (settings.SmallPreview ? 4 : 5);
             await Open("theme");
             int PicturedBars(bool column) => column ? Descendants<Controls.FolderShareBar>(Look()).Count() : Descendants<Controls.RowBar>(Look()).Count(b => b.IsVisible);
             double picturedHeight = ((FrameworkElement)Folder().Parent).ActualHeight;
-            int least = narrow ? 3 : 4;
+            int least = settings.SmallPreview ? 3 : 4;
             pictured &= PicturedBars(false) >= least && PicturedBars(true) == 0;
             Mode("Own column").IsChecked = true;
             await Idle();
@@ -1191,7 +1366,7 @@ namespace Spacetide.UI
             folderDisplay &= Settings.Current.CompareBars == BarComparison.Location && Shares(1, 0.42, 0.21, 0.07);
             Toggle("Hide empty folders").IsChecked = true;
             await Idle();
-            bool exploreRows = Settings.Current.HideEmptyFolders && Bars().Length == (narrow ? 3 : 4);
+            bool exploreRows = Settings.Current.HideEmptyFolders && Bars().Length == (settings.SmallPreview ? 3 : 4);
             Toggle("Show free space").IsChecked = true;
             Toggle("Show unaccounted space").IsChecked = true;
             Toggle("Show hard links").IsChecked = true;
@@ -1253,14 +1428,16 @@ namespace Spacetide.UI
                 driveDetails && !Settings.Current.TreeFreeSpace && !Settings.Current.TreeUnaccounted && !Settings.Current.TreeHardLinks &&
                 ReferenceEquals(NavHome.Tag, IconThemes.Sample(IconTheme.SpaceTide, "IcHome")) &&
                 Settings.Current.CompareBars == BarComparison.Location && Settings.Current.BoldFolderPercent == 0 &&
-                Settings.Current.FileDates == FileDateStyle.Relative && Settings.Current.LowSpacePercent == 10 &&
+                Settings.Current.FileDates == FileDateStyle.Relative && Settings.Current.LowSpacePercent == 10 && Settings.Current.LowSpaceGB == 0 && Settings.Current.AlertGB == 5 && Settings.Current.ShowTrayIcon &&
                 Settings.Current.Movement == Movement.Windows && Settings.Current.MovingCharts && Settings.Current.ProgressStyle == BarMotion.Automatic &&
                 Settings.Current.RowBars == RowBars.Behind && Settings.Current.ItemMarks == ItemMarks.Icons && Settings.Current.RowRoom == RowRoom.Standard && ((Thickness)FindResource("RowPadding")).Top == 3 && !Settings.Current.PagesAtSide &&
-                Settings.Current.ShowNotes && Settings.Current.RememberSearches && Settings.Current.DisplayUnit == 0 && Format.DisplayUnit == 0 &&
+                Settings.Current.ShowNotes && Settings.Current.SearchSuggestions && Settings.Current.RememberSearches && Settings.Current.DisplayUnit == 0 && Format.DisplayUnit == 0 &&
                 Settings.Current.DecimalPlaces == -1 && Format.DecimalPlaces == -1 && !Settings.Current.HideEmptyFolders &&
                 Settings.Current.SidebarWidth == SidebarStandard && Math.Abs(Settings.Current.Zoom - 1) < 0.001;
             string lettersNow = $"{Settings.Current.Font}|{Reading.Font.Source}|{Settings.Current.LetterEdges}|{TextOptions.GetTextRenderingMode(this)}|{TextOptions.GetTextFormattingMode(this)}|{Settings.Current.OwnText}|{Settings.Current.OwnChartText}";
-            addedDefaults &= lettersNow == "|Segoe UI|Automatic|Auto|Display|0|0";
+            double scale = UiScale * VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            string automatic = Math.Abs(scale - 1) < 0.001 ? "Display" : "Ideal";
+            addedDefaults &= lettersNow == $"|Segoe UI|Automatic|Auto|{automatic}|0|0";
             await Open("text");
             addedDefaults &= ZoomShown().Text == Format.Percent(1, 0);
             await Open("layout");
@@ -1291,10 +1468,10 @@ namespace Spacetide.UI
                 $"\"theme\" ({themes} rows) holds when the page is built again and when it is left and opened again: {held}; the list counts what each section has: {listed}; " +
                 $"\"e\" shows {firstScreen} settings with the letter and all {allFound} once they are on screen, none of them after the box is emptied: {inTurn}; a narrower query interrupts loading: {interrupted}; the scrolled results have their marks: {scrolled} (offset {searchOffset:F1} of {searchEnd:F1}, {visibleMarks.Count} expected){bottom}{(missedMarks.Count == 0 ? "" : " (missing in " + string.Join(", ", missedMarks) + ")")}; " +
                 $"the box emptied, the section as it was: {back}{(again.SetEquals(whole) ? "" : $" (new: {string.Join(" | ", again.Except(whole))}, gone: {string.Join(" | ", whole.Except(again))})")}; Enter to the first setting found: {enter}; Ctrl+F to the box: {ctrlF}; no regular expression switch: {plainWords}" + Environment.NewLine +
-                $"queue found: {queueFound}; run mode from Settings: {fromSettings}; from footer: {fromFooter}; startup refresh follows saved scans: {conditional}; tray alerts: {tray}; " +
+                $"queue found: {queueFound}; run mode from Settings: {fromSettings}; from footer: {fromFooter}; startup refresh follows saved scans: {conditional}; tray alerts: {tray} (drives to watch: {string.Join(", ", watched)}); " +
                 $"schedule controls: {schedule}; reset preserved saved data: {defaults}; the new settings reset: {addedDefaults}" + Environment.NewLine +
                 $"Treemap theme, gradient and strength controls: {palette}; named preset save, recall and Custom: {namedPalette}; " +
-                $"chart labels and shared layout: {sharedCharts}; Folder map settings: {folderMap}; chart editor in Charts: {chartSection}; per-chart coloring: {coloring}; chart previews: {previews}" + Environment.NewLine +
+                $"chart labels and shared layout: {sharedCharts}; Folder map settings: {folderMap}{folderMapSaid}; chart editor in Charts: {chartSection}; per-chart coloring: {coloring}; chart previews: {previews}" + Environment.NewLine +
                 $"search shows the preset library as shared: {sharedPresetSearch}; Delete preset button available when presets exist: {deleteAvailable && buttonStillAvailable}; dialog selection: {deletionSelection}; " +
                 $"preset deletion warns about all charts: {warning}; cancel keeps the preset selected: {cancelKeptPreset}; deletion resets only its charts: {deleted}; the editor returns to Original: {editorReset}" + Environment.NewLine +
                 $"Color picker, duplicates, overlap, full row, right-click and Delete: {myColors}; theme save, recall, cancel, delete and reset: {myThemes}" + Environment.NewLine +

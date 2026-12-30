@@ -77,7 +77,7 @@ namespace Spacetide.Core.Recover
         {
             var v = FatVolume.Open(read, out why);
             if (v == null) return null;
-            string tooMany = $"too many clusters ({v.ClusterCount:N0}) to hold its allocation table in memory";
+            string tooMany = $"too many clusters ({v.ClusterCount:N0}) to load the allocation table into memory";
             if (v.ClusterCount > MaxClusters) { why = tooMany; return null; }
             var f = new FatDeleted(read) { Type = v.Type, ClusterSize = v.ClusterSize, ClusterCount = v.ClusterCount, _bps = v.BytesPerSector };
             f.Files.Root = root.TrimEnd('\\');
@@ -87,7 +87,7 @@ namespace Spacetide.Core.Recover
             try
             {
                 f.Layout();
-                if (progress != null) progress.Read.Phase = "Reading allocation map";
+                if (progress != null) progress.Read.Phase = "Reading which space is in use";
                 f.LoadTable(ct, progress);
                 if (progress != null) { progress.PhasePercent = -1; progress.Read.Phase = "Reading folders"; }
                 f.Walk(ct, progress);
@@ -225,7 +225,7 @@ namespace Spacetide.Core.Recover
                 if (bytes < _used.Length) _used[bytes] = (byte)carry;
                 return;
             }
-            throw new FatException("exFAT: the map of the clusters in use was not found");
+            throw new FatException("exFAT: the allocation bitmap was not found");
         }
 
         bool Valid(uint c) => c >= 2 && c < ClusterCount + 2;
@@ -242,7 +242,7 @@ namespace Spacetide.Core.Recover
             long clusters = 0;
             for (uint c = first; c != End;)
             {
-                if (!Valid(c)) throw new FatException("a cluster chain leaves the volume");
+                if (!Valid(c)) throw new FatException("a cluster chain points outside the volume");
                 if (++clusters > ClusterCount) throw new FatException("a cluster chain loops");
                 if (mark && !_seen.Add(c)) throw new FatException("two folders share a cluster");
                 if (runs.Count > 0 && runs[runs.Count - 1].Start + runs[runs.Count - 1].Count == c)
@@ -321,7 +321,7 @@ namespace Spacetide.Core.Recover
                     else if (ExFat && d.Contiguous)
                     {
                         long n = Math.Max(1, (d.Length + ClusterSize - 1) / ClusterSize);
-                        if (d.First + n > ClusterCount + 2) throw new FatException("a folder lies outside the volume");
+                        if (d.First + n > ClusterCount + 2) throw new FatException("a folder is outside the volume");
                         for (uint c = d.First; c < d.First + n; c++)
                             if (!_seen.Add(c)) throw new FatException("two folders share a cluster");
                         bytes = ReadRuns(new List<(uint, int)> { (d.First, (int)n) });
@@ -369,7 +369,6 @@ namespace Spacetide.Core.Recover
             }
             // FAT wiped the folder's chain with it: its first cluster, and those after it for as long as they are
             // free and the entries go on
-            var one = new byte[ClusterSize];
             var bytes = new List<byte[]>();
             for (uint c = d.First; Valid(c) && !Used(c) && !_seen.Contains(c) && bytes.Count < 4096; c++)
             {

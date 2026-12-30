@@ -50,7 +50,7 @@ namespace Spacetide.UI.Views
         bool _planning, _planAgain, _running, _tidyAfterPreview;
         TimeSpan _planned;              // how long the names took to work out
         string _planFailed;
-        bool _scanStale;                // files were renamed: the scans are brought up to date when the page is left
+        bool _scanStale;                // files were renamed: refresh before picking more names or leaving the page
         // the folders they were renamed in, so only their drives are read again (null: an earlier run's, wherever they are)
         HashSet<string> _staleFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         CancellationTokenSource _planStop;
@@ -104,6 +104,7 @@ namespace Spacetide.UI.Views
             Figures.Children.Add(_newNames);
             Figures.Children.Add(_sameNames);
             Figures.Children.Add(_attention);
+            foreach (var (figure, only) in Listed) figure.LeadTo(null, () => ShowOnly(_only == only ? Only.All : only));
             _ruleOrder = new OrderDrag(RuleList, Orientation.Vertical, (from, gap) => MoveRule(from, gap > from ? gap - 1 : gap));
             OfferRules();
             OfferClash();
@@ -111,9 +112,6 @@ namespace Spacetide.UI.Views
             ShowRows(sameFiles: false);
             Replan();
         }
-
-        /// <summary>The rules stand at the end of the page, as they do until the two panes are swapped.</summary>
-        internal bool RulesLast => Panes.SideShown && Panes.SideLast;
 
         // Where the list is too narrow for them the dates and folders make room for the names, and folders that the headings in
         // the list already say are not said again - unless these columns were chosen.
@@ -134,9 +132,10 @@ namespace Spacetide.UI.Views
         /// </summary>
         internal void FollowUndo(string log, IReadOnlyDictionary<string, string> items)
         {
-            if (!_running && _logs.RemoveAll(own => string.Equals(own, log, StringComparison.OrdinalIgnoreCase)) > 0)
+            // (a part of it can go back alone, with an earlier run: the rest can still be undone here)
+            if (!_running && !System.IO.File.Exists(log) && _logs.RemoveAll(own => string.Equals(own, log, StringComparison.OrdinalIgnoreCase)) > 0)
             {
-                if (_logs.Count == 0) _done = null;
+                if (_logs.Count == 0) { _done = null; _previewAgain = false; }
                 _undoCount = Math.Max(0, _undoCount - items.Count);
                 ShowState();
             }
@@ -177,15 +176,14 @@ namespace Spacetide.UI.Views
             return (Safety.CannotRenameFile, Safety.RenameFolderCheck(apps));
         }
 
-        internal static string FolderRestriction(FileTree tree, int node, string path, Func<string, string> protect)
-        {
-            string reason = protect(path);
-            if (reason != null) return SafetyReasons.Say(reason, Words.Get);
-            if (tree.Has(node, NodeFlags.Junction | NodeFlags.Reparse)) return Words.Get("SpaceTide keeps linked folders at their original names.");
-            if (tree.Has(node, NodeFlags.Offline)) return Words.Get("The folder is only available in the cloud.");
-            if (tree.Has(node, NodeFlags.System)) return Words.Get("Windows marks this as a system folder.");
-            return null;
-        }
+        internal static string FolderRestriction(FileTree tree, int node, string path, Func<string, string> protect) =>
+            FolderRestriction(path, protect, tree.Has(node, NodeFlags.Junction | NodeFlags.Reparse), tree.Has(node, NodeFlags.Offline), tree.Has(node, NodeFlags.System));
+
+        internal static string FolderRestriction(string path, Func<string, string> protect, bool link, bool cloud, bool system) =>
+            protect(path) is string reason ? SafetyReasons.Say(reason, Words.Get)
+                : link ? Words.Get("SpaceTide keeps linked folders at their original names.")
+                : cloud ? Words.Get("The folder is only available in the cloud.")
+                : system ? Words.Get("Windows marks this as a system folder.") : null;
 
         // ------------------------------------------------------------------ the page comes and goes
 
@@ -208,6 +206,11 @@ namespace Spacetide.UI.Views
         public void Left()
         {
             StopCheck();   // (it goes on when the page is shown again)
+            RefreshNames();
+        }
+
+        void RefreshNames()
+        {
             if (!_scanStale || _running) return;
             _scanStale = false;
             var folders = _staleFolders;
@@ -249,10 +252,11 @@ namespace Spacetide.UI.Views
         /// <summary>A rule changed (RenameView.Rules.cs), or how taken names are settled.</summary>
         void RulesChanged()
         {
-            if (_running) return;
+            if (_running) { if (_quiet) _editedWhileChecking = true; return; }
             (RuleList.SelectedItem as RuleItem)?.RefreshDescription();
             // sorted by what the rules made of the names: with the rules changed, the list is no longer in that order
             if (_sort.Key == "new" || _sort.Key == "state") _sort.Set(null, false);
+            _previewAgain = false;
             _done = null;
             _addingStopped = false;
             // a variable being written is no mistake yet: the names stay as they are until its list closes
@@ -314,7 +318,7 @@ namespace Spacetide.UI.Views
                             // Let a burst of typing settle before allocating another drive-sized plan.
                             if (superseded && MatchCount >= 100000) await Task.Delay(40, cts.Token);
                             await Dispatcher.Yield(DispatcherPriority.Loaded);   // (it takes every processor: once the list is drawn)
-                            plan = await Task.Run(() => RenamePlan.Make(list, rules, clash, cts.Token, included, Words.Get), cts.Token);
+                            plan = await Task.Run(() => RenamePlan.Make(list, rules, clash, cts.Token, included, null, Words.Get, previewOnly: true), cts.Token);
                         }
                         catch (OperationCanceledException) when (cts.IsCancellationRequested) { continue; }
                         finally { _planStop = null; }
@@ -366,13 +370,13 @@ namespace Spacetide.UI.Views
                             int read = Volatile.Read(ref progress.Read);
                             string eta = loading.Report((double)read / total);
                             bool photos = (progress.Sources & ~(FileTags.Sources.Photo | FileTags.Sources.Video)) == 0;
-                            string what = !_readingAll ? Words.Get("Sampling, {0} of {1}") : progress.Folders ? Words.Get("Reading folders for dates, {0} of {1}") : photos ? Words.Get("Reading file headers, {0} of {1}") : Words.Get("Reading file tags, {0} of {1}");
-                            _reading = read < total ? string.Format(what, read.ToString("N0"), progress.Folders ? total.ToString("N0") : Files(total)) + (eta.Length > 0 ? ", " + eta : "")
+                            string what = !_readingAll ? Words.Get("Sampling, {0} of {1}") : progress.Folders ? Words.Get("Reading folders for dates, {0} of {1}") : photos ? Words.Get("Reading photo and video details, {0} of {1}") : Words.Get("Reading file tags, {0} of {1}");
+                            _reading = read < total ? string.Format(what, read.ToString("N0"), progress.Folders ? total.ToString("N0") : ToolList.Items(total, 0, of: true)) + (eta.Length > 0 ? ", " + eta : "")
                                 : _readingAll ? Words.Get("Checking names for conflicts…") : Words.Get("Preparing examples…");
                             int skipped = MatchCount - total;
                             _readTip = !_readingAll ? Words.Get("Automatically checking examples") : skipped <= 0 ? Words.Get("Full preview in progress") :
                                 skipped == 1 ? Words.Get("1 item already checked or skipped") : string.Format(Words.Get("{0} items already checked or skipped"), skipped.ToString("N0"));
-                            if (progress.Folders) _readTip = Words.Get("The scan does not say when files were made. Their folders do.");
+                            if (progress.Folders) _readTip = Words.Get("The scan has no creation dates, so SpaceTide reads them from the folders.");
                             else _readTip += "\n" + ExplainReads(progress.Rules);
                             _readShare = (double)read / total;
                             ShowStrip();
@@ -431,8 +435,6 @@ namespace Spacetide.UI.Views
             ExampleName.Text = Rules.Count == 0 ? "" : Words.Get("Updating preview…");
             ShowRuleProblem(-1, null, false);
         }
-
-        static string Files(int n) => ToolList.Items(n, 0);
 
         static string Items(int count, int directories) => ToolList.Items(count, directories);
 

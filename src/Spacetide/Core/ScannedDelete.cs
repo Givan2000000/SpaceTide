@@ -12,6 +12,7 @@ using Spacetide.Core.Organize;
 namespace Spacetide.Core
 {
     // File browsers display a snapshot. Only names in that snapshot are eligible, even inside a selected folder.
+    [System.Security.SuppressUnmanagedCodeSecurity]   // calls into Windows without a per-call permission check: see Native
     internal static class ScannedDelete
     {
         internal readonly struct Stamp
@@ -81,7 +82,7 @@ namespace Spacetide.Core
                 // compressed itself), and a Fast scan reads it from the drive all the same: asking for the two to be
                 // equal refused every such file as changed.  A change is a link the scan did not have, or a junction
                 // the scan had where there is none now.
-                bool link = (info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+                bool link = (info.Attributes & Native.FILE_ATTRIBUTE_REPARSE_POINT) != 0 && !CloudFiles.IsTagged(h);
                 if (dir != ((info.Attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0) ||
                     (link ? !tree.Has(node, NodeFlags.Reparse) : tree.Has(node, NodeFlags.Junction)) ||
                     (expectedId != 0 && expectedId != id) ||
@@ -143,6 +144,19 @@ namespace Spacetide.Core
         [ThreadStatic] internal static bool PlainOnly;
 #endif
 
+        /// <summary>Only the opened name, without changing attributes that other hard links share.</summary>
+        internal static bool UnlinkHandle(SafeFileHandle file)
+        {
+            const uint Delete = 0x1, PosixSemantics = 0x2, IgnoreReadOnly = 0x10;
+            uint disposition = Delete | PosixSemantics | IgnoreReadOnly;
+#if TESTS
+            if (!PlainOnly)
+#endif
+                if (SetFileInformationByHandle(file, 21, ref disposition, 4)) return true;
+            disposition = Delete;
+            return SetFileInformationByHandle(file, 4, ref disposition, 1);
+        }
+
         /// <summary>
         /// Marks an open file or folder to go when it is closed.  Windows' newer call takes read-only files too, and
         /// the name goes at once, even while another program still reads the file, so that the folder it was in can go
@@ -151,18 +165,13 @@ namespace Spacetide.Core
         /// </summary>
         internal static bool Unlink(SafeFileHandle file, FileAttributes attributes, out string error)
         {
-            const uint Delete = 0x1, PosixSemantics = 0x2, IgnoreReadOnly = 0x10, Settable = 0x3127, Normal = 0x80;
+            const uint Settable = 0x3127, Normal = 0x80;
             error = null;
-            uint disposition = Delete | PosixSemantics | IgnoreReadOnly;
-#if TESTS
-            if (!PlainOnly)
-#endif
-                if (SetFileInformationByHandle(file, 21, ref disposition, 4)) return true;
-            disposition = 1;
-            if (SetFileInformationByHandle(file, 4, ref disposition, 1)) return true;
+            if (UnlinkHandle(file)) return true;
             var refused = new Win32Exception();
             if ((attributes & FileAttributes.ReadOnly) != 0 && Native.FinalPath(file) is string path)
             {
+                uint disposition = 1;
                 // the open file keeps its name to itself: nothing else can be at this path meanwhile
                 uint own = (uint)attributes & Settable, writable = own & ~Native.FILE_ATTRIBUTE_READONLY;
                 if (SetFileAttributesW(path, writable == 0 ? Normal : writable))
@@ -266,6 +275,8 @@ namespace Spacetide.Core
         {
             internal readonly int Node, End;
             internal int Next;
+            /// <summary>The folder it is in, of those opened to share out what is in them.</summary>
+            internal Folder In;
             /// <summary>Something in it could not go, so it is not tried itself: Windows would only say that it is not empty.</summary>
             internal bool Stays;
             internal readonly string Path;
@@ -291,11 +302,17 @@ namespace Spacetide.Core
             void Went(int gone, string name, long bytes)
             {
                 if (went != null) went[gone] = true;
-                if (bytes < 0) Interlocked.Increment(ref progress.Dirs);
+                if (bytes < 0)
+                {
+                    Interlocked.Increment(ref progress.Dirs);
+                    Interlocked.Increment(ref result.Dirs);
+                }
                 else
                 {
                     Interlocked.Increment(ref progress.Files);
                     Interlocked.Add(ref progress.Bytes, bytes);
+                    Interlocked.Increment(ref result.Files);
+                    Interlocked.Add(ref result.Bytes, bytes);
                 }
                 progress.Now = name;
                 progress.Removed?.Invoke(name, bytes);
@@ -384,25 +401,71 @@ namespace Spacetide.Core
                 finally { if (pending != null) foreach (var folder in pending) folder.Handle.Dispose(); }
             }
 
+            // A folder with more in it than one thread's share is opened first, and what is in it is shared out with the
+            // rest: all of a project is often below a single folder.  It stays open until everything below it is done.
+            void Contents(Folder top)
+            {
+                long Entries(int folder) => (long)tree.Files[folder] + tree.Dirs[folder];
+                long share = threads > 1 ? Math.Max(64, Entries(top.Node) / (4 * threads)) : long.MaxValue;
+                var open = new List<Folder> { top };
+                var apart = new HashSet<int>();
+                var starts = new List<int>();
+                int count = 0;
+                try
+                {
+                    for (int k = 0; k < open.Count; k++)
+                    {
+                        var folder = open[k];
+                        starts.Add(count);
+                        count += folder.End - folder.Next;
+                        if (Entries(folder.Node) <= share) continue;
+                        for (int i = folder.Next; i < folder.End; i++)
+                        {
+                            int child = tree.ChildList[i];
+                            if (tree.Parent[child] != folder.Node || !tree.IsDir(child) || tree.Has(child, NodeFlags.Junction) ||
+                                tree.ChildCount[child] == 0 || Entries(child) <= share) continue;
+                            apart.Add(child);
+                            WorkPause.Point(stop);
+                            stop.ThrowIfCancellationRequested();
+                            string leaf = tree.GetName(child), name = folder.Path.TrimEnd('\\') + "\\" + leaf;
+                            try { open.Add(new Folder(tree, child, name, Open(tree, child, name, true, folder.Handle, leaf, out var info), info) { In = folder }); }
+                            catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException)
+                            {
+                                result.Error(name, ShellRecycle.Failure(ex));
+                                folder.Stays = true;
+                            }
+                        }
+                    }
+                    void Child(int i)
+                    {
+                        int k = starts.BinarySearch(i);
+                        if (k < 0) k = ~k - 1;
+                        while (k + 1 < starts.Count && starts[k + 1] == i) k++;   // (one without contents starts where the next does)
+                        var folder = open[k];
+                        int child = tree.ChildList[folder.Next + i - starts[k]];
+                        if (tree.Parent[child] == folder.Node && !apart.Contains(child) && !Branch(child, folder.Handle, folder.Path)) folder.Stays = true;
+                    }
+                    if (threads > 1 && count > 1)
+                        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = stop }, Child);
+                    else for (int i = 0; i < count; i++) Child(i);
+                    for (int k = open.Count - 1; k > 0; k--)
+                    {
+                        var folder = open[k];
+                        if (folder.Stays || !Finish(folder.Node, folder.Handle, folder.Path, folder.Info)) folder.In.Stays = true;
+                        folder.Handle.Dispose();
+                    }
+                }
+                finally { for (int k = open.Count - 1; k > 0; k--) open[k].Handle.Dispose(); }
+            }
+
             try
             {
                 stop.ThrowIfCancellationRequested();
                 using var file = Open(tree, node, path, true, null, null, out var info, exactLocation: exactLocation);
                 if (!reviewed.Matches(new Stamp(info))) throw new IOException(Changed);
-                int stay = 0;
-                if (tree.IsDir(node) && !tree.Has(node, NodeFlags.Junction))
-                {
-                    int first = tree.ChildStart[node], count = tree.ChildCount[node];
-                    void Child(int i)
-                    {
-                        int child = tree.ChildList[first + i];
-                        if (tree.Parent[child] == node && !Branch(child, file, path)) Volatile.Write(ref stay, 1);
-                    }
-                    if (threads > 1 && count > 1)
-                        Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = threads, CancellationToken = stop }, Child);
-                    else for (int i = 0; i < count; i++) Child(i);
-                }
-                result.RootRemoved = stay == 0 && Finish(node, file, path, info);
+                var top = new Folder(tree, node, path, file, info);
+                if (tree.IsDir(node) && !tree.Has(node, NodeFlags.Junction)) Contents(top);
+                result.RootRemoved = !top.Stays && Finish(node, file, path, info);
             }
             catch (Exception ex) when (ex is IOException || ex is Win32Exception || ex is UnauthorizedAccessException)
             { result.Error(path, ShellRecycle.Failure(ex)); }

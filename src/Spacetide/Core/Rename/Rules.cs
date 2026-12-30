@@ -182,7 +182,7 @@ namespace Spacetide.Core.Rename
                     case RuleKind.Date:
                         step.DateFmt = DateFormat(r);
                         try { DateTime.Now.ToString(step.DateFmt, CultureInfo.InvariantCulture); }
-                        catch (FormatException) { problem = Say("The date format is not one .NET understands (try yyyy-MM-dd)."); }
+                        catch (FormatException) { problem = Say("SpaceTide does not understand this date format. Try yyyy-MM-dd."); }
                         if (r.Of == DateOf.Taken) set.Sources |= FileTags.Sources.Photo | FileTags.Sources.Video;
                         else if (r.Of == DateOf.Made) set.NeedsCreated = true;
                         else set.NeedsModified = true;
@@ -533,7 +533,7 @@ namespace Spacetide.Core.Rename
                             time = tags?.Taken ?? 0;
                             if (time == 0)
                             {
-                                Unmatched(s.Index, Organizer.NotSaid(tags, "when it was taken"));
+                                Unmatched(s.Index, Organizer.NotSaid(tags, "Missing date taken"));
                                 continue;
                             }
                         }

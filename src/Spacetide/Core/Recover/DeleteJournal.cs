@@ -79,7 +79,7 @@ namespace Spacetide.Core.Recover
                 USN_JOURNAL_DATA d;
                 if (!Native.DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, null, 0, &d, (uint)sizeof(USN_JOURNAL_DATA), out _, IntPtr.Zero))
                 {
-                    why = "the drive keeps no record of changes";
+                    why = "change tracking (USN journal) is off for this drive";
                     return null;
                 }
                 var j = new DeleteJournal { MaximumSize = d.MaximumSize };
@@ -109,7 +109,7 @@ namespace Spacetide.Core.Recover
                                     first = false;
                                     continue;
                                 }
-                                why = "the record of changes could not be read (error " + err + ")";
+                                why = "the change journal could not be read (error " + err + ")";
                                 return null;
                             }
                             first = false;
@@ -121,7 +121,7 @@ namespace Spacetide.Core.Recover
                             {
                                 uint len = *(uint*)(p + ofs);
                                 if (len < 60 || ofs + len > got) break;
-                                if (*(ushort*)(p + ofs + 4) != 2) { why = "the record of changes is in a format this version does not read"; return null; }
+                                if (*(ushort*)(p + ofs + 4) != 2) { why = "the format of the change journal is not supported"; return null; }
                                 long time = *(long*)(p + ofs + 32);
                                 if (mask == 0xFFFFFFFF) { j.Oldest = time; break; }
                                 if ((*(uint*)(p + ofs + 40) & USN_REASON_FILE_DELETE) != 0 && *(long*)(p + ofs + 24) < d.NextUsn)

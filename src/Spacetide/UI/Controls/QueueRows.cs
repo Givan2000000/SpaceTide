@@ -15,17 +15,26 @@ namespace Spacetide.UI.Controls
 
         internal PickedItems(IPickedItem[] items) => _items = items;
 
+        internal FileErasure.Target[] DeleteTargets => _items as FileErasure.Target[];
         internal virtual int Count => _items.Length;
         internal virtual bool SizesUnchanged => true;
         internal virtual IPickedItem this[int i] => _items[i];
         internal virtual string Path(int i) => _items[i].Path;
         internal virtual string Name(int i) => _items[i].Name;
-        internal virtual string Folder(int i) => FileTree.FolderOf(_items[i].Path);
+        internal virtual string Folder(int i) => _items[i] is FileErasure.Target target ? target.Key.Folder : FileTree.FolderOf(_items[i].Path);
         internal virtual bool IsFolder(int i) => _items[i].IsFolder;
         internal virtual long Bytes(int i) => _items[i].Bytes;
         internal virtual long Files(int i) => _items[i].FileCount;
         internal virtual long Modified(int i) => _items[i].Modified;
         internal virtual bool Gone(int i) => _items[i] is IListedItem { Gone: true };
+
+        /// <summary>Plain words and wildcards only. Delete holds the path, Copy / Move keeps the name too.</summary>
+        internal virtual bool NameMatches(int i, NameSearch.Query filter)
+        {
+            var item = this[i];
+            return item is FileErasure.Target target ? NameSearch.FileNameHolds(target.Key.Text, filter)
+                : NameSearch.Matches(new NameSearch.Row { Name = item.Name }, filter);
+        }
     }
 
     /// <summary>How much some of the listed items are, together.</summary>

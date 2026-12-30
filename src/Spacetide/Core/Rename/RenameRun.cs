@@ -138,7 +138,7 @@ namespace Spacetide.Core.Rename
                         else
                         {
                             plan.State[i] = FileState.Failed;
-                            plan.Note[i] = Why(outcome, error);
+                            plan.Note[i] = Why(outcome, error, directory);
                             Interlocked.Increment(ref progress.Failed);
                         }
                     }
@@ -324,13 +324,13 @@ namespace Spacetide.Core.Rename
         }
 
         /// <summary>Why a file was not renamed, in the words the preview uses.</summary>
-        public static string Why(Outcome outcome, int win32Error)
+        public static string Why(Outcome outcome, int win32Error, bool folder = false)
         {
             switch (outcome)
             {
-                case Outcome.Gone: return "it is no longer there";
-                case Outcome.Changed: return "it changed since the preview or was replaced";
-                case Outcome.Taken: return "something now has its new name";
+                case Outcome.Gone: return OrganizeRun.NoLonger(folder);
+                case Outcome.Changed: return "this item was changed or replaced since the preview";
+                case Outcome.Taken: return "the new name is now taken";
                 case Outcome.InUse: return "another program has it open";
                 default: return OrganizeRun.Message(win32Error);
             }

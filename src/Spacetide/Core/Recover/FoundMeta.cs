@@ -630,7 +630,7 @@ namespace Spacetide.Core.Recover
                 if (type == (('t' << 24) | ('I' << 16) | ('M' << 8) | 'E') && len == 7)
                 {
                     int y = b[d] << 8 | b[d + 1];
-                    if (y >= 1980 && b[d + 2] >= 1 && b[d + 2] <= 12 && b[d + 3] >= 1 && b[d + 3] <= DateTime.DaysInMonth(Math.Min(y, 9999), b[d + 2]) && b[d + 4] < 24 && b[d + 5] < 60 && b[d + 6] < 61)
+                    if (y >= 1980 && y <= 9999 && b[d + 2] >= 1 && b[d + 2] <= 12 && b[d + 3] >= 1 && b[d + 3] <= DateTime.DaysInMonth(y, b[d + 2]) && b[d + 4] < 24 && b[d + 5] < 60 && b[d + 6] < 61)
                         f.Made = new DateTime(y, b[d + 2], b[d + 3], b[d + 4], b[d + 5], Math.Min((int)b[d + 6], 59), DateTimeKind.Utc).ToFileTimeUtc();
                 }
                 else if ((type == (('t' << 24) | ('E' << 16) | ('X' << 8) | 't') || type == (('i' << 24) | ('T' << 16) | ('X' << 8) | 't')) &&

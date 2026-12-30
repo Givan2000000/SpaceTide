@@ -68,7 +68,7 @@ namespace Spacetide.UI
                     option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 }
                 SetDivider("All sections", "Wide");
-                SetDivider("Explore", "Extra wide");
+                SetDivider("Disk usage", "Extra wide");
                 ShowView("explore");
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
                 var explore = GetView<ExploreView>("explore");
@@ -164,7 +164,7 @@ namespace Spacetide.UI
                         $"Opening and closing the lower of two parts keeps their heights ({upper:0}, then {stack.RowDefinitions[0].ActualHeight:0}).");
                     ColumnFit.Save("panes", panes);
                 }
-                SetDivider("Explore", "Use default");
+                SetDivider("Disk usage", "Use default");
                 ShowView("explore");
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
                 check(explore.Splitter.Width == wide && grip?.Width == wide, $"A section returns to the current default divider size (headers {grip?.Width}, Explore {explore.Splitter.Width}).");
@@ -276,8 +276,9 @@ namespace Spacetide.UI
                 Chip("Files only")?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 bool removed = said && await WaitForPage(() => Chip("Files only") == null && Chip(larger) != null);
                 search.ActiveFilters.ShowAllForTest.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                check(removed && await WaitForPage(() => explore.Find.Text == "report" && search.ActiveFilters.Visibility == Visibility.Collapsed && search.List.Items.Count == count),
-                    "Search says its filters in words, takes one off, and with Show all keeps only the name searched for.");
+                check(removed && await WaitForPage(() => explore.Find.Text == "report" && search.ActiveFilters.IsVisible && search.ActiveFilters.Title == "Found:" &&
+                    search.ActiveFilters.ChipsForTest.Children.OfType<Border>().Count() == 1 && search.Time.IsVisible && search.List.Items.Count == count),
+                    "Search says its filters in words, takes one off, and Clear filters keeps only the name searched for.");
                 explore.ShowChart(ChartKind.Treemap);
                 await WaitForPage(() => explore.Treemap.NodeAt(new Point(explore.Treemap.ActualWidth / 2, explore.Treemap.ActualHeight / 2)) >= 0);
                 var over = (ListBoxItem)search.List.ItemContainerGenerator.ContainerFromIndex(0);
@@ -306,18 +307,21 @@ namespace Spacetide.UI
                 if (ready)
                 {
                     string Said() => largest.Chosen.Text;
+                    // nothing is chosen: the strip has the place that is listed, and how to choose several
+                    bool SaysPlace() => Said().StartsWith(AppState.I.Tree.GetName(AppState.I.Tree.Root), StringComparison.Ordinal) && Said().EndsWith("Hold Ctrl or Shift and click to choose several", StringComparison.Ordinal);
                     check(largest.List.Items.Count == count && Can(largest.MatchActions) &&
-                        Said() == "Ctrl or Shift and click chooses several" && SelectionMenu(largest.List) == null,
+                        SaysPlace() && SelectionMenu(largest.List) == null,
                         "Largest files lists every file at once. What can be done with all of them is separate from selected files.");
                     largest.List.PickOne(0);
-                    bool oneChosen = Offers(SelectionMenu(largest.List), "Show in Explore", true) && Said().StartsWith(((FileRow)largest.List.Items[0]).Name, StringComparison.Ordinal);
+                    bool oneChosen = Offers(SelectionMenu(largest.List), "Show in Disk usage", true) && Said().StartsWith(((FileRow)largest.List.Items[0]).Name, StringComparison.Ordinal);
                     largest.List.Pick(new[] { 0, 2 });
                     var menu = SelectionMenu(largest.List);
-                    check(oneChosen && Said().StartsWith("2 selected") && Offers(menu, "Show in Explore", false),
+                    check(oneChosen && Said().StartsWith("2 selected") && Offers(menu, "Show in Disk usage", false),
                         "Largest files describes one file or several and offers their commands on right-click.");
-                    check(menu != null && menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "Copy 2 paths")), "The menu acts on both files chosen.");
+                    var paths = menu == null ? null : ItemMenu.All(menu).SingleOrDefault(item => Equals(item.Header, "Copy 2 paths"));
+                    check(paths?.IsEnabled == true, "The menu offers an enabled command to copy both selected paths.");
                     largest.List.Pick(0, -1);
-                    check(Said() == "Ctrl or Shift and click chooses several" && SelectionMenu(largest.List) == null && Can(largest.MatchActions),
+                    check(SaysPlace() && SelectionMenu(largest.List) == null && Can(largest.MatchActions),
                         "Clearing a selection keeps the actions for all matches.");
                     await CheckActions(largest.MatchActions, count, "files");
                     largest.List.PickOne(0);
@@ -339,7 +343,8 @@ namespace Spacetide.UI
                     largest.PrepareForRender("report-1030.txt");
                     bool single = await WaitForPage(() => largest.IsReady && largest.List.Items.Count == 1);
                     var filteredBounds = Bounds(largest.List);
-                    check(single && largest.ActiveFilters.Summary == $"1 of {count:N0} files shown", "Largest files says how many of its files the filters show.");
+                    check(single && largest.ActiveFilters.Title == "Found:" && largest.ActiveFilters.Summary == $"1 of {count:N0} files" &&
+                        largest.SearchTime.IsVisible && largest.SearchTime.HorizontalAlignment == HorizontalAlignment.Right, "Largest files shows both counts and the search time.");
                     largest.Search.RegexEnabled = true;
                     largest.Search.Text = "*.txt";
                     check(largest.List.Items.Count == 0 && SelectionMenu(largest.List) == null && !largest.MatchActions.IsEnabled &&
@@ -354,7 +359,7 @@ namespace Spacetide.UI
                     var clear = largest.ActiveFilters.ShowAllForTest;
                     check(empty && clear.IsVisible && Bounds(largest.ActiveFilters).Contains(Bounds(clear)) &&
                         largest.ActiveFilters.ChipsForTest.Children.Cast<FrameworkElement>().All(part => Bounds(largest.ActiveFilters).Contains(Bounds(part))) &&
-                        largest.ActiveFilters.Summary == $"0 of {count:N0} files shown",
+                        largest.ActiveFilters.Title == "Found:" && largest.ActiveFilters.Summary == $"0 of {count:N0} files",
                         "Largest files shows all of its filters, how many files pass them and Show all with long filters and zero results.");
                 }
                 else check(false, "Largest files loaded the generated results.");

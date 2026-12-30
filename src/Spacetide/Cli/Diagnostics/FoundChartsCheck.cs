@@ -14,7 +14,7 @@ namespace Spacetide.UI
     {
         /// <summary>--view explore --action found-charts-check: during a search every chart draws what was found and nothing else, and
         /// afterwards all of the folder again.  What was found is counted here by the names, one by one.</summary>
-        async Task CheckFoundCharts(string output)
+        async Task<bool> CheckFoundCharts(string output)
         {
             var report = new List<string>();
             bool ok = true;
@@ -91,6 +91,17 @@ namespace Spacetide.UI
                         Check(wrong.Count == 0, $"\"{words}\" in {t.GetPath(root)}: {files[root]:N0} files, {bytes[root]:N0} bytes on all {Charts.All.Length} charts" + string.Concat(wrong.Select(w => "\n     " + w)));
                     }
                     if (ExploreScope.I.Folder != t.Root) ExploreScope.I.Navigate(t.Root);
+                    await Idle();
+                    // the line at the bottom sums up what was found while nothing is chosen
+                    var hits = names.Where(n => finds(t.GetName(n))).ToArray();
+                    if (hits.Length > 1 && !hits.Any(t.IsDir))
+                    {
+                        string sum = ToolList.Count(hits.Length, "file", "files") + ", " + Format.Bytes(hits.Sum(t.MetricOf)), line = explore.FullInfo.Text;
+                        Check(explore.Results.Summary.Text == sum && line.StartsWith("Search results") &&
+                            line.Contains(Format.Bytes(hits.Sum(t.MetricOf) / hits.Length) + " Average") &&
+                            line.Contains(Format.Bytes(hits.Max(t.MetricOf)) + " Largest"),
+                            $"with \"{words}\" the list totals {sum} and the strip breaks down space: {line}");
+                    }
                 }
                 bool charts = Settings.Current.ExploreChartVisible;
                 explore.ShowChart(ChartKind.Sunburst);
@@ -117,11 +128,49 @@ namespace Spacetide.UI
                     await Idle();
                     if (Picture() != before[kind.Kind]) changed.Add(kind.Kind);
                 }
+                Check(explore.FullInfo.Text.Contains(t.GetName(t.Root)), $"with the box empty the bottom line is about the folder again (\"{explore.FullInfo.Text}\")");
                 Check(changed.Count == 0, "with the box empty every chart is as it was before" + (changed.Count == 0 ? "" : ", but for " + string.Join(", ", changed)));
+
+                // Even if every entry falls below the usual cutoff, there must be something to point at.
+                const int fewBytes = 4096, count = 1024;
+                var b = new TreeBuilder(2 * count + 1, 32 * count, trackFileIds: false);
+                int top = b.AddNode(-1, @"X:\Small", NodeFlags.Directory);
+                long when = DateTime.Now.ToFileTime();
+                for (int i = 0; i < count; i++)
+                {
+                    int dir = b.AddNode(top, "Folder " + i, NodeFlags.Directory);
+                    int leaf = b.AddNode(dir, "item.png", NodeFlags.None);
+                    b.Size[leaf] = b.Alloc[leaf] = fewBytes;
+                    b.Modified[leaf] = when;
+                }
+                var small = FileTree.Build(b, top, @"X:\Small", preferFileBacked: false);
+                try
+                {
+                    AppState.I.SetTree(small);
+                    await Idle();
+                    foreach (var kind in new[] { ChartKind.Sunburst, ChartKind.Pie, ChartKind.Pie3D, ChartKind.Icicle, ChartKind.Flow, ChartKind.Timeline, ChartKind.Sizes, ChartKind.Kinds })
+                    {
+                        explore.ShowChart(kind);
+                        await Idle();
+                        var chart = explore.ChartForTest;
+                        bool canPoint = false;
+                        chart.Boxes((id, box) => canPoint |= id != top && small.IsDir(id) && box.Width > 0 && box.Height > 0);
+                        var (whole, shapes) = chart.DrawnForTest();
+                        long shown = chart is SpreadChart columns ? columns.CountedForTest().Bytes
+                            : shapes.Where(s => s.Parent == top && s.Node != -2).Select(s => (s.Node, s.Bytes)).Distinct().Sum(s => s.Bytes);
+                        Check(canPoint && whole == count * fewBytes && shown == whole, $"{kind} shows a folder of {count} equal ones and accounts for {shown:N0} of {whole:N0} bytes");
+                    }
+                }
+                finally
+                {
+                    AppState.I.SetTree(t);
+                    await Idle();
+                }
             }
             catch (Exception ex) { Check(false, ex.ToString()); }
             report.Add(ok ? "FOUND CHARTS CHECK PASSED" : "FOUND CHARTS CHECK FAILED");
             File.WriteAllLines(Path.ChangeExtension(output, ".found-charts.txt"), report);
+            return ok;
         }
     }
 }

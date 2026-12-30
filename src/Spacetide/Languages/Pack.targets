@@ -7,36 +7,29 @@
       <WithCulture>false</WithCulture>
       <LogicalName>Languages.%(Filename)</LogicalName>
     </EmbeddedResource>
-    <!-- what a start and opening the pages run (UI\WarmUp.cs), packed the same way -->
-    <MethodList Include="UI\Starting.txt;UI\Openings.txt" />
+    <!-- What a start and opening the pages run (UI\WarmUp.cs). Build\Trim.cs puts the numbers of these methods into the program; the
+         developer copy has their names too, packed the same way, to check and record them (Cli\Diagnostics\OpeningsList.cs). -->
+    <MethodList Include="UI\Starting.txt;UI\Overview.txt;UI\Openings.txt" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Tests)' == 'true'">
     <EmbeddedResource Include="@(MethodList->'$(IntermediateOutputPath)%(Filename).pack')">
-      <LogicalName>%(Filename)</LogicalName>
+      <LogicalName>%(Filename).names</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
 
-  <UsingTask TaskName="PackSpaceTideLanguages" TaskFactory="CodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-    <ParameterGroup>
-      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
-      <Text ParameterType="System.String" />
-      <Destination ParameterType="System.String" Required="true" />
-      <KeyFile ParameterType="System.String" />
-    </ParameterGroup>
-    <Task>
-      <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)Pack.cs" />
-    </Task>
-  </UsingTask>
+  <Import Project="PackTask.targets" />
 
-  <Target Name="PackMethodLists" BeforeTargets="PrepareForBuild" Inputs="@(MethodList);$(MSBuildThisFileDirectory)Pack.cs" Outputs="$(IntermediateOutputPath)%(MethodList.Filename).pack">
+  <Target Name="PackMethodLists" BeforeTargets="PrepareForBuild" DependsOnTargets="JoinPackTask" Condition="'$(Tests)' == 'true'" Inputs="@(MethodList);$(PackTaskSources)" Outputs="$(IntermediateOutputPath)%(MethodList.Filename).pack">
     <PackSpaceTideLanguages Text="%(MethodList.FullPath)" Destination="$(IntermediateOutputPath)" />
     <ItemGroup>
       <FileWrites Include="$(IntermediateOutputPath)%(MethodList.Filename).pack" />
     </ItemGroup>
   </Target>
 
-  <Target Name="PackLanguages" BeforeTargets="PrepareForBuild" Inputs="@(Translation);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)Pack.cs" Outputs="@(LanguagePack)">
+  <Target Name="PackLanguages" BeforeTargets="PrepareForBuild" DependsOnTargets="JoinPackTask" Inputs="@(Translation);$(MSBuildThisFileFullPath);$(PackTaskSources)" Outputs="@(LanguagePack);$(IntermediateOutputPath)Languages\en.txt">
     <PackSpaceTideLanguages Sources="@(Translation)" Destination="$(IntermediateOutputPath)Languages" />
     <ItemGroup>
-      <FileWrites Include="@(LanguagePack)" />
+      <FileWrites Include="@(LanguagePack);$(IntermediateOutputPath)Languages\en.txt" />
     </ItemGroup>
   </Target>
 </Project>

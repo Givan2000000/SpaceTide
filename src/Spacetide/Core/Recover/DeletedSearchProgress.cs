@@ -65,7 +65,7 @@ namespace Spacetide.Core.Recover
             PhasePercent = -1;
             Interlocked.Exchange(ref Read.BytesRead, 0);
             Interlocked.Exchange(ref Read.Files, 0);
-            Read.Phase = "Retrying through the volume";
+            Read.Phase = "Trying another way to read the drive";
         }
     }
 }

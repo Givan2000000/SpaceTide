@@ -14,6 +14,18 @@ namespace Spacetide.UI.Controls
             new FrameworkPropertyMetadata("", FrameworkPropertyMetadataOptions.AffectsMeasure));
         public string NameOfItem { get => (string)GetValue(NameOfItemProperty); set => SetValue(NameOfItemProperty, value); }
 
+        /// <summary>A color of the theme for its letters, by its name; null for that of the text around it.</summary>
+        public static readonly DependencyProperty InkProperty = DependencyProperty.Register(nameof(Ink), typeof(string), typeof(NameText), new PropertyMetadata(null, (d, e) =>
+        {
+            var text = ((NameText)d)._text;
+            if (e.NewValue is string ink) text.SetResourceReference(TextBlock.ForegroundProperty, ink);
+            else text.ClearValue(TextBlock.ForegroundProperty);
+        }));
+        public string Ink { get => (string)GetValue(InkProperty); set => SetValue(InkProperty, value); }
+
+        /// <summary>It is a sentence, not a name: where one line has no room for it, it goes on in a second one, and nothing in its middle goes.</summary>
+        internal bool Sentence;
+
         /// <summary>With room for fewer letters than this a cut in the middle says nothing: the end goes instead.</summary>
         const int Least = 9;
 
@@ -24,6 +36,17 @@ namespace Spacetide.UI.Controls
         protected override Size MeasureOverride(Size room)
         {
             string name = NameOfItem ?? "";
+            _text.TextWrapping = TextWrapping.NoWrap;
+            _text.MaxHeight = double.PositiveInfinity;
+            if (Sentence)
+            {
+                // (its own width is rounded to whole pixels: told to wrap at just that, it can miss a part of one and be cut)
+                var line = Fit(name, new Size(double.PositiveInfinity, double.PositiveInfinity));
+                if (line.Width <= room.Width + 0.01) return line;
+                _text.TextWrapping = TextWrapping.Wrap;
+                _text.MaxHeight = Math.Ceiling(2 * line.Height);
+                return Fit(name, room);
+            }
             var free = new Size(double.PositiveInfinity, room.Height);
             var size = Fit(name, free);
             double letter = size.Width / Math.Max(1, name.Length);

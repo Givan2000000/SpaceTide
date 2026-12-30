@@ -21,6 +21,10 @@ namespace Spacetide.UI.Controls
         readonly Dictionary<int, int[]> _places;   // by folder: which of its entries are drawn, the largest first
         readonly DispatcherTimer _rest;            // lets both go once nothing was drawn for a while: they are large
         bool _used;
+        WeakReference _summed;
+        int _version;
+        SizeMetric _metric;
+        Dictionary<int, long> _totals;
 
         ChartFiles() { }
 
@@ -47,6 +51,8 @@ namespace Spacetide.UI.Controls
             _rest?.Stop();
             _folders = null;
             _places?.Clear();
+            _totals = null;
+            _summed = null;
         }
 
         void Keep()
@@ -92,9 +98,34 @@ namespace Spacetide.UI.Controls
         /// <summary>What the entries of a folder from one on come to.</summary>
         internal long Rest(FileTree tree, ChartEntries entries, int from)
         {
+            // A search already counted the selected children. A full folder can take space
+            // of its own, so keep the children's sum separately for long lists.
+            int folder = entries.Folder;
+            if (from < entries.Count / 2 && (entries.Count >= 4096 || !AllOf(folder)))
+            {
+                long total = AllOf(folder) ? Children(tree, folder, entries) : Folders(tree).Bytes(folder);
+                for (int k = 0; k < from; k++) total -= Bytes(tree, entries[k]);
+                return total;
+            }
             long sum = 0;
             for (int k = from; k < entries.Count; k++) sum += Bytes(tree, entries[k]);
             return sum;
+        }
+
+        long Children(FileTree tree, int folder, ChartEntries entries)
+        {
+            // All is shared by the charts. It must not keep a previous scan alive.
+            if (_summed?.Target != tree || _version != tree.Version || _metric != tree.Metric)
+            {
+                _summed = new WeakReference(tree);
+                _version = tree.Version;
+                _metric = tree.Metric;
+                _totals = new Dictionary<int, long>();
+            }
+            if (_totals.TryGetValue(folder, out long sum)) return sum;
+            var bytes = tree.MetricArray;
+            for (int k = 0; k < entries.Count; k++) sum += bytes[entries[k]];
+            return _totals[folder] = sum;
         }
 
         // What was found itself is in order as the folder is.  Only folders with a part of them found come at another place.
@@ -108,15 +139,29 @@ namespace Spacetide.UI.Controls
             {
                 int node = tree.ChildList[start + k];
                 if (Has(node)) whole.Add(k);
-                else if (tree.IsDir(node) && folders.Files(node) > 0) parts.Add(k);
+                else if (tree.IsDir(node) && (folders.Files(node) > 0 || folders.Bytes(node) > 0)) parts.Add(k);
             }
             if (parts.Count == 0) return whole.ToArray();
-            long SizeAt(int k) => Bytes(tree, tree.ChildList[start + k]);
-            var (order, sizes, all) = (parts.ToArray(), new long[parts.Count], new int[whole.Count + parts.Count]);
-            for (int i = 0; i < order.Length; i++) sizes[i] = -SizeAt(order[i]);
-            Array.Sort(sizes, order);
-            for (int at = 0, w = 0, p = 0; at < all.Length; at++)
-                all[at] = p == order.Length || w < whole.Count && SizeAt(whole[w]) >= -sizes[p] ? whole[w++] : order[p++];
+            // Sort only partially selected folders. Keep scan order on ties, including
+            // where one of those folders and a whole item have the same size.
+            var sizes = new long[parts.Count];
+            for (int i = 0; i < sizes.Length; i++) sizes[i] = folders.Bytes(tree.ChildList[start + parts[i]]);
+            var order = ParallelSort.ByKey(sizes, Comparer<long>.Default, descending: true);
+            var all = new int[whole.Count + parts.Count];
+            int w = 0;
+            for (int p = 0; p < parts.Count; p++)
+            {
+                int i = order?[p] ?? p, part = parts[i];
+                while (w < whole.Count)
+                {
+                    long size = tree.MetricOf(tree.ChildList[start + whole[w]]);
+                    if (size < sizes[i] || size == sizes[i] && whole[w] > part) break;
+                    all[p + w] = whole[w];
+                    w++;
+                }
+                all[p + w] = part;
+            }
+            whole.CopyTo(w, all, parts.Count + w, whole.Count - w);
             return all;
         }
 
@@ -160,11 +205,12 @@ namespace Spacetide.UI.Controls
         readonly NativeArray<int> _list;
         readonly int _start;
         readonly int[] _places;
-        internal readonly int Count;
+        internal readonly int Count, Folder;
 
         internal ChartEntries(FileTree tree, int folder, int[] places)
         {
             (_list, _start, _places) = (tree.ChildList, tree.ChildStart[folder], places);
+            Folder = folder;
             Count = places?.Length ?? tree.ChildCount[folder];
         }
 

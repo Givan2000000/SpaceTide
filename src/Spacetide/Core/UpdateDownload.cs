@@ -272,13 +272,11 @@ namespace Spacetide.Core
         {
             if (!string.Equals(Branding.AppName, "SpaceTide", StringComparison.Ordinal) ||
                 !Installed(Folder) || !UpdateCheck.SignedProgram()) return false;
-            if (Register(InstallAddress, Folder, typeof(UpdateDownload).Assembly.GetName().Version, out string owner) != Outcome.Done) return false;
-            KeepOwner(AppData.Dir, ReadKey(Folder), owner);
-            return true;
+            return Register(InstallAddress, Folder, typeof(UpdateDownload).Assembly.GetName().Version, out _, AppData.Dir) == Outcome.Done;
         }
 
         /// <param name="owner">The email address the license was bought with, as the website knows it, or null.</param>
-        internal static Outcome Register(string address, string folder, Version version, out string owner)
+        internal static Outcome Register(string address, string folder, Version version, out string owner, string data = null)
         {
             string to = owner = null, key = ReadKey(folder), number = ReadInstall(folder);
             if (key == null || number == null || version == null || !Installed(folder)) return Outcome.Refused;
@@ -292,6 +290,11 @@ namespace Spacetide.Core
                 result = Send();
             }
             owner = to;
+            if (data != null)
+            {
+                if (result == Outcome.Done) KeepOwner(data, key, owner);
+                if (result == Outcome.Done || result == Outcome.Revoked) RememberAccess(data, key, result == Outcome.Revoked);
+            }
             return result;
         }
 
@@ -303,6 +306,41 @@ namespace Spacetide.Core
         {
             using var sha = SHA256.Create();
             return BitConverter.ToString(sha.ComputeHash(Encoding.ASCII.GetBytes(key)), 0, 8);
+        }
+
+        // Setup and the updater run separately. A marker belongs to the key that got the reply, never to the
+        // whole profile: a different purchase or a portable copy must not inherit the restriction.
+        static string Revocation(string data, string key) => Path.Combine(data, "updates-" + Mark(key) + ".revoked");
+
+        // If the data drive is held for recovery or read-only, still honour the reply in this session.
+        static (string File, bool Revoked) _unsavedAccess;
+
+        internal static bool Revoked(string data, string folder)
+        {
+            if (!Installed(folder) || ReadKey(folder) is not string key) return false;
+            string file = Revocation(data, key);
+            return _unsavedAccess.File == file ? _unsavedAccess.Revoked : File.Exists(file);
+        }
+
+        internal static void RememberAccess(string data, string key, bool revoked)
+        {
+            try
+            {
+                string file = Revocation(data, key);
+                _unsavedAccess = (file, revoked);
+                if (File.Exists(file) != revoked)
+                {
+                    if (AppData.IsHeld(data)) return;
+                    if (revoked)
+                    {
+                        Directory.CreateDirectory(data);
+                        using var marker = new FileStream(file, FileMode.CreateNew, FileAccess.Write);
+                    }
+                    else File.Delete(file);
+                }
+                _unsavedAccess = default;
+            }
+            catch { }   // A profile that cannot be written must not stop an update.
         }
 
         internal static void KeepOwner(string data, string key, string owner)
@@ -342,7 +380,7 @@ namespace Spacetide.Core
 
         // ------------------------------------------------------------------ the download
 
-        internal enum Outcome { Done, Refused, Failed, Cancelled }
+        internal enum Outcome { Done, Refused, Failed, Cancelled, Revoked }
 
         /// <summary>
         /// Fetches the installer into <paramref name="file"/>: a POST of <paramref name="key"/> (and on a line of its own the
@@ -416,6 +454,9 @@ namespace Spacetide.Core
                 uint status = 0, size = 4;
                 if (!UpdateCheck.WinHttp.WinHttpQueryHeaders(request, UpdateCheck.WinHttp.StatusCode | UpdateCheck.WinHttp.AsNumber, IntPtr.Zero, ref status, ref size, IntPtr.Zero))
                     return Outcome.Failed;
+                // A filter can also return 403. Only the shop's explicit revocation response identifies a blocked purchase.
+                if (status == 403 && key != null && Header(request, "X-SpaceTide-Key") == "refused" &&
+                    UpdateCheck.ReadBody(request, 256) == "{\"ok\":false,\"reason\":\"revoked\"}") return Outcome.Revoked;
                 if (status == 403 || status == 404) return Outcome.Refused;
                 if (registration != null)
                 {

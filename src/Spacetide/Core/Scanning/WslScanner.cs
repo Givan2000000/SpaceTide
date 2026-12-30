@@ -32,9 +32,10 @@ namespace Spacetide.Core.Scanning
         {
             if (!Wsl.TryParse(path, out string distro, out string linuxPath))
                 throw new ScanException("Not a folder inside a Linux distro: " + path);
+            ct.ThrowIfCancellationRequested();
             var sw = Stopwatch.StartNew();
             progress.Method = Method;
-            progress.Phase = string.Format(ScanProgress.AskingDistro, distro);
+            progress.Phase = string.Format(ScanProgress.NoAnswer, distro);
             string rootPath = path.TrimEnd('\\');
 
             Listing list = null;
@@ -48,7 +49,7 @@ namespace Spacetide.Core.Scanning
                     list = Run(distro, linuxPath, rootPath, root, progress, ct);
                     if (list.Ended || list.Entries > 0) break;
                     // nothing at all came back: a distro that has no root to run as, perhaps - then as its own user
-                    if (root) asUser = "It could not be listed as root (" + FirstLine(list.Errors) + "), so it was listed as the distro's own user: folders that user may not open are missing.";
+                    if (root) asUser = "The distro could not be read as root (" + FirstLine(list.Errors) + "), so it was read as its default user: folders without access for that user are missing.";
                 }
                 ct.ThrowIfCancellationRequested();
                 if (!list.Ended && list.Entries == 0)
@@ -69,7 +70,7 @@ namespace Spacetide.Core.Scanning
                 // the distro runs now, so Windows can ask it how large the disk of this folder is and how much of it is free
                 try
                 {
-                    if (Native.GetDiskFreeSpaceExW(rootPath + "\\", out _, out ulong total, out ulong free))
+                    if (WslSessions.Current?.InUse(distro) != false && Native.GetDiskFreeSpaceExW(rootPath + "\\", out _, out ulong total, out ulong free))
                     {
                         tree.VolumeTotalBytes = (long)total;
                         tree.VolumeFreeBytes = (long)free;
@@ -170,14 +171,22 @@ namespace Spacetide.Core.Scanning
                    "echo \"end $?\"\n";
         }
 
+        internal static string Executable => Path.Combine(Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative") : Environment.SystemDirectory, "wsl.exe");
+
         static Listing Run(string distro, string linuxPath, string rootPath, bool asRoot, ScanProgress progress, CancellationToken ct, bool shallow = false)
         {
-            // System32 is another folder for a 32-bit program on 64-bit Windows; wsl.exe is only in the real one
-            string system = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Sysnative") : Environment.SystemDirectory;
+            ct.ThrowIfCancellationRequested();
+            if (WslSessions.Current is { } sessions && !sessions.InUse(distro))
+            {
+                string issue = sessions.OpenSession(distro, start: false, ct).GetAwaiter().GetResult();
+                ct.ThrowIfCancellationRequested();
+                if (issue != null) throw new ScanException(string.Format(issue, distro));
+            }
+            progress.Phase = "Reading folders";
             var psi = new ProcessStartInfo
             {
-                FileName = Path.Combine(system, "wsl.exe"),
+                FileName = Executable,
                 Arguments = "-d " + distro + (asRoot ? " -u root" : "") + " --exec sh",   // the name is letters, digits, . - _ only (Wsl.IsName)
                 UseShellExecute = false,
                 RedirectStandardInput = true,
@@ -187,6 +196,7 @@ namespace Spacetide.Core.Scanning
                 CreateNoWindow = true,
             };
             psi.EnvironmentVariables["WSL_UTF8"] = "1";   // wsl.exe's own messages as UTF-8 too (its older versions write UTF-16 regardless)
+            ct.ThrowIfCancellationRequested();
             var list = new Listing(rootPath, linuxPath, progress, shallow);
             var errors = new StringBuilder();
             Process proc;
@@ -491,7 +501,7 @@ namespace Spacetide.Core.Scanning
             }
 
             /// <summary>A path as /proc/mounts writes it: a space, tab, line break or backslash in it is \040, \011, \012, \134.</summary>
-            static string Unescape(string s)
+            internal static string Unescape(string s)
             {
                 if (s.IndexOf('\\') < 0) return s;
                 var sb = new StringBuilder(s.Length);

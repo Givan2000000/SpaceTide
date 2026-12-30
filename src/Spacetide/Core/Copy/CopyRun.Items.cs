@@ -60,7 +60,7 @@ namespace Spacetide.Core.Copy
                 if (items.StateOf(d, _plan.PartOf[d], at) == CopyItems.Held) continue;
                 folder = d;
                 first = at;
-                count = n < limit ? n : limit;
+                count = System.Math.Min(n, AtMost(d, limit));
                 if (count == n) _passed.RemoveAt(k);
                 else _passed[k] = (d, at + count, n - count);
                 return true;
@@ -83,8 +83,9 @@ namespace Spacetide.Core.Copy
         }
 
         /// <summary>Between the pieces of a large file: waits while its item is held.  True when the item was taken
-        /// off: the file ends there, and its unfinished copy is removed.</summary>
-        bool TakenOff(Worker w)
+        /// off: the file ends there, and its unfinished copy is removed.  With <paramref name="wait"/> false it does not
+        /// wait, for a file that other threads copy too: those have to be told first.</summary>
+        bool TakenOff(Worker w, bool wait = true)
         {
             var items = _o.Items;
             if (items == null || !items.Any) return false;
@@ -94,10 +95,20 @@ namespace Spacetide.Core.Copy
             if (items.Skipped((int)(active >> 32), (int)active)) { w.Off = true; return true; }
             int item = items.Of(d, (int)(active >> 32), (int)active);
             if (item < 0) return false;
-            items.WaitWhileHeld(item, _ct);
+            if (wait) items.WaitWhileHeld(item, _ct);
             if (items.State(item) != CopyItems.Off) return false;
             w.Off = true;
             return true;
+        }
+
+        /// <summary>Whether the file this thread copies waits, held in the list.</summary>
+        bool ItemHeld(Worker w)
+        {
+            var items = _o.Items;
+            if (items == null || !items.Any) return false;
+            long active = Volatile.Read(ref w.Active) - 1;
+            int d = w.Folder;
+            return active >= 0 && d >= 0 && items.StateOf(d, (int)(active >> 32), (int)active) == CopyItems.Held;
         }
 
         /// <summary>The large files handed over by the folder workers, when items can be held: one whose item is held
@@ -142,10 +153,10 @@ namespace Spacetide.Core.Copy
         }
 
         /// <summary>See <see cref="CopyProgress.InFlight"/>: read from the workers' counters, without waiting.</summary>
-        Dictionary<int, long> InFlight()
+        internal void InFlight(Dictionary<int, long> now)
         {
             var items = _o.Items;
-            var now = new Dictionary<int, long>();
+            if (items == null) return;
             foreach (var w in _workers)
             {
                 long active = Volatile.Read(ref w.Active) - 1;
@@ -155,7 +166,6 @@ namespace Spacetide.Core.Copy
                 now.TryGetValue(item, out long bytes);
                 now[item] = bytes + (before >= 0 ? System.Math.Max(0, w.Bytes - before) : 0);
             }
-            return now;
         }
 
 #if TESTS
@@ -165,12 +175,12 @@ namespace Spacetide.Core.Copy
             var run = new CopyRun(plan, new CopyOptions(), default, progress) { _workers = new Worker[active.Length] };
             for (int i = 0; i < active.Length; i++)
                 run._workers[i] = new Worker { Folder = active[i].Folder, Active = active[i].Key + 1 };
-            progress.Working = run.Working;
+            progress.Current = run;
         }
 #endif
 
         /// <summary>See <see cref="CopyProgress.Working"/>: each worker's file, read from its counters without waiting.</summary>
-        (int Count, long File) Working((int Folder, long Key)[] into, long previous)
+        internal (int Count, long File) Working((int Folder, long Key)[] into, long previous)
         {
             long file = -1;
             int n = 0;

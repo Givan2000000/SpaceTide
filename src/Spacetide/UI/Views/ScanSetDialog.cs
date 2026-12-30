@@ -11,7 +11,7 @@ using Spacetide.Core.Rename;
 
 namespace Spacetide.UI.Views
 {
-    enum LocationUse { Scan, Compare, Browse, Filter, Drives, Add, Recover, Organize, FindFiles, Delete, Copy, Ignore, Folder }
+    enum LocationUse { Scan, Compare, Browse, Filter, Drives, Add, Recover, Organize, FindFiles, Delete, Copy, Ignore, Folder, Group }
 
     /// <summary>
     /// The window that opens a scan, sets the scope of a tool (<see cref="Places"/>) or adds items to a work list
@@ -42,7 +42,7 @@ namespace Spacetide.UI.Views
         {
             string path = Controls.PickFrame.PathsIn(initial?.Trim() ?? "") is { Length: 1 } paths ? paths[0] : null;
             var dialog = new ScanSetDialog(owner, path, new List<VolumeInfo>(), LocationUse.Folder,
-                read: Task.Run(ScanSet.LocalDrives), folderTitle: title);
+                watch: new DriveWatch(), folderTitle: title);
             dialog.Show();
             return dialog._places.Result;
         }
@@ -63,10 +63,14 @@ namespace Spacetide.UI.Views
             {
                 // Give fast drives a chance to populate the first layout. A slow device must not
                 // hold up the folder field, Browse or the close button.
-                var read = Task.Run(ScanSet.LocalDrives);
-                if (!read.IsCompleted) await Task.WhenAny(read, Task.Delay(50));
-                if (!owner.IsVisible || main?.ViewHost.Content != page) return null;
-                var dialog = new ScanSetDialog(owner, initial, new List<VolumeInfo>(), use, canOpen, read: read, open: open);
+                var watch = new DriveWatch();
+                if (!watch.Began.IsCompleted) await Task.WhenAny(watch.Began, Task.Delay(50));
+                if (!owner.IsVisible || main?.ViewHost.Content != page)
+                {
+                    watch.Close();
+                    return null;
+                }
+                var dialog = new ScanSetDialog(owner, initial, new List<VolumeInfo>(), use, canOpen, watch: watch, open: open);
                 dialog.Show();
                 return dialog;
             }
@@ -78,10 +82,10 @@ namespace Spacetide.UI.Views
         /// <paramref name="deleting"/>, and what a deletion would refuse can be picked too.</param>
         /// <param name="names">The Rename page's list, instead of the paths in <paramref name="listed"/>.</param>
         internal static ScanSetDialog AddItems(Window owner, string source, IEnumerable<string> listed, bool deleting, bool includeSubfolders = false,
-            bool copying = false, RenameList names = null, bool ignoring = false)
+            bool copying = false, RenameList names = null, bool ignoring = false, bool moving = false)
         {
             return new ScanSetDialog(owner, null, new List<VolumeInfo>(), ignoring ? LocationUse.Ignore : copying ? LocationUse.Copy : deleting ? LocationUse.Delete : LocationUse.Add,
-                initialFolder: source, includeSubfolders: includeSubfolders, listed: names != null ? ListedPaths.Of(names) : ListedPaths.Of(listed));
+                initialFolder: source, moving: moving, includeSubfolders: includeSubfolders, listed: names != null ? ListedPaths.Of(names) : ListedPaths.Of(listed));
         }
 
         /// <summary>Asked when folders are dropped or pasted on the Rename page: what to add from each of them.
@@ -96,7 +100,7 @@ namespace Spacetide.UI.Views
         internal static string Ask(Window owner, string initial, LocationUse use, List<VolumeInfo> drives,
             Func<string, bool> canOpen = null, Task<List<VolumeInfo>> read = null)
         {
-            var dialog = new ScanSetDialog(owner, initial, drives, use, canOpen, read: read);
+            var dialog = new ScanSetDialog(owner, initial, new List<VolumeInfo>(), use, canOpen, watch: new DriveWatch(read ?? Task.FromResult(drives)));
             dialog.Show();
             return dialog._places?.Result;
         }
@@ -106,8 +110,7 @@ namespace Spacetide.UI.Views
         {
             // ("waiting": the drives never answer)
             var never = state == "waiting" ? new TaskCompletionSource<List<VolumeInfo>>().Task : null;
-            if (never != null) drives.Clear();
-            var d = new ScanSetDialog(null, initial, drives, use, read: never, initialFolder: use is LocationUse.Add or LocationUse.Delete or LocationUse.Copy ? initial : null);
+            var d = new ScanSetDialog(null, initial, new List<VolumeInfo>(), use, watch: new DriveWatch(never ?? Task.FromResult(drives)), initialFolder: use is LocationUse.Add or LocationUse.Delete or LocationUse.Copy ? initial : null);
             d._w.Content = null;   // the card goes on the page instead of in its own window
             d._shell.LayoutTransform = Transform.Identity; // the page already applies the UI scale
             if (state != null && never == null) d._shell.Loaded += async (s, e) =>
@@ -121,8 +124,8 @@ namespace Spacetide.UI.Views
 #endif
 
         ScanSetDialog(Window owner, string initial, List<VolumeInfo> drives, LocationUse use = LocationUse.Scan, Func<string, bool> canOpen = null,
-            string initialFolder = null, bool includeSubfolders = false, Task<List<VolumeInfo>> read = null, ListedPaths listed = null,
-            IList<(string Path, bool Folder)> dropped = null, FolderUse dropRule = FolderUse.Self, string open = null, string folderTitle = null)
+            string initialFolder = null, bool includeSubfolders = false, DriveWatch watch = null, ListedPaths listed = null,
+            IList<(string Path, bool Folder)> dropped = null, FolderUse dropRule = FolderUse.Self, string open = null, string folderTitle = null, bool moving = false)
         {
             _drives = drives;
             _list = Words.Get(use == LocationUse.Delete ? "Delete" : use == LocationUse.Copy ? "Copy / Move" : use == LocationUse.Ignore ? "Ignore list" : "Rename");
@@ -133,11 +136,11 @@ namespace Spacetide.UI.Views
                 LocationUse.Scan => ("Choose what to scan", "Choose the drives and folders to include in one scan."),
                 LocationUse.Compare => ("Choose locations for Duplicates", "Compare files across the selected drives and folders. Overlapping folders count once."),
                 LocationUse.Browse => ("Choose locations", "Open existing results or scan a new location for this view."),
-                LocationUse.Drives => ("Show drives", "Select a volume to see the physical drive it belongs to."),
+                LocationUse.Drives => ("Show drives", "Choose a drive letter to see the drive it is on."),
                 LocationUse.Filter => ("Choose locations", "Show items from the selected drives and folders."),
                 LocationUse.FindFiles => ("Choose locations", "Select the drives or folders to choose from."),
                 LocationUse.Organize => ("Choose source locations", "Choose the folders or drives whose files you want to move or sort."),
-                LocationUse.Recover => ("Choose locations for Recover", "Choose local folders to match original paths, or a whole drive to include free space."),
+                LocationUse.Recover => ("Choose locations for Recover", "Choose local folders to find what was deleted from them, or a whole drive to search its free space too."),
                 LocationUse.Delete => ("Add items to Delete", null),
                 LocationUse.Copy => ("Add items to Copy / Move", null),
                 LocationUse.Ignore => ("Add to ignore list", null),
@@ -146,8 +149,8 @@ namespace Spacetide.UI.Views
             string caption = use == LocationUse.Folder ? title : Words.Get(title);
             _w = Dialogs.NewWindow(owner, caption);
             FrameworkElement body = help == null
-                ? Search = new FindFilesDialog(_w, initialFolder, listed ?? ListedPaths.None, _list, use == LocationUse.Add, includeSubfolders, dropped, dropRule, use is LocationUse.Copy or LocationUse.Ignore, use == LocationUse.Ignore)
-                : _places = new Places(_w, use, initial, drives, canOpen, read, open);
+                ? Search = new FindFilesDialog(_w, initialFolder, listed ?? ListedPaths.None, _list, use == LocationUse.Add, includeSubfolders, dropped, dropRule, use is LocationUse.Copy or LocationUse.Ignore, use == LocationUse.Ignore, moving)
+                : _places = new Places(_w, use, initial, drives, canOpen, watch, open);
             FrameworkElement said = null;
             if (help != null)
             {
@@ -184,8 +187,8 @@ namespace Spacetide.UI.Views
                 bool one = unsaved == 1;
                 string count = unsaved.ToString("N0");
                 if (Dialogs.Choose(_w, one ? Words.Get("Leave without adding 1 item?") : string.Format(Words.Get("Leave without adding {0} items?"), count),
-                    one ? string.Format(Words.Get("The item you picked will not be added. Your {0} list stays as it was."), _list)
-                        : string.Format(Words.Get("The {0} items you picked will not be added. Your {1} list stays as it was."), count, _list),
+                    one ? string.Format(Words.Get("The item you picked will not be added. Your {0} list is not changed."), _list)
+                        : string.Format(Words.Get("The {0} items you picked will not be added. Your {1} list is not changed."), count, _list),
                     new[] { Words.Get("Leave"), Words.Get("Keep choosing") }, primaryIndex: 1) != 0) return;
             }
             _w.Close();

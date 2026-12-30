@@ -1322,6 +1322,23 @@ namespace Spacetide.Core.Rename
         public RenameList Without(ICollection<int> files) => Without(files, CancellationToken.None);
 #endif
 
+        internal RenameList RestoreWith(RenameList newer, Func<string, string> protect, Func<string, string> protectDirectory, CancellationToken ct)
+        {
+            if (newer.Count == 0) return this;
+            // Plus skips names already in this list. Read their folders too, so a file picked again keeps its current details.
+            var paths = new string[newer.Count];
+            var touched = new HashSet<int>();
+            for (int i = 0; i < paths.Length; i++)
+            {
+                if ((i & 4095) == 0) ImportPoint(ct);
+                paths[i] = newer.PathOf(i);
+                touched.Add(newer.Folder[i]);
+            }
+            var list = Plus(paths, int.MaxValue, out _, true, ct);
+            var reads = Read(touched.Select(f => newer.Folders[f].Path).ToArray(), protect, ct);
+            return list.ReadFolders(reads, false, protect, int.MaxValue, protectDirectory, reuseArrays: list != this, ct: ct);
+        }
+
         internal RenameList Without(ICollection<int> files, CancellationToken ct)
         {
             ImportPoint(ct);

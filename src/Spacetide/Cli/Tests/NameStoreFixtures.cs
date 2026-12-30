@@ -54,6 +54,19 @@ namespace Spacetide.Cli
                 check(older != null && older.WideNames.Length > 0 && older.Count == t.Count && ScanCache.List().Any(i => i.File == info.File) &&
                       older.SavedInOlderFormat, "a scan saved in the earlier format (two bytes a letter) is listed, opens and is to be saved again");
                 if (older != null) Verify(older, "a scan saved in the earlier format");
+                // the format after that one, whose numbers are as they are in memory
+                ScanCache.SavePlainForTests = true;
+                try { ScanCache.Save(t); }
+                finally { ScanCache.SavePlainForTests = false; }
+                string Mark() { using var saved = new BinaryReader(File.OpenRead(info.File)); return saved.ReadString(); }
+                string mark = Mark();
+                older = ScanCache.Load(info.File, 30);
+                check(mark == "SCCACHE8" && older.Count == t.Count && !older.SavedInOlderFormat && ScanCache.List().Any(i => i.File == info.File), "a scan saved in the format before this one is listed and opens");
+                Verify(older, "a scan saved in the format before this one");
+                older.Saved = null;   // (else a scan that only got older is moved on in its file)
+                ScanCache.Save(older);
+                check(Mark() == "SCCACHE9", "…and the next save writes it in this one");
+                Verify(ScanCache.Load(info.File, 30), "a scan that was in the format before this one");
             }
             finally { Environment.SetEnvironmentVariable("SPACETIDE_DATA", oldData); }
 

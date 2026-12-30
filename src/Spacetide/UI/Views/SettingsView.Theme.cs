@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Spacetide.Core;
 using Spacetide.UI.Controls;
 
 namespace Spacetide.UI.Views
@@ -54,6 +55,8 @@ namespace Spacetide.UI.Views
                     ThemeChanged();
                 }))));
 
+            page.Children.Add(Section("Where your theme’s colors are used", ThemeUses()));
+
             Theme.Palette look = Theme.Look, plain = Theme.PlainLook;
             var reset = V.Button(Words.Get("Use the theme’s own"), (s, e) =>
             {
@@ -94,12 +97,7 @@ namespace Spacetide.UI.Views
                     (Words.Get("Icons"), ItemMarks.Icons), (Words.Get("Badges"), ItemMarks.Badges), (Words.Get("Tiles"), ItemMarks.Tiles), (Words.Get("Dots"), ItemMarks.Dots),
                     (Words.Get("Diamonds"), ItemMarks.Diamonds), (Words.Get("None"), ItemMarks.None),
                 }.Select(o => (o.Item1, o.Item2, (FrameworkElement)new MarkSample(o.Item2))), even: true), null),
-                Row("Folder colors", null,
-                    Choice("folders", S.FolderColors, v =>
-                    {
-                        S.FolderColors = v;
-                        AppState.I.NotifyDataChanged();   // the lists read the icons of their rows again
-                    }, (Words.Get("By contents"), FolderColoring.Contents), (Words.Get("One color"), FolderColoring.One))),
+                FolderColors(),
                 Row("Icons of the pages", null,
                     Toggle(S.TabIcons, v =>
                     {
@@ -134,6 +132,77 @@ namespace Spacetide.UI.Views
                     S.RowRoom = v;
                     LayoutMetrics.Apply();
                 }, (Words.Get("Compact"), RowRoom.Compact), (Words.Get("Standard"), RowRoom.Standard), (Words.Get("Roomy"), RowRoom.Roomy)))));
+        }
+
+        /// <summary>What takes its colors from the theme unless it is given others, each with the way to where that is done.</summary>
+        FrameworkElement[] ThemeUses()
+        {
+            var charts = S.PagesWithOwnColors.ToArray();
+            void Edit(ChartKind kind)
+            {
+                _editingChart = kind;
+                ShowCard("charts", "Customize a chart");
+            }
+            return new[]
+            {
+                ColorsOf("Charts", charts.Length > 0, () => Edit(charts.Length > 0 ? charts[0] : S.Chart), string.Join(", ", charts.Select(kind => PageCharts.NameOfPage(PageCharts.PageOf(kind))))),
+                ColorsOf("Size bars", S.Bars == BarColoring.Levels && ShareBars.Save(S.BarLevels) != null, () => ShowCard("theme", "Rows of a list")),
+                ColorsOf("Text", S.OwnText != 0 || S.OwnChartText != 0, () => ShowCard("text", "Text colors")),
+                ColorsOf("Copy window", S.PasteTheme != TransferTheme.App, () => ShowCard("transfers", "Copy window")),
+            };
+        }
+
+        /// <summary>One line that says whether something has the theme's colors, and the way to change that.</summary>
+        FrameworkElement ColorsOf(string name, bool other, Action change, string which = null) => Leads(name,
+            !other ? Words.Get("Same as theme") : string.IsNullOrEmpty(which) ? Words.Get("Other colors") : string.Format(Words.Get("Other colors: {0}"), which), change);
+
+        FrameworkElement FolderColors()
+        {
+            string hint = S.FolderColors switch
+            {
+                FolderColoring.Contents => "Folders use the color of the file type that takes up the most space (at least 45%).",
+                FolderColoring.Count => "Folders use the color of the most common file type (at least 45% of files).",
+                _ => null,
+            };
+            var choice = Choice("folders", S.FolderColors, v =>
+            {
+                S.FolderColors = v;
+                AppState.I.NotifyDataChanged();
+                Dispatcher.BeginInvoke(new Action(Rebuild));
+            }, (Words.Get("Size"), FolderColoring.Contents), (Words.Get("File count"), FolderColoring.Count), (Words.Get("One color"), FolderColoring.One));
+            choice.HorizontalAlignment = HorizontalAlignment.Left;
+            var colors = new WrapPanel { Margin = V.Space(top: 6) };
+            void Update()
+            {
+                if (Theme.Apply(S.Theme)) _main.Recolor();
+                AppState.I.NotifyDataChanged();
+                RefreshPreview();
+            }
+            void Swatch(FileCategory kind)
+            {
+                bool plain = kind == FileCategory.Folder;
+                string label = Words.Get(plain ? "Folder icon" : FileTypes.ShortName(kind));
+                var chip = ColourButton(label, () => S.FolderInks[(int)kind], plain || kind == FileCategory.Other ? "FolderIcon" : "ItemInk" + kind,
+                    ink => { S.FolderInks[(int)kind] = ink; Update(); }, named: true);
+                AutomationProperties.SetAutomationId(chip, "FolderInk-" + kind);
+                chip.Margin = V.Space(right: 4, bottom: 4);
+                colors.Children.Add(chip);
+            }
+            Swatch(FileCategory.Folder);
+            if (S.FolderColors != FolderColoring.One)
+                foreach (var kind in FileTypes.All) Swatch(kind);
+            var reset = V.Button(Words.Get("Reset"), (s, e) =>
+            {
+                if (S.FolderColors == FolderColoring.One) S.FolderInks[(int)FileCategory.Folder] = 0;
+                else Array.Clear(S.FolderInks, 0, S.FolderInks.Length);
+                Update();
+                S.Save();
+                Build();
+            });
+            AutomationProperties.SetAutomationId(reset, "ResetFolderColors");
+            reset.Margin = V.Space(left: 10);
+            var options = new WrapPanel { Children = { choice, reset } };
+            return Wide("Folder colors", new StackPanel { Children = { options, colors } }, hint, aboutBelow: true);
         }
 
         /// <summary>The color of each level of folders, and the way back to the theme's own.</summary>

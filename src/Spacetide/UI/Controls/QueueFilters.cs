@@ -47,18 +47,21 @@ namespace Spacetide.UI.Controls
         {
             if (choice.Problem != null) return Array.Empty<int>();
             var (filter, bySize, min, max) = (choice.Filter, choice.BySize, choice.Min, choice.Max);
-            bool known = filter.HasFilters, inFolders = (filter.Asked & NameSearch.RowFacts.Path) != 0;
+            bool readSize = bySize || filter.ReadsSize;
             bool all = !choice.ByName && !bySize;
+            var plain = choice.ByName && !filter.IsRegex && filter.EveryForm.Extra == null ? filter.EveryForm : null;
             int[] shown = all ? order ?? ParallelSort.Positions(items.Count) : NameSearch.Matching(filter, items.Count, (i, regex) =>
             {
                 if (order != null) i = order[i];
                 // A folder without a measured size (-1) stays listed until a size is requested.
-                long length = bySize || known ? items.Bytes(i) : -1;
+                long length = readSize ? items.Bytes(i) : -1;
                 if (bySize && (length < min || length > max)) return false;
                 if (!choice.ByName) return true;
-                var row = new NameSearch.Row { Name = items.Name(i), Size = length };
-                if (known) (row.Modified, row.IsFolder) = (items.Modified(i), items.IsFolder(i));
-                if (inFolders) row.Folder = items.Folder(i);
+                if (plain != null) return items.NameMatches(i, plain);
+                var row = new NameSearch.Row { Name = filter.ReadsName ? items.Name(i) : "", Size = length };
+                if (filter.ReadsDate) row.Modified = items.Modified(i);
+                if (filter.ReadsKind) row.IsFolder = items.IsFolder(i);
+                if (filter.LooksAtPaths) row.Folder = items.Folder(i);
                 return NameSearch.Matches(row, filter, regex);
             }, stop);
             if ((choice.Problem = filter.Problem) != null) return Array.Empty<int>();

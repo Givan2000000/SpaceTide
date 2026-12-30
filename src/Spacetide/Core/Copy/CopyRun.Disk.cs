@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -105,7 +104,11 @@ namespace Spacetide.Core.Copy
                 _at += i - first;
             }
             if (full && n < DiskSlowWindow) _unplaced = true;
+#if NATIVE_PASTE
+            if (n > 1) _windowPlace.AsSpan(0, n).Sort(_windowFile.AsSpan(0, n));
+#else
             if (n > 1) Array.Sort(_windowPlace, _windowFile, 0, n);
+#endif
             _windowCount = n;
         }
 
@@ -131,7 +134,7 @@ namespace Spacetide.Core.Copy
         /// False only before anything was read (a source that takes no such reads): the caller then reads as before.
         /// </summary>
         bool ReadQueued(IntPtr source, bool retained, long size, int chunk, int pieces, ulong[] sums,
-            BlockingCollection<IntPtr> free, BlockingCollection<Piece> filled, ref int stop, ref string readError)
+            CopyQueue<IntPtr> free, CopyQueue<Piece> filled, ref int stop, ref string readError)
         {
             const int IoPending = 997, EndOfFile = 38, InvalidFunction = 1, NotSupported = 50, InvalidParameter = 87;
             int depth = _queueDepth;
@@ -186,9 +189,9 @@ namespace Spacetide.Core.Copy
                     failed[head] = 0;
                     head = (head + 1) % depth;
                     pending--;
-                    if (why != 0 && why != EndOfFile) readError = "It could not be read: " + new Win32Exception(why).Message;
+                    if (why != 0 && why != EndOfFile) readError = "This file could not be read: " + new Win32Exception(why).Message;
                     int n = why == 0 ? (int)done : 0;
-                    if (n > 0 && (k >= pieces || at + n > size)) { n = 0; readError = "It changed while it was copied."; }
+                    if (n > 0 && (k >= pieces || at + n > size)) { n = 0; readError = "This file changed while it was being copied."; }
                     if (n == 0) { free.Add(data); break; }
                     if (sums != null) sums[k] = ContentHash.Hash((byte*)data, n, _hashChoice);
                     filled.Add(new Piece { Buffer = data, Bytes = n, Index = k });
@@ -198,7 +201,7 @@ namespace Spacetide.Core.Copy
                 // (asked for up to its size only: a file that grew meanwhile is found here, as the one-at-a-time
                 // reader's last read finds it)
                 if (readError == null && Volatile.Read(ref stop) == 0 && at == size &&
-                    (!Query(source, out var actual) || actual.Size != size)) readError = "It changed while it was copied.";
+                    (!Query(source, out var actual) || actual.Size != size)) readError = "This file changed while it was being copied.";
                 return true;
             }
             finally

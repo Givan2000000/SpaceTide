@@ -16,7 +16,7 @@ namespace Spacetide.Core.Copy
     /// in one of them, in the order the drive listed them.  Where a folder is already at the destination, that one is
     /// listed too, so the plan knows which names are taken before it asks anyone to confirm.
     /// </summary>
-    internal sealed unsafe class CopyPlan
+    internal sealed unsafe partial class CopyPlan
     {
         // ---- what a file's flags say ----
         /// <summary>Stored in a way of its own (a link, encrypted, compressed, sparse, in the cloud, with extended
@@ -32,6 +32,9 @@ namespace Spacetide.Core.Copy
         internal const byte KeepPair = 16;
         // A name surrogate points elsewhere. A normal CopyFileEx would materialize its target.
         internal const byte FileLink = 32;
+        /// <summary>What is there is the copy an earlier run made of it (<see cref="Earlier.Copies"/>): it gives way, and nobody
+        /// is asked.</summary>
+        internal const byte Mine = 64;
 
         // ---- what became of a file ----
         internal const byte Pending = 0, Copied = 1, Skipped = 2, Failed = 3, Moved = 4;
@@ -86,29 +89,90 @@ namespace Spacetide.Core.Copy
             }
 
             internal string Name(int i) => new string(Names, NameAt[i], NameLength[i]);
+
+            // A name, length and timestamp can all survive another transfer replacing
+            // a file. Keep both identities, only for files that need confirmation.
+            // One listing thread appends in file order. Fixed pages avoid copying
+            // all the earlier snapshots as a large review grows.
+            const int Page = 32;
+            internal readonly struct Review
+            {
+                internal readonly int File;
+                internal CopyRun.Approval Source { get; }
+                internal CopyRun.Approval Target { get; }
+
+                internal Review(int file, CopyRun.Approval source, CopyRun.Approval target)
+                {
+                    File = file;
+                    Source = source;
+                    Target = target;
+                }
+            }
+
+            Review[][] _review;
+            internal int Reviews { get; private set; }
+
+            internal void Remember(CopyRun.Approval source, CopyRun.Approval target)
+            {
+                int page = Reviews / Page, slot = Reviews % Page;
+                _review ??= new Review[1][];
+                if (page == _review.Length) Array.Resize(ref _review, page * 2);
+                ref var records = ref _review[page];
+                if (records == null) records = new Review[page < 2 ? 2 : Page];
+                else if (slot == records.Length) Array.Resize(ref records, slot * 2);
+                records[slot] = new Review(Count, source, target);
+                Reviews++;
+            }
+
+            internal ref readonly Review ReviewAt(int at) => ref _review[at / Page][at % Page];
+
+            internal int ReviewIndex(int file)
+            {
+                // When replacing a whole folder the first probe usually hits.
+                // With gaps, search only the records that could match this file.
+                int low = 0, high = Math.Min(file, Reviews - 1);
+                for (int at = high; low <= high; at = low + (high - low) / 2)
+                {
+                    int current = ReviewAt(at).File;
+                    if (current == file) return at;
+                    if (current < file) low = at + 1;
+                    else high = at - 1;
+                }
+                return -1;
+            }
+
+            internal bool TryReview(int file, out Review record)
+            {
+                int at = ReviewIndex(file);
+                record = at >= 0 ? ReviewAt(at) : default;
+                return at >= 0;
+            }
         }
 
         // ---- folders ----
-        internal int Folders;
+        internal int Folders, Roots;    // the selected folders and loose groups occupy [0, Roots)
         internal string[] From = new string[64], To = new string[64], Problem = new string[64];
         internal int[] Parent = new int[64], Root = new int[64], PartOf = new int[64], First = new int[64], Count = new int[64];
         internal long[] FolderCreated = new long[64], FolderModified = new long[64];
         internal (ulong, ulong, ulong)?[] SourceFolderIds, ListedTargetIds;
         internal (ulong, ulong, ulong)? TargetId;
+        /// <summary>The destination as it was listed, or null where nothing had to be.</summary>
+        internal (ulong, ulong, ulong)? TargetSeen => Folders == 1 && (FolderFlags[0] & FolderLoose) != 0 && string.Equals(To[0], Target, StringComparison.OrdinalIgnoreCase)
+            ? ListedTargetIds?[0] : TargetId;
         internal uint[] FolderAttributes = new uint[64];
         /// <summary>1: the folder was at the destination when planned.  2: it holds only the files picked from it, and
         /// those go straight into the destination (the folder itself is not copied).  4: a move within one drive -
         /// what is in it changes folders, and no data is copied.  8: such a folder with no folder of its name where it
-        /// goes: it is moved whole, in one step, and what is in it is not even listed.</summary>
+        /// goes: it is moved whole, in one step, and what is in it is not even listed.  16: something in it was not taken
+        /// into the plan, or it stayed although it was to be moved.</summary>
         internal byte[] FolderFlags = new byte[64];
-        internal const byte FolderThere = 1, FolderLoose = 2, FolderSame = 4, FolderWhole = 8;
+        internal const byte FolderThere = 1, FolderLoose = 2, FolderSame = 4, FolderWhole = 8, FolderShort = 16;
 
         internal Part[] Parts;
         /// <summary>The names of files that go under another name, by part and index.</summary>
         internal Dictionary<long, string> NewNames;
-        // Only replacements need per-file identities. A name, length and timestamp
-        // can all survive another transfer replacing the file during confirmation.
-        internal Dictionary<long, (CopyRun.Approval Source, CopyRun.Approval Target)> ReviewTargets;
+        /// <summary>The names files got during the run, where theirs was taken by then; the same way.</summary>
+        internal Dictionary<long, string> Numbered;
 
         // ---- totals ----
         internal long Files, Bytes;                 // to be written, or moved file by file
@@ -121,6 +185,7 @@ namespace Spacetide.Core.Copy
         internal long WholeFolders;                 // folders moved in one step each
         internal long Kept, KeptBytes;              // left as the choice for taken names says
         internal long Replaced, ReplacedBytes;      // files at the destination this run replaces, and what they hold
+        internal long Again, AgainBytes;            // of those, copies an earlier run made of the same files
         internal long LinksLeft;                    // links to other folders, which are not followed
         internal readonly List<string> Unread = new List<string>();   // folders and picked items that could not be read
         internal int UnreadCount;
@@ -128,65 +193,126 @@ namespace Spacetide.Core.Copy
         internal readonly IgnoredPaths Rules = IgnoredPaths.Current;
         internal CopyClash Clash;
         internal bool Move;
-#if !NATIVE_PASTE
         /// <summary>What an earlier run of the same items did: this one takes only the rest, and puts each item where that one did.</summary>
-        internal sealed class Earlier
+        internal sealed partial class Earlier
         {
             /// <summary>Where a picked folder went, and the name a picked file got where that is not its own.</summary>
             internal readonly Dictionary<string, string> To = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             /// <summary>The names of the files done, by their folder; null for every file in it.</summary>
-            internal readonly Dictionary<string, HashSet<string>> Done = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            internal readonly Dictionary<string, HashSet<string>> Done = new Dictionary<string, HashSet<string>>(ByPath.One);
+            /// <summary>The files a move copied without removing the original, or whose copy is not like it, and the names of those
+            /// copies: they go again, over that copy.</summary>
+            internal readonly Dictionary<string, string> Copies = new Dictionary<string, string>(ByPath.One);
+            /// <summary>The picked folders a move took away with all that was in them.</summary>
+            internal readonly HashSet<string> Whole = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>The picked files that stay where they are although they are among those done: skipped, or taken off.</summary>
+            internal readonly HashSet<string> Stays = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             /// <summary>How many files are not done; those left as the choice for taken names says are not among them.</summary>
             internal long Files;
+            /// <summary>Of those, how many were skipped one by one in the run that had the rights.</summary>
+            internal long ByHand;
         }
 
         Earlier _earlier;
+        HashSet<string> _before;   // the picked items that are not in the plan because that run did them
+        internal bool[] Gone;      // by folder, those a move took away, once it runs
 
         /// <summary>What this run did, for one that takes the rest.</summary>
         /// <param name="off">A file of an item that was taken off the run, by folder, part and place: nobody waits for it.</param>
-        internal Earlier Rest(Func<int, int, int, bool> off)
+        /// <param name="settled">Files skipped and taken off count as done: the other run does not ask about them again.</param>
+        /// <param name="skips">But those skipped one by one here do not.</param>
+        internal Earlier Rest(Func<int, int, int, bool> off, bool settled = false, CopyItems skips = null)
         {
             var rest = new Earlier();
             if (_earlier != null)
             {
                 foreach (var went in _earlier.To) rest.To[went.Key] = went.Value;
                 foreach (var done in _earlier.Done) rest.Done[done.Key] = done.Value;
+                foreach (var copy in _earlier.Copies) rest.Copies[copy.Key] = copy.Value;
+                rest.Whole.UnionWith(_earlier.Whole);
+                rest.Stays.UnionWith(_earlier.Stays);
             }
             for (int d = 0; d < Folders; d++)
             {
                 bool loose = (FolderFlags[d] & FolderLoose) != 0;
-                if (Parent[d] < 0 && !loose) rest.To[From[d]] = To[d];
+                if (Parent[d] < 0 && !loose)
+                {
+                    rest.To[From[d]] = To[d];
+                    if (Gone?[d] == true) rest.Whole.Add(From[d]);
+                }
                 if (Count[d] == 0) continue;
                 var part = Parts[PartOf[d]];
-                var names = new HashSet<string>(StringComparer.Ordinal);
+                var names = Names(loose);
+                List<string> undone = null;
                 for (int i = First[d], end = i + Count[d]; i < end; i++)
                 {
                     byte result = part.Result[i];
-                    // (a move that copied a file and kept the original takes it again, unless that would make a second copy)
-                    if (result == Moved || result == Copied && (!Move || Clash == CopyClash.KeepBoth)) names.Add(part.Name(i));
-                    else if ((part.Flags[i] & Leave) == 0 && result != Skipped && !off(d, PartOf[d], i)) rest.Files++;
+                    bool again = result == Copied && (Move || Damaged(PartOf[d], i)), done = result == Moved || result == Copied && !again;
+                    bool byHand = result == Skipped && (part.Flags[i] & Leave) == 0 && skips?.Skipped(PartOf[d], i) == true;
+                    if (done || !byHand && settled && (result == Skipped || off(d, PartOf[d], i)))
+                    {
+                        names.Add(part.Name(i));
+                        if (loose && !done) rest.Stays.Add(PathOf(d, part, i));
+                    }
+                    else
+                    {
+                        if (loose) (undone ??= new List<string>()).Add(part.Name(i));
+                        if (byHand) { if (!loose) { rest.Files++; rest.ByHand++; } }
+                        else if ((part.Flags[i] & Leave) == 0 && result != Skipped && !off(d, PartOf[d], i)) rest.Files++;
+                    }
+                    if (again) rest.Copies[CopyKey(PathOf(d, part, i), loose)] = NameThere(PartOf[d], i) ?? part.Name(i);
                 }
+                if (undone != null) names.ExceptWith(undone);   // (of two names alike in all but their case one may be done)
                 if (names.Count == 0) continue;
                 bool all = names.Count == Count[d] && !loose;
-                if (!all && rest.Done.TryGetValue(From[d], out var before)) names.UnionWith(before);
-                rest.Done[From[d]] = all ? null : names;
+                string key = DoneKey(From[d], To[d], loose);
+                if (!all && rest.Done.TryGetValue(key, out var before) && before != null) names.UnionWith(before);
+                rest.Done[key] = all ? null : names;
             }
             if (NewNames != null)
                 for (int d = 0; d < Folders; d++)
                     if ((FolderFlags[d] & FolderLoose) != 0)
                         for (int i = First[d], end = i + Count[d]; i < end; i++)
-                            if (NewNames.TryGetValue(Key(PartOf[d], i), out string name)) rest.To[PathOf(d, Parts[PartOf[d]], i)] = name;
+                            if (NewNames.TryGetValue(Key(PartOf[d], i), out string name))
+                            {   // (a sorted file keeps the folder it has of its own)
+                                string path = PathOf(d, Parts[PartOf[d]], i);
+                                rest.To[path] = rest.FolderOf(path) != null ? Join(To[d], name) : name;
+                            }
             return rest;
         }
-#endif
 
         // Cross-drive immediate moves verify zero-shell protection synchronously at plan time
         // and run the full SHGetKnownFolderPath check during transfer, before any removal.
         internal List<(string Path, bool Folder)> DeferredSafety;
 
+        /// <summary>The name a file got where that is not its own, or null.</summary>
+        internal string NameThere(int part, int index)
+        {
+            long key = Key(part, index);
+            return Numbered != null && Numbered.TryGetValue(key, out string name) || NewNames != null && NewNames.TryGetValue(key, out name) ? name : null;
+        }
+
+        const char Own = '|';   // (in no path: before the folder a file has of its own)
+
+        // (a folder and files picked from it can both be in one run, and each has files done of its own)
+        static string DoneKey(string from, string to, bool loose) => loose ? from + Own + to : from;
+        static string CopyKey(string path, bool loose) => loose ? path + Own : path;
+        static HashSet<string> Names(bool loose) => new HashSet<string>(loose ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        // What is in a picked folder is named as Windows lists it, and a folder can hold two names that differ by case alone.
+        // Files picked one by one may be written in any case.
+        sealed class ByPath : IEqualityComparer<string>
+        {
+            internal static readonly ByPath One = new ByPath();
+            public bool Equals(string a, string b) => string.Equals(a, b, a.IndexOf(Own) < 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+            public int GetHashCode(string path) => StringComparer.OrdinalIgnoreCase.GetHashCode(path);
+        }
+
         internal static long Key(int part, int index) => ((long)part << 32) | (uint)index;
 
-        int AddFolder(string from, string to, int parent, long created, long modified, uint attributes, byte flags)
+        int _waiting;   // workers waiting for a folder, under the plan lock
+
+        void AddFolder(string from, string to, int parent, long created, long modified, uint attributes, byte flags)
         {
             lock (this)
             {
@@ -204,7 +330,7 @@ namespace Spacetide.Core.Copy
                 From[d] = from; To[d] = to; Parent[d] = parent; Root[d] = parent < 0 ? d : Root[parent];
                 FolderCreated[d] = created; FolderModified[d] = modified;
                 FolderAttributes[d] = attributes; FolderFlags[d] = flags;
-                return d;
+                if (_waiting != 0) Monitor.Pulse(this);
             }
         }
 
@@ -224,8 +350,8 @@ namespace Spacetide.Core.Copy
 
         // why nothing is copied or moved: each names the folder or file on the line after it
         internal const string IntoItself = "The destination is inside this folder. Choose another destination:",
-            FolderOnItself = "This folder is already there. Choose another destination:",
-            FileOnItself = "This file is already there. Choose another destination:";
+            FolderOnItself = "This folder is already in the destination folder. Choose another one:",
+            FileOnItself = "This file is already in the destination folder. Choose another one:";
 
         /// <summary>
         /// Reads what the picked files and folders hold and what is in their way at <paramref name="target"/>.
@@ -233,31 +359,20 @@ namespace Spacetide.Core.Copy
         /// </summary>
         internal static CopyPlan Make(IList<string> sources, string target, CopyClash clash, int threads, CancellationToken ct,
             Action<long, long> progress = null, bool move = false, bool reportIgnoredPicks = false, bool deferShellSafety = false,
-            bool duplicateInPlace = false
-#if !NATIVE_PASTE
-            , Earlier earlier = null
-#endif
-            ) =>
+            bool duplicateInPlace = false, Earlier earlier = null) =>
             StuckCalls.Guard(ct, calls => Make(sources, target, clash, threads, ct, progress, move, reportIgnoredPicks, deferShellSafety,
-                duplicateInPlace, calls
-#if !NATIVE_PASTE
-                , earlier
-#endif
-                ));
+                duplicateInPlace, calls, earlier));
 
         static CopyPlan Make(IList<string> sources, string target, CopyClash clash, int threads, CancellationToken ct,
-            Action<long, long> progress, bool move, bool reportIgnoredPicks, bool deferShellSafety, bool duplicateInPlace, StuckCalls calls
-#if !NATIVE_PASTE
-            , Earlier earlier
-#endif
-            )
+            Action<long, long> progress, bool move, bool reportIgnoredPicks, bool deferShellSafety, bool duplicateInPlace, StuckCalls calls,
+            Earlier earlier)
         {
             // GetFullPath alone resolves "\folder" or "D:folder" against the working directory.
             target = IgnoredPaths.Normalize(target) ?? throw new IOException("Choose a whole folder path for the destination.");
+            if (Wsl.ReadOnly(target)) throw new IOException(Wsl.ReadOnlyNote);
+            if (ServerFolder.Is(target)) throw new IOException(ServerFolder.FileManagerOnly);
             var plan = new CopyPlan { Target = target, Clash = clash, Move = move };
-#if !NATIVE_PASTE
             plan._earlier = earlier;
-#endif
             var ignored = plan.Rules;
             if (ignored.Hides(target)) throw new IOException(IgnoredPaths.Reason);
             string targetDrive = move ? VolumeInfo.GetVolumeRoot(target) : null;
@@ -290,7 +405,6 @@ namespace Spacetide.Core.Copy
             var taken = new Dictionary<string, Suffix>(StringComparer.OrdinalIgnoreCase);
             var looseNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // a picked file -> its new name
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var roots = new List<int>();
             List<(string Path, bool Folder, bool VerifiedLocal)> deferSafety = null;
             void CheckDeferred()
             {
@@ -298,7 +412,7 @@ namespace Spacetide.Core.Copy
                 foreach (var item in deferSafety)
                 {
                     string why = WhyNotMoved(item.Path, item.Folder);
-                    if (why != null) throw new IOException("This is not moved. " + why + "\n" + item.Path);
+                    if (why != null) throw new IOException("This item cannot be moved. " + why + "\n" + item.Path);
                 }
             }
             // A single directory read also classifies ordinary file moves. Keep every
@@ -306,12 +420,14 @@ namespace Spacetide.Core.Copy
             int nameChars = 0;
             (ulong, ulong, ulong)? pickedFolder = null;
             bool canDuplicate = !move && (duplicateInPlace || clash == CopyClash.KeepBoth);
-            var batch = sources.Count < 8 || sources.Count > 65536 ? null
+            var batch = sources.Count < 8 || sources.Count > 65536 || earlier != null ? null
                 : ReadPicked(sources, canDuplicate ? null : target, ignored, ct, looseBy, out nameChars, out pickedFolder);
             for (int k = 0; (move || batch == null) && k < sources.Count; k++)
             {
                 ct.ThrowIfCancellationRequested();
                 string path = batch != null ? sources[k] : Full(sources[k]);
+                if (batch == null && !Scanning.WslSessions.CanRead(path))
+                    throw new IOException(string.Format(Scanning.ScanUnavailableException.NotThere, path));
                 if (batch == null && !seen.Add(path)) continue;
                 if (batch == null && ignored.Hides(path))
                 {
@@ -332,6 +448,8 @@ namespace Spacetide.Core.Copy
                     full = Organize.Organizer.Long(path);
                     found = GetFileAttributesExW(full, 0, out info);
                     try { attributes = found ? info.Attributes : File.GetAttributes(full); }
+                    catch (Exception ex) when (move && earlier != null && (ex is FileNotFoundException || ex is DirectoryNotFoundException) &&
+                        earlier.Took(path, target)) { (plan._before ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(path); continue; }
                     catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { plan.Missed(path, ex.Message); continue; }
                 }
                 bool link = (attributes & FileAttributes.ReparsePoint) != 0;
@@ -344,12 +462,12 @@ namespace Spacetide.Core.Copy
                     if (SafetyFast.Ready)
                     {
                         string why = WhyNotMoved(path, isDir);
-                        if (why != null) throw new IOException("This is not moved. " + why + "\n" + path);
+                        if (why != null) throw new IOException("This item cannot be moved. " + why + "\n" + path);
                     }
                     else
                     {
                         string fast = SafetyFast.QuickMoveBlock(path, isDir);
-                        if (fast != null) throw new IOException("This is not moved. " + fast + "\n" + path);
+                        if (fast != null) throw new IOException("This item cannot be moved. " + fast + "\n" + path);
                         bool verifiedLocal = false;
                         if (!link)
                         {
@@ -385,9 +503,7 @@ namespace Spacetide.Core.Copy
                     // A folder copied into the folder it is in gets a copy beside it under a numbered name, as a file does.
                     if (canDuplicate && string.Equals(to, path, StringComparison.OrdinalIgnoreCase))
                         to = Join(target, CopyName(target, name, true, taken));
-#if !NATIVE_PASTE
                     if (earlier != null && earlier.To.TryGetValue(path, out string went)) to = went;
-#endif
                     if (ignored.Hides(to)) { plan.Missed(path, IgnoredPaths.Reason); continue; }
                     if (string.Equals(to, path, StringComparison.OrdinalIgnoreCase))
                     {
@@ -400,49 +516,56 @@ namespace Spacetide.Core.Copy
                         info.Created = folder.CreationTimeUtc.ToFileTimeUtc();
                         info.Modified = folder.LastWriteTimeUtc.ToFileTimeUtc();
                     }
-                    roots.Add(plan.AddFolder(path, to, -1, info.Created, info.Modified,
-                        (uint)attributes, SameDrive(path, link: false) ? FolderSame : (byte)0));
+                    plan.AddFolder(path, to, -1, info.Created, info.Modified,
+                        (uint)attributes, SameDrive(path, link: false) ? FolderSame : (byte)0);
                 }
                 else
                 {
                     // a link to a folder is copied as Windows copies it, as one item: it goes with the files
                     string folder = Path.GetDirectoryName(path);
-                    if (folder == null) { plan.Missed(path, "It has no folder."); continue; }
-                    bool here = string.Equals(Trim(folder), target, StringComparison.OrdinalIgnoreCase);
+                    if (folder == null) { plan.Missed(path, "This item has no parent folder."); continue; }
+                    string own = earlier?.FolderOf(path);
+                    bool here = string.Equals(Trim(folder), own ?? target, StringComparison.OrdinalIgnoreCase);
                     if (here && (!canDuplicate || isDir))
                     {
                         CheckDeferred();
                         throw new IOException(FileOnItself + "\n" + path);
                     }
+                    if (own != null) folder += Own + own;
                     if (!looseBy.TryGetValue(folder, out var list)) looseBy[folder] = list = new List<string>();
-                    string name = Path.GetFileName(path), free = here ? name : Free(name, taken);
-#if !NATIVE_PASTE
-                    if (earlier != null && earlier.To.TryGetValue(path, out string named)) free = named;
-#endif
+                    string name = Path.GetFileName(path), free = here || own != null ? name : Free(name, taken);
+                    if (earlier != null && (earlier.Copies.TryGetValue(CopyKey(path, true), out string named) || earlier.To.TryGetValue(path, out named))) free = Path.GetFileName(named);
                     if (free != name) looseNames[path] = free;
                     list.Add(name);
                 }
             }
+            // (the files of each such folder, by its number less the first of them)
+            var loose = new List<List<string>>(looseBy.Count);
+            int firstLoose = plan.Folders;
             foreach (var group in looseBy)
             {
-                string dir = Trim(group.Key);
+                int own = group.Key.IndexOf(Own);
+                string dir = Trim(own < 0 ? group.Key : group.Key.Substring(0, own)), into = own < 0 ? target : group.Key.Substring(own + 1);
                 bool same =
 #if TESTS
                     !OtherDriveForTests &&
 #endif
                     move && string.Equals(parentRoots != null && parentRoots.TryGetValue(dir, out string known)
-                        ? known : VolumeInfo.GetVolumeRoot(dir), targetDrive, StringComparison.OrdinalIgnoreCase);
-                int d = plan.AddFolder(dir, target, -1, 0, 0, 0, (byte)(FolderLoose | (same ? FolderSame : 0)));
-                roots.Add(d);
+                        ? known : VolumeInfo.GetVolumeRoot(dir), own < 0 ? targetDrive : VolumeInfo.GetVolumeRoot(into), StringComparison.OrdinalIgnoreCase);
+                loose.Add(group.Value);
+                plan.AddFolder(dir, into, -1, 0, 0, 0, (byte)(FolderLoose | (same ? FolderSame : 0)));
             }
 
             // listing: start only as many workers as needed so loose files and flat folders avoid spawning idle OS threads
             // and multi-megabyte buffers; grow lazily up to maxWorkers when subdirectories are discovered.
-            bool allLoose = roots.Count > 0, allCrossDrive = true;
-            foreach (int r in roots)
+            plan.Roots = plan.Folders;
+            bool allLoose = plan.Roots > 0, allCrossDrive = true;
+            bool sameDriveFolders = move && looseBy.Count == 0;
+            for (int r = 0; r < plan.Roots; r++)
             {
                 if ((plan.FolderFlags[r] & FolderLoose) == 0) allLoose = false;
                 if ((plan.FolderFlags[r] & FolderSame) != 0) allCrossDrive = false;
+                else sameDriveFolders = false;
             }
             bool deferToRun = false;
             if (deferShellSafety && allCrossDrive && deferSafety != null && !SafetyFast.Ready)
@@ -457,7 +580,7 @@ namespace Spacetide.Core.Copy
                 }
             }
             int maxWorkers = Math.Max(1, Math.Min(threads, 64));
-            if (allLoose) maxWorkers = Math.Max(1, Math.Min(maxWorkers, roots.Count));
+            if (allLoose) maxWorkers = Math.Max(1, Math.Min(maxWorkers, plan.Roots));
             bool checkNow = deferSafety != null && !deferToRun;
             using var listStop = checkNow ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
             var listToken = listStop?.Token ?? ct;
@@ -469,7 +592,7 @@ namespace Spacetide.Core.Copy
                     if (why != null)
                     {
                         listStop.Cancel();
-                        return "This is not moved. " + why + "\n" + item.Path;
+                        return "This item cannot be moved. " + why + "\n" + item.Path;
                     }
                 }
                 return (string)null;
@@ -485,8 +608,8 @@ namespace Spacetide.Core.Copy
                     try { plan.TargetId = CopyRun.WindowsCopyId(destination); }
                     finally { Close(ref destination); }
                 }
-                var pickedTarget = looseBy.Count > 1 ? NamesThere(target, null, listToken, out plan.TargetId,
-                    allLoose && taken.Count <= IndexLimit ? taken.Keys : null) : null;
+                var pickedTarget = looseBy.Count > 1 ? NamesThere(target, listToken, out plan.TargetId,
+                    allLoose && earlier == null && taken.Count <= IndexLimit ? taken.Keys : null) : null;
                 // A file from another folder must not replace a selected original, in either pick order.
                 var originals = looseBy.Count > 1 && looseBy.TryGetValue(target, out var local)
                     ? new HashSet<string>(local, StringComparer.OrdinalIgnoreCase) : null;
@@ -494,107 +617,117 @@ namespace Spacetide.Core.Copy
                 // grow as usual for long names or an uneven distribution between workers.
                 int capacity = allLoose ? Math.Min(256, 1 + (sources.Count - 1) / maxWorkers) : 256;
                 var parts = new Part[maxWorkers];
-                var queue = new Queue<int>(roots);
-                int busy = 0, started = 0;
                 long files = 0, bytes = 0;
                 Exception failure = null;
 
                 if (maxWorkers == 1)
                 {
-                    parts[0] = batch == null ? new Part(capacity) : new Part(batch.Length, nameChars);
-                    byte* buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
+                    if (batch != null) parts[0] = new Part(batch.Length, nameChars);
+                    else if (allLoose) parts[0] = new Part(capacity);
+                    byte* buffer = null;
                     try
                     {
-                        while (queue.Count > 0)
+                        for (int d = 0; d < plan.Folders; d++)
                         {
                             listToken.ThrowIfCancellationRequested();
-                            int d = queue.Dequeue();
-                            List<string> names = (plan.FolderFlags[d] & FolderLoose) != 0 ? looseBy[plan.From[d]] : null;
-                            plan.List(d, 0, parts[0], buffer, names, looseNames, pickedTarget, originals, queue, ref files, ref bytes, listToken, batch, pickedFolder);
+                            List<string> names = (plan.FolderFlags[d] & FolderLoose) != 0 ? loose[d - firstLoose] : null;
+                            plan.List(d, 0, parts, ref buffer, names, looseNames, pickedTarget, originals, ref files, ref bytes, listToken, batch, pickedFolder);
                             progress?.Invoke(files, bytes);
                         }
                     }
-                    finally { System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer); }
+                    finally { FreeBuffer(buffer); }
                 }
                 else if (allLoose)
                 {
                     // These groups cannot add child folders. Use the existing pool and hand out
-                    // source folders by index without waiting on the recursive directory queue.
+                    // source folders by index without locking the plan to claim each one.
                     int next = -1;
-                    System.Threading.Tasks.Parallel.For(0, maxWorkers, me =>
+                    CopyRun.ForEach(maxWorkers, maxWorkers, me =>
                     {
                         using var working = calls.Enter();
                         byte* buffer = null;
                         try
                         {
                             parts[me] = new Part(capacity);
-                            for (int i; (i = Interlocked.Increment(ref next)) < roots.Count;)
+                            for (int d; (d = Interlocked.Increment(ref next)) < plan.Folders;)
                             {
                                 listToken.ThrowIfCancellationRequested();
                                 if (Volatile.Read(ref failure) != null) break;
-                                if (buffer == null) buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
-                                int d = roots[i];
-                                plan.List(d, me, parts[me], buffer, looseBy[plan.From[d]], looseNames, pickedTarget, originals, queue, ref files, ref bytes, listToken);
+                                plan.List(d, me, parts, ref buffer, loose[d - firstLoose], looseNames, pickedTarget, originals, ref files, ref bytes, listToken);
                                 progress?.Invoke(Interlocked.Read(ref files), Interlocked.Read(ref bytes));
                             }
                         }
                         catch (Exception ex) { Interlocked.CompareExchange(ref failure, ex, null); }
-                        finally { if (buffer != null) System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer); }
+                        finally { FreeBuffer(buffer); }
                     });
                 }
                 else
                 {
+                    // Roots and then children are appended to the plan in listing order.
+                    // Claim each index once under the same lock that publishes the folder.
+                    int next = 0, busy = 0, started = 0;
                     var tasksRun = new List<System.Threading.Tasks.Task>(Math.Min(maxWorkers, 16));
                     Action<int> runWorker = null;
                     void MaybeGrow()
                     {
-                        // The caller can usually list one extra directory before another worker starts.
-                        // Scale by four queued folders per worker on the thread pool so short trees
-                        // avoid spawning a fresh OS thread per folder, while deep trees still widen.
-                        if (failure != null || (started == 1 && queue.Count < 3 && files < 32)) return;
-                        int want = Math.Min(maxWorkers, Math.Max(1, (queue.Count + busy + 3) / 4));
-                        while (started < want && queue.Count > started - busy)
+                        if (started >= maxWorkers || failure != null) return;
+                        // A whole folder needs only a few lookups. Widen more slowly
+                        // on the same drive until a merge turns up individual files.
+                        int waiting = plan.Folders - next, pending = waiting + busy;
+                        int want = Math.Min(maxWorkers, sameDriveFolders && files == 0 ? (pending + 15) / 16 : (pending + 3) / 4);
+                        while (started < want && waiting > started - busy)
                         {
                             int me = started++;
-                            parts[me] = new Part();
                             tasksRun.Add(System.Threading.Tasks.Task.Run(() => runWorker(me)));
                         }
                     }
                     runWorker = me =>
                     {
                         using var working = calls.Enter();
-                        byte* buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
+                        byte* buffer = null;
                         try
                         {
                             for (;;)
                             {
                                 int d;
-                                lock (queue)
+                                lock (plan)
                                 {
                                     MaybeGrow();
-                                    while (queue.Count == 0 && busy > 0 && failure == null) Monitor.Wait(queue);
-                                    if (queue.Count == 0 || failure != null) { Monitor.PulseAll(queue); return; }
-                                    d = queue.Dequeue();
+                                    while (next == plan.Folders && busy > 0 && failure == null)
+                                    {
+                                        plan._waiting++;
+                                        try { Monitor.Wait(plan); }
+                                        finally { plan._waiting--; }
+                                    }
+                                    if (next == plan.Folders || failure != null) return;
+                                    d = next++;
                                     busy++;
-                                    MaybeGrow();
                                 }
                                 try
                                 {
                                     listToken.ThrowIfCancellationRequested();
                                     List<string> names = null;
-                                    if ((plan.FolderFlags[d] & FolderLoose) != 0) lock (plan) names = looseBy[plan.From[d]];
-                                    plan.List(d, me, parts[me], buffer, names, looseNames, pickedTarget, originals, queue, ref files, ref bytes, listToken);
+                                    if ((plan.FolderFlags[d] & FolderLoose) != 0) names = loose[d - firstLoose];
+                                    plan.List(d, me, parts, ref buffer, names, looseNames, pickedTarget, originals, ref files, ref bytes, listToken);
                                     progress?.Invoke(Interlocked.Read(ref files), Interlocked.Read(ref bytes));
                                 }
-                                catch (Exception ex) { lock (queue) failure ??= ex; }
-                                finally { lock (queue) { busy--; MaybeGrow(); Monitor.PulseAll(queue); } }
+                                catch (Exception ex) { lock (plan) failure ??= ex; }
+                                finally
+                                {
+                                    lock (plan)
+                                    {
+                                        busy--;
+                                        // A child wakes one worker when added. Wake the rest only at the end.
+                                        if (plan._waiting != 0 && (failure != null || busy == 0 && next == plan.Folders))
+                                            Monitor.PulseAll(plan);
+                                    }
+                                }
                             }
                         }
-                        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer); }
+                        finally { FreeBuffer(buffer); }
                     };
                     // Run worker 0 on the calling thread so a single flat folder spawns zero extra workers.
                     started = 1;
-                    parts[0] = new Part();
                     runWorker(0);
                     foreach (var t in tasksRun) t.GetAwaiter().GetResult();
                     if (started < maxWorkers) Array.Resize(ref parts, started);
@@ -614,6 +747,8 @@ namespace Spacetide.Core.Copy
                     if (blocked != null) throw new IOException(blocked);
                     plan.DeferredSafety = null;
                 }
+                // A worker that moved only whole folders has no files to store.
+                for (int i = 0; i < parts.Length; i++) parts[i] ??= new Part(0);
                 plan.Parts = parts;
                 plan.Total();
                 return plan;
@@ -636,7 +771,7 @@ namespace Spacetide.Core.Copy
             foreach (var item in items)
             {
                 string why = WhyNotMoved(item.Path, item.Folder);
-                if (why != null) return "This is not moved. " + why + "\n" + item.Path;
+                if (why != null) return "This item cannot be moved. " + why + "\n" + item.Path;
             }
             return null;
         }
@@ -647,7 +782,7 @@ namespace Spacetide.Core.Copy
             string why = Safety.CannotOrganize(path);
             if (why != null) return "It is " + why + ".";
             return Safety.WhyKept(path, folder) == null ? null
-                : "Windows or a program needs it where it is" + (folder ? ", or something in it." : ".");
+                : "Windows or a program needs it" + (folder ? ", or something inside it," : "") + " in its current place.";
         }
 
         static readonly char[] InvalidLeaf = Path.GetInvalidFileNameChars();
@@ -668,10 +803,19 @@ namespace Spacetide.Core.Copy
             folderId = null;
             int count = sources.Count;
             string folder = Path.GetDirectoryName(sources[0]);
+            if (!Scanning.WslSessions.CanRead(folder)) return null;
             if (string.IsNullOrEmpty(folder) || string.Equals(Trim(folder), excludedFolder, StringComparison.OrdinalIgnoreCase)) return null;
             string prefix = folder.EndsWith("\\", StringComparison.Ordinal) ? folder : folder + "\\";
             var names = new List<string>(count);
-            var slots = new Dictionary<string, int>(count, StringComparer.OrdinalIgnoreCase);
+            // With the names in strict order either way, they are unique.
+            // Only build the index if the selection or the listing breaks that order.
+            bool reverse = false;
+            Dictionary<string, int> slots = null;
+            void IndexNames()
+            {
+                slots = new Dictionary<string, int>(count, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < names.Count; i++) slots.Add(names[i], i);
+            }
             for (int i = 0; i < count; i++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -679,24 +823,41 @@ namespace Spacetide.Core.Copy
                 if (!path.StartsWith(prefix, StringComparison.Ordinal) || path.Length <= prefix.Length ||
                     path.IndexOf('\\', prefix.Length) >= 0 || path != Path.GetFullPath(path) || rules.Hides(path)) return null;
                 string name = path.Substring(prefix.Length);
-                if (name.Length > 255 || name.IndexOfAny(InvalidLeaf) >= 0 || slots.ContainsKey(name)) return null;
+                if (name.Length > 255 || name.IndexOfAny(InvalidLeaf) >= 0) return null;
+                if (slots == null && i > 0)
+                {
+                    int order = StringComparer.OrdinalIgnoreCase.Compare(names[i - 1], name);
+                    if (i == 1) reverse = order > 0;
+                    if (order == 0 || (order > 0) != reverse) IndexNames();
+                }
+                if (slots != null)
+                {
+                    slots[name] = i;
+                    if (slots.Count != i + 1) return null;
+                }
                 nameChars += name.Length;
-                slots.Add(name, i);
                 names.Add(name);
             }
             if (OpenFolder(folder, out IntPtr handle) != 0) return null;
             byte* buffer = null;
             try
             {
-                buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
+                EnsureBuffer(ref buffer);
                 var info = new Picked[count];
                 bool invalid = false;
                 int remaining = count;
                 void Match(char* p, int n, long size, long created, long modified, uint attributes, uint tag)
                 {
-                    string name = new string(p, 0, n);
-                    if (!slots.TryGetValue(name, out int index)) return;
-                    if (names[index] != name || info[index].Attributes != 0 || attributes == 0 ||
+                    if (invalid) return;
+                    int index = reverse ? remaining - 1 : count - remaining;
+                    if (slots != null || remaining == 0 || !ExactName(p, n, names[index]))
+                    {
+                        if (slots == null) IndexNames();
+                        string name = new string(p, 0, n);
+                        if (!slots.TryGetValue(name, out index)) return;
+                        if (names[index] != name) { invalid = true; return; }
+                    }
+                    if (info[index].Attributes != 0 || attributes == 0 ||
                         (attributes & (Native.FILE_ATTRIBUTE_DIRECTORY | Native.FILE_ATTRIBUTE_REPARSE_POINT)) != 0)
                     { invalid = true; return; }
                     info[index] = new Picked { Size = size, Created = created, Modified = modified, Attributes = attributes, Tag = tag };
@@ -728,13 +889,77 @@ namespace Spacetide.Core.Copy
             catch (IOException) { return null; }
             finally
             {
-                if (buffer != null) System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer);
+                FreeBuffer(buffer);
                 Native.NtClose(handle);
             }
         }
 
         const int IndexLimit = 32;
         const int ListBuffer = 256 * 1024;
+
+        // Whole folders on the same volume need no listing. Allocate at most
+        // one buffer per worker, on its first directory read.
+        static void EnsureBuffer(ref byte* buffer)
+        {
+            if (buffer == null) buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
+        }
+
+        static void FreeBuffer(byte* buffer)
+        {
+            if (buffer != null) System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer);
+        }
+
+        /// <summary>The folders in which <paramref name="result"/> added, replaced or took away something: a merge can write into
+        /// folders several levels below the destination.  By the plan's own folders, renamed ones too, without a look at the drives.</summary>
+        internal HashSet<string> ChangedFolders(CopyResult result)
+        {
+            var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int d = 0; d < Folders; d++)
+            {
+                int parent = Parent[d];
+                bool gone = Move && result.GoneFolders[d];
+                bool made = result.NewFolders[d] || gone && (FolderFlags[d] & FolderWhole) != 0;
+                // One new or removed branch is covered by the first existing parent.
+                if (made && (parent < 0 || !result.NewFolders[parent])) changed.Add(To[d]);
+                if (gone && (parent < 0 || !result.GoneFolders[parent])) changed.Add(From[d]);
+                if (Count[d] == 0 || made && (!Move || gone)) continue;
+                var part = Parts[PartOf[d]];
+                for (int i = First[d], end = i + Count[d]; i < end; i++)
+                {
+                    byte state = part.Result[i];
+                    if (state == Pending || state == Skipped) continue;
+                    if (!made) changed.Add(To[d]);
+                    if (!Move || gone) break;
+                    if (state != Moved) continue;
+                    changed.Add(From[d]);
+                    break;
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>The names under which something came to be directly in the destination.</summary>
+        internal List<string> Landed(CopyResult result)
+        {
+            var names = new List<string>();
+            for (int d = 0; d < Roots; d++)
+            {
+                if ((FolderFlags[d] & FolderLoose) == 0) { names.Add(FileTree.NameIn(To[d])); continue; }
+                var part = Parts[PartOf[d]];
+                for (int i = First[d], end = i + Count[d]; i < end; i++)
+                    if (part.Result[i] is not (Pending or Skipped)) names.Add(NewNames != null && NewNames.TryGetValue(Key(PartOf[d], i), out string name) ? FileTree.NameIn(name) : part.Name(i));
+            }
+            return names;
+        }
+
+        /// <summary>The picked items that are folders.</summary>
+        internal HashSet<string> PickedFolders()
+        {
+            var picked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int d = 0; d < Roots; d++)
+                if ((FolderFlags[d] & FolderLoose) == 0) picked.Add(From[d]);
+            return picked;
+        }
 
         static string Trim(string path) => path.Length > 3 ? path.TrimEnd('\\') : path;
 
@@ -838,18 +1063,25 @@ namespace Spacetide.Core.Copy
         }
 
         /// <summary>The files in a folder, by name; null when it cannot be opened.</summary>
-        internal static ICollection<string> FileNames(string folder) => NamesThere(folder, null, CancellationToken.None, out _)?.Keys;
+        internal static ICollection<string> FileNames(string folder) => NamesThere(folder, CancellationToken.None, out _)?.Keys;
 
-        static Dictionary<string, (long Modified, long Size)> NamesThere(string path, byte* buffer, CancellationToken ct,
+        static Dictionary<string, (long Modified, long Size)> NamesThere(string path, CancellationToken ct,
             out (ulong, ulong, ulong)? id, ICollection<string> selected = null)
+        {
+            byte* buffer = null;
+            try { return NamesThere(path, ref buffer, ct, out id, selected); }
+            finally { FreeBuffer(buffer); }
+        }
+
+        static Dictionary<string, (long Modified, long Size)> NamesThere(string path, ref byte* buffer, CancellationToken ct,
+            out (ulong, ulong, ulong)? id, ICollection<string> selected)
         {
             id = null;
             if (OpenFolder(path, out IntPtr target) != 0) return null;
-            bool own = buffer == null;
             try
             {
                 id = CopyRun.WindowsCopyId(target);
-                if (own) buffer = (byte*)System.Runtime.InteropServices.Marshal.AllocHGlobal(ListBuffer);
+                EnsureBuffer(ref buffer);
                 var names = new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase);
                 void Record(char* name, int chars, long size, long created, long modified, uint attributes, uint tag)
                 {
@@ -865,11 +1097,7 @@ namespace Spacetide.Core.Copy
                 }
                 return names;
             }
-            finally
-            {
-                Native.NtClose(target);
-                if (own && buffer != null) System.Runtime.InteropServices.Marshal.FreeHGlobal((IntPtr)buffer);
-            }
+            finally { Native.NtClose(target); }
         }
 
         void RememberFolder(int d, IntPtr folder, (ulong, ulong, ulong)? expected = null)
@@ -883,27 +1111,28 @@ namespace Spacetide.Core.Copy
             }
         }
 
-        /// <summary>Lists one folder: its files into <paramref name="part"/>, its folders into the plan and the queue.
+        /// <summary>Lists one folder: its files into the worker's arrays, its folders at the end of the plan.
         /// A folder already at the destination is listed first, for the names that are taken.</summary>
-        void List(int d, int partIndex, Part part, byte* buffer, List<string> only, Dictionary<string, string> newNames,
-            Dictionary<string, (long Modified, long Size)> pickedTarget, HashSet<string> originals, Queue<int> queue,
+        void List(int d, int partIndex, Part[] parts, ref byte* buffer, List<string> only, Dictionary<string, string> newNames,
+            Dictionary<string, (long Modified, long Size)> pickedTarget, HashSet<string> originals,
             ref long files, ref long bytes, CancellationToken ct,
             Picked[] batch = null, (ulong, ulong, ulong)? pickedFolder = null)
         {
             string from, to;
-            int parent;
-            bool loose, same;
+            bool loose, same, parentThere;
             lock (this)
             {
-                from = From[d]; to = To[d]; parent = Parent[d];
+                from = From[d]; to = To[d];
+                int parent = Parent[d];
+                parentThere = parent < 0 || (FolderFlags[parent] & FolderThere) != 0;
                 loose = (FolderFlags[d] & FolderLoose) != 0; same = (FolderFlags[d] & FolderSame) != 0;
             }
             bool duplicate = loose && string.Equals(from, to, StringComparison.OrdinalIgnoreCase);
-            bool parentThere;
-            lock (this) parentThere = parent < 0 || (FolderFlags[parent] & FolderThere) != 0;
+            bool own = loose && !string.Equals(to, Target, StringComparison.OrdinalIgnoreCase);   // (a folder of its own: see Earlier.FolderOf)
+            if (own) (pickedTarget, originals) = (null, null);
             var there = loose ? pickedTarget : null;
-            var destination = loose ? TargetId : null;
-            if (parentThere && there == null) there = NamesThere(to, buffer, ct, out destination,
+            var destination = loose && !own ? TargetId : null;
+            if (parentThere && there == null) there = NamesThere(to, ref buffer, ct, out destination,
                 only != null && only.Count <= IndexLimit && newNames.Count == 0 ? only : null);
             if (there != null)
             {
@@ -922,17 +1151,17 @@ namespace Spacetide.Core.Copy
                     try { RememberFolder(d, folder); }
                     finally { Native.NtClose(folder); }
                 }
-                lock (this) { FolderFlags[d] |= FolderWhole; PartOf[d] = partIndex; First[d] = part.Count; Count[d] = 0; }
+                lock (this) { FolderFlags[d] |= FolderWhole; PartOf[d] = partIndex; First[d] = parts[partIndex]?.Count ?? 0; Count[d] = 0; }
                 Interlocked.Increment(ref WholeFolders);
                 return;
             }
 
+            var part = parts[partIndex] ??= new Part();
             var rules = Rules;
             bool checkFrom = rules.Below(from), checkTo = rules.Below(to);
-#if !NATIVE_PASTE
             HashSet<string> done = null;
-            bool allDone = _earlier != null && _earlier.Done.TryGetValue(from, out done) && done == null;
-#endif
+            bool allDone = _earlier != null && _earlier.Done.TryGetValue(DoneKey(from, to, loose), out done) && done == null;
+            var copies = _earlier?.Copies.Count > 0 ? _earlier.Copies : null;
             int first = part.Count;
             long foundFiles = 0, foundBytes = 0;
             int status = OpenFolder(from, out IntPtr source, noFollow: !loose);
@@ -956,16 +1185,23 @@ namespace Spacetide.Core.Copy
                     }
                     RememberFolder(d, source, pickedFolder);
 
+                    string pickedName = null;
                     void Take(char* name, int chars, long size, long created, long modified, uint attributes, uint tag)
                     {
+                        // Ordinary new files stay in the listing buffer. Share any
+                        // name or path the exclusions and replacement checks need.
+                        string leaf = pickedName, full = null;
+                        string Leaf() => leaf ??= new string(name, 0, chars);
+                        string SourcePath() => full ??= Join(from, Leaf());
+
                         if (checkFrom || checkTo)
                         {
-                            string leaf = new string(name, 0, chars);
-                            string path = Join(from, leaf);
+                            string path = SourcePath();
                             if (checkFrom && rules.Hides(path)) return;
-                            if (checkTo && rules.Hides(Join(to, loose && newNames.TryGetValue(path, out string given) ? given : leaf)))
+                            if (checkTo && rules.Hides(Join(to, loose && newNames.TryGetValue(path, out string given) ? given : Leaf())))
                             {
                                 Missed(path, IgnoredPaths.Reason);
+                                if (!loose) lock (this) FolderFlags[d] |= FolderShort;
                                 return;
                             }
                         }
@@ -973,16 +1209,17 @@ namespace Spacetide.Core.Copy
                                     (tag & Native.IO_REPARSE_TAG_NAME_SURROGATE_BIT) != 0;
                         if ((attributes & Native.FILE_ATTRIBUTE_DIRECTORY) != 0)
                         {
-                            if (loose) { Missed(Join(from, new string(name, 0, chars)), "A link to a folder is not copied."); return; }
+                            if (loose) { Missed(SourcePath(), "A link to a folder is not copied."); return; }
                             if (link) { Interlocked.Increment(ref LinksLeft); return; }   // leads elsewhere: not followed
-                            string child = new string(name, 0, chars);
-                            int sub = AddFolder(Join(from, child), Join(to, child), d, created, modified, attributes, same ? FolderSame : (byte)0);
-                            lock (queue) { queue.Enqueue(sub); Monitor.Pulse(queue); }
+                            string child = Leaf();
+                            AddFolder(Join(from, child), Join(to, child), d, created, modified, attributes, same ? FolderSame : (byte)0);
                             return;
                         }
-#if !NATIVE_PASTE
-                        if (allDone || done != null && done.Contains(new string(name, 0, chars))) return;
-#endif
+                        if (allDone || done != null && done.Contains(Leaf()))
+                        {
+                            if (loose) lock (this) (_before ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(SourcePath());
+                            return;
+                        }
                         const uint ownWay = Native.FILE_ATTRIBUTE_REPARSE_POINT | Native.FILE_ATTRIBUTE_ENCRYPTED |
                             Native.FILE_ATTRIBUTE_COMPRESSED | Native.FILE_ATTRIBUTE_SPARSE_FILE | Native.FILE_ATTRIBUTE_OFFLINE |
                             Native.FILE_ATTRIBUTE_RECALL_ON_OPEN | Native.FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
@@ -990,26 +1227,33 @@ namespace Spacetide.Core.Copy
                         byte flags = (attributes & ownWay) != 0 || tag != 0 ? Special : (byte)0;
                         if (link) flags |= FileLink;
                         string renamed = null;
-                        if (loose && newNames.Count > 0) newNames.TryGetValue(Join(from, new string(name, 0, chars)), out renamed);
+                        if (loose && newNames.Count > 0) newNames.TryGetValue(SourcePath(), out renamed);
+                        string copy = null;
+                        if (copies != null && copies.TryGetValue(CopyKey(SourcePath(), loose), out copy) && copy != Leaf()) renamed = copy;
                         if (renamed != null) flags |= Renamed;
                         // Keep these out of replacement review. The writer claims a free name on the actual folder.
-                        if (duplicate || loose && originals != null && originals.Contains(renamed ?? new string(name, 0, chars)))
+                        if (duplicate || loose && originals != null && originals.Contains(renamed ?? Leaf()))
                             flags |= KeepPair;
-                        else if (there != null && there.Count != 0 && there.TryGetValue(renamed ?? new string(name, 0, chars), out var taken))
+                        else if (there != null && there.Count != 0 && there.TryGetValue(renamed ?? Leaf(), out var taken))
                         {
                             flags |= There;
-                            bool leave = Clash == CopyClash.Skip || Clash == CopyClash.ReplaceOlder && taken.Modified >= modified;
+                            // (FAT keeps the time in steps of two seconds)
+                            bool mine = copy != null && taken.Size == size && Math.Abs(taken.Modified - modified) <= 2 * TimeSpan.TicksPerSecond;
+                            bool leave = !mine && (Clash == CopyClash.Skip || Clash == CopyClash.ReplaceOlder && taken.Modified >= modified);
                             if (leave) flags |= Leave;
-                            else if (Clash != CopyClash.KeepBoth)
+                            else if (mine || Clash != CopyClash.KeepBoth)
                             {
                                 Interlocked.Increment(ref Replaced);
                                 Interlocked.Add(ref ReplacedBytes, taken.Size);
-                                string leaf = new string(name, 0, chars);
-                                var incoming = CopyRun.Snapshot(Join(from, leaf), modified, size);
-                                var existing = CopyRun.Snapshot(Join(to, renamed ?? leaf), taken.Modified, taken.Size);
-                                lock (this)
-                                    (ReviewTargets ??= new Dictionary<long, (CopyRun.Approval, CopyRun.Approval)>())
-                                        .Add(Key(partIndex, part.Count), (incoming, existing));
+                                if (mine)
+                                {
+                                    flags |= Mine;
+                                    Interlocked.Increment(ref Again);
+                                    Interlocked.Add(ref AgainBytes, taken.Size);
+                                }
+                                var incoming = CopyRun.Snapshot(SourcePath(), modified, size);
+                                var existing = CopyRun.Snapshot(Join(to, renamed ?? Leaf()), taken.Modified, taken.Size);
+                                part.Remember(incoming, existing);
                             }
                         }
                         int i = part.Add(name, chars, size, created, modified, attributes, flags);
@@ -1024,14 +1268,19 @@ namespace Spacetide.Core.Copy
                         {
                             ct.ThrowIfCancellationRequested();
                             ref var item = ref batch[i];
-                            string name = only[i];
-                            fixed (char* p = name) Take(p, name.Length, item.Size, item.Created, item.Modified, item.Attributes, item.Tag);
+                            pickedName = only[i];
+                            fixed (char* p = pickedName) Take(p, pickedName.Length, item.Size, item.Created, item.Modified, item.Attributes, item.Tag);
                         }
                     }
-                    else if (only == null) Each(source, from, buffer, null, Take, ct);
                     else
-                        foreach (string name in only)
-                            if (One(source, from, buffer, name, Take, ct) == Listing.Empty) Missed(Join(from, name), "It is no longer there.");
+                    {
+                        EnsureBuffer(ref buffer);
+                        Entry take = Take;
+                        if (only == null) Each(source, from, buffer, null, take, ct);
+                        else
+                            foreach (string name in only)
+                                if (One(source, from, buffer, name, take, ct) == Listing.Empty) Missed(Join(from, name), Organize.OrganizeRun.NoItem);
+                    }
                 }
                 finally { Native.NtClose(source); }
             }
@@ -1081,6 +1330,14 @@ namespace Spacetide.Core.Copy
 
         enum Listing { Empty, Listed, Crowded }
 
+        static bool ExactName(char* name, int chars, string expected)
+        {
+            if (chars != expected.Length) return false;
+            for (int i = 0; i < chars; i++)
+                if (name[i] != expected[i]) return false;
+            return true;
+        }
+
         static Listing Each(IntPtr folder, string path, byte* buffer, string only, Entry entry, CancellationToken ct, bool probe = false, int budget = 0, bool exact = false)
         {
             if (only != null && only.Length > Native.MaxNameChars) throw new PathTooLongException();
@@ -1110,12 +1367,7 @@ namespace Spacetide.Core.Copy
                         uint next = *(uint*)e;
                         int chars = *(int*)(e + 60) / 2;
                         char* name = (char*)(e + 68);
-                        if (exact)
-                        {
-                            if (next != 0 || chars != only.Length) return Listing.Empty;
-                            for (int i = 0; i < chars; i++)
-                                if (name[i] != pattern[i]) return Listing.Empty;
-                        }
+                        if (exact && (next != 0 || !ExactName(name, chars, only))) return Listing.Empty;
                         if (!(chars == 1 && name[0] == '.') && !(chars == 2 && name[0] == '.' && name[1] == '.'))
                         {
                             result = Listing.Listed;

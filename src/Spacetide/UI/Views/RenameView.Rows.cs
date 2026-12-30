@@ -112,7 +112,7 @@ namespace Spacetide.UI.Views
                 _tip = _folder = _place = _changed = _kind = "";
                 _before = _after = new NameLine { Parts = Nothing };
                 if (i < 0 || i >= list.Count) return;
-                string name = list.Name[i], next = plan?.NewName[i];
+                string name = list.Name[i], next = plan?.NewName?[i];
                 bool directory = list.IsDirectory(i);
                 _kind = directory ? Words.Get("Folder") : Words.Get("File");
                 var state = plan?.State[i] ?? FileState.Unchanged;
@@ -124,7 +124,7 @@ namespace Spacetide.UI.Views
                 bool undated = directory && list.Modified[i] == 0 && ReferenceEquals(list, _page._list);
                 _changed = undated ? "" : ModifiedText(list.Modified[i]);
                 if (undated) _page.AskDate(i);
-                string note = Say(state, plan?.Note[i], list, i, path);
+                string note = Words.Alone(Say(state, plan?.Note[i], list, i, path));
                 bool stays = state == FileState.Unchanged || state == FileState.Protected || state == FileState.Gone || state == FileState.Pending;
                 if (next != null && !stays) Compare(name, next, directory, plan, note);
                 else
@@ -167,10 +167,10 @@ namespace Spacetide.UI.Views
                 {
                     case FileState.Pending: return Words.Get("not checked yet");
                     case FileState.Ready: Sign("IcArrowRight", "Text2"); break;
-                    case FileState.Numbered: Sign("IcArrowRight", "Warning"); return Words.Get("a number added: the name was taken");
+                    case FileState.Numbered: Sign("IcArrowRight", "Warning"); return Words.Get("a number was added, because the name was already taken");
                     case FileState.Taken: Word("Taken", "Warning"); return Words.Get("this name is taken");
                     case FileState.Ring: Word("Taken", "Warning", Words.Get("These names would swap. Rename one of them to a temporary name first.")); break;
-                    case FileState.Invalid: Word("Not allowed", "DangerText", Sentence(RuleError(said))); break;
+                    case FileState.Invalid: Word("Not allowed", "DangerText", Words.Sentence(Reason(said))); break;
                     // a rule did not match it, as the file does not say what the rule asks: said quietly, as no change
                     case FileState.Unchanged when said != null: return string.Format(Words.Get("No change: {0}"), Reason(said));
                     case FileState.Unchanged when _page._done != null: return Words.Get("no change");
@@ -184,18 +184,16 @@ namespace Spacetide.UI.Views
                         Word("Gone", "Warning");
                         string why = list.Folders[list.Folder[i]].Why;
                         return RemovedHere.Of(path) is bool recycled ? Words.Get(recycled ? "moved to the Recycle Bin" : "deleted permanently")
-                            : why != null ? Reason(why) : Words.Get("no longer there");
+                            : Reason(why ?? OrganizeRun.NoLonger(list.IsDirectory(i)));
                     case FileState.Renamed: Sign("IcCheck", "Success"); return said == null ? null : Reason(said);
                     case FileState.Failed:
                         Word(Elevation.Lacks(said) ? Elevation.IsAdministrator ? "No access" : "Needs administrator" : "Failed", "DangerText",
-                            Sentence(string.Format(Words.Get("not renamed: {0}"), Reason(said))));
+                            Words.Sentence(string.Format(Words.Get("not renamed: {0}"), Reason(said))));
                         break;
                 }
                 return null;
             }
         }
-
-        internal static string Sentence(string text) => string.IsNullOrEmpty(text) ? text : char.ToUpper(text[0]) + text.Substring(1).TrimEnd('.') + ".";
 
         /// <summary>The folder as the column shows it: under a heading of an added folder what is below that one.</summary>
         string PlaceOf(int i, string folder)
@@ -230,6 +228,6 @@ namespace Spacetide.UI.Views
         }
 
         // A reason that is a sentence is said as it is, one of a few words made one.
-        internal static string Kept(string why) => why.EndsWith(".", StringComparison.Ordinal) ? SafetyReasons.Say(why, Words.Get) : Sentence(Reason(why));
+        internal static string Kept(string why) => why.EndsWith(".", StringComparison.Ordinal) ? SafetyReasons.Say(why, Words.Get) : CopyStatus.Sentence(why);
     }
 }

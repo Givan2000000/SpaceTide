@@ -15,6 +15,7 @@ namespace Spacetide.Core.Drives
     /// opened only to ask questions (no read or write access), and each question is one Windows passes on to the
     /// drive for every user.  An NVMe SSD gives its health log; a SATA drive its SMART attributes (handed over with
     /// Windows' failure prediction), its IDENTIFY data and its device statistics.  All drives are read at once.
+    /// Only a SATA drive behind another chip (a USB case, a DAS) takes an administrator: see <see cref="AtaBridge"/>.
     /// A hard disk that has spun down to rest is not woken unless asked (<c>wake</c>): reading it would spin it up.
     /// Each is read by a thread of its own, and one that does not answer keeps nobody from the others: it is listed as that,
     /// and its thread is left to end when Windows gives up on it.
@@ -330,6 +331,16 @@ namespace Spacetide.Core.Drives
                     d.Judge();
                     return;
                 }
+#if TESTS
+                // A SATA disk of this PC read as if it was in a USB case: Windows takes the same commands for it.
+                if (Environment.GetEnvironmentVariable("SPACETIDE_IN_A_CASE") == number.ToString())
+                {
+                    ThroughBridge(d, path, wake);
+                    d.ReadMs = sw.Elapsed.TotalMilliseconds;
+                    d.Judge();
+                    return;
+                }
+#endif
                 if (Query(h, 52, buf, 4096, out ret)) DriveParse.Temperature(Copy(buf, ret), (int)ret, d);
                 if (d.IsNvme) DriveParse.NvmeHealth(Protocol(h, 3, 2, 2, 0), d);       // NVMe, log page, health information
                 else
@@ -343,7 +354,9 @@ namespace Spacetide.Core.Drives
                         var smart = new byte[512];
                         Marshal.Copy((IntPtr)(buf + 4), smart, 0, 512);
                         DriveParse.AtaAttributes(smart, d, sector);
+                        if (d.Bus == "SATA") Limits(d, path);
                     }
+                    if (!d.HasHealth && !d.Removable && (d.IsUsb || d.Bus == "SAS" || d.Bus == "SCSI")) ThroughBridge(d, path, wake);
                 }
             }
             d.ReadMs = sw.Elapsed.TotalMilliseconds;

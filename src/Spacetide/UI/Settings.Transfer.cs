@@ -24,8 +24,7 @@ namespace Spacetide.UI
         public int DisplayUnit;
         public int DecimalPlaces = -1;
         public bool DecimalUnits;               // GB = 1000^3 instead of 1024^3
-        internal int UndoHistoryLimit;
-        internal CopyHistory.Limit TransferHistoryLimit;
+        internal CopyHistory.Limit UndoHistoryLimit, TransferHistoryLimit;
         // A new file needs no second click. Matching names still require an explicit choice.
         // PasteAsks brings back the question first, with the destination and the options to change.
         // Copy and cross-drive move verification are separate settings.
@@ -33,7 +32,8 @@ namespace Spacetide.UI
         // PasteNameAtOnce gives a large pasted file its name without first waiting for the drive to say it is safe.
         // PasteReplaceOlder is for external file manager commands. Explorer replacement is a one-paste choice.
         // PasteShowFiles opens a transfer's window with its list of files, as Show files or Hide files left the last one.
-        public bool PasteAsks, PasteVerify, PasteReport, PasteNameAtOnce, PasteReplaceOlder, PasteShowFiles;
+        // PasteInWindow gives what is pasted or dropped in the app to that window too; off, the app copies it itself.
+        public bool PasteAsks, PasteVerify, PasteReport, PasteNameAtOnce, PasteReplaceOlder, PasteShowFiles, PasteInWindow;
         internal TransferTheme PasteTheme;
         internal TransferBar PasteBar;
 #if NATIVE_PASTE
@@ -112,8 +112,11 @@ namespace Spacetide.UI
         public bool VerifyMoves = true;
         public bool KeepMoveUndo = true;
         public bool SkipMoveFlush;
+#if !NATIVE_PASTE
+        // Only the desktop app asks about turning these checks off.
         internal const string MoveFlushWarning = "SpaceTide may delete originals before the destination drive confirms the write. A crash, power loss or delayed write error could leave you with no usable copy. Only use this if you have a backup. This affects future moves in SpaceTide and File Explorer until you turn it off or enable move verification.";
         internal const string MoveVerificationWarning = "SpaceTide will still wait for writes to finish, but it may delete the original even if the destination contains corrupted data. You could lose the only good copy. This affects future moves between drives in SpaceTide and File Explorer until you turn verification back on.";
+#endif
         internal const string BackgroundWriteWarning = "Windows may still be writing after SpaceTide finishes. A crash or power loss could corrupt the new copy.";
         internal const int ParallelTransfers = -1;
         // Auto (0), the default, queues transfers that share a physical drive. Parallel (-1) starts each at once.
@@ -235,8 +238,9 @@ namespace Spacetide.UI
         }
 
         static string FilePath => Path.Combine(App.DataDir, "settings.ini");
+        static string TransferPath => Path.Combine(Elevation.SettingsFolder ?? App.DataDir, "settings.ini");
 
-        internal static IgnoredPaths ReadExclusions() => ReadExclusions(OnDisk(FilePath));
+        internal static IgnoredPaths ReadExclusions() => ReadExclusions(OnDisk(TransferPath));
 
         static IgnoredPaths ReadExclusions(Dictionary<string, string> map) =>
             map != null && map.TryGetValue("IgnoredPaths", out var paths) ? new IgnoredPaths(ScanSet.Parts(paths)) : IgnoredPaths.Empty;
@@ -244,7 +248,7 @@ namespace Spacetide.UI
         // The Explorer listener can outlive several changes of transfer preferences.
         internal static void LoadForTransfer()
         {
-            if (!Disabled) Current.ReadTransferOptions(TransferSettingsFile.ForTransfer(FilePath, AppData.PortablePreferences));
+            if (!Disabled) Current.ReadTransferOptions(TransferSettingsFile.ForTransfer(TransferPath, AppData.PortablePreferences));
             Current.ApplyTransferOptions();
         }
 
@@ -284,21 +288,27 @@ namespace Spacetide.UI
             PasteNameAtOnce = Bool(map, "PasteNameAtOnce", false);
             PasteReplaceOlder = Bool(map, "PasteReplaceOlder", false);
             PasteShowFiles = Bool(map, "PasteShowFiles", false);
+            PasteInWindow = Bool(map, "PasteInWindow", false);
         }
 
-        static int ReadUndoLimit(Dictionary<string, string> map)
-        {
-            int count = Int(map, "UndoHistoryLimit", 0);
-            return count == 100 || count == 1000 || count == 10000 ? count : 0;
-        }
+        internal static CopyHistory.Limit ReadUndoLimit(Dictionary<string, string> map) =>
+            map != null && map.TryGetValue("UndoHistoryLimit", out string text) ? ReadLimit(text) : default;
 
         internal static CopyHistory.Limit ReadTransferLimit(Dictionary<string, string> map)
         {
             if (map == null) return default;
             // Older versions used a single run limit. An explicit zero now
             // keeps all transfers, independently of the Undo setting.
-            if (!map.TryGetValue("TransferHistoryLimit", out string text))
-                return new CopyHistory.Limit(ReadUndoLimit(map));
+            if (map.TryGetValue("TransferHistoryLimit", out string text)) return ReadLimit(text);
+            var shared = ReadUndoLimit(map);
+            return shared.BySize ? default : shared;
+        }
+
+        internal static string AsText(CopyHistory.Limit limit) => limit.Value.ToString(CultureInfo.InvariantCulture) + (limit.BySize ? " MiB" : "");
+
+        // What is no limit removes nothing.
+        static CopyHistory.Limit ReadLimit(string text)
+        {
             bool bySize = text.EndsWith(" MiB", StringComparison.Ordinal);
             if (bySize) text = text.Substring(0, text.Length - 4);
             return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value)
@@ -320,7 +330,7 @@ namespace Spacetide.UI
             UI.Theme.DarkName = DarkTheme;      // which colours: put in place by Theme.Apply, which whoever changes them calls
             UI.Theme.LightName = LightTheme;
 #endif
-            Core.Organize.OrganizeRun.HistoryLimit = Disabled ? 0 : UndoHistoryLimit;
+            Core.Organize.OrganizeRun.HistoryLimit = Disabled ? default : UndoHistoryLimit;
             CopyHistory.ReadLimit = Disabled || TransferHistoryLimit.Value == 0 ? null : SavedTransferLimit;
         }
 
@@ -367,7 +377,7 @@ namespace Spacetide.UI
         internal static void WriteLocked(Action write)
         {
             string name = @"Global\Spacetide.Settings." + CopyHistory.PathHash(FilePath).ToString("x16", CultureInfo.InvariantCulture);
-            using var writer = new Mutex(true, name, out bool owned);
+            using var writer = Elevation.SharedLock(true, name, out bool owned);
             if (!owned)
             {
                 try { if (!writer.WaitOne(2000)) throw new IOException("settings.ini"); }

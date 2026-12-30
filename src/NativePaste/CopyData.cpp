@@ -126,7 +126,9 @@ static bool Ahead(HANDLE section, LONGLONG at, DWORD n, volatile LONG& missing, 
         took = ask(0, n);
         const bool slow = took > 5 + n / 4200;
         InterlockedCompareExchange(&missing, slow, !slow);
-        if (brought) *brought = slow;
+        // As in SpreadCopy.Ahead, a fast SSD can beat the threshold for trying a page again.
+        // Only a block returned at memory speed is free of the job's share.
+        if (brought) *brought = took > 5 + n / 16384;
     }
     UnmapViewOfFile(view);
     return !all || took != never;

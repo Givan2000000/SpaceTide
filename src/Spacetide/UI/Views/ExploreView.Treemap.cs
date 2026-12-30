@@ -75,11 +75,11 @@ namespace Spacetide.UI.Views
                 m.Add(Words.Get("Zoom in"), () => S.Navigate(zoom), "IcZoomIn", enabled: zoom >= 0 && zoom != S.Folder);
                 m.Add(Words.Get("Zoom out"), S.GoUp, "IcZoomOut", enabled: S.CanGoUp);
                 var more = m.Sub(Words.Get("Treemap options"), "IcTreemap");
-                more.Add(Words.Get("Reset zoom"), () => S.Navigate(S.ExploreRoot), enabled: S.Folder != S.ExploreRoot);
+                more.Add(Words.Get("Reset zoom"), () => S.Navigate(S.ExploreRoot), "IcUndo", enabled: S.Folder != S.ExploreRoot);
                 if (hit >= 0)
                 {
-                    more.Add(Words.Get("Select parent"), () => StepSelection(true), enabled: CanSelectParent);
-                    more.Add(Words.Get("Reselect child"), () => StepSelection(false), enabled: CanReselectChild);
+                    more.Add(Words.Get("Select the parent folder"), () => StepSelection(true), "IcArrowUp", enabled: CanSelectParent);
+                    more.Add(Words.Get("Select the item inside again"), () => StepSelection(false), "IcArrowDown", enabled: CanReselectChild);
                 }
                 more.Line();
                 more.Take(TreemapOptionsMenu(_panels.Find(panel => panel.Chart == map)));

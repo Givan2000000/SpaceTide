@@ -3,39 +3,20 @@ using System;
 namespace Spacetide.Core
 {
     /// <summary>
-    /// The rules of the background checks, kept apart from the window so the tests can check them: when a change is
-    /// worth telling the user about.  (When the next check is due is <see cref="ScanSchedule.NextDue"/>.)
+    /// What a scheduled scan has to say of growth, kept apart from the window so the tests can check it.  (When the next one is
+    /// due is <see cref="ScanSchedule.NextDue"/>; a drive that gets full is <see cref="SpaceWatch"/>.)
     /// </summary>
     public static class BackgroundSchedule
     {
         /// <summary>
-        /// What to tell the user after a check, or null: the used space grew by at least
-        /// <paramref name="alertBytes"/> (0 = never), or the drive crossed its free space threshold.  Shrinking never alerts.
+        /// The sentence for it, or null: the used space of a drive, or what was scanned of drives and folders together, grew by
+        /// at least <paramref name="alertBytes"/> (0 = never).  Shrinking never alerts, nor does a scan without earlier figures.
         /// </summary>
-        public static string Alert(string drive, long usedBefore, long usedNow, long totalBytes, long alertBytes, TimeSpan since, int lowSpacePercent = 10,
-            Func<string, string> say = null)
-        {
-            string Say(string english) => say == null ? english : say(english);
-            if (totalBytes <= 0 || usedBefore <= 0 || usedNow <= 0) return null;
-            long grew = usedNow - usedBefore;
-            long freeNow = totalBytes - usedNow, freeBefore = totalBytes - usedBefore;
-            long threshold = totalBytes / 100 * lowSpacePercent + totalBytes % 100 * lowSpacePercent / 100;
-            if (alertBytes > 0 && grew >= alertBytes)
-                return string.Format(Say("{0} grew by {1} in {2}. {3} is free."), drive, Format.Bytes(grew), Span(since, say), Format.Bytes(Math.Max(0, freeNow)));
-            if (freeNow < threshold && freeBefore >= threshold && grew > 0)
-                return string.Format(Say("{0} is almost full: {1} is free."), drive, Format.Bytes(Math.Max(0, freeNow)));
-            return null;
-        }
-
-        /// <summary>
-        /// The same for drives and folders scanned together (a set), which have no one drive to be full: a notification
-        /// only when what was scanned grew by the alert size or more.
-        /// </summary>
-        public static string AlertScanned(string name, long before, long now, long alertBytes, TimeSpan since, Func<string, string> say = null)
+        public static string Grew(string name, long before, long now, long alertBytes, TimeSpan since, Func<string, string> say = null)
         {
             if (before <= 0 || now <= 0 || alertBytes <= 0 || now - before < alertBytes) return null;
             const string grew = "{0} grew by {1} in {2}.";
-            return string.Format(say == null ? grew : say(grew), name, Format.Bytes(now - before), Span(since, say));
+            return Format.Naming(say == null ? grew : say(grew), name, Format.Bytes(now - before), Span(since, say));
         }
 
         static string Span(TimeSpan s, Func<string, string> say)

@@ -18,7 +18,7 @@
                 <TextBlock x:Name="OwnerLine" Margin="0,0,20,0" />
                 <TextBlock x:Name="Status" Foreground="{DynamicResource Text2}" />
             </WrapPanel>
-            <StackPanel x:Name="Sources" Style="{StaticResource SegmentRow}" Orientation="Horizontal" IsEnabled="False">
+            <StackPanel x:Name="Sources" Margin="0,0,-4,0" Orientation="Horizontal" IsEnabled="False">
                 <RadioButton x:Name="All" Content="{ui:Tr 'All'}" Style="{StaticResource Segment}" IsChecked="True" />
                 <RadioButton x:Name="Own" Content="{ui:Tr 'Explicit'}" Style="{StaticResource Segment}" />
                 <RadioButton x:Name="Inherited" Content="{ui:Tr 'Inherited'}" Style="{StaticResource Segment}" />

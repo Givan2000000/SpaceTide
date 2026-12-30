@@ -75,6 +75,9 @@ namespace Spacetide.UI.Controls
             Visibility = Visibility.Visible;
         }
 
+        // (its icon and the gap after it)
+        const int UnderName = 24;
+
         FrameworkElement Reason(string path, bool folder, string why, bool gone)
         {
             string name = string.IsNullOrEmpty(path) ? "" : path.Length <= 3 ? path : FileTree.NameIn(path);
@@ -86,9 +89,9 @@ namespace Spacetide.UI.Controls
             var head = new DockPanel { ToolTip = path, Margin = V.Space(right: 8),
                 Children = { new ItemIcon { Symbol = ItemSymbol.ForPath(path ?? "", folder), Margin = V.Space(right: 6) }, item, place } };
             var lines = new StackPanel { Margin = V.Space(bottom: 12), Children = { head } };
-            var words = V.Text(why, "Sub");
+            var words = V.Text(Words.Sentence(why), "Sub");
             words.TextWrapping = TextWrapping.Wrap;
-            words.Margin = V.Space(top: 3, right: 8);
+            words.Margin = V.Space(top: 3, left: UnderName, right: 8);
             lines.Children.Add(words);
             if (path != null && Safety.IsUnder(path, Safety.WindowsDir)) lines.Children.Add(Link(Words.Get("Open Cleanup"), () => CleanupWanted?.Invoke()));
             else if (folder && !gone) lines.Children.Add(Link(Words.Get("Choose items inside…"), () => InsideWanted?.Invoke(path)));
@@ -99,7 +102,7 @@ namespace Spacetide.UI.Controls
         {
             var link = V.Button(text, (s, e) => act(), "Chip");
             link.HorizontalAlignment = HorizontalAlignment.Left;
-            link.Margin = V.Space(top: 3);
+            link.Margin = V.Space(top: 3, left: UnderName);
             return link;
         }
     }

@@ -16,8 +16,13 @@ namespace Spacetide.Core.Recover
         {
             public readonly short[] Count = new short[16];
             public readonly short[] Symbol;
+            /// <summary>For what the next bits are: the symbol whose code they begin with, times 16, and how long that code
+            /// is.  0: it is longer than this, or there is none.</summary>
+            public readonly short[] Short = new short[1 << ShortBits];
             public Code(int symbols) { Symbol = new short[symbols]; }
         }
+
+        const int ShortBits = 9;
 
         sealed class Bad : Exception { }
 
@@ -92,6 +97,7 @@ namespace Spacetide.Core.Recover
         static int Build(Code h, byte[] length, int at, int n)
         {
             Array.Clear(h.Count, 0, 16);
+            Array.Clear(h.Short, 0, h.Short.Length);
             for (int i = 0; i < n; i++) h.Count[length[at + i]]++;
             if (h.Count[0] == n) return 0;
             int left = 1;
@@ -105,11 +111,43 @@ namespace Spacetide.Core.Recover
             for (int len = 1; len < 15; len++) offs[len + 1] = (short)(offs[len] + h.Count[len]);
             for (int i = 0; i < n; i++)
                 if (length[at + i] != 0) h.Symbol[offs[length[at + i]]++] = (short)i;
+            for (int len = 1, code = 0, k = 0; len <= ShortBits; len++, code <<= 1)
+                for (int i = 0; i < h.Count[len]; i++, code++, k++)
+                {
+                    int bits = 0;       // (a code comes with its highest bit first)
+                    for (int b = 0; b < len; b++) bits |= (code >> b & 1) << (len - 1 - b);
+                    for (; bits < h.Short.Length; bits += 1 << len) h.Short[bits] = (short)(h.Symbol[k] << 4 | len);
+                }
             return left;
         }
 
+#if TESTS
+        /// <summary>For the tests: every code bit by bit.</summary>
+        [ThreadStatic] internal static bool BitByBit;
+#endif
+
         int Decode(Code h)
         {
+#if TESTS
+            if (!BitByBit)
+#endif
+            // The next byte is taken only when the bits that are there hold no whole code: how many were taken has to be exact.
+            while (true)
+            {
+                int found = h.Short[_bits & ((1 << ShortBits) - 1)], bits = found & 15;
+                if (bits != 0 && bits <= _count)
+                {
+                    _bits >>= bits;
+                    _count -= bits;
+                    return found >> 4;
+                }
+                if (_count >= ShortBits) break;
+                int b = _next();
+                if (b < 0) throw new EndOfStreamException();
+                Used++;
+                _bits |= b << _count;
+                _count += 8;
+            }
             int code = 0, first = 0, index = 0;
             for (int len = 1; len <= 15; len++)
             {

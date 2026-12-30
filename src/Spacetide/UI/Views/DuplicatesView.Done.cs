@@ -86,7 +86,7 @@ namespace Spacetide.UI.Views
             if (left > 0) said += ". " + Copies(left, "1 was skipped", "{0} were skipped");
             DoneTitle.Text = said;
             Spent.Show(run.Took);
-            Tabs.Visibility = ShowOptions.Visibility = Alike.Visibility = SelectTools.Visibility = ColumnsButton.Visibility = ClearList.Visibility = Visibility.Collapsed;
+            Tabs.Visibility = ShowOptions.Visibility = Alike.Visibility = SelectTools.Visibility = ColumnsButton.Visibility = Visibility.Collapsed;
             SourceNote.Text = "";
             ResultSummary.Text = _groups.Count == 0 ? Words.Get("No sets are left") : Copies(_groups.Count, "1 set is left", "{0} sets are left");
             BackToList.Visibility = DoneTitle.Visibility = Visibility.Visible;
@@ -149,7 +149,7 @@ namespace Spacetide.UI.Views
             if (_done == null || !string.Equals(_done.Log, file, StringComparison.OrdinalIgnoreCase)) return;
             // they are in no set any more, nor in the scan that was searched: a short search lists them again at once
             bool again = fromHere && _took < TimeSpan.FromSeconds(10) && string.Equals(_searched.Target, _target, StringComparison.OrdinalIgnoreCase) && !_groups.Any(group => group.Files.Any(file => file.Selected));
-            _stale = Words.Get("Copies were put back. Search again.");
+            _stale = Words.Get("Copies were restored. Search again.");
             LeaveDone(Words.Get("The copies are back"), Words.Get("Search again to list them."));
             if (again) await Search(again: true);
         }
@@ -160,16 +160,30 @@ namespace Spacetide.UI.Views
             _asked = true;
             try
             {
-                var bin = CleanupCatalog.Build().Find(item => item.Action == CleanupAction.EmptyRecycleBin);
+                var bin = CleanupCatalog.RecycleBin();
                 if (await CleanupView.EmptyBin(_main, this, "dupes", bin, waits: turn => _waits = turn) != true) return;
             }
             finally { _asked = false; }
-            if (_done == null) return;
-            _done.Recycled = 0;
-            _done.Permanent = _done.Emptied = true;
-            OtherStrip.Content = DoneStrip(_done);
-            await ReadDrives();
+        }
+
+        internal void BinEmptied(string silent)
+        {
+            var run = _done;
+            if (run == null || run.Recycled == 0 || _main.IsClosed) return;
+            // Unavailable drives were left out of the confirmation. Keep their rows and Undo intact.
+            foreach (var copy in run.Going)
+            {
+                if (!copy.Recycled || silent != null && silent.IndexOf(System.IO.Path.GetPathRoot(copy.Path).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                copy.Recycled = false;
+                copy.Done = Words.Get("Deleted permanently");
+                run.Recycled--;
+            }
+            run.Undo = null;
+            run.Permanent = run.Emptied = run.Recycled == 0;
+            run.Table.List.Items.Refresh();
+            OtherStrip.Content = DoneStrip(run);
             ShowState();
+            _ = ReadDrives();
         }
     }
 }

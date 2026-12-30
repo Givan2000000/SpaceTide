@@ -43,7 +43,7 @@ namespace Spacetide.Core.Recover
         }
 
         /// <summary>What "Delete permanently?" adds on a drive that erases what is deleted.</summary>
-        public const string ErasedSentence = "This drive clears deleted files by itself, so they are often gone within seconds.";
+        public const string ErasedSentence = "This drive erases deleted data automatically (TRIM), so deleted files often cannot be recovered after a few seconds.";
 
         /// <summary>The sentence for a confirmation of deleting something for good: <see cref="ErasedSentence"/> where
         /// that is known to be so, null everywhere else - a hard disk, a drive that could not be asked, a network

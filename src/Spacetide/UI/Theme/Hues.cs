@@ -37,6 +37,8 @@ namespace Spacetide.UI
         // Large boxes with white words on them: deep and full, each beside one that is far from it.  No yellow and no orange: those turn
         // to olive and brown before white can be read on them.
         static readonly uint[] Rich = { 0xFF1666B9, 0xFFB32A68, 0xFF098283, 0xFF6740C0, 0xFF028758, 0xFF90349E, 0xFF027BB1, 0xFF3A49B5 };
+        // Labels are called by their colors: red, orange, yellow, green, blue, purple, gray in every theme.
+        internal static readonly uint[] Labels = { 0xFFE5484F, 0xFFF08A24, 0xFFF4D03F, 0xFF3FB36F, 0xFF3D8BEB, 0xFFA06BE0, 0xFF9098A1 };
         internal static uint[] Boxes(Theme.Palette look) => look.Safe ? look.Branches : Rich;
 
         internal static uint[] Kinds(Theme.Palette look) => look.Safe ? look.Light ? SafeLight : Safe : Fit(Set, look);

@@ -447,6 +447,8 @@ namespace Spacetide.Cli
             /// <summary>Bytes of the body to send before closing; all by default.</summary>
             internal int Send = -1;
             internal int ChunkDelayMs;
+            /// <summary>Wait for HangUp after the last piece, as on a stalled download.</summary>
+            internal bool KeepOpen;
             /// <summary>The connection stays open and nothing is said on it, until <see cref="HangUp"/>.</summary>
             internal bool Silent;
         }
@@ -521,6 +523,11 @@ namespace Spacetide.Cli
                             stream.Write(reply.Body, at, Math.Min(16 * 1024, send - at));
                             stream.Flush();
                             if (reply.ChunkDelayMs > 0) Thread.Sleep(reply.ChunkDelayMs);
+                        }
+                        if (reply.KeepOpen)
+                        {
+                            lock (_silent) _silent.Add(client);
+                            client = null;
                         }
                     }
                     catch { }   // the client gave up (Cancel)

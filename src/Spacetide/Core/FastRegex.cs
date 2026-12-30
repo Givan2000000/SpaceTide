@@ -100,10 +100,13 @@ namespace Spacetide.Core
         readonly byte[][] _endSuffixes;
         readonly BitMask _endLastByteMask;
         readonly int _minEndSuffixLen;
+        // What a leading repeat without an upper limit takes (all for .*, letters for [a-z]+)
+        readonly BitMask _leadingRun;
+        readonly bool _hasLeadingRun;
 
         FastRegex(Op[] ops, byte[] literals, BitMask[] masks, bool ignoreCase, int minLen, bool startAnchored, bool endAnchored,
             BitMask startMask, bool hasStartMask, byte[] prefix, int anchorOffset, byte anchorLo, byte anchorHi,
-            byte[] exactSuffix, byte[][] endSuffixes, BitMask endLastByteMask, int minEndSuffixLen)
+            byte[] exactSuffix, byte[][] endSuffixes, BitMask endLastByteMask, int minEndSuffixLen, BitMask leadingRun, bool hasLeadingRun)
         {
             _ops = ops;
             _literals = literals;
@@ -122,6 +125,8 @@ namespace Spacetide.Core
             _endSuffixes = endSuffixes;
             _endLastByteMask = endLastByteMask;
             _minEndSuffixLen = minEndSuffixLen;
+            _leadingRun = leadingRun;
+            _hasLeadingRun = hasLeadingRun;
         }
 
         /// <summary>Compiles <paramref name="regex"/> if it uses the supported ASCII subset; null otherwise.</summary>
@@ -304,6 +309,9 @@ namespace Spacetide.Core
                     int status = RunAt(p, length, pos, out int endPos);
                     if (status < 0) return false;
                     if (status > 0) { at = start + pos; matchLength = endPos - pos; return true; }
+                    // A later start in the same run only offers what was just tried, and so does the end of the run.
+                    if (_hasLeadingRun)
+                        while (pos < length && _leadingRun.Has(p[pos])) pos++;
                 }
                 return true;
             }
@@ -328,21 +336,13 @@ namespace Spacetide.Core
             return true;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        bool MatchAtom(AtomKind kind, int arg, int arg2, byte b)
-        {
-            switch (kind)
-            {
-                case AtomKind.Any: return true;
-                case AtomKind.Byte: return b == arg || b == arg2;
-                default: return _masks[arg].Has(b);
-            }
-        }
-
+        /// <summary>Where to go on when the way taken leads nowhere.  A repeat keeps all the lengths it may still have in one.</summary>
         struct Frame
         {
-            public int Pc;
-            public int Pos;
+            public short Pc;
+            public short Pos;
+            public short More;  // positions after this one
+            public short By;    // from one to the next: back for a greedy repeat, on for a lazy one
         }
 
         // Returns 1 on match (endPos set), 0 on no match, -1 if step/stack budget exceeded (caller falls back to .NET).
@@ -475,33 +475,25 @@ namespace Spacetide.Core
                             pc = nextPc;
                             continue;
                         }
+                        if (sp >= MaxStack) return -1;
+                        int others = matched - min - 1;
                         if (op.Lazy == 0)
                         {
-                            // Greedy: push shorter lengths on stack in increasing order so stack pops longest-1 first.
-                            int count = matched - min;
-                            if (sp + count > MaxStack) return -1;
-                            for (int k = min; k < matched; k++)
-                                stack[sp++] = new Frame { Pc = nextPc, Pos = pos + k };
+                            stack[sp++] = new Frame { Pc = (short)nextPc, Pos = (short)(pos + matched - 1), More = (short)others, By = -1 };
                             pos += matched;
-                            pc = nextPc;
-                            continue;
                         }
                         else
                         {
-                            // Lazy: try min first, push longer lengths in decreasing order so min+1 is popped next.
-                            int count = matched - min;
-                            if (sp + count > MaxStack) return -1;
-                            for (int k = matched; k > min; k--)
-                                stack[sp++] = new Frame { Pc = nextPc, Pos = pos + k };
+                            stack[sp++] = new Frame { Pc = (short)nextPc, Pos = (short)(pos + min + 1), More = (short)others, By = 1 };
                             pos += min;
-                            pc = nextPc;
-                            continue;
                         }
+                        pc = nextPc;
+                        continue;
                     }
 
                     case OpKind.Split:
                         if (sp >= MaxStack) return -1;
-                        stack[sp++] = new Frame { Pc = op.Arg2, Pos = pos };
+                        stack[sp++] = new Frame { Pc = (short)op.Arg2, Pos = (short)pos };
                         pc = op.Arg;
                         continue;
 
@@ -512,9 +504,35 @@ namespace Spacetide.Core
 
             Backtrack:
                 if (sp == 0) return 0;
-                Frame f = stack[--sp];
-                pc = f.Pc;
-                pos = f.Pos;
+                Frame* f = stack + sp - 1;
+                pc = f->Pc;
+                pos = f->Pos;
+                int more = f->More;
+                if (more == 0) { sp--; continue; }
+                // Go straight to the next position where what follows the repeat can begin.
+                int by = f->By;
+                ref readonly Op follows = ref ops[pc];
+                if (follows.Kind == OpKind.Mask)
+                {
+                    BitMask m = masks[follows.Arg];
+                    while (more > 0 && (pos >= len || !m.Has(p[pos]))) { pos += by; more--; }
+                }
+                else if (follows.Kind == OpKind.Literal || follows.Kind == OpKind.Byte)
+                {
+                    int lo = follows.Arg, hi = follows.Arg2;
+                    if (follows.Kind == OpKind.Literal)
+                    {
+                        lo = hi = lits[lo];
+                        if (ignoreCase && (uint)(lo - 'A') <= 25) hi = lo + 32;
+                    }
+                    while (more > 0 && (pos >= len || p[pos] != lo && p[pos] != hi)) { pos += by; more--; }
+                }
+                if (more == 0) sp--;
+                else
+                {
+                    f->Pos = (short)(pos + by);
+                    f->More = (short)(more - 1);
+                }
             }
         }
 
@@ -642,7 +660,8 @@ namespace Spacetide.Core
                 return new FastRegex(
                     _ops.ToArray(), _lits.ToArray(), _masks.ToArray(), _ignoreCase, minLen,
                     startAnchored, endAnchored, startMask, hasStartMask, prefix,
-                    anchorOffset, anchorLo, anchorHi, exactSuffix, endSuffixes, endLastMask, minEndSuffixLen);
+                    anchorOffset, anchorLo, anchorHi, exactSuffix, endSuffixes, endLastMask, minEndSuffixLen,
+                    LeadingRun(root, out bool hasLeadingRun), hasLeadingRun);
             }
 
             Node ParseAlt()
@@ -831,9 +850,9 @@ namespace Spacetide.Core
 
                 bool lazy = false;
                 if (_pos < _pat.Length && _pat[_pos] == '?') { lazy = true; _pos++; }
-                // Quantifying an anchor or a nullable group with unbounded repeats falls back to .NET.
+                // Quantifying an anchor or a nullable group falls back to .NET, which stops repeating after an empty round.
                 if (atom is AnchorNode || atom is EmptyNode) { _failed = true; return null; }
-                if (!(atom is AtomNode) && atom.Nullable && max == int.MaxValue) { _failed = true; return null; }
+                if (!(atom is AtomNode) && atom.Nullable && max > 1 && max != min) { _failed = true; return null; }
                 if (!(atom is AtomNode) && max > 8 && max != int.MaxValue) { _failed = true; return null; }
                 if (!(atom is AtomNode) && min > 8) { _failed = true; return null; }
                 return new RepeatNode { Inner = atom, Min = min, Max = max, Lazy = lazy };
@@ -1029,6 +1048,14 @@ namespace Spacetide.Core
                     return al.Branches.Count > 0;
                 }
                 return false;
+            }
+
+            /// <summary>What the repeat at the very start takes, when nothing limits its length.</summary>
+            BitMask LeadingRun(Node n, out bool found)
+            {
+                while (n is SeqNode s && s.Items.Count > 0) n = s.Items[0];
+                found = false;
+                return n is RepeatNode r && r.Max == int.MaxValue && r.Inner is AtomNode && (found = TryFirstMask(r.Inner, out var mask)) ? mask : default;
             }
 
             bool TryFirstMask(Node n, out BitMask mask)

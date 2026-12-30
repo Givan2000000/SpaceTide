@@ -43,22 +43,47 @@ namespace Spacetide.UI.Views
         /// <summary>What Clear list says, with an Undo.</summary>
         internal static string Cleared => Words.Get("List cleared. No files were deleted.");
         /// <summary>What a second look at a list found missing.</summary>
-        internal static string Gone(int count) => count == 1 ? Words.Get("1 no longer there") : string.Format(Words.Get("{0} no longer there"), count.ToString("N0"));
+        internal static string Gone(int count) => count == 1 ? Words.Get("1 item no longer exists") : string.Format(Words.Get("{0} items no longer exist"), count.ToString("N0"));
         /// <summary>Why Refresh has nothing to do on a page with an empty list.</summary>
         internal static string NothingToCheck => Words.Get("Nothing in the list yet") + ". " + Words.Get("Add files or folders first.");
 
-        /// <summary>The button that pauses says what it does now; that the work goes on needs no explaining.</summary>
+        internal static FrameworkElement Point(int number, string title, string text)
+        {
+            var sign = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 12, 0),
+                Child = V.Text(number.ToString(), weight: FontWeights.SemiBold) };
+            ((TextBlock)sign.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            ((TextBlock)sign.Child).VerticalAlignment = VerticalAlignment.Center;
+            sign.SetResourceReference(Border.BackgroundProperty, "Elevated");
+            var said = V.Text(text, brush: V.Res("Text2"));
+            said.TextWrapping = TextWrapping.Wrap;
+            // Leave room for a heading and two lines on both start pages. Longer translations can still grow.
+            return new DockPanel { MinHeight = 52, Margin = new Thickness(0, 0, 0, 10),
+                Children = { sign, new StackPanel { Children = { V.Text(Words.Get(title), weight: FontWeights.SemiBold), said } } } };
+        }
+
+        internal static bool ConfirmLocationChange(FrameworkElement page) => Dialogs.Confirm(Window.GetWindow(page),
+            Words.Get("Change locations?"), Words.Get("Changing locations will clear the current results and all marks. Your files will stay where they are."),
+            Words.Get("Change locations"), review: true);
+
+        internal static bool ConfirmClear(FrameworkElement page, int marked) => marked == 0 ||
+            Dialogs.Confirm(Window.GetWindow(page), Words.Get("Clear list"),
+                Count(marked, "mark", "marks") + "\n" + Words.Get("This clears the results and your marks. Your files stay where they are."),
+                Words.Get("Clear list"), review: true);
+
         internal static void ShowPause(System.Windows.Controls.Button button, bool paused)
         {
+            var style = V.StyleOf(paused ? "TaskResumeAction" : "TaskPauseAction");
+            if (button.Style != style) button.Style = style;
             button.Content = Words.Get(paused ? "Resume" : "Pause");
-            button.ToolTip = paused ? null : Words.Get("Hold the work where it is. It goes on when you resume it.");
+            button.ToolTip = paused ? null : Words.Get("Pause the task until you resume it.");
         }
 #endif
         /// <summary>"1 file", "3 folders", "5 items": what the action button and the questions call a batch.</summary>
-        public static string Items(long count, long folders) => folders == 0 ? Count(count, "file", "files") :
-            folders == count ? Count(count, "folder", "folders") : Count(count, "item", "items");
+        public static string Items(long count, long folders, bool of = false) => folders == 0 ? Count(count, "file", "files", of) :
+            folders == count ? Count(count, "folder", "folders", of) : Count(count, "item", "items", of);
 
-        public static string Count(long count, string one, string many) => $"{count:N0} {Words.Get(count == 1 ? one : many)}";
+        /// <param name="of">Behind "of", as in "3 of 12 files" (<see cref="Words.Counted"/>).</param>
+        public static string Count(long count, string one, string many, bool of = false) => $"{count:N0} {Words.Counted(count, one, many, of)}";
 
         /// <summary>A sentence about so many: <paramref name="one"/> for one, else <paramref name="many"/> with the number as {0}; <paramref name="more"/> is {1} in both.</summary>
         public static string Say(long count, string one, string many, string more = null) => string.Format(Words.Get(count == 1 ? one : many), count.ToString("N0"), more);
@@ -68,9 +93,14 @@ namespace Spacetide.UI.Views
         public static string Read(long files, long folders, long bytes, Func<long, string> number) => files == 1 || folders == 1
             ? Count(files, "file", "files") + ", " + Count(folders, "folder", "folders") + ", " + Core.Format.Bytes(bytes)
             : string.Format(Words.Get("{0} files in {1} folders, {2} on disk"), number(files), number(folders), Core.Format.Bytes(bytes));
-#endif
+
+        internal static string Matches(int files, int folders) =>
+            folders == 0 ? Count(files, "file", "files") : files == 0 ? Count(folders, "folder", "folders")
+                : Count(files, "file", "files") + ", " + Count(folders, "folder", "folders");
+
         /// <summary>What a folder in the list holds: "12 files, 3 subfolders".</summary>
         public static string Contents(long files, long folders) => Count(files, "file", "files") + ", " + Count(folders, "subfolder", "subfolders");
+#endif
 
         /// <summary>What a paste holds, as File Explorer said it (<see cref="Core.PickedKinds"/>): "5 files and 2 folders",
         /// "7 files", "2 folders", or "7 items" while it is not known which are folders (<paramref name="folders"/> -1).
@@ -121,18 +151,25 @@ namespace Spacetide.UI.Views
             new HashSet<string>(items.Where(item => item.IsFolder).Select(item => item.Path), paths);
 
         /// <summary>Takes what a run dealt with off its list, and returns it: undone, the run gives the list back too.</summary>
-        internal static T[] TakeOff<T>(Dictionary<string, T> list, IEnumerable<T> items) where T : Core.IListedItem
+        internal static T[] TakeOff<T>(Dictionary<string, T> list, IEnumerable<T> items) where T : Core.IListedItem =>
+            TakeOff(list, items, item => item.Path);
+
+        internal static T[] TakeOff<K, T>(Dictionary<K, T> list, IEnumerable<T> items, Func<T, K> keyOf) where T : Core.IListedItem
         {
             var taken = items.ToArray();
             if (taken.Length == list.Count) list.Clear();
-            else foreach (var item in taken) list.Remove(item.Path);
+            else foreach (var item in taken) list.Remove(keyOf(item));
             return taken;
         }
 
         /// <summary>Only list what Undo actually restored. A different file may now occupy a skipped name.
         /// A folder can be listed as a unit even when its files moved one by one.</summary>
-        internal static async System.Threading.Tasks.Task ListAgain<T>(Dictionary<string, T> list, T[] taken,
-            IEnumerable<string> restored, QueueList picked) where T : Core.IListedItem
+        internal static System.Threading.Tasks.Task ListAgain<T>(Dictionary<string, T> list, T[] taken,
+            IEnumerable<string> restored, QueueList picked) where T : Core.IListedItem =>
+            ListAgain(list, taken, restored, picked, item => item.Path, path => path);
+
+        internal static async System.Threading.Tasks.Task ListAgain<K, T>(Dictionary<K, T> list, T[] taken,
+            IEnumerable<string> restored, QueueList picked, Func<T, K> itemKey, Func<string, K> keyOf) where T : Core.IListedItem
         {
             var outcome = picked.Outcome;
             if (outcome == null) return;
@@ -141,23 +178,26 @@ namespace Spacetide.UI.Views
                 var missing = await System.Threading.Tasks.Task.Run(() =>
                 {
                     // Keep the lookup bounded by the queue, even if a folder held millions of files.
-                    var waiting = new HashSet<string>(taken.Select(item => item.Path), list.Comparer);
-                    var folders = new HashSet<string>(taken.Where(item => item.IsFolder).Select(item => item.Path), list.Comparer);
+                    var waiting = new HashSet<K>(taken.Select(itemKey), list.Comparer);
+                    var folders = new HashSet<K>(taken.Where(item => item.IsFolder).Select(itemKey), list.Comparer);
                     foreach (string path in restored)
                     {
-                        if (waiting.Remove(path)) folders.Remove(path);
+                        if (waiting.Remove(keyOf(path))) folders.Remove(keyOf(path));
                         else if (folders.Count > 0)
                             for (string dir = Core.FileTree.Above(path); dir != null; dir = Core.FileTree.Above(dir))
-                                if (folders.Remove(dir)) waiting.Remove(dir);
+                                if (folders.Remove(keyOf(dir))) waiting.Remove(keyOf(dir));
                         if (waiting.Count == 0) break;
                     }
-                    var items = Array.FindAll(taken, item => !waiting.Contains(item.Path));
-                    foreach (var gone in NoLongerThere(items)) waiting.Add(gone.Path);
+                    var items = Array.FindAll(taken, item => !waiting.Contains(itemKey(item)));
+                    foreach (var gone in NoLongerThere(items)) waiting.Add(itemKey(gone));
                     return waiting;
                 });
                 if (picked.Outcome != outcome) return;
                 foreach (var item in taken)
-                    if (!missing.Contains(item.Path) && !list.ContainsKey(item.Path)) list.Add(item.Path, item);
+                {
+                    var key = itemKey(item);
+                    if (!missing.Contains(key) && !list.ContainsKey(key)) list.Add(key, item);
+                }
             }
             picked.Refresh();
         }

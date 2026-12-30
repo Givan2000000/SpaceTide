@@ -229,8 +229,8 @@ namespace Spacetide.UI
             {
                 Mark.Data = (System.Windows.Media.Geometry)FindResource("IcArrowRight");
                 Verify.Content = Words.Get(verify ? "Verify each copy before removing the original" :
-                    Settings.Current.SkipMoveFlush ? "Move verification off. Originals may be deleted before writes finish." :
-                    "Move verification off. A damaged copy could go undetected.");
+                    Settings.Current.SkipMoveFlush ? "Moves are not verified. Originals may be deleted before their copies are fully saved." :
+                    "Moves are not verified. A damaged copy could go undetected.");
                 FastCopy.Visibility = Visibility.Collapsed;
                 Verify.IsEnabled = false;
             }
@@ -239,6 +239,7 @@ namespace Spacetide.UI
                 Views.CopyView.OfferFastCopy(FastCopy);
                 if (Settings.Current.Icons != IconTheme.SpaceTide) Mark.Data = IconThemes.Sample(Settings.Current.Icons, "IcCopy");
             }
+            FolderBox.TakesPaths(Destination);
             if (destination == null) Loaded += (s, e) => Destination.Focus();
             else Destination.Text = destination;
             if (!move)
@@ -386,6 +387,7 @@ namespace Spacetide.UI
             var failed = await WriteCheck.Start(files, diskSenders);
             if (failed.Count == 0) return;
             var (summary, details) = CopyStatus.Unwritten(failed);
+            TransferHere.Keep("copy", summary, failed);
             if (IsVisible && _finished) Finish(summary, details);
             else Dialogs.Info(IsVisible ? this : null, summary, details, review: true);
         }
@@ -546,7 +548,7 @@ namespace Spacetide.UI
             catch (Exception ex)
             {
                 Ended(null, "", "", 1, false, true);
-                Finish(Words.Get("Transfer interrupted"), CopyStatus.Reason(ex.Message));
+                Finish(Words.Get("Transfer interrupted"), CopyStatus.Sentence(ex.Message));
             }
             finally { timer.Stop(); _stop = null; }
         }
@@ -563,9 +565,15 @@ namespace Spacetide.UI
                 return;
             }
 
+            if (Wsl.ReadOnly(target) || _move && Array.Exists(_sources, Wsl.ReadOnly))
+            {
+                Problem.Text = Words.Get(Wsl.ReadOnlyNote);
+                Problem.Visibility = Visibility.Visible;
+                return;
+            }
             using var stop = _stop = new CancellationTokenSource();
             // (from its turn's wait to its end it takes these items there: a paste of them meanwhile adds nothing)
-            using var going = _going = OnTheirWay.Publish(_sources, target, new System.Windows.Interop.WindowInteropHelper(this).Handle);
+            using var going = _going = OnTheirWay.Publish(_sources, target, new System.Windows.Interop.WindowInteropHelper(this).Handle, _move);
             bool verify = Verify.IsChecked == true || (_move && Settings.Current.VerifyMoves);
             bool wait = Settings.Current.CopyWaitForDrive;
             bool fast = FastCopy.IsChecked == true;
@@ -666,7 +674,7 @@ namespace Spacetide.UI
                         Move = _move, RecordUndo = recordUndo, Verify = each, SkipMoveVerification = _move && !verify,
                         SkipMoveFlush = skipFlush,
                         FileLimit = Settings.Current.CopyThreads,
-                        SourcePrepared = prepared, AllowWriteBehind = !_move && !verify && (!wait || fast), NameAtOnce = !verify && !wait, Pause = _pause,
+                        SourcePrepared = prepared, AllowWriteBehind = !_move && !verify && (!wait || fast), NameAtOnce = !verify && !wait, WaitForDrive = wait && !fast, Pause = _pause,
                         Items = rows.Items, KeepForCheck = !_move
                     };
                     if (ready.Clash == CopyClash.Review)
@@ -677,6 +685,7 @@ namespace Spacetide.UI
                     return done;
                 }));
                 if (result.Unconfirmed != null) _confirming = ConfirmWrites(result.Unconfirmed, result.DiskSenders);
+                TransferHere.Keep("copy", CopyStatus.Title(result), result.Errors, result.ErrorCount);
                 var took = watch.Elapsed - _pause.Held;
                 var ended = CopyStatus.Ended(result, Volatile.Read(ref plan), progress, took);
                 bool incomplete = result.Failed + result.Kept + result.Skipped + result.LinksLeft + result.StreamsLost > 0;
@@ -699,7 +708,7 @@ namespace Spacetide.UI
             {
                 ShowList(Volatile.Read(ref listing), speed);
                 Ended(plan == null ? "" : null, "", Took(watch), plan == null ? 0 : Bar.Value, false, false);
-                Finish(Words.Get("Stopped"), plan != null ? Words.Get("Completed transfers are kept. Check the destination before retrying.") : Words.Get("No files were changed."));
+                Finish(Words.Get("Stopped"), plan != null ? Words.Get("Files already copied or moved are kept. Check the destination before trying again.") : Words.Get("No files were changed."));
             }
             catch (Exception ex)
             {
@@ -707,7 +716,7 @@ namespace Spacetide.UI
                 {
                     ShowList(Volatile.Read(ref listing), speed);
                     Ended(plan == null ? "" : null, "", Took(watch), plan == null ? 0 : Bar.Value, false, true);
-                    Finish(Words.Get("Transfer interrupted"), CopyStatus.Reason(ex.Message));
+                    Finish(Words.Get("Transfer interrupted"), CopyStatus.Sentence(ex.Message));
                 }
                 else
                 {
@@ -719,7 +728,7 @@ namespace Spacetide.UI
                     Cancel.Content = Words.Get("Cancel");
                     Cancel.IsEnabled = true;
                     ShowSelection();
-                    Problem.Text = CopyStatus.Reason(ex.Message);
+                    Problem.Text = CopyStatus.Sentence(ex.Message);
                     if (IsActive) Destination.Focus();
                 }
             }

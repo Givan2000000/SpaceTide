@@ -23,6 +23,12 @@ namespace Spacetide.UI.Views
         internal static bool Held(this KeyEventArgs e) =>
             e.IsRepeat && ((long)System.Windows.Interop.ComponentDispatcher.CurrentKeyboardMessage.lParam & 1 << 30) != 0;
 
+        /// <summary>The size of something in a scan. The space of a file with several names (hard links) is counted at one of them;
+        /// the others share it, and <see cref="SharedNote"/> says so.</summary>
+        internal static string SizeOf(FileTree tree, int node) => tree.Has(node, NodeFlags.LinkDuplicate) ? Words.Get("Shared") : Format.Bytes(tree.MetricOf(node));
+        internal static string SharedNote(FileTree tree, int node) =>
+            tree.Has(node, NodeFlags.LinkDuplicate) ? Words.Get("This file has more than one name (hard links). Its space is counted once, at another of its names.") : null;
+
         /// <summary>The first list on show in here that can be used, or null.</summary>
         internal static ListBox FirstList(DependencyObject within)
         {
@@ -75,7 +81,8 @@ namespace Spacetide.UI.Views
 
         /// <summary>Takes a list to one of its rows: it comes to the top, as far as enough rows follow, so what it holds is in sight.</summary>
         /// <param name="stay">It was chosen beside the list, such as on its map: the list stays where it is while the row is in sight.</param>
-        internal static void ToTop(ListBox list, int place, bool stay = false)
+        /// <param name="below">How far below the top of the list it is to begin.</param>
+        internal static void ToTop(ListBox list, int place, bool stay = false, double below = 0)
         {
             if (place < 0 || place >= list.Items.Count) return;
             if (list.IsVisible) list.UpdateLayout();
@@ -86,14 +93,14 @@ namespace Spacetide.UI.Views
                 list.ScrollIntoView(list.Items[place]);
                 return;
             }
-            scroll.ScrollToVerticalOffset(place * Controls.LazyRows.RowIn(scroll, list.Items.Count));
+            scroll.ScrollToVerticalOffset(place * Controls.LazyRows.RowIn(scroll, list.Items.Count) - below);
             list.UpdateLayout();
             if (Place() == null)   // (rows of several heights)
             {
                 list.ScrollIntoView(list.Items[place]);
                 list.UpdateLayout();
             }
-            if (Place() is double off && Math.Abs(off) > 0.5) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + off);
+            if (Place() is double off && Math.Abs(off - below) > 0.5) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + off - below);
 
             // how far below the top of the list it is; null while the list has not made it
             double? Place()
@@ -104,6 +111,10 @@ namespace Spacetide.UI.Views
                 return top;
             }
         }
+
+        /// <summary>All of a list's row can be seen.</summary>
+        internal static bool InSight(FrameworkElement row) => row.IsVisible && Above<ScrollContentPresenter>(row) is { } room &&
+            row.TranslatePoint(new Point(), room).Y is var top && top > -1 && top + row.ActualHeight < room.ActualHeight + 1;
 
         static readonly object NoTip = new object();
         static readonly DependencyProperty UsualTipProperty = DependencyProperty.RegisterAttached("UsualTip", typeof(object), typeof(V));
@@ -145,13 +156,41 @@ namespace Spacetide.UI.Views
             else if (pressed != _pressed) e.Handled = true;
         }
 
+#if TESTS
+        /// <summary>For the checks: what is copied, without touching the clipboard of this PC.</summary>
+        internal static IDataObject Copied;
+#endif
+
+        /// <summary>What is copied; null while another program holds the clipboard.</summary>
+        internal static IDataObject CopiedData()
+        {
+#if TESTS
+            if (Copied != null) return Copied;
+#endif
+            try { return System.Windows.Clipboard.GetDataObject(); }
+            catch (System.Runtime.InteropServices.ExternalException) { return null; }
+        }
+
+        /// <summary>The files and folders that are copied, or the paths copied as text; null where there are none.</summary>
+        /// <param name="typing">Text goes to the box that is typed in.</param>
         public static string[] ClipboardPaths(bool typing)
         {
             try
             {
-                return ClipboardPaths(Clipboard.GetDataObject(), typing);
+                return ClipboardPaths(CopiedData(), typing);
             }
             catch { return null; }   // another program can hold the clipboard
+        }
+
+        /// <summary>The paths copied as text, and nothing but these; null where files are copied themselves.</summary>
+        internal static string[] ClipboardPathNames()
+        {
+            try
+            {
+                var data = CopiedData();
+                return data == null || data.GetDataPresent(DataFormats.FileDrop) ? null : ScanSet.PathsIn(data.GetData(DataFormats.UnicodeText) as string, whole: true);
+            }
+            catch { return null; }
         }
 
         public static string ClipboardText()
@@ -163,9 +202,7 @@ namespace Spacetide.UI.Views
         internal static string[] ClipboardPaths(IDataObject data, bool typing)
         {
             if (FileDrop.Read(data) is string[] paths) return paths;
-            if (typing || !(data?.GetData(DataFormats.UnicodeText) is string pathText)) return null;
-            return pathText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim().Trim('"')).Where(line => line.Length > 3 && System.IO.Path.IsPathRooted(line)).ToArray();
+            return typing ? null : ScanSet.PathsIn(data?.GetData(DataFormats.UnicodeText) as string);
         }
 
         // WPF takes doubles. Keep the whole-number layout values compact at each call site.
@@ -263,7 +300,7 @@ namespace Spacetide.UI.Views
                 var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = V.Space(right: 18, bottom: 6), Background = Brushes.Transparent };
                 item.Children.Add(new LayoutBorder(3) { Width = 9, Height = 9, Background = p.Fill, VerticalAlignment = VerticalAlignment.Center });
                 item.Children.Add(new TextBlock { Text = p.Name, Margin = V.Space(left: 7), FontSize = 12.5, MaxWidth = 180, TextTrimming = TextTrimming.CharacterEllipsis });
-                item.Children.Add(new TextBlock { Text = Format.Bytes(p.Bytes), Style = StyleOf("Caption"), Margin = V.Space(left: 6, top: 1), VerticalAlignment = VerticalAlignment.Center });
+                item.Children.Add(new TextBlock { Text = Format.Bytes(p.Bytes), Style = StyleOf("Caption"), Margin = V.Space(left: 6), VerticalAlignment = VerticalAlignment.Center });
                 if (click != null)
                 {
                     item.Cursor = System.Windows.Input.Cursors.Hand;
@@ -431,6 +468,18 @@ namespace Spacetide.UI.Views
             host.Child = sp;
             return host;
         }
+
+#if TESTS
+        /// <summary>Keeps what a check looks at as a picture, where SPACETIDE_PICTURES names a folder for them.</summary>
+        internal static void KeepPicture(object content, string name)
+        {
+            if (Environment.GetEnvironmentVariable("SPACETIDE_PICTURES") is not string folder || content is not FrameworkElement shown) return;
+            var view = new System.Windows.Media.Imaging.RenderTargetBitmap((int)shown.ActualWidth, (int)shown.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            view.Render(shown);
+            using var file = System.IO.File.Create(System.IO.Path.Combine(folder, name + ".png"));
+            new System.Windows.Media.Imaging.PngBitmapEncoder { Frames = { System.Windows.Media.Imaging.BitmapFrame.Create(view) } }.Save(file);
+        }
+#endif
 
         /// <summary>Choices side by side, or where they have no room a menu of them that says which one is chosen.</summary>
         internal static Controls.OverflowGroup Folding(Panel choices, UIElement row)

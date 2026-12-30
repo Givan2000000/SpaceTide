@@ -158,7 +158,7 @@ namespace Spacetide.Core
             root.Length == 3 && root[0] >= 'A' && root[0] <= 'Z' && root[1] == ':' && root[2] == '\\'
                 ? root : root.TrimEnd('\\').ToUpperInvariant() + "\\";
 
-        static string RootOf(string path)
+        internal static string RootOf(string path)
         {
             try
             {

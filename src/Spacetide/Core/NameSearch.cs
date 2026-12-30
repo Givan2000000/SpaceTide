@@ -42,6 +42,9 @@ namespace Spacetide.Core
             public string Problem { get; private set; }
             /// <summary>What the rows it is asked of can say, and which of it this query asks.</summary>
             internal readonly RowFacts Known, Asked;
+            // A plain word can also match other columns as displayed. A size or date alone
+            // needs neither the formatted columns nor a file name read from the scan.
+            internal readonly bool ReadsText, ReadsName, ReadsSize, ReadsDate, ReadsKind;
             readonly Func<string, string> _say;
 
             internal const string TooSlow = "This pattern took too long. Try a simpler expression.";
@@ -68,7 +71,7 @@ namespace Spacetide.Core
                 regex |= Spacetide.Core.Patterns.Unwrap(ref input);
                 IsRegex = regex && input.Length > 0;
                 if (!IsRegex && typed == null && Forms(input).Count > 1) _accented = input;
-                Read(IsRegex ? Before : input, out Words, out Patterns, out Whole, out Extra, out _pathTerms, out string problem, say, known, typed != null);
+                Read(IsRegex ? Before : input, out Words, out Patterns, out Whole, out Extra, out _pathTerms, out string problem, say, known, typed != null || IsRegex);
                 Problem = problem;
                 if (IsRegex)
                 {
@@ -77,9 +80,18 @@ namespace Spacetide.Core
                     Regex = Spacetide.Core.Patterns.Make(input, false, Spacetide.Core.Patterns.MatchMilliseconds, out string error, say);
                     Problem ??= error;
                 }
+                ReadsText = IsRegex || Words.Length != 0 || Patterns.Length != 0;
                 if (Extra != null)
                     foreach (var group in Extra)
-                        foreach (var term in group) Asked |= Asks(term.Kind);
+                        foreach (var term in group)
+                        {
+                            Asked |= Asks(term.Kind);
+                            if (term.Kind is TermKind.Word or TermKind.Pattern) ReadsText = true;
+                        }
+                ReadsName = ReadsText || (Asked & ~(RowFacts.Size | RowFacts.Date)) != 0;
+                ReadsSize = (Asked & RowFacts.Size) != 0;
+                ReadsDate = (Asked & RowFacts.Date) != 0;
+                ReadsKind = (Asked & (RowFacts.Folder | RowFacts.Name)) != 0;
                 if (Words.Length >= 1 && Words[0].Length >= 4)
                 {
                     // Case-folded 256-byte Horspool shift table (no per-byte case folding needed on misses).
@@ -161,11 +173,23 @@ namespace Spacetide.Core
             internal NativeArray<byte> Names;
             internal NativeArray<char> WideNames;
             internal int Version;
-            /// <summary>Every name's letters: the one-byte pool, then the others (see <see cref="TextAt"/>).</summary>
+            /// <summary>The one-byte pool followed by the others, or just the names of Nodes at Offsets.</summary>
             internal string Text;
+            internal int[] Nodes, Offsets;
+
+            internal bool IsFor(FileTree tree, int version) => Version == version && Tree == tree &&
+                Names == tree.Names && WideNames == tree.WideNames;
+
+            internal bool SameNodes(int[] nodes)
+            {
+                if (Nodes == nodes) return true;
+                if (Nodes.Length != nodes.Length) return false;
+                for (int i = 0; i < nodes.Length; i++) if (Nodes[i] != nodes[i]) return false;
+                return true;
+            }
         }
 
-        static WeakReference<NameText> _text;
+        static WeakReference<NameText> _text, _selection;
 
         internal sealed class FolderScope
         {
@@ -174,31 +198,39 @@ namespace Spacetide.Core
             internal uint[] Bits;
             internal bool Small => Nodes != null && Nodes.Length <= 1024;
 
-            // Keep just the last substantial folder for the next filter or page. Scans in progress can
-            // gain children between reads and must always use the current listing.
-            sealed class LastFolder
-            {
-                public int Version, Folder;
-                public FolderScope Scope;
-            }
+            // Keep the last substantial folders for the next letter, filter or page: each of the panels side by side can
+            // search another one. Scans in progress can gain children between reads and must always use the current listing.
+            internal const int MostKept = 12;
 
-            static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FileTree, LastFolder> Last =
-                new System.Runtime.CompilerServices.ConditionalWeakTable<FileTree, LastFolder>();
+            static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FileTree, List<(int Version, int[] Folders, FolderScope Scope)>> Kept =
+                new System.Runtime.CompilerServices.ConditionalWeakTable<FileTree, List<(int Version, int[] Folders, FolderScope Scope)>>();
 
-            internal static FolderScope ForFolder(FileTree tree, int folder)
+            /// <summary>What is below these folders, none of which is in another; null for all of the scan.</summary>
+            internal static FolderScope ForFolder(FileTree tree, params int[] folders)
             {
-                if (folder == tree.Root) return null;
-                if (tree.LiveSession != null || tree.Files[folder] < 32768) return Below(tree, folder);
-                var last = Last.GetOrCreateValue(tree);
+                if (folders.Length == 1 && folders[0] == tree.Root) return null;
+                long files = 0;
+                foreach (int folder in folders) files += tree.Files[folder];
+                if (tree.LiveSession != null || files < 32768) return Below(tree, folders);
+                var kept = Kept.GetOrCreateValue(tree);
                 int version = tree.Version;
-                lock (last)
-                    if (last.Scope != null && last.Folder == folder && last.Version == version) return last.Scope;
-                var scope = Below(tree, folder);
-                lock (last)
+                lock (kept)
                 {
-                    last.Version = version;
-                    last.Folder = folder;
-                    last.Scope = scope;
+                    int at = kept.FindIndex(one => one.Version == version && one.Folders.SequenceEqual(folders));
+                    if (at >= 0)
+                    {
+                        var one = kept[at];
+                        kept.RemoveAt(at);
+                        kept.Add(one);
+                        return one.Scope;
+                    }
+                }
+                var scope = Below(tree, folders);
+                lock (kept)
+                {
+                    kept.RemoveAll(one => one.Version != version || one.Folders.SequenceEqual(folders));
+                    if (kept.Count == MostKept) kept.RemoveAt(0);
+                    kept.Add((version, folders, scope));
                 }
                 return scope;
             }
@@ -257,11 +289,11 @@ namespace Spacetide.Core
             if (query.Regex == null) return null;
             if (count >= 1024) fastRegex = FastRegex.Create(query.Regex);
             if (fastRegex == null && count >= 32768) repeated = RepeatedCapture.Create(query.Regex);
-            if (fastRegex == null && repeated == null) return TextOf(tree);
+            if (fastRegex == null && repeated == null) return TextOf(tree, nodes);
 
             // Avoid copying the entire name array for an ASCII workload. Where many names require
             // .NET, a shared string also lets those names use the compiled matcher and duplicate-name cache.
-            try { if (NeedsRegexText(tree, count, nodes, within, fastRegex != null, bits)) return TextOf(tree); }
+            try { if (NeedsRegexText(tree, count, nodes, within, fastRegex != null, bits)) return TextOf(tree, nodes); }
             catch (OutOfMemoryException) { } // Matching one exceptional name at a time still works.
             return new NameText { Tree = tree, Names = tree.Names, WideNames = tree.WideNames, Version = tree.Version };
         }
@@ -289,16 +321,41 @@ namespace Spacetide.Core
         /// Regex.Match requires a string. Copy the whole name buffer once so each match can use its offset and
         /// length. The weak reference lets the copy be collected when the last caller releases it.
         /// </summary>
-        public static NameText TextOf(FileTree t)
+        public static NameText TextOf(FileTree t) => TextOf(t, null);
+
+        static NameText TextOf(FileTree t, int[] nodes)
         {
             var cache = _text;
             int version = t.Version;
-            if (cache != null && cache.TryGetTarget(out var cached) &&
-                cached.Version == version && ReferenceEquals(cached.Tree, t) && ReferenceEquals(cached.Names, t.Names) &&
-                ReferenceEquals(cached.WideNames, t.WideNames))
-                return cached;
-
-            var nameText = new NameText { Tree = t, Names = t.Names, WideNames = t.WideNames, Version = version, Text = Letters.Text(t.Names, t.WideNames) };
+            if (cache != null && cache.TryGetTarget(out var cached) && cached.IsFor(t, version)) return cached;
+            // A folder's node list can be a tiny part of a scan. Widen its names
+            // together, in list order, without disturbing a whole-scan search.
+            bool selected = nodes != null && nodes.Length <= t.Count / 32;
+            if (selected)
+            {
+                cache = _selection;
+                if (cache != null && cache.TryGetTarget(out cached) && cached.IsFor(t, version) && cached.SameNodes(nodes)) return cached;
+            }
+            var nameText = new NameText { Tree = t, Names = t.Names, WideNames = t.WideNames, Version = version };
+            if (selected)
+            {
+                var offsets = new int[nodes.Length];
+                int length = 0;
+                for (int i = 0; i < nodes.Length; i++)
+                {
+                    offsets[i] = length;
+                    length = checked(length + t.NameLen[nodes[i]]);
+                }
+                var letters = new char[length];
+                for (int i = 0; i < nodes.Length; i++)
+                    Letters.CopyTo(t.Names, t.WideNames, t.NameStart[nodes[i]], t.NameLen[nodes[i]], letters, offsets[i]);
+                nameText.Nodes = nodes;
+                nameText.Offsets = offsets;
+                nameText.Text = new string(letters);
+                _selection = new WeakReference<NameText>(nameText);
+                return nameText;
+            }
+            nameText.Text = Letters.Text(t.Names, t.WideNames);
             _text = new WeakReference<NameText>(nameText);
             return nameText;
         }
@@ -349,6 +406,7 @@ namespace Spacetide.Core
             var regexRanks = RegexRanks(t, q, nameText, count, out bool fresh);
             bool compile = nameText?.Text != null && fresh && bits == null && scope?.Mask == null && CompileForScan(q, kind == Kind.Folders ? Math.Min(count, t.Dirs[t.Root]) : count);
             string text = nameText?.Text;
+            var offsets = nameText?.Offsets;
             var extra = q.Extra;
             var memo = q.MemoFor(t);
             var metric = t.MetricArray;
@@ -433,7 +491,7 @@ namespace Spacetide.Core
                 ushort* flagsLo = tree.Flags.Lo;
                 int* nameStart = tree.NameStart.Ptr;
                 var nameLen = tree.NameLen;
-                const ushort SkipMask = (ushort)(NodeFlags.Virtual | NodeFlags.LinkDuplicate);
+                const ushort SkipMask = (ushort)NodeFlags.Virtual;   // (a file is found under each of its names)
                 const ushort DirBit = (ushort)NodeFlags.Directory;
                 var entry = new Entry { Tree = tree, Metric = metric, Memo = memo };
 #if !NATIVE_PASTE
@@ -464,7 +522,7 @@ namespace Spacetide.Core
                             int from = nameStart[node];
                             if (!(from >= 0 ? Passes(extra, ref entry, names, from, nameLen[node]) : Passes(extra, ref entry, wide, ~from, nameLen[node]))) continue;
                         }
-                        int rank = MatchRank(tree, node, text, query, compile, ref worker.Regex, regexRanks, previousNames, repeated, fastRegex);
+                        int rank = MatchRank(tree, node, text, query, compile, ref worker.Regex, regexRanks, previousNames, repeated, fastRegex, offsets?[i] ?? -1);
                         if (rank >= 0) worker.Add(ranked ? node | (rank << RankShift) : node);
                         continue;
                     }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using Spacetide.Core;
+using static Spacetide.UI.FileDrop;
 using Com = System.Runtime.InteropServices.ComTypes;
 
 namespace Spacetide.UI
@@ -36,8 +37,8 @@ namespace Spacetide.UI
 
         internal static IntPtr Number(int value)
         {
-            var memory = Alloc(sizeof(int));
-            *(int*)GlobalLock(memory) = value;
+            var memory = Alloc(sizeof(int), out var address);
+            Marshal.WriteInt32(address, value);
             GlobalUnlock(memory);
             return memory;
         }
@@ -51,8 +52,8 @@ namespace Spacetide.UI
             foreach (string path in paths) letters += path.Length + end.Length;
             bool lines = last == 0;
             if (lines && paths.Length > 0) letters -= end.Length - 1;   // (no line after the last one, but the end of the text)
-            var memory = Alloc(header + letters * sizeof(char));
-            byte* at = (byte*)GlobalLock(memory);
+            var memory = Alloc(header + letters * sizeof(char), out var address);
+            byte* at = (byte*)address;
             start?.Invoke(at);
             char* to = (char*)(at + header);
             for (int i = 0; i < paths.Length; i++)
@@ -67,10 +68,14 @@ namespace Spacetide.UI
             return memory;
         }
 
-        static IntPtr Alloc(long bytes)
+        static IntPtr Alloc(long bytes, out IntPtr address)
         {
             var memory = GlobalAlloc(0x42, (UIntPtr)(ulong)Math.Max(bytes, 2));   // GMEM_MOVEABLE | GMEM_ZEROINIT
-            return memory != IntPtr.Zero ? memory : throw new OutOfMemoryException();
+            if (memory == IntPtr.Zero) throw new OutOfMemoryException();
+            address = GlobalLock(memory);
+            if (address != IntPtr.Zero) return memory;
+            GlobalFree(memory);
+            throw new OutOfMemoryException();
         }
 
         /// <summary>What goes on the clipboard for these: the files with what is to be done with them, and their paths for where text is written.</summary>
@@ -128,12 +133,34 @@ namespace Spacetide.UI
             finally { for (; given < formats.Count; given++) GlobalFree(formats[given].Memory); }   // (what was taken belongs to Windows now)
         }
 
+        /// <summary>What was cut has been moved: it leaves the clipboard, as with File Explorer.  Pasted once more, it would take away whatever has its
+        /// name by then.  What was copied since stays.</summary>
+        internal static void Moved(uint sequence)
+        {
+#if TESTS
+            if (Given != null) return;
+#endif
+            for (int attempt = 0; !OpenClipboard(IntPtr.Zero); attempt++)
+            {
+                if (attempt == 10) return;
+                System.Threading.Thread.Sleep(20);
+            }
+            try { if (ShellIntegration.GetClipboardSequenceNumber() == sequence) EmptyClipboard(); }
+            finally { CloseClipboard(); }
+        }
+
         /// <summary>Whether the clipboard holds files or folders.</summary>
         internal static bool Offered =>
 #if TESTS
-            Given != null ||
+            Given != null || Views.V.Copied?.GetDataPresent(DataFormats.FileDrop) == true || Views.V.Copied == null &&
 #endif
             IsClipboardFormatAvailable(FileList);
+
+        /// <summary>Whether it holds a picture or a text instead, which can become a file.</summary>
+        internal static bool OffersContent => !Offered && (IsClipboardFormatAvailable(8 /* CF_DIB */) || IsClipboardFormatAvailable(13 /* CF_UNICODETEXT */));
+
+        /// <summary>Whether Paste has something for a folder: files, or a picture that becomes one.</summary>
+        internal static bool OffersPaste => Offered || IsClipboardFormatAvailable(8);
 
 #if TESTS
         /// <summary>For the checks, which leave the person's clipboard alone: what would be put on it, and whether it is cut.</summary>
@@ -142,14 +169,9 @@ namespace Spacetide.UI
 
         [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
         [DllImport("kernel32.dll")] internal static extern IntPtr GlobalFree(IntPtr memory);
-        [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr memory);
-        [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr memory);
-        [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
         [DllImport("user32.dll")] static extern bool EmptyClipboard();
-        [DllImport("user32.dll")] static extern bool CloseClipboard();
         [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr memory);
         [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string format);
     }
 
     /// <summary>
@@ -170,13 +192,26 @@ namespace Spacetide.UI
             _wanted = wanted;
         }
 
-        internal string[] Paths => _paths.Value;
+        internal string[] Paths => _there ?? _paths.Value;
+
+        string[] _there;            // of those that were unpacked, the ones that are whole
+
+        /// <summary>The files are still in a ZIP file, under these paths: they are unpacked when the program they are dropped on asks for them.</summary>
+        internal string[] Zipped;
+
+        internal void Unpack()
+        {
+            if (Zipped == null) return;
+            _there = Views.ZipOut.UnpackNow(Zipped, Paths);
+            Zipped = null;
+        }
 
         public void GetData(ref Com.FORMATETC format, out Com.STGMEDIUM data)
         {
             data = new Com.STGMEDIUM();
             if ((format.tymed & Com.TYMED.TYMED_HGLOBAL) != 0 && (format.cfFormat == FileList || Prefers(format.cfFormat)))
             {
+                if (format.cfFormat == FileList && !FileDrag.Held) Unpack();
                 data.tymed = Com.TYMED.TYMED_HGLOBAL;
                 data.unionmember = format.cfFormat == FileList ? FilesOut.List(Paths) : FilesOut.Number((int)_wanted);
                 return;
@@ -257,7 +292,6 @@ namespace Spacetide.UI
         }
 
         [DllImport("urlmon.dll")] static extern int CopyStgMedium(ref Com.STGMEDIUM from, out Com.STGMEDIUM to);
-        [DllImport("ole32.dll")] static extern void ReleaseStgMedium(ref Com.STGMEDIUM data);
         [DllImport("shell32.dll")] static extern int SHCreateStdEnumFmtEtc(int count, [In] Com.FORMATETC[] formats, out Com.IEnumFORMATETC list);
     }
 }

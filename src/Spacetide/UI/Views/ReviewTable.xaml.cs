@@ -22,6 +22,8 @@ namespace Spacetide.UI.Views
             readonly ItemSymbol _icon;
             /// <summary>The place of its color among those of the boxes in a map, where the page it comes from has one.</summary>
             internal int Box = -1;
+            /// <summary>Its sign, where it is neither a file nor a folder.</summary>
+            internal ItemSymbol Sign;
             internal int Place;
             internal long Largest;
 
@@ -51,11 +53,11 @@ namespace Spacetide.UI.Views
             public string Path { get; }
             public string Name { get; }
             public override string ToString() => Name;
-            public string Location { get; }
+            public string Location { get; internal set; }
             public string Detail { get; }
             public string DetailInk { get; internal set; }
             public string Why { get; }
-            public string Ink { get; internal set; } = "Warning";
+            public string Ink { get; internal set; } = "Text2";
             public bool IsFolder { get; }
             public long Bytes { get; }
             public long FileCount { get; internal set; } = -1;
@@ -64,7 +66,7 @@ namespace Spacetide.UI.Views
             public string Size => Bytes < 0 ? "" : Format.Bytes(Bytes);
             public string Files => FileCount < 0 ? "" : FileCount.ToString("N0");
             public string Changed => Modified > 0 ? Settings.Current.LastChange(Modified) : "";
-            public ItemSymbol Icon => Box >= 0 ? ItemSymbol.InBoxColor(Box) : _icon;
+            public ItemSymbol Icon => Sign ?? (Box >= 0 ? ItemSymbol.InBoxColor(Box) : _icon);
             public double BarShare => QueueRow.Share(Bytes, Largest);
             public Brush BarInk => !ShareBars.BehindRows ? null : Box >= 0 ? ShareBars.Box(Box, Modified) : ShareBars.Row(0, _kind, Modified);
         }
@@ -90,6 +92,8 @@ namespace Spacetide.UI.Views
             /// <summary>The question in one line of bold words, over the rest; what to mind, under the rows; what there is to say
             /// beside the answers.</summary>
             internal string Summary, Warning, Aside;
+            /// <summary>Over the places of the rows, where those are no folders.</summary>
+            internal string PlaceTitle;
             /// <summary>Each row stands for this many files, instead of the day it last changed.</summary>
             internal bool Counted;
             /// <summary>The sizes are what they take on the drive.</summary>
@@ -121,6 +125,7 @@ namespace Spacetide.UI.Views
             if (detail) widths.Add(DetailColumn, "detail", min: 90, max: 330, texts: Details);
             else columns.Remove(DetailColumn);
             DetailColumn.Header = items.DetailTitle;
+            if (items.PlaceTitle != null) FolderColumn.Header = items.PlaceTitle;
             if (items.OnDisk) SizeColumn.Header = Words.Get("On disk");
             // the place takes the room the others leave, then the name gives up room: nothing scrolls sideways
             widths.Add(FolderColumn, "location", min: 90).Fill(FolderColumn, NameColumn).BarsTo(SizeColumn);

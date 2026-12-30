@@ -19,19 +19,20 @@ namespace Spacetide.UI.Views
         internal readonly long Bytes;
         /// <summary>What was done with it, in the reader's language; null while it is still to go.</summary>
         internal string Done;
+        internal bool Recycled;
         /// <summary>Why nothing was done with it.</summary>
         internal string Problem;
         internal long Most;
 
         internal GoingCopy(DuplicateGroup group, DupFile copy, DupFile keeper, long bytes) => (Group, Copy, Keeper, Bytes) = (group, copy, keeper, bytes);
 
-        FileCategory Kind => FileTypes.OfName(FileTree.NameIn(Copy.Path));
+        FileCategory Kind => FileTypes.OfPath(Copy.Path);
         public ItemSymbol Icon => ItemSymbol.File(Kind);
         public string Path => Copy.Path;
         public string Size => Format.Bytes(Bytes);
         public string Changed => Settings.Current.LastChange(Copy.Modified);
         public string Stays => Keeper.Path;
-        public string Result => Problem != null ? RenameView.Sentence(Problem) : Done == null ? "" : "✓ " + Done;
+        public string Result => Problem != null ? Words.Sentence(Problem) : Done == null ? "" : "✓ " + Done;
         public string ResultInk => Problem == null ? "Success" : "Warning";
         public double BarShare => QueueRow.Share(Bytes, Most);
         public double BarWithin => 0;

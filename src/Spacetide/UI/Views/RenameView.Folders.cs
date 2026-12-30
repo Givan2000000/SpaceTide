@@ -47,6 +47,7 @@ namespace Spacetide.UI.Views
         Dictionary<int, FolderHead[]> _heads;
         RenameList _headList;
         int[] _headView, _headCounts;
+        HashSet<int> _headBare;   // (without names, and found by the filter)
 
         FolderHead[] HeadsAt(int place)
         {
@@ -55,19 +56,19 @@ namespace Spacetide.UI.Views
             var list = _headList;
             int count = _headView?.Length ?? list.Count;
             bool filtered = _headView != null;
-            if (place > count || filtered && place == count) return null;
+            if (place > count || filtered && place == count && _headBare == null) return null;
 
             // Rows are in added order. An empty folder stands over the next name or,
-            // after the last name, below it. A filter omits empty folders.
+            // after the last name, below it. A filter leaves those whose own names it finds.
             int Number(int row) => list.AddedWith[_headView?[row] ?? row];
             var has = list.NamesByFolder();
             int first = place > 0 ? Number(place - 1) + 1 : has[0] > 0 ? 0 : 1;
             int last = place == count ? list.Added.Length : Number(place);
             if (last < first) return null;
-            if (filtered) first = last;
-            heads = new FolderHead[last - first + 1];
-            for (int n = first; n <= last; n++) heads[n - first] = HeadOf(n, _headCounts[n], has[n]);
-            return _heads[place] = heads;
+            var stay = new List<FolderHead>(filtered && _headBare == null ? 1 : last - first + 1);
+            for (int n = filtered && _headBare == null ? last : first; n <= last; n++)
+                if (!filtered || n == last && place < count || _headBare?.Contains(n) == true) stay.Add(HeadOf(n, _headCounts[n], has[n]));
+            return _heads[place] = stay.Count == 0 ? null : stay.ToArray();
         }
 
         void MakeHeads()
@@ -78,16 +79,19 @@ namespace Spacetide.UI.Views
                 _heads = null;
                 _headList = _saidFor = null;
                 _headView = _headCounts = null;
+                _headBare = null;
             }
             else
             {
                 _heads = new Dictionary<int, FolderHead[]>();
                 _headList = _list;
                 _headView = _view;
+                _headBare = _view != null && _only == Only.All ? _bare : null;
                 var has = _list.NamesByFolder();
                 _loose = has[0] > 0;
                 _headCounts = _list.NamesByFolder(_view);
                 // Scroll by row unless more than five headings share a row.
+                tall = _headBare?.Count > 5;
                 if (_view == null)
                     for (int n = 1, together = 0; n < has.Length; n++)
                     {
@@ -141,18 +145,27 @@ namespace Spacetide.UI.Views
             return _list.Folders.All(folder => said.Contains(folder.Path));
         }
 
+        /// <summary>What the heading of an added folder is called; 0: that over the names added one by one.</summary>
+        static string HeadingOf(RenameList list, int number)
+        {
+            if (number == 0) return Words.Get("Added one by one");
+            string path = list.Added[number - 1].Path, name = FileTree.NameIn(path);
+            return name.Length > 0 ? name : LocationButton.DriveName(path);
+        }
+
         FolderHead HeadOf(int number, int shown, int has)
         {
-            if (number == 0) return new FolderHead { Name = Words.Get("Added one by one"), Names = Names(shown, has), NamesInk = "Text2" };
+            string called = HeadingOf(_headList, number);
+            if (number == 0) return new FolderHead { Name = called, Names = Names(shown, has), NamesInk = "Text2" };
             var added = _headList.Added[number - 1];
-            string name = FileTree.NameIn(added.Path), called = name.Length > 0 ? name : LocationButton.DriveName(added.Path), use = Said(added.Use);
+            string name = FileTree.NameIn(added.Path), use = Said(added.Use);
             bool nothing = has == 0 && added.Brought == 0 && added.Use != FolderUse.None;
             return new FolderHead
             {
                 Number = number, Path = added.Path, Name = called, Use = use,
                 Place = name.Length > 0 && Path.GetDirectoryName(added.Path) is string above ? string.Format(Words.Get("in {0}"), above) : "",
                 UseName = string.Format(Words.Get("What gets renamed in {0}"), called) + ": " + use,
-                Names = nothing ? Words.Get("Nothing inside to add") : Names(shown, _headView != null ? has : Math.Max(has, added.Brought)),
+                Names = nothing ? Words.Get("Nothing inside to add") : Names(shown, _headView != null && has > 0 ? has : Math.Max(has, added.Brought)),
                 NamesInk = nothing ? "Warning" : "Text2",
             };
         }
@@ -203,7 +216,7 @@ namespace Spacetide.UI.Views
             {
                 int which = number;
                 var added = _list.Added[number - 1];
-                page.Add(LocationButton.DriveName(added.Path), () => ShowUses(which, added.Path, FoldersBtn), keys: Said(added.Use), tip: Words.Get("Choose what of this folder gets new names"));
+                page.Add(LocationButton.DriveName(added.Path), () => ShowUses(which, added.Path, FoldersBtn), keys: Said(added.Use), tip: Words.Get("Choose what gets renamed in this folder"));
             }
             return menu;
         }

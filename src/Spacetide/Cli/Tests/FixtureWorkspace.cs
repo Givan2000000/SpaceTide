@@ -17,9 +17,19 @@ namespace Spacetide.Cli
         readonly DirectoryInfo _scratch;
         internal string Folder { get; }
 
+        // Simulated recovery must only pause writes in this test and its children. A caller can
+        // still give several processes the same name to exercise a shared drive hold.
+        internal static void IsolateDriveHolds()
+        {
+            const string name = "SPACETIDE_HOLDS";
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)))
+                Environment.SetEnvironmentVariable(name, Guid.NewGuid().ToString("N") + "_");
+        }
+
         internal FixtureWorkspace(string root, bool keep)
         {
             Folder = Path.GetFullPath(root);
+            IsolateDriveHolds();
             if (keep) return;
             Folder = Path.Combine(Folder, "run-" + Guid.NewGuid().ToString("N"));
             _scratch = new DirectoryInfo(Folder);

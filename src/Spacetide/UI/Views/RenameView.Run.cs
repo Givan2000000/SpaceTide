@@ -41,8 +41,8 @@ namespace Spacetide.UI.Views
         string _progressWhat = "";
 
         /// <summary>
-        /// From what a run did back to the list, as the disk has it now. No name gets the rules a second time with the next
-        /// click: after a run that was stopped only the others are listed, after one that went through the rules are off.
+        /// Return to the current names with the same rules. A stopped run leaves out the
+        /// finished names. A new pass over finished names needs a fresh preview first.
         /// </summary>
         void LeaveResult()
         {
@@ -63,11 +63,13 @@ namespace Spacetide.UI.Views
         /// <summary>The names a run finished, by their number in the list.</summary>
         static int[] Finished(FileState[] state) => Enumerable.Range(0, state.Length).Where(i => state[i] == FileState.Renamed).ToArray();
 
-        void RulesOff()
+        bool _previewAgain;
+
+        void StartOver_Click(object sender, RoutedEventArgs e)
         {
-            foreach (var rule in Rules) rule.On = false;
-            foreach (RuleItem item in RuleList.Items) item.Refresh();
-            RefreshRuleCount();
+            if (_done == null || Working) return;
+            NameFilter.Clear();
+            Clear_Click(sender, e);
         }
 
         void Admin_Click(object sender, RoutedEventArgs e) => QueueList.AskForRights(_main);
@@ -107,11 +109,16 @@ namespace Spacetide.UI.Views
         {
             var plan = _shown;
             var before = _done;   // its button goes on with what that run left
-            if (_running || _filtering || _filterProblem != null || plan == null || _changing > 0 || _planning || _unfinished) return;
+            if (_running || _filtering || _filterProblem != null || plan == null || _changing > 0 || _planning || _planHeld || _unfinished) return;
             if (before == null)
             {
                 if (!ReferenceEquals(plan.List, _list)) return;
-                if (plan.Pending > 0 && plan.Problem == null) { Replan(readAll: true); return; }
+                if (plan.Problem == null && (plan.Pending > 0 || _previewAgain && plan.CanApply))
+                {
+                    _previewAgain = false;
+                    Replan(readAll: true);
+                    return;
+                }
                 if (!plan.CanApply) return;
             }
             else if (before.Left == 0) return;
@@ -134,8 +141,8 @@ namespace Spacetide.UI.Views
             void Leave()
             {
                 Idle();
-                // (an undo that went first changed the list: the names are worked out again for what it is now)
-                if (!ReferenceEquals(_list, shown))
+                // An undo, a folder read or an edit while checking can change which names are in the preview.
+                if (!ReferenceEquals(_list, shown) || _editedWhileChecking || before == null && !Current)
                 {
                     if (!_run.IsCancellationRequested) _main.Toast(Words.Get("Nothing was renamed"));
                     SetList(_list, sameFiles: true);
@@ -154,12 +161,12 @@ namespace Spacetide.UI.Views
             var items = ReviewNames(plan, before?.Rest ?? plan.Order, out var places);
             string title = string.Format(Words.Get("Renamed {0} in {1}"), targetCount,
                 places.Count == 1 ? places[0] : string.Format(Words.Get("{0} locations"), places.Count.ToString("N0")));
-            if (!await _main.AnswerOn("rename", stopped: _run.Token) || !ReferenceEquals(_list, shown)) { Leave(); return; }
+            if (!await _main.AnswerOn("rename", stopped: _run.Token) || !ReferenceEquals(_list, shown) || _editedWhileChecking) { Leave(); return; }
             // nothing has begun: behind the question the page is as it was
             _quiet = true;
             ShowState();
             if (!Dialogs.Confirm(Window.GetWindow(this), string.Format(Words.Get("Rename {0}?"), targetCount),
-                Words.Get("Each item gets the new name shown beside it. Undo puts the old names back."), string.Format(Words.Get("Rename {0}"), targetCount),
+                Words.Get("Each item gets the new name shown next to it. Undo restores the old names."), string.Format(Words.Get("Rename {0}"), targetCount),
                 review: true, items: items))
             { Leave(); return; }
             (_progressTotal, _progressWhat) = (total, Words.Get("Renaming"));
@@ -185,6 +192,11 @@ namespace Spacetide.UI.Views
             done.Time = OrganizeRun.TimeOf(log, pause.Held) ?? pause.Without(clock.Elapsed);
             if (before != null) done.Time += before.Time;
             Count(plan, done);
+            if (done.Failed > 0 || done.Error != null)
+            {
+                string said = done.Error == null ? string.Format(Words.Get("{0} could not be renamed"), done.Failed.ToString("N0")) : string.Format(Words.Get("Stopped by an error: {0}"), done.Error);
+                ErrorLog.Add("rename", said, Enumerable.Range(0, plan.State.Length).Where(i => plan.State[i] == FileState.Failed).Select(i => (plan.List.PathOf(i), Reason(plan.Note[i]))), done.Failed);
+            }
             if (log != null)
             {
                 if (before == null) _logs.Clear();
@@ -258,6 +270,13 @@ namespace Spacetide.UI.Views
                     if (!ReferenceEquals(at.List, list) || !ReferenceEquals(list, _list)) return null;
                     if (at.Edits == list.Edits && !await Task.Run(() => WorkPause.Run(pause, () => list.Confirm(at, protect.Files, protect.Folders, ct, read)))) return plan;
                     var (rules, clash, included) = (Rules.Select(r => r.Copy()).ToList(), _clash, _included);
+                    if (included != null)
+                    {
+                        // Even an unchanged count can mean a different set. Show that preview before taking a new request.
+                        var filter = NameFilter.ReadQuery();
+                        var heads = Headings(list);
+                        if (!await Task.Run(() => Same(included, Matching(list, heads, filter, ct)), ct)) return null;
+                    }
                     plan = await Task.Run(() => RenamePlan.Make(list, rules, clash, ct, included, Words.Get));
                     _shown = plan;
                     _shownVersion++;
@@ -268,13 +287,14 @@ namespace Spacetide.UI.Views
             catch (Exception ex)
             {
                 App.WriteCrash("rename confirm", ex);
-                _main.Toast(string.Format(Words.Get("That could not be read: {0}"), CopyStatus.Reason(ex.Message)), kind: NoteKind.Problem);
+                _main.Toast(string.Format(Words.Get("The items could not be read: {0}"), CopyStatus.Reason(ex.Message)), kind: NoteKind.Failure);
                 return null;
             }
             finally
             {
                 _confirming = null;
                 _progressTimer.Stop();
+                _main.ShowToolActivity(this, "rename", null);
             }
         }
 
@@ -298,10 +318,17 @@ namespace Spacetide.UI.Views
         {
             var logs = _logs.ToArray();
             if (logs.Length == 0 || _running || _changing > 0) return;
-            Busy(Words.Get("Putting the old names back"), _undoCount);
-            using var turn = _main.ScheduleWork("rename", Words.Get("Restoring original names"), _run.Token, resource: MainWindow.WorkResource.FileChanges, places: () => OrganizeRun.Places(logs), shows: true);
+            Busy(Words.Get("Putting the old names back"), _undoCount, quiet: true);
+            string title = string.Format(Words.Get("Renamed {0}"), Items(_undoCount, _undoFolders));
+            // (nothing is asked unless later changes go back too, or something has to stay)
+            var ways = await UndoRuns.Agree(_main, logs, title, _undoCount, _undoFolders, ask: false);
+            if (ways == null || _run.IsCancellationRequested) { Idle(); return; }
+            ShowBusy();
+            using var turn = _main.ScheduleWork("rename", Words.Get("Restoring original names"), _run.Token, resource: MainWindow.WorkResource.FileChanges,
+                places: () => OrganizeRun.Places(logs.SelectMany((log, k) => UndoRuns.Way.Files(log, ways[k].Steps)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()), shows: true);
             if (turn.Waiting) Tell(Words.Get("Queued"));
             if (!await turn.Ready || _run.IsCancellationRequested) { Idle(); return; }
+            if (turn.Waited && (ways = await UndoRuns.Agree(_main, logs, title, _undoCount, _undoFolders, ask: false, agreed: ways)) == null) { Idle(); return; }
             using var loading = Loading.Begin(this, Words.Get("Restoring original names"), report: false);
             _runBar = loading;
             _progressTimer.Start();
@@ -315,31 +342,38 @@ namespace Spacetide.UI.Views
                 await Task.Run(() => WorkPause.Run(pause, () =>
                 {
                     // the last first: it may have named the folder that the names of the one before are in
-                    for (int k = logs.Length; k-- > 0 && problems.Count == 0 && !_run.IsCancellationRequested;)
+                    for (int k = logs.Length; k-- > 0 && !_run.IsCancellationRequested;)
                     {
-                        back += OrganizeRun.Undo(logs[k], _progress, _run.Token, out var found);
+                        List<string> found;
+                        if (ways[k].Steps == null) back += OrganizeRun.Undo(logs[k], _progress, _run.Token, out found);
+                        else back += OrganizeRun.Undo(k == logs.Length - 1 ? ways[k].Steps : OrganizeRun.FindWayBack(logs[k], _run.Token, look: false), _progress, _run.Token, out found);
                         problems.AddRange(found);
                         changed.UnionWith(_progress.Folders());
                     }
                 }));
             }
+            catch (OperationCanceledException) when (_run.IsCancellationRequested) { }
             catch (Exception ex) { problems.Add(ex.Message); }
+            var known = new HashSet<string>(ways.Where(way => way.Steps != null).SelectMany(way => way.Steps.Problems));
+            int stayed = problems.RemoveAll(known.Contains);   // (said before it began)
+            problems = problems.Distinct().ToList();
             Idle();
             _logs.RemoveAll(log => !System.IO.File.Exists(log));   // (undone: the others are kept, for another try)
             bool whole = _logs.Count == 0;
             string names = Items(back, _undoFolders == 0 ? 0 : _undoFolders == _undoCount ? back : -1);
             _undoCount = Math.Max(0, _undoCount - back - _progress.AlreadyBack);
             if (back > 0) NoteScan(changed);   // only the folders it changed are read again
-            if (whole) _done = null;   // the old names again, and what the rules make of them
+            if (whole) { _done = null; _previewAgain = false; }   // the old names again, and what the rules make of them
             ShowNow();
             if (problems.Count > 0)
                 Dialogs.UndoProblems(Window.GetWindow(this), back, _progress.AlreadyBack, problems.ConvertAll(CopyStatus.Reason));
-            else if (_progress.AlreadyBack > 0) _main.Toast(string.Format(Words.Get("Restored {0}. Already back in place {1}."), back.ToString("N0"), _progress.AlreadyBack.ToString("N0")), kind: NoteKind.Done);
+            else if (_progress.AlreadyBack > 0) _main.Toast(string.Format(Words.Get("Restored {0}. {1} already in place."), back.ToString("N0"), _progress.AlreadyBack.ToString("N0")), kind: NoteKind.Done);
+            else if (stayed > 0) _main.Toast(string.Format(Words.Get("{0} restored, {1} left"), names, stayed.ToString("N0")), kind: NoteKind.Done);
             else _main.Toast(string.Format(Words.Get("Old names restored: {0}"), names), kind: NoteKind.Done);
         }
 
         /// <summary>A run is still looked at or asked about: the page stays as it was, and only takes no other work.</summary>
-        bool _quiet;
+        bool _quiet, _editedWhileChecking;
         readonly System.Diagnostics.Stopwatch _busyFor = new System.Diagnostics.Stopwatch();
 
         bool Working => _running && !_quiet;
@@ -349,6 +383,7 @@ namespace Spacetide.UI.Views
         {
             _addingStopped = false;
             (_running, _quiet) = (true, quiet);
+            _editedWhileChecking = false;
             _busyFor.Restart();
             _run = new CancellationTokenSource();
             _pause = new WorkPause();
@@ -381,6 +416,7 @@ namespace Spacetide.UI.Views
 
         void Pause_Click(object sender, RoutedEventArgs e)
         {
+            if (!_running || _run.IsCancellationRequested) return;
             _pause.Set(!_pause.Paused);
             ShowProgress();
         }
@@ -388,8 +424,15 @@ namespace Spacetide.UI.Views
         void Stop_Click(object sender, RoutedEventArgs e)
         {
             if (!_running) { Replan(); return; }   // (the full preview: back to a few examples)
+            StopRun();
+        }
+
+        void StopRun()
+        {
             StopBtn.IsEnabled = PauseBtn.IsEnabled = false;
             _run.Cancel();
+            _pause.Set(false);
+            ShowProgress();
         }
 
         void ShowProgress()
@@ -406,8 +449,11 @@ namespace Spacetide.UI.Views
                 Progress.IsIndeterminate = of == 0;
                 Progress.Value = of == 0 ? 0 : (double)read / of;
                 ToolList.ShowPause(PauseBtn, _pause.Paused);
-                Tell(_run.IsCancellationRequested ? Words.Get("Stopping…") : of == 0 ? Words.Get("Checking items to rename") + "…" : string.Format(Words.Get("Checking folders, {0} of {1}"), read.ToString("N0"), of.ToString("N0")),
-                    tip: Words.Get("Looks whether the disk is still as the list says, before anything is renamed."));
+                string step = of == 0 ? Words.Get("Checking items to rename") + "…" : string.Format(Words.Get("Checking folders, {0} of {1}"), read.ToString("N0"), of.ToString("N0"));
+                Tell(_run.IsCancellationRequested ? Words.Get("Stopping…") : _pause.Paused ? string.Format(Words.Get("Paused. {0}"), step) : step,
+                    tip: Words.Get("Checks whether the disk still matches the list before anything is renamed."));
+                _main.ShowToolActivity(this, "rename", step, StopRun, _run.IsCancellationRequested,
+                    fraction: of == 0 ? -1 : Progress.Value, pause: _pause);
                 return;
             }
             int count = _progress.Done + _progress.Failed;
@@ -419,7 +465,7 @@ namespace Spacetide.UI.Views
             Progress.Value = Math.Max(0, fraction);
             Tell(_run.IsCancellationRequested ? Words.Get("Stopping…") : paused ? string.Format(Words.Get("Paused. {0}"), doing) : doing, tip: _progress.Current);
             ToolList.ShowPause(PauseBtn, paused);
-            _main.ShowToolActivity(this, "rename", doing, _run.Cancel, _run.IsCancellationRequested,
+            _main.ShowToolActivity(this, "rename", doing, StopRun, _run.IsCancellationRequested,
                 fraction: fraction, pause: _pause);
         }
 

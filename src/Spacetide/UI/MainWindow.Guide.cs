@@ -8,13 +8,12 @@ using Spacetide.UI.Views;
 
 namespace Spacetide.UI
 {
-    // The guides, one kind of pane on every page: beside what they explain, opened and closed by the button Guide there, which
-    // stays pressed meanwhile, closed by Esc and with the page, and moved in Arrange layout.
+    // Both guides float by their button without taking space from the list.
     public partial class MainWindow
     {
         Func<GuidePane> _guide;
         GuidePane _pane;
-        TwoPanes _guideRoom;    // where it stands
+        SearchBox _guided;      // the search whose guide is open
 
         /// <summary>Whether this guide is the open one.</summary>
         internal bool Guides(Func<GuidePane> guide) => _guide == guide;
@@ -22,13 +21,20 @@ namespace Spacetide.UI
         /// <summary>Opens a guide, or closes it when it is the open one.</summary>
         internal void ToggleGuide(Func<GuidePane> guide) => ShowGuide(Guides(guide) ? null : guide);
 
+        /// <summary>Another panel of Commander is in use: the search guide goes with it.</summary>
+        internal void SearchMoved()
+        {
+            CloseStart();
+            if (_views.TryGetValue("commander", out var files)) (files as CommanderView)?.GuideChanged(Guides(MakeSearchGuide));
+        }
+
         internal void ToggleSearchGuide()
         {
             CloseStart();
             ToggleGuide(MakeSearchGuide);
         }
 
-        GuidePane MakeSearchGuide() => SearchGuide.Make(UseExample, AddFilter);
+        GuidePane MakeSearchGuide() => SearchGuide.Make(UseExample, AddFilter, folders: !Searching.FilesAlone);
 
         internal void ShowGuide(Func<GuidePane> guide)
         {
@@ -36,32 +42,49 @@ namespace Spacetide.UI
             bool held = _pane?.IsKeyboardFocusWithin == true;
             _guide = guide;
             _pane = guide?.Invoke();
-            if (_pane != null) _pane.KeyDown += Guide_KeyDown;
-            StandGuide();
-            SearchField.GuideOpen = Guides(MakeSearchGuide);
+            if (_guided != null) _guided.GuideOpen = false;   // (its page may be the one that is left)
+            _guided = Guides(MakeSearchGuide) ? Searching : null;
+            if (_guided != null) _guided.GuideOpen = true;
+            if (_views.TryGetValue("commander", out var files)) (files as CommanderView)?.GuideChanged(_guided != null);
             (ViewHost.Content as RenameView)?.GuideChanged();
+            PreviewMouseDown -= Guide_MouseDown;
+            GuideCard.Child = _pane;
+            GuideCard.Visibility = _pane == null ? Visibility.Collapsed : Visibility.Visible;
+            if (_pane != null)
+            {
+                PreviewMouseDown += Guide_MouseDown;
+                _pane.KeyDown += Guide_KeyDown;
+                PlaceGuide();
+            }
             if (held) PageBox?.Focus();
             if (_pane != null && Settings.Current.Animations) SlideIn(_pane);
         }
 
-        /// <summary>Beside the search's list, also where the charts stand there; else beside the page.</summary>
-        internal void StandGuide()
+        FrameworkElement GuideAnchor => _guided?.GuideButton ?? (ViewHost.Content as RenameView)?.RuleGuide;
+
+        void Guide_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            var explore = ViewHost.Content as ExploreView;
-            var room = _pane == null ? null : explore?.BesideList ?? PageArea;
-            if (_guideRoom != null && _guideRoom.Side != null && (_guideRoom != room || _guideRoom.Side != _pane))
-            {
-                _guideRoom.SideOpen = false;
-                _guideRoom.Side = null;
-            }
-            _guideRoom = room;
-            if (room == null) return;
-            // Beside Rename there have to be both its panes; where that is too much the guide lies over the names: what is
-            // chosen in it goes into the rules.
-            PageArea.LeastList = explore == null ? 920 : 300;
-            PageArea.OverStart = (ViewHost.Content as RenameView)?.RulesLast == true;
-            room.Side = _pane;
-            room.SideOpen = true;
+            if (GuideCard.IsMouseOver || GuideAnchor?.IsMouseOver == true || _guided?.IsMouseOver == true || e.OriginalSource == _guided) return;
+            ShowGuide(null);
+        }
+
+        // Keep the trigger clear. On short panels the guide can open above it.
+        void PlaceGuide()
+        {
+            if (_pane == null) return;
+            var anchor = GuideAnchor;
+            var at = anchor?.IsVisible == true && PageRoom.IsAncestorOf(anchor)
+                ? anchor.TransformToVisual(PageRoom).TransformBounds(new Rect(anchor.RenderSize))
+                : new Rect(PageRoom.ActualWidth, 0, 0, 0);
+            double width = Math.Min(448, Math.Max(0, PageRoom.ActualWidth - 16));
+            double below = PageRoom.ActualHeight - at.Bottom - 12, above = at.Top - 12;
+            bool up = below < 300 && above > below;
+            double height = Math.Max(0, Math.Min(540, up ? above : below));
+            GuideCard.Width = width;
+            GuideCard.MaxHeight = height;
+            GuideCard.VerticalAlignment = up ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            double left = Math.Max(8, Math.Min(at.Right - width, PageRoom.ActualWidth - width - 8));
+            GuideCard.Margin = up ? new Thickness(left, 0, 0, PageRoom.ActualHeight - at.Top + 4) : new Thickness(left, at.Bottom + 4, 0, 0);
         }
 
         // out of what it explains, not from nowhere
@@ -79,15 +102,17 @@ namespace Spacetide.UI
         /// <summary>An example clicked in the guide goes into the box beside it.</summary>
         void UseExample(string words)
         {
-            var box = SearchField;
+            if (InUse is CommanderView panels && !panels.Current.Searches) panels.Current.Search(true);
+            var box = Searching;
             box.RegexEnabled = false;   // (a regular expression is written /between slashes/)
             box.Text = words;
             box.CaretIndex = words.Length;
+            box.Now?.Invoke();
             box.Focus();
         }
 
         /// <summary>A filter clicked in the guide joins what is typed.</summary>
-        void AddFilter(string filter) => UseExample(SearchGuide.Joined(SearchField.RegexEnabled ? "" : SearchField.Text.Trim(), filter));
+        void AddFilter(string filter) => UseExample(SearchGuide.Joined(Searching.RegexEnabled ? "" : Searching.Text.Trim(), filter));
 
         void Guide_KeyDown(object sender, KeyEventArgs e)
         {

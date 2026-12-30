@@ -41,6 +41,40 @@ static bool joined, hidden;
 static bool company;
 static RECT lastPosition;
 static bool minimized;
+// What this window says of itself, for the others to read. Windows may refuse a mark whose name no window uses at that
+// moment, for up to a second and on some PCs most of the time (error 8). A refused one is said again until Windows takes
+// it (SayAgain): said only once, a transfer that is quickly done was often missing from the list.
+struct Saying { const wchar_t* mark; UINT_PTR value; bool refused; };
+static Saying sayings[] = { { member }, { selected }, { paused }, { troubled }, { stage }, { tall }, { plainly } };
+constexpr UINT_PTR sayTimer = 5;
+
+static bool Say(const wchar_t* mark, UINT_PTR value)
+{
+    for (auto& saying : sayings) {
+        if (saying.mark != mark) continue;
+        bool taken = SetPropW(window, mark, reinterpret_cast<HANDLE>(value)) != FALSE;
+#ifdef PASTE_TESTS
+        // (ST_REFUSE: every mark of the first so many milliseconds is refused, as Windows does)
+        static const ULONGLONG first = GetTickCount64();
+        wchar_t refuse[8];
+        if (GetEnvironmentVariableW(L"ST_REFUSE", refuse, 8) && GetTickCount64() - first < static_cast<ULONGLONG>(_wtoi(refuse))) {
+            RemovePropW(window, mark);
+            taken = false;
+        }
+#endif
+        saying.value = value;
+        saying.refused = !taken;
+        if (!taken) SetTimer(window, sayTimer, 15, nullptr);
+        return taken;
+    }
+    return false;
+}
+
+static void Unsay(const wchar_t* mark)
+{
+    for (auto& saying : sayings) if (saying.mark == mark) saying.refused = false;
+    RemovePropW(window, mark);
+}
 // What this transfer's window needs (its client height at 96 dpi; 0 before it is known), and the most any in the list needs.
 static int need, most;
 // How many transfers the list has.
@@ -56,6 +90,30 @@ struct Group {
     bool overflow;
 };
 
+// Windows lets no messages through to a window with administrator rights from one without, so the two keep lists of their own.
+static bool Raised(HANDLE process)
+{
+    using Open = LONG(WINAPI*)(HANDLE, ACCESS_MASK, HANDLE*);
+    using Ask = LONG(WINAPI*)(HANDLE, int, void*, ULONG, ULONG*);
+    // (asked of ntdll, which every program has: no other library is loaded for it)
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto open = reinterpret_cast<Open>(GetProcAddress(ntdll, "NtOpenProcessToken"));
+    auto ask = reinterpret_cast<Ask>(GetProcAddress(ntdll, "NtQueryInformationToken"));
+    HANDLE token;
+    if (!open || !ask || open(process, TOKEN_QUERY, &token) < 0) return true;   // (refused to one without the rights)
+    TOKEN_ELEVATION raised{};
+    ULONG length;
+    bool known = ask(token, TokenElevation, &raised, sizeof(raised), &length) >= 0;
+    CloseHandle(token);
+    return !known || raised.TokenIsElevated;
+}
+
+static bool Raised()
+{
+    static const bool raised = Raised(GetCurrentProcess());
+    return raised;
+}
+
 static bool SameProgram(HWND panel)
 {
     DWORD pid = 0;
@@ -67,7 +125,7 @@ static bool SameProgram(HWND panel)
     DWORD length = ARRAYSIZE(path);
     DWORD ours = GetModuleFileNameW(nullptr, own, ARRAYSIZE(own));
     bool ok = ours && ours < ARRAYSIZE(own) && QueryFullProcessImageNameW(process, 0, path, &length) &&
-        length == ours && CompareStringOrdinal(own, ours, path, length, TRUE) == CSTR_EQUAL;
+        length == ours && CompareStringOrdinal(own, ours, path, length, TRUE) == CSTR_EQUAL && Raised(process) == Raised();
     CloseHandle(process);
     return ok;
 }
@@ -790,7 +848,7 @@ static void Update(HWND requested = nullptr, bool arriving = false)
     if (!IsIconic(window)) {
         if (group.count > 1 && !ShowList(group)) {
             // If the selector cannot be created, release every other window.
-            RemovePropW(window, member);
+            Unsay(member);
             if (presence) { CloseHandle(presence); presence = nullptr; }
             KillTimer(window, 3);
             joined = false;
@@ -821,7 +879,7 @@ static void Update(HWND requested = nullptr, bool arriving = false)
     }
     if (taking) {
         // On screen now: the one chosen before goes (its Update hides it)
-        SetPropW(window, selected, reinterpret_cast<HANDLE>(taking));
+        Say(selected, taking);
         PostMessageW(requested, refresh, 0, 0);
     }
 }
@@ -829,17 +887,29 @@ static void Update(HWND requested = nullptr, bool arriving = false)
 static void Join(bool front = false)
 {
     if (joined || testing || !controls[JobName] || !controls[JobTarget]) return;
-    if (!SetPropW(window, member, reinterpret_cast<HANDLE>(GetTickCount64() + 1))) return;
+    // (said again, it keeps its place in the list: that of the moment it came)
+    if (!Say(member, sayings[0].refused ? sayings[0].value : GetTickCount64() + 1)) return;
     joined = true;
-    if (need) SetPropW(window, tall, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(need)));
+    if (need) Say(tall, need);
     // Publish the panel before opening the session marker. Even simultaneous arrivals
     // have a discoverable first member. A lone job needs no desktop scan or list timer.
-    presence = CreateEventW(nullptr, TRUE, FALSE, L"Local\\SpaceTide.TransferList.1");
+    presence = CreateEventW(nullptr, TRUE, FALSE, Raised() ? L"Local\\SpaceTide.TransferList.1.Administrator" : L"Local\\SpaceTide.TransferList.1");
     if (presence && GetLastError() != ERROR_ALREADY_EXISTS) return;
     // The foreground paste should display its progress, even if an older job
     // is minimized. A background arrival still leaves the selected job alone.
-    if (front) SetPropW(window, selected, reinterpret_cast<HANDLE>(GetTickCount64() + 1));
+    if (front) Say(selected, GetTickCount64() + 1);
     Update(nullptr, true);
+}
+
+// What Windows refused, once more. (Say starts the timer again for what it still refuses.)
+static void SayAgain()
+{
+    KillTimer(window, sayTimer);
+    bool taken = false;
+    for (auto& saying : sayings)
+        if (saying.refused && saying.mark != member) taken |= Say(saying.mark, saying.value);
+    if (sayings[0].refused) Join(GetForegroundWindow() == window);
+    else if (taken && joined) Update(nullptr, true);
 }
 
 // The other program may come to the front, when this one is there and may say so.
@@ -853,14 +923,17 @@ static void Allow(HWND other)
 // one was, and every other one draws its list anew: nobody waits for a timer to notice.
 static void Detach(bool leaving = false)
 {
-    if (!joined) return;
+    if (!joined) {
+        sayings[0].refused = false;
+        return;
+    }
     Group group{};
     bool shown = !hidden;
     if (company && (!EnumWindows(Collect, reinterpret_cast<LPARAM>(&group)) || group.overflow)) group.count = 0;
     joined = hidden = minimized = false;
-    RemovePropW(window, member);
+    Unsay(member);
     if (presence) { CloseHandle(presence); presence = nullptr; }
-    for (const wchar_t* mark : { selected, paused, troubled, stage, tall, plainly }) RemovePropW(window, mark);
+    for (const wchar_t* mark : { selected, paused, troubled, stage, tall, plainly }) Unsay(mark);
     KillTimer(window, 4);
     KillTimer(window, 3);
     if (list) { ShowParts(false); Resize(false); }
@@ -884,7 +957,7 @@ static void Need(int height)
         Resize(false);
         return;
     }
-    SetPropW(window, tall, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(height)));
+    Say(tall, height);
     Group group{};
     if (!EnumWindows(Collect, reinterpret_cast<LPARAM>(&group)) || group.overflow) group.count = 0;
     if (group.count <= 1) {

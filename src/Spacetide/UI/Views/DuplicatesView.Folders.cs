@@ -145,9 +145,8 @@ namespace Spacetide.UI.Views
                     _sets.Sum(set => set.Folders.Count()).ToString("N0"), Format.Bytes(_sets.Sum(set => set.Frees)));
             Spent.Show(found ? _foldTook : (TimeSpan?)null);
             SourceNote.Text = found ? _unread ?? "" : "";
-            SelectTools.Visibility = ColumnsButton.Visibility = ClearList.Visibility = Visibility.Visible;
+            SelectTools.Visibility = ColumnsButton.Visibility = Visibility.Visible;
             SelectTools.IsEnabled = found;
-            ClearList.IsEnabled = true;
         }
 
         /// <summary>The two chosen folders beside the list and in the strip.  Their files are looked up when they are chosen.</summary>
@@ -226,7 +225,7 @@ namespace Spacetide.UI.Views
             var clock = Stopwatch.StartNew();
             if (match.Lines == 0) await ReadLines(match);
             if (_similar == null || !OnFolders) return;
-            if (_compare == null) Page.Children.Add(_compare = new FolderCompare(this, _main, FilterBox));
+            if (_compare == null) Page.Children.Add(_compare = new FolderCompare(CheckContents, _main, FilterBox, this));
             if (!Comparing)
             {
                 _listFilter = FilterBox.Text;
@@ -263,9 +262,10 @@ namespace Spacetide.UI.Views
         void BoxAnswers()
         {
             Bar.Top.Box = FilterBox;
+            FilterBox.Tag = OnFolders && !Comparing ? SearchBox.OfPaths : SearchBox.OfFileTypes;
             FilterBox.Answers = NameSearch.RowFacts.Size | NameSearch.RowFacts.Date | NameSearch.RowFacts.Path | (OnFolders && !Comparing ? 0 : NameSearch.RowFacts.Name);
             if (Comparing) FilterBox.ClearValue(ToolTipProperty);
-            else FilterBox.ToolTip = Words.Get("Lists the sets with a copy whose path holds these words. Turn on .* for a regular expression.");
+            else FilterBox.ToolTip = Words.Get("Lists the sets with a copy whose path contains these words. Turn on .* for a regular expression.");
         }
 
         void ChangeFolders_Click(object sender, RoutedEventArgs e) => ButtonMenu.Toggle(ChangeFolders, FoldersMenu);
@@ -289,7 +289,7 @@ namespace Spacetide.UI.Views
             if (folder < 0 || !_searchTree.IsDir(folder) || !_places.Any(place => ScanSet.Contains(place.Path, path)))
                 _main.Toast(Words.Get("Choose a folder in the locations that were searched."));
             else if (_searchTree.IsAncestorOrSelf(folder, other) || _searchTree.IsAncestorOrSelf(other, folder))
-                _main.Toast(Words.Get("Choose two folders of which none is inside the other."));
+                _main.Toast(Words.Get("Choose two folders that are not inside each other."));
             else
             {
                 var similar = _similar;
@@ -305,9 +305,13 @@ namespace Spacetide.UI.Views
             var match = _folderList.Match;
             if (match == null) return;
             if (match.Lines == 0) await ReadLines(match);
-            await CheckContents(match, all: false);
+            int before = match.Changed;
+            bool done = await CheckContents(match, all: false);
             _folderList.Fill();
             ShowState();
+            if (!done) return;
+            bool unread = match.Failed.Length > 0;
+            _main.Toast(FolderCompare.Finished(match, match.Changed - before), unread ? Words.Get("Error log") : null, () => _main.ShowView("errors"), kind: unread ? NoteKind.Problem : NoteKind.Done);
         }
 
         /// <summary>Reads the same files of two folders and compares them byte for byte.  False when it was stopped.</summary>
@@ -316,26 +320,17 @@ namespace Spacetide.UI.Views
             _readAfter = _reading != null;
             StopReading();
             _checking = true;
-            using var stop = new CancellationTokenSource();
-            string doing = Words.Get("Comparing the same files byte for byte…");
-            int files = all ? match.Same : match.Unread, done = 0;
-            var pause = new WorkPause();
-            using var busy = _main.ShowBusy("dupes", doing, stop.Cancel, pause: pause);
-            busy.Holds(FindRow, FindTools, CompareRow, FolderStrip, Lists, Tabs, ShowOptions, Alike, _compare);
-            using (CopyView.Every(150, () => busy.Update(doing, Volatile.Read(ref done) / (double)Math.Max(1, files), string.Format(Words.Get("{0} of {1}"), Volatile.Read(ref done).ToString("N0"), files.ToString("N0")))))
-                try
-                {
-                    int failed = await Task.Run(() => WorkPause.Run(pause, () => match.CheckContents(stop.Token, n => Volatile.Write(ref done, n), all)));
-                    _later.Add(match);
-                    if (failed > 0 && !all) _main.Toast(Copies(failed, "1 file could not be read", "{0} files could not be read"), kind: NoteKind.Problem);
-                    return true;
-                }
-                catch (OperationCanceledException) { return false; }
-                finally
-                {
-                    _checking = false;
-                    if (_readAfter) _ = ReadAgain(asked: false);
-                }
+            try
+            {
+                bool done = await FolderCompare.CheckContents(_main, "dupes", match, all, null, FindRow, FindTools, CompareRow, FolderStrip, Lists, Tabs, ShowOptions, Alike, _compare);
+                if (done) _later.Add(match);
+                return done;
+            }
+            finally
+            {
+                _checking = false;
+                if (_readAfter) _ = ReadAgain(asked: false);
+            }
         }
     }
 }

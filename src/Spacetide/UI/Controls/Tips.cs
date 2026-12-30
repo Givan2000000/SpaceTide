@@ -27,8 +27,12 @@ namespace Spacetide.UI.Controls
             {
                 // (one of a box would lie over the list while words are typed)
                 if (!((FrameworkElement)sender).IsMouseOver && (sender is SearchBox || _key is not (Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)))
+                {
                     e.Handled = true;
-                else if (sender is MenuItem row)
+                    return;
+                }
+                HoverPath.Opening((FrameworkElement)sender);
+                if (sender is MenuItem row)
                 {
                     // beside the menu, not over the rows that come next
                     ToolTipService.SetPlacement(row, PlacementMode.Right);

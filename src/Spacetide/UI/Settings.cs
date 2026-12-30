@@ -15,6 +15,7 @@ namespace Spacetide.UI
     public enum IconTheme { SpaceTide, Outline, Thin, Bold, Square, Pixel }
     public enum SidebarColors { Neutral, Accent, Multicolor }
     internal enum FileDateStyle { Relative, Date, Time, Seconds }
+    internal enum PathsOnHover { Full, FromFolder }
     public enum TaskAnimation { Spinner, Chomper, Pulse, Still, Tide, Orbit, Bars }
     public enum Movement { Windows, Off, Short, Normal }
     public enum BarMotion { Automatic, Sweep, Blocks, Chomper, Still, Tide, Segments, Comet, Line }
@@ -22,6 +23,8 @@ namespace Spacetide.UI
     /// <summary>What happens to the last scan when the app starts: brought up to date behind the page, brought up to
     /// date with the scan's own progress card (as F5), or shown as it was.</summary>
     public enum StartUpdate { Background, Visible, Off }
+    /// <summary>What the results of a speed test are shown in.</summary>
+    internal enum SpeedUnit { Megabytes, Gigabytes, Requests, Time }
 
     /// <summary>The pictures the Explore page can show of a folder.  New ones go at the end: the settings keep the
     /// choice by name, and the page keeps its charts in this order.</summary>
@@ -161,11 +164,19 @@ namespace Spacetide.UI
         /// <summary>A save that waited while SpaceTide's data drive was searched for deleted files (AppData.HoldWrites).</summary>
         volatile bool _savePending;
 
-        static Settings() => AppData.HoldEnded += () =>
+        // (a field and no static constructor: with one, only the window's thread may compile this class, see WarmUp.Free)
+        static readonly Action SaveAfterHold = FollowHold();
+
+        static Action FollowHold()
         {
-            var current = Current;
-            if (current._savePending && !AppData.WritesHeld) current.Save();
-        };
+            Action save = () =>
+            {
+                var current = Current;
+                if (current._savePending && !AppData.WritesHeld) current.Save();
+            };
+            AppData.HoldEnded += save;
+            return save;
+        }
 
 #if TESTS   // the developer copy only: a test that saved through Current leaves it as a command finds it, read from no file
         internal void ForgetFile() { WaitForSave(); _baseline = null; _seenOnDisk = null; _savePending = false; _imported = null; }
@@ -176,10 +187,12 @@ namespace Spacetide.UI
         public bool KeyBar;                     // the function keys and what they do, in a row at the bottom of the window
         public string StartPage = "home";    // the page it opens on (MainWindow.StartPages), or "last"
         public string LastPage = "";
+        public string PageOrder = "";        // the pages in the order given to their tabs, apart by commas; empty as they come
         public bool ReopenLastScan = true;      // show the saved scan when the app starts
         public StartUpdate UpdateAtStart = StartUpdate.Off;   // F5 refreshes the saved results unless the user opts in
         public bool AlwaysAdmin;                // "Always start as administrator": ask Windows for those rights at every start (off unless switched on)
         public bool HideAdminNotice;            // "Show reminder at startup" is off
+        public bool AskToScan = true;           // a card offers a scan of a drive that has none (MainWindow.ScanOffer)
         public bool FollowChanges;              // background follower keeps the change record going while the app is closed
 
         // ---- scanning
@@ -187,6 +200,10 @@ namespace Spacetide.UI
         public int ScanThreads;                 // 0 = automatic
         public bool JournalRefresh = true;      // use the journal for background checks
         public string DuplicatesLeast = ""; // Duplicates: the smallest file it compares, as SizePicker.Saved writes it; nothing, its usual one
+        internal bool DuplicatesSamples;   // Duplicates: a search ends with the samples; a copy is compared whole before it is removed either way
+        internal int SpeedRuns = 1;             // Drive health: how often each part of a speed test runs, and how large its file is
+        internal long SpeedBytes = Core.Drives.SpeedTest.DefaultBytes;
+        internal SpeedUnit SpeedIn;             // what its results are shown in
         public bool DuplicatesFromDrive = true; // Duplicates, as an administrator: read plain files straight from the drive (RawFiles)
 
         // ---- appearance
@@ -230,8 +247,12 @@ namespace Spacetide.UI
         }
         internal readonly ChartAppearance Treemap = new ChartAppearance();
         readonly ChartAppearance[] _appearances = new ChartAppearance[Charts.All.Length];
-        internal ChartAppearance Appearance(ChartKind kind) => kind == ChartKind.Treemap ? Treemap :
+        internal ChartAppearance Appearance(ChartKind kind) => kind == ChartKind.Treemap ? Treemap : kind < 0 ? PageAppearance(kind) :
             _appearances[(int)kind] ??= new ChartAppearance(kind, Treemap);
+
+        /// <summary>The charts of Disk usage that have other colors than the theme's.</summary>
+        internal IEnumerable<ChartKind> ChartsWithOwnColors =>
+            ChartOrder.Where(kind => (kind == ChartKind.Treemap ? Treemap : _appearances[(int)kind])?.Chosen == true);
 
         internal readonly SortedDictionary<string, RenamePreset> RenamePresets = new SortedDictionary<string, RenamePreset>(StringComparer.OrdinalIgnoreCase);
 
@@ -244,6 +265,7 @@ namespace Spacetide.UI
                 var appearance = chart.Kind == ChartKind.Treemap ? Treemap : _appearances[(int)chart.Kind];
                 if (appearance?.ResetDeletedPreset(name) == true) changed.Add(chart.Kind);
             }
+            changed.AddRange(PageCharts.All.Where(chart => _pageCharts[-1 - (int)chart.Kind]?.ResetDeletedPreset(name) == true).Select(chart => chart.Kind));
             return changed;
         }
 
@@ -253,12 +275,10 @@ namespace Spacetide.UI
             set => Treemap.Items = value ? ChartColoring.Extensions : ChartColoring.Items;
         }
         /// <summary>The names of the folders stand over their files in lines of their own; else on top of the files.</summary>
-        internal bool TreemapHeadings = true;
-        /// <summary>Another text whenever a treemap is to be drawn another way.</summary>
-        internal string TreemapLook => string.Join("|", Treemap.ColoursNow, Treemap.Gradient, Treemap.Strength, TreemapLight.Pad(Treemap.Gradient),
-            TreemapLight.Brightness, TreemapLight.Height, TreemapLight.Falloff, TreemapLight.Grid, TreemapLight.GridColour, TreemapLight.SelectionColour,
-            TreemapHeadings, TreemapFreeSpace, TreemapOtherSpace);
-        internal bool TreemapFreeSpace, TreemapOtherSpace, TreemapLegend = true;
+        internal bool TreemapHeadings { get => Treemap.Headings; set => Treemap.Headings = value; }
+        internal bool TreemapFreeSpace { get => Treemap.FreeSpace; set => Treemap.FreeSpace = value; }
+        internal bool TreemapOtherSpace { get => Treemap.OtherSpace; set => Treemap.OtherSpace = value; }
+        internal bool TreemapLegend = true;
         internal int FolderMapLevels = 7;
         internal bool FolderMapFreeSpace = true;
         internal int TreemapHeightPercent = 50;
@@ -285,6 +305,7 @@ namespace Spacetide.UI
         public bool ResolvePermissionAccounts = true;
         public TreeMeasure ExploreMeasure;
         internal FileDateStyle FileDates;
+        internal PathsOnHover PathsOnHover;
 
         // Only the Last change columns use this preference, in the region's own form. Filters and exports do not follow it.
         /// <summary>Another value whenever sizes or the last changes are written another way: what a page keeps written it makes again.</summary>
@@ -293,7 +314,7 @@ namespace Spacetide.UI
         internal string LastChange(long fileTime)
         {
             if (!Core.Organize.Organizer.HasFileDate(fileTime)) return "";
-            if (FileDates == FileDateStyle.Relative) return Words.Age(fileTime);
+            if (FileDates == FileDateStyle.Relative) return Words.Alone(Words.Age(fileTime));
             var date = Format.FromFileTime(fileTime);
             return FileDates == FileDateStyle.Date ? Format.Day(date) : Format.Moment(date, seconds: FileDates != FileDateStyle.Time);
         }
@@ -306,7 +327,7 @@ namespace Spacetide.UI
         public int RecentDays = 30;
 
         // ---- in the background (all off unless the user switches them on)
-        public bool TrayMode;                   // closing the window leaves an icon in the notification area
+        public bool TrayMode;                   // closing the window leaves SpaceTide running in the notification area
         internal int TasksAtOnce;                // 0: all that do not get in each other's way
         const int MostTasks = 4;
         internal static (string Label, int Value)[] TasksChoices =>
@@ -336,7 +357,8 @@ namespace Spacetide.UI
             set => Schedule = value > 0 ? new ScanSchedule { Kind = ScheduleKind.Every, Hours = value } : new ScanSchedule();
         }
         internal int LowSpacePercent = 10;
-        public int AlertGB = 5;                 // a notification when used space grows by this much between checks (0 = never)
+        public int AlertGB = 5;                 // an alert when used space grows by this much between checks (0 = never)
+        internal bool ScanSign = true;          // a dot on the icon while a scan runs
         public bool StartInTray;                // start with Windows, in the notification area
         public bool TrayHintShown;              // the one-time "still running here" notification was shown
         public bool TrayAsked;                  // asked at the first close whether to close or wait in the notification area
@@ -375,6 +397,8 @@ namespace Spacetide.UI
 
         /// <summary>The messages over a page's list (NoteBar).</summary>
         internal bool ShowNotes = true;
+        /// <summary>The panel under an empty search box (SearchStart), and whether its cross has had an answer to its question.</summary>
+        internal bool SearchSuggestions = true, SearchSuggestionsAsked;
 
         // ---- what Cleanup and Duplicates last came to (LastFound), by their names
         internal readonly Dictionary<string, string> LastFound = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -388,7 +412,7 @@ namespace Spacetide.UI
 #if TESTS
         /// <summary>--settings "RowBars=Column;BarColoring=Size": a picture of the program as someone has it who chose these.</summary>
         internal static void Pretend(string choices) =>
-            Current = ReadOnce(null, choices.Split(';').Select(choice => choice.Split('=')).ToDictionary(choice => choice[0], choice => choice[1], StringComparer.OrdinalIgnoreCase));
+            Current = ReadOnce(null, choices.Split(';').Select(choice => choice.Split(new[] { '=' }, 2)).ToDictionary(choice => choice[0], choice => choice[1], StringComparer.OrdinalIgnoreCase));
 
 #endif
         public static void Load()
@@ -459,7 +483,9 @@ namespace Spacetide.UI
                     // switch has a new name, so that only a choice made in Settings asks for administrator rights at every start.
                     s.AlwaysAdmin = Bool(map, "StartAsAdmin", false);
                     s.HideAdminNotice = Bool(map, "HideAdminNotice", false);
+                    s.AskToScan = Bool(map, "AskToScan", true);
                     if (map.TryGetValue("StartPage", out var start)) s.StartPage = start;
+                    if (map.TryGetValue("PageOrder", out var pages)) s.PageOrder = pages;
                     if (map.TryGetValue("Keys", out var keys) && Enum.TryParse(keys, out KeySet whose) && Enum.IsDefined(typeof(KeySet), whose)) s.Keys = whose;
                     s.KeyBar = Bool(map, "KeyBar", false);
                     s.LastPage = map.TryGetValue("LastPage", out var page) ? page : "";
@@ -479,7 +505,11 @@ namespace Spacetide.UI
                     if (s.ScanThreads < 0 || s.ScanThreads > 64) s.ScanThreads = 0;
                     s.JournalRefresh = Bool(map, "JournalRefresh", true);
                     s.DuplicatesFromDrive = Bool(map, "DuplicatesFromDrive", true);
+                    s.DuplicatesSamples = Bool(map, "DuplicatesSamples", false);
                     if (map.TryGetValue("DuplicatesLeast", out var least) && least.Length <= 40) s.DuplicatesLeast = least;
+                    s.SpeedRuns = Array.IndexOf(Core.Drives.SpeedPlan.RunCounts, Int(map, "SpeedRuns", 1)) >= 0 ? Int(map, "SpeedRuns", 1) : 1;
+                    s.SpeedBytes = Array.Find(Core.Drives.SpeedPlan.Sizes, size => size >> 20 == Int(map, "SpeedMegabytes", 0)) is long bytes && bytes > 0 ? bytes : Core.Drives.SpeedTest.DefaultBytes;
+                    s.SpeedIn = Choice(map, "SpeedIn", SpeedUnit.Megabytes);
                     s.Simple = Bool(map, "Simple", false);   // settings from before the simple view: every tool, as it was
                     s.SidebarIcons = Choice(map, "SidebarIcons", SidebarColors.Neutral);
                     s.UiScale = Choice(map, "UiScale", UiScaleMode.Auto);
@@ -544,6 +574,7 @@ namespace Spacetide.UI
                     if (map.TryGetValue("TreemapColours", out var colours)) s.Treemap.ReadColours(colours);
                     s.LogicalSize = Bool(map, "LogicalSize", false);
                     s.FileDates = Choice(map, "FileDates", FileDateStyle.Relative);
+                    s.PathsOnHover = Choice(map, "PathsOnHover", PathsOnHover.Full);
                     s.HideEmptyFolders = Bool(map, "HideEmptyFolders", false);
                     s.TreeFreeSpace = Bool(map, "TreeFreeSpace", false);
                     s.TreeUnaccounted = Bool(map, "TreeUnaccounted", false);
@@ -581,6 +612,7 @@ namespace Spacetide.UI
                     s.LowSpacePercent = low is 5 or 10 or 15 or 20 ? low : 10;
                     s.AlertGB = Int(map, "AlertGB", 5);
                     if (s.AlertGB < 0 || s.AlertGB > 10000) s.AlertGB = 5;
+                    s.ScanSign = Bool(map, "ScanSign", true);
                     s.StartInTray = Bool(map, "StartInTray", false);
                     s.TrayHintShown = Bool(map, "TrayHintShown", false);
                     s.TrayAsked = Bool(map, "TrayAsked", false);
@@ -594,6 +626,8 @@ namespace Spacetide.UI
                     s.WinMaximized = Bool(map, "WinMaximized", false);
                     s.WinLayout = Int(map, "WinLayout", 0);
                     s.ShowNotes = Bool(map, "ShowNotes", true);
+                    s.SearchSuggestions = Bool(map, "SearchSuggestions", true);
+                    s.SearchSuggestionsAsked = Bool(map, "SearchSuggestionsAsked", false);
                     foreach (var kv in map)
                     {
                         if (kv.Key.StartsWith("Cols.", StringComparison.OrdinalIgnoreCase) && kv.Key.Length > 5) s.ColumnWidths[kv.Key.Substring(5)] = kv.Value;
@@ -628,11 +662,17 @@ namespace Spacetide.UI
                         }
                         appearance.ReadOwnColours(field => map.TryGetValue(key + field, out string value) ? value : null);
                     }
+                    s.ReadTide(map);
                     s.ReadExplore(map);
+                    s.ReadPageCharts(map);
+                    s.ReadCommander(map);
                     s.ReadUpdates(map);
+                    s.ReadAlerts(map);
+                    s.ReadCleanup(map);
                     s.LastScan = map.TryGetValue("LastScan", out var last) ? last : "";
-                    for (int i = 0; i < MaxSets; i++)
+                    for (int i = 0; i < MaxSets + MostNamed; i++)
                         if (map.TryGetValue("Set." + i, out var set) && ScanSet.IsSet(set) && !s.ScanSets.Contains(set, StringComparer.OrdinalIgnoreCase)) s.ScanSets.Add(set);
+                    s.ReadGroups(map);
                     for (int i = 0; i < MaxSearches; i++)
                         if (map.TryGetValue("Search." + i, out var q) && q.Length > 0 && !s.RecentSearches.Contains(q, StringComparer.OrdinalIgnoreCase)) s.RecentSearches.Add(q);
                     s.RememberSearches = Bool(map, "RememberSearches", true);
@@ -794,7 +834,9 @@ namespace Spacetide.UI
                 W("RegionalFormat", RegionalFormat);
                 W("StartAsAdmin", AlwaysAdmin);
                 W("HideAdminNotice", HideAdminNotice);
+                W("AskToScan", AskToScan);
                 W("StartPage", StartPage);
+                W("PageOrder", PageOrder);
                 W("Keys", Keys);
                 W("KeyBar", KeyBar);
                 W("LastPage", LastPage);
@@ -811,7 +853,11 @@ namespace Spacetide.UI
                 if (Exclusions.Active) W("IgnoredPaths", string.Join("|", Exclusions.Paths));
                 W("JournalRefresh", JournalRefresh);
                 W("DuplicatesFromDrive", DuplicatesFromDrive);
+                if (DuplicatesSamples) W("DuplicatesSamples", true);
                 if (DuplicatesLeast.Length > 0) W("DuplicatesLeast", DuplicatesLeast);
+                if (SpeedRuns != 1) W("SpeedRuns", SpeedRuns);
+                if (SpeedBytes != Core.Drives.SpeedTest.DefaultBytes) W("SpeedMegabytes", SpeedBytes >> 20);
+                if (SpeedIn != SpeedUnit.Megabytes) W("SpeedIn", SpeedIn);
                 W("Simple", Simple);
                 W("Theme", Theme);
                 W("ThemeChosen", ThemeChosen);
@@ -884,11 +930,11 @@ namespace Spacetide.UI
                 W("DisplayUnit", DisplayUnit);
                 W("DecimalPlaces", DecimalPlaces);
                 if (FileDates != FileDateStyle.Relative) W("FileDates", FileDates);
+                if (PathsOnHover != PathsOnHover.Full) W("PathsOnHover", PathsOnHover);
                 W("KeepHistory", KeepHistory);
                 W("HistoryKeepDays", HistoryKeepDays);
-                W("UndoHistoryLimit", UndoHistoryLimit);
-                W("TransferHistoryLimit", TransferHistoryLimit.Value.ToString(CultureInfo.InvariantCulture) +
-                    (TransferHistoryLimit.BySize ? " MiB" : ""));
+                W("UndoHistoryLimit", AsText(UndoHistoryLimit));
+                W("TransferHistoryLimit", AsText(TransferHistoryLimit));
                 if (PasteJobs != 0) W("PasteJobs", PasteJobs);
                 if (CopyThreads != 0) W("CopyThreads", CopyThreads);
                 if (HashAlgorithm != Core.Duplicates.HashChoice.Auto) W("HashAlgorithm", HashAlgorithm.ToString());
@@ -906,6 +952,7 @@ namespace Spacetide.UI
                 W("PasteReport", PasteReport);
                 if (PasteNameAtOnce) W("PasteNameAtOnce", PasteNameAtOnce);
                 if (PasteReplaceOlder) W("PasteReplaceOlder", PasteReplaceOlder);
+                if (PasteInWindow) W("PasteInWindow", PasteInWindow);
                 W("PasteShowFiles", PasteShowFiles);   // (always, as PasteReport: Paste's Show files changes it in the file)
                 W("HistoryThin", HistoryThin);
                 W("HistoryMinFolderMB", HistoryMinFolderMB);
@@ -921,6 +968,7 @@ namespace Spacetide.UI
                 W("ScheduleSince", ScheduleSince.Ticks);
                 W("AlertGB", AlertGB);
                 if (LowSpacePercent != 10) W("LowSpacePercent", LowSpacePercent);
+                if (!ScanSign) W("ScanSign", false);
                 W("StartInTray", StartInTray);
                 W("TrayHintShown", TrayHintShown);
                 W("TrayAsked", TrayAsked);
@@ -933,9 +981,12 @@ namespace Spacetide.UI
                 W("WinMaximized", WinMaximized);
                 W("WinLayout", WinLayout);
                 if (!ShowNotes) W("ShowNotes", false);
+                if (!SearchSuggestions) W("SearchSuggestions", false);
+                if (SearchSuggestionsAsked) W("SearchSuggestionsAsked", true);
                 foreach (var kv in ColumnWidths) W("Cols." + kv.Key, kv.Value);
                 foreach (var kv in LastFound) W("Found." + kv.Key, kv.Value);
-                for (int i = 0; i < ScanSets.Count && i < MaxSets; i++) W("Set." + i, ScanSets[i]);
+                for (int i = 0; i < ScanSets.Count && i < MaxSets + MostNamed; i++) W("Set." + i, ScanSets[i]);
+                WriteGroups(W);
                 for (int i = 0; i < RecentSearches.Count && i < MaxSearches; i++) W("Search." + i, RecentSearches[i]);
                 W("RememberSearches", RememberSearches);
                 for (int i = 0; i < RecentFolders.Count; i++) W("RecentFolder." + i, RecentFolders[i]);
@@ -943,7 +994,12 @@ namespace Spacetide.UI
                 if (!PinsShown) W("PinsShown", false);
                 if (!PinsOpen) W("PinsOpen", false);
                 WriteExplore(W);
+                WriteTide(W);
+                WritePageCharts(W);
+                WriteCommander(W);
                 WriteUpdates(W);
+                WriteAlerts(W);
+                WriteCleanup(W);
                 W("LastScan", LastScan ?? "");
             }
             return entries;
@@ -974,9 +1030,12 @@ namespace Spacetide.UI
             Current.PortableNoticeSeen = old.PortableNoticeSeen;
             Current.PasteCopyKept = old.PasteCopyKept;
             Current.ScanSets.AddRange(old.ScanSets);
+            Current._groupNames = old._groupNames;
+            (Current.AlertsTold, Current.AlertsBegan) = (old.AlertsTold, old.AlertsBegan);
             Current.RecentSearches.AddRange(old.RecentSearches);
             Current.Pinned.AddRange(old.Pinned);
             Current.RecentFolders.AddRange(old.RecentFolders);
+            Current.CommanderSets = old.CommanderSets;
             Current.PinsShown = old.PinsShown;
             Current.PinsOpen = old.PinsOpen;
             Current.Treemap.KeepPresetsFrom(old.Treemap);
@@ -993,7 +1052,7 @@ namespace Spacetide.UI
             if (!ScanSet.IsSet(target)) return;
             ScanSets.RemoveAll(x => string.Equals(x, target, StringComparison.OrdinalIgnoreCase));
             ScanSets.Insert(0, target);
-            while (ScanSets.Count > MaxSets) ScanSets.RemoveAt(ScanSets.Count - 1);
+            KeepSets();
             Save();
         }
 
@@ -1007,14 +1066,16 @@ namespace Spacetide.UI
 
         public void ForgetSet(string target)
         {
-            if (ScanSets.RemoveAll(x => string.Equals(x, target, StringComparison.OrdinalIgnoreCase)) > 0) Save();
+            if (ScanSets.RemoveAll(x => string.Equals(x, target, StringComparison.OrdinalIgnoreCase)) == 0) return;
+            if (!SchedulePlaces.Any(place => place.Is(target))) NameGroup(target, null);
+            Save();
         }
 
         /// <summary>Scan options as the user set them.</summary>
         public ScanOptions ScanOptionsFor(string path, ScanMethod? method = null) => new ScanOptions
         {
             Path = path,
-            HistoryName = "Drive or folder scan",
+            HistoryName = ScanHistory.Asked,
             // "always the fast index" needs administrator rights; without them the automatic choice applies
             Method = method ?? (ScanWith == ScanMethod.Mft && !Elevation.IsAdministrator ? ScanMethod.Auto : ScanWith),
             Threads = ScanThreads,

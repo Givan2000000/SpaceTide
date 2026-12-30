@@ -12,7 +12,7 @@ namespace Spacetide.UI.Views
 {
     /// <summary>
     /// What a search can start with, under its box while the box is empty and has the keyboard: the last searches, and filters
-    /// by kind, size and last change.  Down goes into it, Esc back.
+    /// by kind, size and last change.  Down goes into it, Esc back.  Its cross asks once whether it is to come back.
     /// </summary>
     sealed class SearchStart : Plate
     {
@@ -20,11 +20,13 @@ namespace Spacetide.UI.Views
         readonly StackPanel _recent = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
         readonly DockPanel _body = new DockPanel();
         readonly StackPanel _last;
-        readonly FrameworkElement _help, _tools;
+        readonly FrameworkElement _help, _foot, _offers, _question;
 
         /// <param name="search">Makes one of the last searches again.</param>
         /// <param name="choose">Writes a filter into the box.</param>
-        internal SearchStart(Action<string> search, Action<SearchView.Offer> choose, Action sort, Action close)
+        /// <param name="close">Its cross.</param>
+        /// <param name="answer">The answer to the question: whether it is shown the next time.</param>
+        internal SearchStart(Action<string> search, Action<SearchView.Offer> choose, Action close, Action<bool> answer)
         {
             _search = search;
             HorizontalAlignment = HorizontalAlignment.Left;
@@ -60,34 +62,60 @@ namespace Spacetide.UI.Views
                 }
                 filters.Children.Add(row);
             }
-            Group("Kind", SearchView.Kinds());
+            Group("Kind", SearchView.Kinds().Take(SearchView.UsualKinds));
             Group("Size", SearchView.Sizes().Where(size => size.Token != "size:<1mb"));
-            Group("Last change", SearchView.Times().Where(time => time.Token != "date:<3years"));
+            Group("Last change", SearchView.Times().Where(time => time.Token is not ("date:90days" or "date:<6months" or "date:<3years")));
 
-            var toSort = V.Button(Words.Get("Move and sort files…"), (s, e) => sort(), "Chip");
-            toSort.Margin = new Thickness(16, 0, 0, 0);
-            var help = V.Text(Words.Get("Enter part of a file or folder name. Use *.mp4 to find MP4 files."), "Sub");
+            var help = V.Text(Words.Get("Enter part of a name. Use *.mp4 to find MP4 files."), "Sub");
             help.TextWrapping = TextWrapping.NoWrap;
-            help.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(toSort, Dock.Right);
-            (_help, _tools) = (help, toSort);
-            var foot = new Border
-            {
-                BorderBrush = V.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 9, 16, 10),
-                Child = new DockPanel { Children = { toSort, help } },
-            };
+            var foot = new Border { BorderBrush = V.Res("Line"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 9, 16, 10), Child = help };
+            (_help, _foot) = (help, foot);
             _body.Margin = new Thickness(16, 12, 10, 2);
             _body.Children.Add(_last);
             _body.Children.Add(filters);
-            // (its cross in line with the first heading, and with the end of the button below)
-            var cross = new Button { Style = V.StyleOf("CloseButton"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 7, 0) };
-            cross.Click += (s, e) => close();
-            DockPanel.SetDock(foot, Dock.Bottom);
-            Child = new DockPanel
+            // (its cross in line with the first heading)
+            Button Cross()
             {
-                Children = { foot, new ScrollViewer { Content = new Grid { Children = { _body, cross } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } },
+                var cross = new Button { Style = V.StyleOf("CloseButton"), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 6, 7, 0) };
+                cross.Click += (s, e) => close();
+                return cross;
+            }
+            DockPanel.SetDock(foot, Dock.Bottom);
+            _offers = new DockPanel
+            {
+                Children = { foot, new ScrollViewer { Content = new Grid { Children = { _body, Cross() } }, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } },
             };
+
+            var ask = V.Text(Words.Get("Show suggestions the next time you search?"));
+            ask.FontWeight = FontWeights.SemiBold;
+            var again = V.Button(Words.Get("Show again"), (s, e) => answer(true));
+            var never = V.Button(Words.Get("Don’t show again"), (s, e) => answer(false));
+            again.Margin = V.Space(right: 8);
+            _question = new Grid
+            {
+                Children =
+                {
+                    new StackPanel
+                    {
+                        Margin = new Thickness(16, 12, 46, 14),   // (clear of the cross)
+                        Children =
+                        {
+                            ask, V.Text(Words.Get("You can change this in Settings."), "Sub"),
+                            new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0), Children = { again, never } },
+                        },
+                    },
+                    Cross(),
+                },
+            };
+            Child = _offers;
             ShowRecent();
+        }
+
+        /// <summary>Whether the question stands in the place of what it offers.</summary>
+        internal bool Asks
+        {
+            get => Child == _question;
+            set => Child = value ? _question : _offers;
         }
 
         static TextBlock Heading(string name)
@@ -124,14 +152,15 @@ namespace Spacetide.UI.Views
         /// <summary>Under the box and in line with its start, no wider than its filters need; on a narrow page the last searches stand over them.</summary>
         internal void Place(Point at, Size page)
         {
-            Width = Math.Min(page.Width - 16, 900);
+            if (Asks) _question.Measure(new Size(page.Width - 18, double.PositiveInfinity));
+            Width = Math.Min(page.Width - 16, Asks ? Math.Ceiling(_question.DesiredSize.Width) + 2 : _last.Visibility == Visibility.Visible ? 900 : 680);
             Margin = new Thickness(Math.Max(8, Math.Min(at.X, page.Width - Width - 8)), at.Y, 0, 0);
             MaxHeight = Math.Max(120, page.Height - at.Y - 12);
+            if (Asks) return;
             bool narrow = Width < 640;
             // (the box itself says what to enter: where the sentence has no room it is left out, never broken into a column)
-            _help.Visibility = Visibility.Visible;
-            foreach (var part in new[] { _help, _tools }) part.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            if (_help.DesiredSize.Width + _tools.DesiredSize.Width + 34 > Width) _help.Visibility = Visibility.Collapsed;
+            _help.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _foot.Visibility = _help.DesiredSize.Width + 34 > Width ? Visibility.Collapsed : Visibility.Visible;
             DockPanel.SetDock(_last, narrow ? Dock.Top : Dock.Left);
             _last.Width = narrow ? double.NaN : 224;
             _last.Margin = new Thickness(0, 0, narrow ? 34 : 24, 0);   // (clear of the cross)

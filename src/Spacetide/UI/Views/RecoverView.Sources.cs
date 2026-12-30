@@ -35,8 +35,8 @@ namespace Spacetide.UI.Views
         BitArray _namesOnly;
         readonly Recovery.Outcome[] _examples = new Recovery.Outcome[(int)Brief.NameOnly + 1];
         internal RecycleBinList.Result Bin = new RecycleBinList.Result();
-        internal readonly Dictionary<int, Recovery.Outcome> Outcomes = new Dictionary<int, Recovery.Outcome>();
-        internal readonly HashSet<int> Restored = new HashSet<int>();
+        internal Dictionary<int, Recovery.Outcome> Outcomes = new Dictionary<int, Recovery.Outcome>();
+        internal HashSet<int> Restored = new HashSet<int>();
 
         // ---- what the list says of each record and whether it is marked, one byte each: a list of millions is filtered,
         // sorted and counted without looking at an outcome, also from another thread
@@ -213,7 +213,10 @@ namespace Spacetide.UI.Views
             LastChecked = -1;
             PriorityChecks.Clear();
             Checking.Clear();
-            Outcomes.Clear();
+            // The source stays selected after clearing. Release the backing arrays as well as the entries.
+            if (Outcomes.Count != 0) Outcomes = new Dictionary<int, Recovery.Outcome>();
+            Array.Clear(_examples, 0, _examples.Length);
+            _countedFree = null;
             _simple = null;
             _namesOnly = null;
             _files = _gone = _found = null;
@@ -298,7 +301,7 @@ namespace Spacetide.UI.Views
             Free = null;
             CouldBeWhole = LostPart = 0;
             ClearChecks();
-            Restored.Clear();
+            if (Restored.Count != 0) Restored = new HashSet<int>();
         }
     }
 
@@ -322,16 +325,36 @@ namespace Spacetide.UI.Views
 
         void Locations_Click(object sender, RoutedEventArgs e) => ChooseLocations();
 
-        internal async void ChooseLocations(string include = null)
+        internal async void ChooseLocations(params string[] include)
         {
-            if (_choosing || _switching || !_work.IsCompleted) return;
+            if (!TakesLocations) return;
             _choosing = true;
             try
             {
-                string initial = include == null ? _target : ScanSet.Canonical(ScanSet.Parts(_target).Append(include));
+                string initial = include.Length == 0 ? _target : ScanSet.Canonical(ScanSet.Parts(_target).Concat(include));
                 var (target, drives) = await ScanSetDialog.AskRecoveryAsync(Window.GetWindow(this), initial);
-                if (target == null || !IsVisible || _detached || _switching || !_work.IsCompleted) return;
+                if (target == null || !IsVisible || _detached || _switching || !_work.IsCompleted || !_checkTask.IsCompleted) return;
                 await SelectLocations(target, drives);
+            }
+            finally { _choosing = false; }
+        }
+
+        /// <summary>Nothing runs that needs the locations as they are.</summary>
+        internal bool TakesLocations => !_choosing && !_switching && _work.IsCompleted && _checkTask.IsCompleted;
+
+        /// <summary>Dropped on the page or pasted there: these locations, without asking for them.</summary>
+        /// <param name="name">Of what is gone and was asked for: the list shows only what has it in its name.</param>
+        internal async void LookIn(string target, string name)
+        {
+            if (!TakesLocations) return;
+            _choosing = true;
+            try
+            {
+                using var loading = Loading.Begin(this, Words.Get("Reading available drives"));
+                var drives = await Task.Run(ScanSet.LocalDrives);
+                if (_detached) return;
+                await SelectLocations(target, drives);
+                if (name != null && string.Equals(target, _target, StringComparison.OrdinalIgnoreCase)) Search.Text = "\"" + name + "\"";
             }
             finally { _choosing = false; }
         }
@@ -344,6 +367,7 @@ namespace Spacetide.UI.Views
                 string real = Safety.RealPath(path) ?? path;
                 string root = VolumeInfo.GetVolumeRoot(real);
                 var volume = drives.FirstOrDefault(d => string.Equals(d.Root, root, StringComparison.OrdinalIgnoreCase));
+                if (volume == null && (volume = WaitFor(root)) != null) drives.Add(volume);
                 if (volume == null) return (null, path);
                 if (!paths.TryGetValue(volume, out var selected)) paths[volume] = selected = new List<string>();
                 selected.Add(real);
@@ -351,15 +375,24 @@ namespace Spacetide.UI.Views
             return (paths.Select(group => new RecoverySource(group.Key, ScanSet.Parts(ScanSet.Canonical(group.Value)))).ToArray(), null);
         }
 
+        // (it was chosen while it was still to answer: a drive in a USB case can take a while to wake)
+        static VolumeInfo WaitFor(string root)
+        {
+            if (!VolumeInfo.LocalLetters().Exists(letter => string.Equals(letter + @":\", root, StringComparison.OrdinalIgnoreCase))) return null;
+            var answer = VolumeInfo.Ask(root.ToUpperInvariant(), journal: false);
+            return Task.WaitAny(new Task[] { answer }, 30_000) == 0 && answer.Status == TaskStatus.RanToCompletion && answer.Result.IsReady ? answer.Result : null;
+        }
+
         async Task SelectLocations(string target, List<VolumeInfo> drives)
         {
-            if (_switching || !_work.IsCompleted || string.Equals(target, _target, StringComparison.OrdinalIgnoreCase)) return;
+            if (_switching || !_work.IsCompleted || !_checkTask.IsCompleted || string.Equals(target, _target, StringComparison.OrdinalIgnoreCase)) return;
             _switching = true;
-            Locations.IsEnabled = FindBtn.IsEnabled = false;
+            UpdateFreeSpaceButton();
             try
             {
                 // Resolving a junction opens its target volume, which can be busy serving another scan.
-                var resolved = await Task.Run(() => ResolveLocations(target, drives));
+                (RecoverySource[] Sources, string Missing) resolved;
+                using (Loading.Begin(this, Words.Get("Reading the drive…"), delayBar: true)) resolved = await Task.Run(() => ResolveLocations(target, drives));
                 if (_detached || _madeUp) return;
                 if (resolved.Missing != null)
                 {
@@ -367,52 +400,43 @@ namespace Spacetide.UI.Views
                     return;
                 }
                 if (resolved.Sources.Length == 0) return;
-                bool keepResults = HasSearch || _runs != null;
+                bool first = _sources.Length == 0;
+                if (!await ResetForLocations()) return;
                 SetSearchLocations(target, resolved.Sources);
                 await LoadBins(_locations);
                 if (_detached) return;
-                if (!keepResults)
-                {
-                    if (!Elevation.IsAdministrator || _locations.Any(s => s.Bin.Items.Any(i => i.Present && s.Includes(i.Original)))) ShowBin.IsChecked = true;
-                    else ShowDeleted.IsChecked = true;
-                    Rebuild();
-                }
+                if (first && Elevation.IsAdministrator && !_locations.Any(s => s.Bin.Items.Any(i => i.Present && s.Includes(i.Original))))
+                    ShowDeleted.IsChecked = true;
+                Rebuild();
             }
             finally { _switching = false; Locations.IsEnabled = true; UpdateFreeSpaceButton(); }
         }
 
+        async Task<bool> ResetForLocations()
+        {
+            bool results = _binMarks.Count > 0 || _shown.Count > 0 ||
+                _sources.Any(s => s.Marked > 0 || s.Candidates.Count > 0 || s.Gone.Count > 0 || s.Free?.Count > 0) ||
+                BinSources.Any(s => s.Bin.Items.Any(i => i.Present && s.Includes(i.Original)));
+            if (results && !ToolList.ConfirmLocationChange(this)) return false;
+            if (!HasSearch && _runs == null) return true;
+            await ClearResults();
+            return !_detached;
+        }
+
         void SetSearchLocations(string target, RecoverySource[] locations)
         {
-            bool keepResults = HasSearch || _runs != null;
-            _locations = locations;
+            _locations = _sources = locations;
             _target = target;
+            _resultDrive = null;
+            _driveChoices = null;
+            _help = null;
+            _binMarks.Clear();
             ShowSearchTarget();
-            ShowResultLocation();
-            if (!keepResults)
-            {
-                _sources = locations;
-                ShowDriveRows();
-            }
-            if (keepResults && ShowDeleted.IsChecked == true)
-            {
-                if (locations.Length == 1 && locations[0].WholeDrive && _sources.Any(s => s.Volume.Root == locations[0].Volume.Root))
-                    ChooseResultDrive(locations[0].Volume.Root);
-                if (_runs != null) RefreshScan();
-                UpdateFreeSpaceButton();
-            }
-            else Rebuild();
+            ShowDriveRows();
+            ClearFilters();
         }
 
         void ShowSearchTarget() => Locations.SetTarget(_target);
-
-        string _searchedTarget;
-        void ShowResultLocation()
-        {
-            bool previous = ShowDeleted.IsChecked == true && _searchedTarget != null &&
-                !string.Equals(_searchedTarget, _target, StringComparison.OrdinalIgnoreCase);
-            Before.Show(previous ? string.Format(Words.Get("Search again to update the results. Previous search included {0}"), Words.Label(_searchedTarget)) : null);
-            Before.ToolTip = previous ? ScanSet.Describe(_searchedTarget) : null;
-        }
 
         async Task DropSearch(CancellationToken stop = default)
         {
@@ -465,7 +489,7 @@ namespace Spacetide.UI.Views
             if (ShowBin.IsChecked == true) Rebuild(live: true);
             else UpdateBar();
             var errors = results.Where(result => result.Error != null).Select(result => result.Error).ToArray();
-            if (errors.Length > 0) _main.Toast(string.Join("\n", errors), kind: NoteKind.Problem);
+            if (errors.Length > 0) _main.Toast(string.Join("\n", errors), kind: NoteKind.Failure);
         }
 
         bool IsSourceDrive(string folder)

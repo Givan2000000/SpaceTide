@@ -114,6 +114,11 @@ namespace Spacetide.Cli
             Finds("\"caf\u00e9 m\"", mac);
             Finds("cafe", mac, plain);
             Finds("caf !\u00e9", plain);
+            Finds("caf !\u00e9|one", one, plain);
+            Finds("caf !e\u0301|mac", mac, plain);
+            Finds("!path:\u00e9t\u00e9|plain", one, mac, plain, russian, korean);
+            Finds("path:\u00e9t\u00e9 /beach/", "beach.txt");
+            Finds("!path:\u00e9t\u00e9 /beach/", Array.Empty<string>());
             Finds("beach !path:\u00e9t\u00e9", Array.Empty<string>());
             Finds("caf\u00e9*", one, mac);
             Finds("caf\u00e9|plain", one, mac, plain);
@@ -137,6 +142,7 @@ namespace Spacetide.Cli
         public static void Run(StringBuilder sb, string dir, Action<bool, string> check)
         {
             SearchBatches(check);
+            SecondNames(check);
             var sizes = new UI.Controls.SizePicker();
             var duplicates = new UI.Controls.SizePicker(minimumOnly: true);
             sizes.SetPresetForTest(UI.Controls.SizePicker.Megabyte);
@@ -155,6 +161,9 @@ namespace Spacetide.Cli
             Accents(System.IO.Path.Combine(dir, "Accents"), check);
             Attributes(check);
             ScopedSearchAndLookup(check);
+            MemoryFilesApart(check);
+            KeptScopes(check);
+            DrivesAskedOnce(check);
             var paths = new[] { @"X:\one file.txt", null, @"x:\two.txt", @"Y:\nested\more\", @"Y:\", @"\\host\share\" };
             string Lines(params string[] items) => string.Join(Environment.NewLine, items);
             check(PathCopy.Format(paths, PathCopy.Form.Full) == Lines(paths[0], paths[2], paths[3], paths[4], paths[5]) &&
@@ -179,7 +188,7 @@ namespace Spacetide.Cli
             var metric = t.MetricArray;
             // every entry a search goes through, asked one at a time
             List<int> Plain(Func<int, bool> ok) => Enumerable.Range(0, t.Count)
-                .Where(n => reach[n] && n != t.Root && (t.Flags[n] & (NodeFlags.Virtual | NodeFlags.LinkDuplicate)) == 0 && ok(n)).ToList();
+                .Where(n => reach[n] && n != t.Root && (t.Flags[n] & NodeFlags.Virtual) == 0 && ok(n)).ToList();
             string Name(int n) => t.GetName(n);
             bool Has(string text, string word) => text.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
             // an entry's path the long way: its folder's path, a backslash, its name
@@ -277,16 +286,18 @@ namespace Spacetide.Cli
                 "a year, a month or a day as written (2024, 2024-06, 2024-06-30), and from one to another (2023..2024-06)");
             check(Time(">2024", At(2025, 1, 1), long.MaxValue) && Time(">=2024", At(2024, 1, 1), long.MaxValue) && Time("<2024-06", 1, At(2024, 6, 1) - 1) && Time("<=2024-06", 1, At(2024, 7, 1) - 1),
                 "after, from, before and up to a stretch of time (> >= < <=)");
-            check(Time("7days", At(2026, 3, 11, 15, 30), long.MaxValue) && Time("last2weeks", At(2026, 3, 4, 15, 30), long.MaxValue) && Time("6months", At(2025, 9, 18, 15, 30), long.MaxValue) &&
-                  Time("1year", At(2025, 3, 18, 15, 30), long.MaxValue) && Time("3hours", At(2026, 3, 18, 12, 30), long.MaxValue) && Time("<1year", 1, At(2025, 3, 18, 15, 30) - 1),
-                "7days, last2weeks, 6months, 1year, 3hours reach back from now; <1year is what is older than that");
+            long soon = At(2026, 3, 18, 15, 35);   // (the five minutes another clock may be ahead)
+            check(Time("7days", At(2026, 3, 11, 15, 30), soon) && Time("last2weeks", At(2026, 3, 4, 15, 30), soon) && Time("6months", At(2025, 9, 18, 15, 30), soon) &&
+                  Time("1year", At(2025, 3, 18, 15, 30), soon) && Time("3hours", At(2026, 3, 18, 12, 30), soon) && Time("<1year", 1, At(2025, 3, 18, 15, 30) - 1) &&
+                  Time(">=7days", At(2026, 3, 11, 15, 30), long.MaxValue),
+                "7days, last2weeks, 6months, 1year, 3hours reach back from now, without what is dated in the future; <1year is what is older than that");
             // the next nights in which this PC's clocks go forward and back (none where they never change)
             var zone = TimeZoneInfo.Local;
             var hours = new List<DateTime>();
             for (var h = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc); h.Year == 2026; h = h.AddHours(1))
                 if (zone.GetUtcOffset(h) != zone.GetUtcOffset(h.AddHours(-1))) hours.Add(h);
             bool HoursBack(DateTime utc, int n) => NameSearch.DateRange(n + "hours", utc.ToLocalTime(), out long a, out long b) &&
-                a == utc.AddHours(-n).ToFileTimeUtc() && b == long.MaxValue;
+                a == utc.AddHours(-n).ToFileTimeUtc() && b == (utc + Format.ClockError).ToFileTimeUtc();
             check(hours.All(h => Enumerable.Range(1, 4).All(n => HoursBack(h.AddMinutes(30), n) && HoursBack(h.AddMinutes(90), n))) && HoursBack(now.ToUniversalTime(), 3),
                 $"1hours to 4hours reach that many hours back, also just after the clocks changed ({hours.Count} changes a year here)");
             bool NoTime(string v) => !NameSearch.DateRange(v, now, out _, out _);
@@ -375,6 +386,44 @@ namespace Spacetide.Cli
             var best = NameSearch.Find(t, new NameSearch.Query("steam size:>0"), NameSearch.Kind.All, 5, out _);
             var bestPlain = NameSearch.Find(t, new NameSearch.Query("steam"), NameSearch.Kind.All, int.MaxValue, out _).Where(n => metric[n] > 0).Take(5).ToList();
             check(best.Count > 0 && best.SequenceEqual(bestPlain), "with a filter, the best match still comes first");
+        }
+
+        /// <summary>A file with several names (hard links) is found by each of them, wherever it is looked for.  Its space is counted once,
+        /// and what asks for a size finds it at that name alone: the others are no empty files.</summary>
+        static void SecondNames(Action<bool, string> check)
+        {
+            const int others = 9000;   // (enough for the fast loop over the names)
+            var b = new TreeBuilder(others + 8, others * 16, false);
+            int root = b.AddNode(-1, @"X:\", NodeFlags.Directory), system = b.AddNode(root, "System", NodeFlags.Directory), store = b.AddNode(root, "Store", NodeFlags.Directory);
+            int counted = b.AddNode(system, "notepad.exe", NodeFlags.HardLink), second = b.AddNode(store, "notepad.exe", NodeFlags.LinkDuplicate);
+            int empty = b.AddNode(store, "notepad empty.txt", NodeFlags.None);
+            b.Size[counted] = b.Alloc[counted] = 4096;
+            for (int i = 0; i < others; i++)
+            {
+                int node = b.AddNode(root, "Page " + i + ".txt", NodeFlags.None);
+                b.Size[node] = b.Alloc[node] = 100;
+            }
+            var tree = FileTree.Build(b, root, @"X:\");
+            string Found(string text, bool managed, NameSearch.FolderScope scope = null)
+            {
+                var hits = NameSearch.FindIn(tree, scope, new NameSearch.Query(text) { ManagedOnly = managed }, NameSearch.Kind.Files, 100, out int total);
+                return total + ": " + string.Join(", ", hits.Select(n => n == counted ? "counted" : n == second ? "second" : n == empty ? "empty" : "other").OrderBy(name => name));
+            }
+            foreach (bool managed in new[] { false, true })
+            {
+                string loop = managed ? " (one by one)" : "";
+                foreach (string text in new[] { "notepad exe", "notepad.exe", "note*.exe", "*pad.exe", "/^note.*exe$/", "path:X: notepad.exe" })
+                    check(Found(text, managed) == "2: counted, second", $"\"{text}\" finds a file under both of its names{loop}: {Found(text, managed)}");
+                check(Found("notepad.exe", managed, NameSearch.FolderScope.Below(tree, store)) == "1: second", $"a search in the folder of a file's second name finds it there{loop}");
+                foreach (var (text, wanted) in new[] { ("notepad size:>1kb", "1: counted"), ("notepad size:<1kb", "1: empty"), ("notepad size:empty", "1: empty"), ("notepad !size:empty", "1: counted"),
+                    ("notepad !size:>1kb", "1: empty"), ("notepad ext:exe|size:empty", "3: counted, empty, second") })
+                    check(Found(text, managed) == wanted, $"\"{text}\" goes by the name a file's space is counted at{loop}: {Found(text, managed)}");
+            }
+            var small = UI.Views.ToolFileSource.BySize(tree, null, 0, 10, default);
+            var below = UI.Views.ToolFileSource.BySize(tree, NameSearch.FolderScope.Below(tree, store), 0, 10, default);
+            check(Found("notepad", false, small) == "1: empty" && Found("notepad", false, below) == "1: empty", "nor does the size filter of a list take a second name for an empty file");
+            var weighed = UI.Views.SearchView.Weigh(tree, new List<int> { counted, second }, default);
+            check(weighed.Files == 2 && weighed.Bytes == 4096, $"both names count, and the file's size once ({weighed.Files}, {weighed.Bytes})");
         }
 
         static void SearchBatches(Action<bool, string> check)
@@ -754,14 +803,39 @@ namespace Spacetide.Cli
             check(find.PatternProblem != null, "Rename checks a slashed expression before files are added");
         }
 
+        sealed class Listed : UI.Controls.PickedItems
+        {
+            public Listed() : base(null) { }
+            internal int Names, Sizes, Dates;
+            internal override int Count => 3;
+            internal override string Name(int i) { Names++; return i == 0 ? "a.txt" : i == 1 ? "readme" : "photos"; }
+            internal override long Bytes(int i) { Sizes++; return i == 2 ? -1 : (i + 1) * 1024; }
+            internal override long Modified(int i) { Dates++; return new DateTime(2020 + i, 6, 1).ToFileTime(); }
+            internal override bool IsFolder(int i) => i == 2;
+            internal override string Folder(int i) => i == 0 ? @"C:\One" : @"C:\Two";
+        }
+
         // Every list asks with the words of Search; what differs is what a row of it can answer.
         static void Rows(Action<bool, string> check)
         {
             const NameSearch.RowFacts file = NameSearch.RowFacts.File, text = NameSearch.RowFacts.Text, place = NameSearch.RowFacts.Size | NameSearch.RowFacts.Date | NameSearch.RowFacts.Path;
             bool Has(string words, NameSearch.Row row, NameSearch.RowFacts known, bool regex = false) => NameSearch.Matches(row, new NameSearch.Query(words, regex, null, known));
             long today = DateTime.Now.ToFileTime();
+            var listed = new Listed();
+            int[] Shown(string words) => UI.Controls.QueueFilters.Apply(listed, new UI.Controls.QueueFilters.Choice
+                { ByName = true, Filter = new NameSearch.Query(words, false, null, file) }, new[] { 2, 1, 0 });
+            check(Shown("size:>=1kb").SequenceEqual(new[] { 1, 0 }) && listed.Names == 0 && listed.Sizes == 3 && listed.Dates == 0,
+                "a size filter keeps the list order without fetching names or dates");
+            check(Shown("date:2021").SequenceEqual(new[] { 1 }) && listed.Names == 0 && listed.Sizes == 3 && listed.Dates == 3,
+                "a date filter reads only the dates");
+            check(Shown("is:noext").SequenceEqual(new[] { 1 }) && Shown("path:Two read*|folder:").SequenceEqual(new[] { 2, 1 }) &&
+                Shown("!a* size:>1kb").SequenceEqual(new[] { 1 }), "combined filters read the names, kinds and paths they need");
             // a file tool's row: a name, with what is known of the file beside it
             var photo = new NameSearch.Row { Name = "Beach 2026.JPG", Folder = @"C:\Pictures\Summer", Size = 5 << 20, Modified = today };
+            check(Has("is:noext", new NameSearch.Row { Name = "README" }, file) && Has("is:NOEXT", new NameSearch.Row { Name = ".config" }, file) &&
+                  !Has("is:noext", photo, file) && !Has("is:noext", new NameSearch.Row { Name = "New", IsFolder = true }, file) &&
+                  new NameSearch.Query("is:hidden", false, null, file).Problem?.Contains("is:noext") == true,
+                "a file list can find extensionless files without knowing their attributes");
             foreach (string words in new[] { "beach", "2026 beach", "\"beach 2026\"", "*.jpg", "beach*", "ext:jpg", "pic:", "size:>4mb", "date:today", "path:summer", @"pictures\summer\", @"summer\beach", "!winter",
                 "winter|beach", "file:", "!folder:", "size:1mb..9mb date:today *.jpg", "/^beach \\d+/", "size:>1mb /jpg$/" })
                 check(Has(words, photo, file), "a listed file is found by " + words);
@@ -787,6 +861,11 @@ namespace Spacetide.Cli
                   Has(@"^builtin\\", account, text, regex: true) && !Has("users", account, text) && Has("temperature:", new NameSearch.Row { Text = "Temperature: 40" }, text) &&
                   !Has("size:>1", account, text) && new NameSearch.Query("size:>1", false, null, text).Problem == null,
                 "an account or a reading is found by its letters, a colon and a backslash among them");
+            var reading = new NameSearch.Row { Text = "Account\r\nDomain" };
+            check(!Has("acc*ain", reading, text) && Has("!acc*ain", reading, text) && !Has("other|acc*ain", reading, text) &&
+                  !Has(@"^acc[\s\S]+ain$", reading, text, regex: true) && Has("acc*nt", reading, text) && Has("other|dom*", reading, text) &&
+                  Has("^account$", reading, text, regex: true) && Has("^domain$", reading, text, regex: true) && Has("domain account", reading, text),
+                "in a row with several lines an expression or wildcard matches one line, while words may match different lines");
             // a filter the rows cannot answer says so, with those they can
             foreach (var (words, missing) in new[] { ("ext:mp4", "ext:"), ("video:", "video:"), ("folder:x", "folder:"), ("is:hidden", "is:"), ("is:nothing", "is:"), ("kind:video", "kind:"), ("type:pdf", "type:"), ("ext:", "ext:"), ("nosuch:7", "nosuch:"), ("a|folder:", "folder:") })
             {
@@ -800,6 +879,9 @@ namespace Spacetide.Cli
             var large = new NameSearch.Query("size:>=99990 file");
             check(NameSearch.Matching(large, sizes.Length, (int i, ref NameSearch.Row row) => (row.Name, row.Size) = ("File " + i, sizes[i]), default).SequenceEqual(Enumerable.Range(99990, 10)),
                 "a long list is asked for sizes as well as names, in its order");
+            foreach (int step in new[] { 1, 2, 16384, 32769 })
+                check(NameSearch.Matching(large, sizes.Length, (i, _) => i % step == 0, default).SequenceEqual(sizes.Where(i => i % step == 0)),
+                    "combining blocks preserves the order of every " + step + "th match");
             var slow = new NameSearch.Query("^(a+)+$", true);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var none = NameSearch.Matching(slow, sizes.Length, (int i, ref NameSearch.Row row) => row.Name = i % 7 == 0 ? "a" : new string('a', 60) + "!", default);
@@ -814,9 +896,9 @@ namespace Spacetide.Cli
 
         static void FastRegexSpans(Action<bool, string> check)
         {
-            foreach (string pattern in new[] { "[A-[B]]", "[0-[0-9]]", "((((ab){8}){8}){8}){8}", "(((((ab){0}){8}){8}){8}){8}" })
+            foreach (string pattern in new[] { "[A-[B]]", "[0-[0-9]]", "((((ab){8}){8}){8}){8}", "(((((ab){0}){8}){8}){8}){8}", @"(b*|\S+?a){1,2}\w" })
                 check(FastRegex.Create(new NameSearch.Query(pattern, true).Regex) == null,
-                    "character subtraction and large nested repeats use the framework matcher for " + pattern);
+                    "character subtraction, large nested repeats and repeats of what may be empty use the framework matcher for " + pattern);
             string[] names = { "", "IMG_42_8.jpg", "img_4_12.heic", "Scan_12.EXE", "capture 2026-12", "ababcd", "aaccc",
                                "Aé.mp4", "name.mp4\n", "1234-56-78", "line\nline.mp4", "x abc abbc", "ABC.txt", "'", "\u007f" };
             foreach (string pattern in new[] { @"\.mp4$", @"^img_\d+_\d+\.(jpe?g|heic)$", @"^[a-z]+_\d+\.(dll|exe)$", @"\d{4}-\d{2}",
@@ -834,18 +916,74 @@ namespace Spacetide.Cli
                 }
                 check(equivalent, "the ASCII matcher agrees with .NET on the match span of " + pattern);
             }
+            LongAndRandomRegexSpans(check);
+        }
+
+        /// <summary>Patterns and names put together at random, half of the names as long as those of Windows' components.</summary>
+        static void LongAndRandomRegexSpans(Action<bool, string> check)
+        {
+            var random = new Random(28122026);
+            string[] atoms = { "a", "b", "-", "ab", "a-b", ".", @"\d", @"\w", "[ab]", "[^a]", "[a-c1]", @"\.", @"\S" };
+            string[] many = { "", "", "", "*", "+", "?", "{1,3}", "{2,}", "*?", "+?", "??", "{2}" };
+            string Piece(int depth)
+            {
+                if (depth > 0 && random.Next(5) == 0)
+                    return "(" + Sequence(depth - 1) + (random.Next(2) == 0 ? "|" + Sequence(depth - 1) : "") + ")" + new[] { "", "", "?", "{1,2}", "??" }[random.Next(5)];
+                string atom = atoms[random.Next(atoms.Length)];
+                return atom + many[random.Next(many.Length)];
+            }
+            string Sequence(int depth) => string.Concat(Enumerable.Range(0, 1 + random.Next(4)).Select(_ => Piece(depth)));
+            const string letters = "aaabbbcAB-1._ ";
+            int tried = 0, matched = 0, wrong = 0;
+            string first = null;
+            for (int i = 0; i < 400; i++)
+            {
+                string pattern = (random.Next(5) == 0 ? "^" : random.Next(6) == 0 ? @"\b" : "") + (random.Next(3) == 0 ? ".*" : "") + Sequence(2) + (random.Next(5) == 0 ? "$" : "");
+                var regex = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(20));
+                var fast = FastRegex.Create(regex);
+                if (fast == null) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    var name = new string(Enumerable.Range(0, k % 2 == 0 ? random.Next(14) : 65 + random.Next(80)).Select(_ => letters[random.Next(letters.Length)]).ToArray());
+                    if (!fast.TryMatch(Encoding.ASCII.GetBytes("ab" + name + "ab"), 2, name.Length, out int at, out int length)) continue;
+                    System.Text.RegularExpressions.Match expected;
+                    try { expected = regex.Match("ab" + name + "ab", 2, name.Length); }
+                    catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { break; }   // (some are hopeless for .NET)
+                    tried++;
+                    if (expected.Success) matched++;
+                    if (expected.Success ? at == expected.Index && length == expected.Length : at == -1) continue;
+                    wrong++;
+                    first ??= $" ({pattern} on {name}: {at}+{length}, .NET {expected.Index}+{expected.Length})";
+                }
+            }
+            check(wrong == 0 && matched > tried / 4 && tried - matched > tried / 20,
+                $"the ASCII matcher agrees with .NET on {tried:N0} names and patterns put together at random{first}");
+            string component = "amd64_microsoft-windows-shell-experience-directx-graphics_31bf3856ad364e35_10.0.26100.4202_none_0123456789abcdef";
+            check(new[] { @".*shell.*graphics", @"^amd64_.*shell.*_none_", @"^.+_10\.0\.\d+\.42\d*_", @"microsoft.+?experience", @".*storage.*graphics", @"[a-z0-9_-]+printing" }.All(pattern =>
+                {
+                    var regex = new NameSearch.Query(pattern, true).Regex;
+                    var expected = regex.Match(component);
+                    return FastRegex.Create(regex).TryMatch(Encoding.ASCII.GetBytes(component), 0, component.Length, out int at, out int length) &&
+                        (expected.Success ? at == expected.Index && length == expected.Length : at == -1);
+                }), "names as long as those of Windows' components are matched without the .NET engine");
         }
 
         static void UnicodeRegexScopes(Action<bool, string> check)
         {
             const int files = 32768;
-            var b = new TreeBuilder(3 * files + 4, 32 * files, false);
+            var b = new TreeBuilder(3 * files + 2048 + 5, 32 * files, false);
             int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
             int local = b.AddNode(root, "Local", NodeFlags.Directory);
             // letters beyond ASCII of Latin-1, one byte each, which the plan for ASCII names cannot read; and beyond
             // Latin-1, kept apart, after the others in the shared string
             int other = b.AddNode(root, "Other", NodeFlags.Directory);
             int wide = b.AddNode(root, "Wide", NodeFlags.Directory);
+            int few = b.AddNode(root, "Few", NodeFlags.Directory);
+            for (int i = 0; i < 2048; i++)
+            {
+                int n = b.AddNode(few, (i % 2 == 0 ? "été " : "日本語 ") + i + "-" + (i % 3 == 0 ? i : i + 1), NodeFlags.None);
+                b.Size[n] = b.Alloc[n] = i + 1;
+            }
             for (int i = 0; i < files; i++)
             {
                 b.AddNode(local, "abc-abc", NodeFlags.None);
@@ -853,6 +991,19 @@ namespace Spacetide.Cli
                 b.AddNode(wide, (i & 1) == 0 ? "日本語 abc-abc" : "日本語 日報", NodeFlags.None);
             }
             var tree = FileTree.Build(b, root, @"X:\");
+            var scoped = new NameSearch.Query(@"^(?:été|日本語) ([0-9]+)-\1$", true);
+            var hits = NameSearch.FindIn(tree, NameSearch.FolderScope.Below(tree, few), scoped, NameSearch.Kind.Files, 10,
+                out int total, out var buffer, default, NameSearch.Order.Size, true);
+            var largest = LargestFilesView.Collect(tree, few, 0, (0, long.MaxValue), scoped, default, out long bytes, out int count, 10);
+            var selected = tree.Descendants(few).ToArray();
+            var expected = selected.Where(n => (tree.Size[n] - 1) % 3 == 0).OrderByDescending(n => tree.Size[n]).ToArray();
+            check(buffer?.Text?.Length == selected.Sum(n => tree.NameLen[n]) && total == expected.Length && count == total && bytes == expected.Sum(n => tree.Size[n]) &&
+                  hits.SequenceEqual(expected.Take(10)) && largest.SequenceEqual(hits),
+                "Search and Largest files match Latin-1 and wide names in a selected folder without copying the whole scan's names");
+            Array.Reverse(selected);
+            var reversed = NameSearch.FindIn(tree, new NameSearch.FolderScope { Nodes = selected }, scoped, NameSearch.Kind.Files, 10,
+                out int reversedTotal, default, NameSearch.Order.Size, true);
+            check(reversedTotal == total && reversed.SequenceEqual(hits), "a changed folder order uses the right offsets for the same names");
             var q = new NameSearch.Query(@"(?<word>[a-z]{3,})[- ].*\k<word>", true);
             var localNodes = tree.Descendants(local).ToArray();
             var mask = new bool[tree.Count];
@@ -900,6 +1051,9 @@ namespace Spacetide.Cli
         static void RefinedRootSearch(Action<bool, string> check)
         {
             const int entries = 40000;
+            const string accent = @"/(?<=^ré)sumé(?=-file$)/";
+            var firstHour = new NameSearch.Query("date:1hour " + accent);
+            long cutoff = firstHour.Extra[0][0].Min;
             var b = new TreeBuilder(entries + 1, entries * 14, false);
             int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
             for (int i = 0; i < entries; i++)
@@ -908,6 +1062,7 @@ namespace Spacetide.Cli
                     : i < 4550 ? "réSUMé-file" : i == 4550 ? "A" : i == 4551 ? "B]" : "unchanged";
                 int id = b.AddNode(root, name, NodeFlags.None);
                 b.Size[id] = b.Alloc[id] = i + 1;
+                if (i == 4500) b.Modified[id] = cutoff;
             }
             var tree = FileTree.Build(b, root, @"X:\");
             List<int> Find(string word, int limit, out int total, bool[] within = null) =>
@@ -933,7 +1088,6 @@ namespace Spacetide.Cli
             check(fifty == 50 && accented.Count == fifty && a.SequenceEqual(new[] {4501}) && c.SequenceEqual(new[] {4502}),
                 "a complete folded-word index preserves every match and respects a changed search mask");
 
-            const string accent = @"/(?<=^ré)sumé(?=-file$)/";
             mask[4501] = false;
             mask[4502] = true;
             var inMask = Find(accent, 1, out int maskedCount, mask);
@@ -955,6 +1109,11 @@ namespace Spacetide.Cli
             check(pageTotal == 50 && repeatTotal == 50 && largerTotal == 50 && repeat.SequenceEqual(top) &&
                   largerPage.Count == 8 && largerPage.Take(2).SequenceEqual(top) && sizeTotal == 5 && limited.Count == 5,
                 "repeating a regex reuses only the requested rows, with the same total and independent size bounds");
+            var later = new NameSearch.Query("date:1hour " + accent);
+            later.Extra[0][0].Min = cutoff + TimeSpan.TicksPerSecond;
+            int InHour(NameSearch.Query hour) => NameSearch.Find(tree, hour, NameSearch.Kind.Files, 8, out _).Count;
+            check(InHour(firstHour) == 1 && InHour(later) == 0 && InHour(firstHour) == 1,
+                "the same expression with a rolling date filter uses the cutoff of each search");
             check(NameSearch.RegexRank("abc".ToCharArray(), 0, 3, 3, 0) == 3 &&
                   NameSearch.RegexRank("abc!neighbor".ToCharArray(), 0, 3, 3, 0) == 3,
                 "a zero-width regex match at the end ranks within its own name, including the final name in the buffer");
@@ -988,6 +1147,95 @@ namespace Spacetide.Cli
             Find("newname", 10, out int removed);
             check(absent == 0 && added == 1 && changed[0] == node && removed == 0,
                 "renaming and removing an indexed entry invalidate both empty and nonempty earlier matches");
+        }
+
+        // What was collected of a scan for one panel is there for its next letter, whatever the others look through meanwhile.
+        static void KeptScopes(Action<bool, string> check)
+        {
+            const int files = 33000;
+            var b = new TreeBuilder(2 * files + 4, 24 * files, false);
+            int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
+            int one = b.AddNode(root, "One", NodeFlags.Directory), two = b.AddNode(root, "Two", NodeFlags.Directory), last = -1;
+            for (int i = 0; i < 2 * files; i++) last = b.AddNode(i % 2 == 0 ? two : one, i + ".txt", NodeFlags.None);
+            var tree = FileTree.Build(b, root, @"X:\");
+            var ways = new[] { new[] { one }, new[] { two }, new[] { one, two } };
+            NameSearch.FolderScope[] Scopes() => Array.ConvertAll(ways, way => NameSearch.FolderScope.ForFolder(tree, way.ToArray()));
+            string Found(NameSearch.FolderScope[] scopes) => string.Join(", ", scopes.Select(scope =>
+            {
+                NameSearch.FindIn(tree, scope, new NameSearch.Query("*.txt"), NameSearch.Kind.Files, 1, out int total);
+                return total;
+            }));
+            var first = Scopes();
+            check(first.SequenceEqual(Scopes()) && first.Distinct().Count() == 3 && Found(first) == "33000, 33000, 66000" && NameSearch.FolderScope.ForFolder(tree, root) == null,
+                "one scan keeps what is in a folder, in another and in both, each for its next search: " + Found(first));
+            tree.Remove(last);
+            var after = Scopes();
+            check(after[0] != first[0] && after[2] != first[2] && Found(after) == "32999, 33000, 65999", "and collects it again once the scan has changed: " + Found(after));
+        }
+
+        // The drives are asked once for a search of the PC, not for every letter, and again after a while.
+        static void DrivesAskedOnce(Action<bool, string> check)
+        {
+            int asked = 0;
+            var before = VolumeInfo.BeforeDevice;
+            int keep = UI.Views.FolderContents.DrivesKept;
+            try
+            {
+                VolumeInfo.BeforeDevice = _ => System.Threading.Interlocked.Increment(ref asked);
+                UI.Views.FolderContents.DrivesKept = -1;
+                var roots = UI.Views.FolderContents.Roots();
+                int late = System.Threading.Interlocked.Exchange(ref asked, 0);
+                UI.Views.FolderContents.DrivesKept = keep;
+                bool same = roots.SequenceEqual(UI.Views.FolderContents.Roots());
+                int again = asked;
+                bool ready = ScanSet.LocalDrives().Count == VolumeInfo.LocalLetters().Count;
+                check(same && (again == 0 || !ready), $"a search of the PC asks its drives once ({roots.Length} drives, {again} asked again, {(ready ? "all" : "not all")} ready)");
+                check(late > 0, $"and again after a while, for a card that was taken out: {late} asked");
+            }
+            finally
+            {
+                VolumeInfo.BeforeDevice = before;
+                UI.Views.FolderContents.DrivesKept = keep;
+            }
+        }
+
+        // Windows' memory files are System, the drivers with the same extension Programs: File types keeps them apart, whichever was scanned first.
+        static void MemoryFilesApart(Action<bool, string> check)
+        {
+            foreach (bool memoryFirst in new[] { true, false })
+            {
+                var b = new TreeBuilder(16, 400, false);
+                int root = b.AddNode(-1, @"X:\", NodeFlags.Directory);
+                var memory = new[] { "pagefile.sys", "HIBERFIL.SYS", "swapfile.sys" };
+                var drivers = new[] { "disk.sys", "ntfs.sys", "mypagefile.sys" };
+                foreach (string name in memoryFirst ? memory.Concat(drivers) : drivers.Concat(memory))
+                {
+                    int n = b.AddNode(root, name, NodeFlags.None);
+                    b.Size[n] = b.Alloc[n] = memory.Contains(name) ? 1000 : 10;
+                }
+                var t = FileTree.Build(b, root, @"X:\");
+                var all = t.Descendants(root).Where(n => !t.IsDir(n)).OrderBy(n => n).ToArray();
+                var cats = new long[16];
+                var sums = FileTypesView.Aggregate(t, root, cats);
+                check(sums.Count == 2 && cats[(int)FileCategory.System] == 3000 && cats[(int)FileCategory.Apps] == 30 &&
+                      sums.All(pair => pair.Value.Count == 3 && pair.Value.Bytes == cats[(int)FileTypes.Of(t, pair.Value.Sample)]),
+                    $"File types counts Windows' memory files as System and drivers as Programs ({(memoryFirst ? "memory files" : "drivers")} scanned first)");
+                check(sums.All(pair =>
+                    {
+                        var kind = FileTypes.Of(t, pair.Value.Sample);
+                        var wanted = all.Where(n => FileTypes.Of(t, n) == kind).ToArray();
+                        var sum = new TypeSum { Key = pair.Key, Kind = kind };
+                        return wanted.Length == 3 && new IList<int>[] { null, all }.All(matching => FileTypesView.FilesOf(t, root, matching, sum, default).OrderBy(n => n).SequenceEqual(wanted)) &&
+                               new[] { ("", false), ("file size:>5b", false), ("/file|disk|ntfs/", false), ("file|disk|ntfs", true) }.All(search =>
+                               {
+                                   var (words, regex) = LargestFilesView.Counted(search.Item1, search.Item2, kind, "sys");
+                                   var query = new NameSearch.Query(words, regex);
+                                   var asked = new NameSearch.Query(search.Item1, search.Item2);
+                                   bool Finds(NameSearch.Query q, int n) => NameSearch.Matches(t.GetName(n), q, t.MetricOf(n), t.Modified[n], t.GetPath(t.Parent[n]), false);
+                                   return query.Problem == null && all.Where(n => Finds(query, n)).SequenceEqual(wanted.Where(n => Finds(asked, n)));
+                               });
+                    }), "and lights each of the two on the map, and opens it in Largest files, without the other");
+            }
         }
 
         static void ScopedSearchAndLookup(Action<bool, string> check)
@@ -1039,7 +1287,7 @@ namespace Spacetide.Cli
                       types.Values.Sum(v => v.Count) == files && types.Values.Sum(v => v.Bytes) == bytes &&
                       largest.SequenceEqual(live.OrderByDescending(n => t.MetricOf(n)).ThenBy(n => n).Take(LargestFilesView.MaxRows)),
                     "Largest files and File types agree with all live files in " + t.GetName(folder));
-                foreach (string text in new[] { "7", "*.txt !700", "size:>20b", "/1\\d.*t$/", "nothing" })
+                foreach (string text in new[] { "7", "*.txt !700", "size:>20b", "/1\\d.*t$/", "nothing", "7 |", "\"7", "video:|other: 7", "size:>20b /7/" })
                 {
                     var q = new NameSearch.Query(text);
                     var passing = live.Where(n => NameSearch.Matches(t.GetName(n), q, t.MetricOf(n), t.Modified[n], t.GetPath(t.Parent[n]), false)).ToArray();
@@ -1054,6 +1302,12 @@ namespace Spacetide.Cli
                     check(there.Problem == null && live.Where(n => NameSearch.Matches(t.GetName(n), there, t.MetricOf(n), t.Modified[n], t.GetPath(t.Parent[n]), false))
                             .SequenceEqual(passing.Where(n => t.GetName(n).EndsWith(".txt", StringComparison.OrdinalIgnoreCase))),
                         $"Largest files opens with the .txt files File types counted through {text} in {t.GetName(folder)}");
+                    check(passing.Select(n => FileTypes.Of(t, n)).Distinct().All(kind =>   // (those File types has a row for)
+                        {
+                            var ofKind = new NameSearch.Query(SearchView.WithKind(text, false, kind));
+                            return ofKind.Problem == null && live.Where(n => NameSearch.Matches(t.GetName(n), ofKind, t.MetricOf(n), t.Modified[n], t.GetPath(t.Parent[n]), false))
+                                .SequenceEqual(passing.Where(n => FileTypes.Of(t, n) == kind));
+                        }), $"and with the files of each kind counted through {text}");
                 }
             }
         }

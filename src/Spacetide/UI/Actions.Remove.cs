@@ -106,6 +106,7 @@ namespace Spacetide.UI
                 return true;
             }
             string page = main?.CurrentPage;
+            var way = new DeleteChoice(permanent ? FileErasure.Method.Delete : FileErasure.Method.Recycle);
             var allowed = Removable(t, nodes, out string firstReason, out int blocked);
             if (allowed.Count == 0)
             {
@@ -124,7 +125,7 @@ namespace Spacetide.UI
             if (missing.Count > 0)
             {
                 string said = missing.Count == 1 ? string.Format(Words.Get("{0} no longer exists."), t.GetName(missing[0]))
-                    : string.Format(Words.Get("{0}: no longer there"), ToolList.Items(missing.Count, missing.Count(t.IsDir)));
+                    : string.Format(Words.Get("{0} no longer exist."), ToolList.Items(missing.Count, missing.Count(t.IsDir)));
                 t.RemoveMany(missing);
                 version = t.Version;
                 S.NotifyDataChanged();
@@ -140,7 +141,16 @@ namespace Spacetide.UI
             }
             if (blocked > 0) going.Notes.Add(string.Format(Words.Get("Protected items skipped: {0}."), blocked.ToString("N0")));
             if (others.Count > 0) going.Notes.Add(string.Format(Words.Get(others.Count == 1 ? "{0} item was left out" : "{0} items were left out"), others.Count.ToString("N0")) + ". " + others[0]);
-            if (ask && (main != null && !await main.AnswerOn(page) || !Asked(owner, going, shown, ref permanent))) return;
+            if (ask && (main != null && !await main.AnswerOn(page) || !Asked(owner, going, shown, way))) return;
+            permanent = !way.Recycles;
+            if (way.Overwrites) { await Overwrite(); return; }
+
+            // (that reads each folder once more itself, and writes over what it found there)
+            async Task Overwrite()
+            {
+                await main.GetView<DeleteFilesView>("delete").Remove(page, going.Paths, way, (going.Files, going.Bytes));
+                after?.Invoke();
+            }
 
             string[] paths = going.Paths;
             bool frees = permanent;
@@ -163,7 +173,9 @@ namespace Spacetide.UI
                     var before = going;
                     going = await Again(main, page, before);
                     if (going == null) return;
-                    if (await Task.Run(() => More(going, before)) && (!await main.AnswerOn(page) || !Asked(owner, going, going.Tree, ref permanent))) return;
+                    if (await Task.Run(() => More(going, before)) && (!await main.AnswerOn(page) || !Asked(owner, going, going.Tree, way))) return;
+                    permanent = !way.Recycles;
+                    if (way.Overwrites) { turn.Dispose(); await Overwrite(); return; }
                     t = going.Tree;
                 }
             }
@@ -202,6 +214,7 @@ namespace Spacetide.UI
             }
             if (gone.Stopped) done = done == null ? Words.Get(permanent ? "Stopped. Nothing was deleted." : "Stopped. Nothing was moved.") : Words.Get("Stopped.") + " " + done;
             string log = gone.History.LogFile;
+            if (went.Count > 0 || gone.Files > 0) main?.PassUndo();
             if (done != null && !permanent && went.Count > 0 && log != null && main != null)
                 main.Toast(done, Words.Get("Undo"), () => _ = UndoRuns.Recycled(main, page, log, gone.History.Began, done, ask: false));
             else if (done != null) main?.Toast(done, kind: NoteKind.Done);
@@ -229,7 +242,7 @@ namespace Spacetide.UI
             var look = nodes.Count == 0 ? null : await Look(main, page, now, nodes);
             if (nodes.Count > 0 && look == null) return null;
             if (look?.Going.Nodes.Count > 0) return look.Value.Going;
-            main.Toast(look?.Others.Count > 0 ? look.Value.Others[0] : string.Format(Words.Get("{0}: no longer there"), before.Words), kind: NoteKind.Problem);
+            main.Toast(look?.Others.Count > 0 ? look.Value.Others[0] : string.Format(Words.Get(before.Paths.Length == 1 ? "{0} no longer exists." : "{0} no longer exist."), before.Paths.Length == 1 ? FilePanel.NameOf(before.Paths[0]) : before.Words), kind: NoteKind.Problem);
             return null;
         }
 
@@ -297,8 +310,8 @@ namespace Spacetide.UI
                 Largest = nodes.Max(node => t.Alloc[node]), OnDisk = true,
             };
 
-        /// <summary>The question, as the Delete page asks it.  Many files for the Recycle Bin may be deleted for good instead.</summary>
-        static bool Asked(Window owner, Going going, FileTree shown, ref bool permanent)
+        /// <summary>The question, as the Delete page asks it, with the choice how they go in it.</summary>
+        static bool Asked(Window owner, Going going, FileTree shown, DeleteChoice way)
         {
             var t = going.Tree;
             string Titled(string text) => string.Format(Words.Get(text), going.Words);
@@ -306,31 +319,28 @@ namespace Spacetide.UI
             if (hidden > 0) going.Notes.Insert(0, string.Format(Words.Get("This includes {0} your filters hide."), ToolList.Count(hidden, "file", "files")));
             if (going.Nodes.Select(S.Apps.Containing).FirstOrDefault(found => found != null) is { } app)
                 going.Notes.Insert(0, string.Format(Words.Get(going.Nodes.Count == 1 ? "This belongs to the installed app \"{0}\". Use its uninstaller to remove the app." : "Some of these belong to the installed app \"{0}\". Use its uninstaller to remove the app."), app.Name));
-            bool instead = false;
-            Button quick = null;
-            if (!permanent && going.Files >= ManyFiles)
-            {
-                quick = new Button { Content = Words.Get("Delete permanently"), Style = V.StyleOf("Danger") };
-                quick.Click += (s, e) => instead = true;
-                going.Notes.Add(Words.Get("Windows can take minutes to move this many files. Deleting permanently is quicker, skips the Recycle Bin and cannot be undone."));
-            }
-            string erased = permanent || quick != null ? ErasedNote(going.Paths).Trim() : "";
-            if (erased.Length > 0) going.Notes.Add(erased);
             var items = Listed(t, going.Nodes);
             items.Summary = going.Words + (going.Folders > 0 ? ", " + ToolList.Count(going.Files, "file", "files") : "") + ", " + Format.Bytes(going.Bytes);
-            items.Warning = going.Notes.Count > 0 ? string.Join("\n", going.Notes) : null;
-            items.Aside = DriveRoom.After(going.Drive, going.Bytes, bin: !permanent);
-            bool yes = Dialogs.Confirm(owner, Titled(permanent ? "Delete {0} permanently?" : "Move {0} to Recycle Bin?"),
-                Words.Get(permanent ? "Skip the Recycle Bin. This cannot be undone." : "You can restore these items until the bin is emptied."),
-                Titled(permanent ? "Delete {0} permanently" : "Move {0} to Recycle Bin"), danger: true, review: permanent, items: items, other: quick);
-            permanent |= instead;
-            return yes || instead;
+            string erased = null;
+            Dialogs.Asking Says()
+            {
+                var notes = new List<string>(going.Notes);
+                if (way.Recycles && going.Files >= ManyFiles) notes.Add(Words.Get("Windows can take minutes to move this many files. Deleting permanently is quicker, skips the Recycle Bin and cannot be undone."));
+                if (!way.Recycles) notes.Add(erased ??= ErasedNote(going.Paths).Trim());
+                notes.Add(way.Mind(going.Drive));
+                return new Dialogs.Asking
+                {
+                    Title = Titled(way.Question), Message = way.Means, Ok = Titled(way.Answer), Warning = string.Join("\n", notes.Where(note => !string.IsNullOrEmpty(note))),
+                    Aside = way.Overwrites ? way.Writes(going.Bytes) : DriveRoom.After(going.Drive, going.Bytes, bin: way.Recycles),
+                };
+            }
+            return Dialogs.ConfirmDelete(owner, way, items, Says);
         }
 
         static async Task<Gone> DeleteAll(MainWindow main, string page, Going going)
         {
             var t = going.Tree;
-            using var history = History("Files");
+            using var history = History(page == "commander" ? page : "Files");
             var gone = new Gone { Items = new bool[going.Nodes.Count], History = history };
             using var stop = new CancellationTokenSource();
             using var busy = main?.ShowBusy(page, going.Nodes.Count == 1 ? string.Format(Words.Get("Deleting {0}…"), t.GetName(going.Nodes[0])) : string.Format(Words.Get("Deleting {0} items…"), going.Nodes.Count.ToString("N0")),
@@ -352,7 +362,7 @@ namespace Spacetide.UI
                     gone.Items[i] = item.RootRemoved;
                     if (item.RootRemoved || stop.IsCancellationRequested) return;
                     lock (gone.Problems)
-                        if (item.ErrorSamples.Count == 0) gone.Problems.Add(going.Paths[i] + ": " + Words.Get("They may be in use."));
+                        if (item.ErrorSamples.Count == 0) gone.Problems.Add(going.Paths[i] + ": " + Words.Get("It may be in use."));
                         else foreach (string error in item.ErrorSamples) gone.Problems.Add(CopyStatus.Reason(error));
                 }));
             gone.Stopped = history.Stopped = stop.IsCancellationRequested;
@@ -364,10 +374,10 @@ namespace Spacetide.UI
         static async Task<Gone> RecycleAll(Window owner, MainWindow main, string page, Going going)
         {
             var t = going.Tree;
-            using var history = History("Files");
+            using var history = History(page == "commander" ? page : "Files");
             var gone = new Gone { Items = new bool[going.Nodes.Count], History = history };
             using var stop = new CancellationTokenSource();
-            using var busy = main?.ShowBusy(page, Words.Get("Moving to the Recycle Bin…"), stop.Cancel, about: Words.Get("You can restore these items until the bin is emptied."));
+            using var busy = main?.ShowBusy(page, Words.Get("Moving to the Recycle Bin…"), stop.Cancel, about: Words.Get("You can restore these items until the Recycle Bin is emptied."));
             IntPtr window = owner != null ? new WindowInteropHelper(owner).Handle : IntPtr.Zero;
             int went = 0;
             using (CopyView.Every(150, () => busy?.Update(null, going.Nodes.Count == 1 ? -1 : Volatile.Read(ref went) / (double)going.Nodes.Count,

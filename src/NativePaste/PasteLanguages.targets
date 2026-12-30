@@ -32,7 +32,34 @@
     </Task>
   </UsingTask>
 
-  <Target Name="PackPasteLanguages">
+  <!-- Refer to the packed bytes directly. A manifest lookup brings the assembly
+       loader into the native helper just to find one language by name. -->
+  <UsingTask TaskName="WritePastePacks" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Packs ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputFile ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        using (var output = new StreamWriter(OutputFile))
+        {
+            output.WriteLine("namespace Spacetide.Core; internal static class PastePacks {");
+            output.WriteLine("internal static byte[] Get(string name) => name switch {");
+            foreach (var pack in Packs)
+            {
+                var code = Path.GetFileNameWithoutExtension(pack.ItemSpec);
+                output.Write("\"Languages." + code.Replace("\"", "\\\"") + "\" => new byte[] { ");
+                output.Write(string.Join(",", File.ReadAllBytes(pack.ItemSpec)));
+                output.WriteLine(" },");
+            }
+            output.WriteLine("_ => throw new System.IO.InvalidDataException(name) }; }");
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="PackPasteLanguages" DependsOnTargets="JoinPackTask">
     <PropertyGroup>
       <PackDir>obj\$(Configuration)\Languages</PackDir>
     </PropertyGroup>
@@ -49,5 +76,6 @@
     </ItemGroup>
     <PasteKeys Sources="@(Worded)" Defines="$(DefineConstants)" KeyFile="$(PackDir)\keys.txt" />
     <PackSpaceTideLanguages Sources="@(PasteTranslation)" Destination="$(PackDir)" KeyFile="$(PackDir)\keys.txt" />
+    <WritePastePacks Packs="$(PackDir)\en.pack;@(PasteTranslation->'$(PackDir)\%(Filename).pack')" OutputFile="$(PackDir)\PastePacks.g.cs" />
   </Target>
 </Project>

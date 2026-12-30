@@ -393,6 +393,23 @@ namespace Spacetide.Cli
             _slot[9].Size += 512;       // $Secure
         }
 
+        /// <summary>A file gets another size, which Windows records nothing about.  Returns a folder it is in: that of its first name, or of its last.</summary>
+        public string SilentChangeIn(bool lastName)
+        {
+            for (int attempt = 0; attempt < 400; attempt++)
+            {
+                int r = Pick(false);
+                if (r < 0) continue;
+                var n = _slot[r];
+                var names = n.Names.Where(x => x.Space != 2 && Valid(x) && Plain(x.Parent)).ToList();
+                if (names.Count == 0 || lastName && (names.Count < 2 || names[names.Count - 1].Parent == names[0].Parent)) continue;
+                n.Size += 300000;
+                n.Alloc = (n.Size + 4095) / 4096 * 4096;
+                return PathOf(names[lastName ? names.Count - 1 : 0].Parent);
+            }
+            return null;
+        }
+
         /// <summary>
         /// Deletes a file (which Windows records) and lets another file take the freed record as an extension record,
         /// holding its data - without a word about that second file.  Reading the freed record again must not leave
@@ -759,6 +776,39 @@ namespace Spacetide.Cli
             return new MftImage { Bytes = bytes, Records = _records, MftRuns = runs, Bitmap = _bitmap ? bitmap : null };
         }
 
+        // A scan of several drives that was opened from its file gets the tree of a drive back when that one was saved with
+        // this very scan. One saved at another time would give the folders of another day.
+        static void DrivesOfASet(FileTree drive, Action<bool, string> check)
+        {
+            string old = Environment.GetEnvironmentVariable("SPACETIDE_DATA");
+            string dir = Path.Combine(Path.GetTempPath(), "spacetide-set-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("SPACETIDE_DATA", dir);
+                ScanCache.SaveFile(drive, Path.ChangeExtension(ScanCache.FileFor(@"X:\"), ".drive"));
+                FileTree Open(DateTime scanned)
+                {
+                    int folder = drive.FindByPath(@"X:\Windows\System32");
+                    var set = FileTree.Combine(new List<(FileTree Tree, int Node, string Path)> { (drive, drive.Root, @"X:\"), (drive, folder, @"Y:\Copy of System32") },
+                        @"X:\|Y:\Copy of System32", drive.Metric, 30);
+                    set.ScannedAt = scanned;
+                    set.RefreshDrives = null;
+                    ScanCache.OpenDrives(set);
+                    return set;
+                }
+                var same = Open(drive.ScannedAt);
+                check(same.RefreshDrives?.Count == 1 && same.RefreshDrivesVersion == same.Version && same.RefreshDrives.TryGetValue(@"X:\", out var back) &&
+                      back.Mft?.JournalId == drive.Mft.JournalId && TreeDiff.Compare(back, drive).Same,
+                      "a scan of several places gets the tree of a drive back that was saved with it");
+                check(Open(drive.ScannedAt.AddSeconds(1)).RefreshDrives == null, "the tree of a drive that was saved at another time is not taken for it");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("SPACETIDE_DATA", old);
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
         // ------------------------------------------------------------------ the test
 
         /// <summary>Runs the whole comparison; appends one line per finding and returns the number of failures.</summary>
@@ -923,11 +973,18 @@ namespace Spacetide.Cli
                            older.WideNames.Length > 0 && older.Mft.WideLength == older.WideNames.Length,
                             "a Fast scan saved in the earlier format (two bytes a letter) opens with every name and verifies the unchanged image" +
                             (olderAgain == null ? " - " + whyOlder : ""));
+                        ScanCache.SavePlainForTests = true;
+                        try { ScanCache.SaveFile(full, cache); }
+                        finally { ScanCache.SavePlainForTests = false; }
+                        older = ScanCache.Load(cache, 30);
+                        Ok(older.Mft?.JournalId == 123 && ReferenceEquals(NtfsMftScanner.RefreshImage(older, img, new long[0], out whyOlder), older) && lab.Check(older) == "",
+                            "a Fast scan saved in the format before this one verifies the unchanged image");
                         ScanCache.SaveFile(full, cache);
                         current = ScanCache.Load(cache, 30);
                         var reopened = NtfsMftScanner.RefreshImage(current, img, new long[0], out why);
                         Ok(current.Mft?.JournalId == 123 && ReferenceEquals(reopened, current) && lab.Check(current) == "" && current.WideNames.Length > 0,
                             "a saved Fast scan verifies the unchanged image after reload, including hard links, extension records and names beyond Latin-1");
+                        DrivesOfASet(current, Ok);
                         using (var f = new FileStream(cache, FileMode.Open, FileAccess.ReadWrite))
                         {
                             f.Position = f.Length - 16;
@@ -989,6 +1046,21 @@ namespace Spacetide.Cli
                     if (back != null) current = back;
                 }
                 else Ok(false, $"the test's own file was not found in the scan ({pf}: {(pf < 0 ? "" : lab.PathOfRecord(pf))} -> {victim}; {pd}: {(pd < 0 ? "" : lab.PathOfRecord(pd))} -> {folder})");
+
+                // one folder read again: also what Windows recorded nothing about, under each of a file's names
+                foreach (bool lastName in new[] { false, true })
+                {
+                    string quiet = lab.SilentChangeIn(lastName);
+                    img = lab.Image();
+                    var whole = NtfsMftScanner.ScanImage(img);
+                    var unaware = NtfsMftScanner.RefreshImage(current, img, new long[0], out why);
+                    bool missed = unaware != null && Differences(unaware, whole) != "";
+                    var rescanned = quiet == null ? null : NtfsMftScanner.RefreshImage(current, img, new long[0], out why, rescan: quiet);
+                    string left = quiet == null ? "the test found no such file" : rescanned == null ? "declined: " + why : Differences(rescanned, whole);
+                    Ok(missed && left == "", (lastName ? "...and a file in it under a further name" : "a folder that is read again shows a change Windows did not record, which a refresh misses") +
+                        (missed ? "" : " - the refresh did not miss it") + (left == "" ? "" : " - " + left));
+                    current = rescanned ?? whole;
+                }
 
                 // a record named as deleted that now belongs to another file
                 bool took = lab.TakeOverSilently();

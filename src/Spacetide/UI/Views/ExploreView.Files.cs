@@ -34,7 +34,7 @@ namespace Spacetide.UI.Views
             }, follow: item => item is TreeRow row ? _rows.Follow(row) : null);
             TreeList.DragEnter += Tree_DragOver;
             TreeList.DragOver += Tree_DragOver;
-            TreeList.DragLeave += (s, e) => Shade(null);
+            TreeList.DragLeave += (s, e) => _mark.On(null as Border);
             TreeList.Drop += Tree_Drop;
         }
 
@@ -160,18 +160,7 @@ namespace Spacetide.UI.Views
             return Task.CompletedTask;
         }
 
-        (object Data, string[] Paths) _dropped;   // (asked for once: the pointer moves many times)
-        Border _shade;
-
-        /// <summary>The row files would be dropped on looks as under the pointer.</summary>
-        void Shade(ListViewItem row)
-        {
-            var next = row?.Template?.FindName("Bd", row) as Border;
-            if (next == _shade) return;
-            _shade?.ClearValue(Border.BackgroundProperty);
-            _shade = next;
-            next?.SetResourceReference(Border.BackgroundProperty, "HoverOverlay");
-        }
+        readonly DropMark _mark = new DropMark();
 
         /// <summary>Where the files under the pointer would go, and how: as File Explorer has it, moved on the same drive, copied to another;
         /// Ctrl copies, Shift moves.</summary>
@@ -182,14 +171,13 @@ namespace Spacetide.UI.Views
             row = ListSelection.ItemAt(TreeList, e);
             var t = _rows.Tree;
             if (t == null || t != S.Tree || !e.Data.GetDataPresent(DataFormats.FileDrop) || row?.Content is not TreeRow { IsDetail: false } at || (folder = FolderAt(t, at.Node)) == null) return DragDropEffects.None;
-            if (!ReferenceEquals(_dropped.Data, e.Data)) _dropped = (e.Data, FileDrag.Own?.Paths ?? FileDrop.Read(e.Data) ?? Array.Empty<string>());
-            paths = _dropped.Paths;
-            return Fate(paths, folder, e.AllowedEffects, (e.KeyStates & DragDropKeyStates.ControlKey) != 0, (e.KeyStates & DragDropKeyStates.ShiftKey) != 0);
+            return _mark.Fate(e, folder, out paths);
         }
 
         internal static DragDropEffects Fate(string[] paths, string folder, DragDropEffects allowed, bool ctrl, bool shift)
         {
-            if (paths.Length == 0 || ctrl && shift || paths.Any(path => PathScope.IsUnder(folder, path))) return DragDropEffects.None;   // (a folder into itself)
+            if (Wsl.ReadOnly(folder) || paths.Length == 0 || ctrl && shift || paths.Any(path => PathScope.IsUnder(folder, path))) return DragDropEffects.None;   // (a folder into itself)
+            if ((allowed & DragDropEffects.Move) != 0 && Array.Exists(paths, Wsl.ReadOnly)) allowed &= ~DragDropEffects.Move;
             bool move = shift || !ctrl && string.Equals(Actions.DriveOf(paths[0]), Actions.DriveOf(folder), StringComparison.OrdinalIgnoreCase);
             // (there already: to be moved there changes nothing)
             if (move && paths.All(path => string.Equals(FileTree.FolderOf(path).TrimEnd('\\'), folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) return DragDropEffects.None;
@@ -201,41 +189,32 @@ namespace Spacetide.UI.Views
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
             var fate = Fate(e, out string folder, out _, out var row);
-            ScrollNearEdge(e);
-            Shade(fate == DragDropEffects.None ? null : row);
+            _mark.ScrollNearEdge(TreeList, e);
+            _mark.On(fate == DragDropEffects.None ? null : row);
             // (beside the rows, files are shown where they are: the window's own answer)
             if (row == null && FileDrag.Own == null) return;
             DropPointer.Say(e, fate, Words.Get(fate == DragDropEffects.Move ? "Move to {0}" : "Copy to {0}"), folder == null ? null : ShortName(folder));
         }
 
-        int _scrolledAt;
-
-        // A list longer than its place goes on while the files are held at its edge.
-        void ScrollNearEdge(DragEventArgs e)
-        {
-            const double edge = 22;   // (the names of the columns stand above the rows)
-            double y = e.GetPosition(TreeList).Y;
-            int way = y < edge * 2 ? -1 : y > TreeList.ActualHeight - edge ? 1 : 0;
-            if (way == 0 || unchecked(Environment.TickCount - _scrolledAt) < 60) return;
-            _scrolledAt = Environment.TickCount;
-            if (GridColumns.ScrollOf(TreeList) is not { } scroll) return;
-            if (way < 0) scroll.LineUp();
-            else scroll.LineDown();
-        }
-
         void Tree_Drop(object sender, DragEventArgs e)
         {
             var fate = Fate(e, out string folder, out var paths, out var row);
-            Shade(null);
-            _dropped = default;
+            bool asks = _mark.Asks;
+            var allowed = e.AllowedEffects;
+            _mark.Over();
             if (row == null && FileDrag.Own == null) return;
             e.Handled = true;
             bool own = FileDrag.Own != null;
             // The program the files come from is told that they are copied: a move is done here, and it is not to delete them itself.
             e.Effects = fate == DragDropEffects.None ? fate : DragDropEffects.Copy;
             if (fate == DragDropEffects.None) return;
+            if ((fate == DragDropEffects.Copy || asks) && !own) DropMark.Hold(paths);
             Owner?.Activate();   // (the window that copies may come to the front only from the one in front)
-            Dispatcher.BeginInvoke(new Action(() => Put(paths, folder, fate == DragDropEffects.Move, own)));
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (asks) DropMark.Ask(paths, folder, ShortName(folder), allowed, move => Put(paths, folder, move, false));
+                else Put(paths, folder, fate == DragDropEffects.Move, own);
+            }));
         }
 
         /// <param name="ask">Dragged here from this very list, where a slip of the hand would move a folder.</param>

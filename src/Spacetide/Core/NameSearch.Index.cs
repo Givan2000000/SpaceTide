@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 namespace Spacetide.Core
@@ -27,7 +28,7 @@ namespace Spacetide.Core
             readonly bool _descending;
             readonly SizeMetric _metric;
             readonly string _filters;
-            readonly DateTime _day;   // (date:today is another day tomorrow)
+            readonly (long Min, long Max)[] _dates;
 
             public RegexResultKey(Query query, Kind kind, Order order, bool descending, SizeMetric metric)
             {
@@ -36,11 +37,14 @@ namespace Spacetide.Core
                 _descending = descending;
                 _metric = metric;
                 _filters = query.Before;
-                _day = DateTime.Today;
+                // A rolling interval can change between searches on the same day.
+                _dates = (query.Asked & RowFacts.Date) == 0 ? null : query.Extra.SelectMany(group => group)
+                    .Where(term => term.Kind == TermKind.Date).Select(term => (term.Min, term.Max)).ToArray();
             }
 
             public bool Equals(RegexResultKey other) => _kind == other._kind && _order == other._order &&
-                _descending == other._descending && _metric == other._metric && _filters == other._filters && _day == other._day;
+                _descending == other._descending && _metric == other._metric && _filters == other._filters &&
+                (_dates == other._dates || _dates != null && other._dates != null && _dates.SequenceEqual(other._dates));
         }
 
         sealed class RegexResult
